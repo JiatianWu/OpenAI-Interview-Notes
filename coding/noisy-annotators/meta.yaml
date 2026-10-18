@@ -1,13 +1,13 @@
 title: Noisy Annotators
 title_zh: 含噪标注者
-summary: Training labels come from several annotators and some are unreliable. Identify them, drop or down-weight their labels, and check whether the classifier actually improves.
-summary_zh: 训练标签来自多个标注者，其中有人不靠谱。找出这些人，剔除或降低他们标签的权重，再验证分类器是否真的变好。
+summary: Six annotators score the items with a confidence in [0, 1] and a small subset has gold labels; evaluate each annotator with F1 and AUROC, re-threshold or drop it, aggregate the votes and check whether the retrained classifier improves.
+summary_zh: 六个标注者用 [0, 1] 之间的置信分给样本打分，另有一小部分样本带金标准标签；用 F1 和 AUROC 评估每个标注者，重新设阈值或剔除，聚合投票，再验证重新训练的分类器是否真的变好。
 category: coding
 kind: ML coding · Python
 kind_zh: ML 编程 · Python
 roles: [MLE, RS, RE]
-topics: [data-cleaning, label-noise, evaluation, numpy]
+topics: [label-noise, evaluation, f1, auroc, numpy]
 difficulty: medium
 frequency: high
-format: 3 parts
+format: 4 parts
 order: 10
