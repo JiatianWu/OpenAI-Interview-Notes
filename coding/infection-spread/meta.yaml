@@ -1,12 +1,12 @@
 title: Infection Spread (Grid Cellular Automaton)
 title_zh: 感染扩散（网格元胞自动机）
-summary: 'A grid infection spreads one step per day and every part adds a rule: immune walls, recovery after D days, neighbour thresholds and deaths. Multi-source BFS first, then a synchronous simulation.'
-summary_zh: 网格上的感染每天向外扩散一步，每个 Part 加一条新规则：免疫墙、D 天后康复、邻居阈值与死亡。前两问用多源 BFS，之后改成同步更新的模拟。
+summary: 'A healthy cell is infected once at least T of its eight neighbours are, and each part adds a rule: immune cells, recovery after D days, a death countdown, then a sparse grid with 32-bit coordinates and huge D. A frontier with neighbour counts, a day-by-day simulation, then an event-driven one.'
+summary_zh: 健康格在八个邻居中至少有 T 个已感染时被感染，每个 Part 加一条规则：免疫格、D 天后康复、死亡倒计时，最后是坐标为 32 位整数、D 极大的稀疏网格。依次用带邻居计数的扩散前沿、逐天模拟和事件驱动的模拟。
 category: coding
 kind: Coding
 kind_zh: 编程
 roles: [SWE, MLE, RE, RS, EM]
-topics: [bfs, simulation, grid]
+topics: [bfs, simulation, grid, heap]
 difficulty: medium
 frequency: very-high
 format: 5 parts / 60 min
