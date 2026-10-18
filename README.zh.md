@@ -114,10 +114,10 @@ python scripts/run_snippets.py --all                # 全部页面
 | 9 | [含噪标注者](coding/noisy-annotators/README.zh.md) | ★★★★☆ | 中等 | MLE · RS · RE | label-noise, evaluation, f1, auroc, numpy |
 | 10 | [玩具语言的类型推断](coding/type-inference/README.zh.md) | ★★★★☆ | 中等 | SWE · RE | recursion, unification, tree |
 | 11 | [数据标注任务调度](coding/labeling-task-scheduler/README.zh.md) | ★★★★☆ | 中等 | SWE · RE · MLE | scheduling, greedy, fairness |
-| 12 | [容错工作队列](coding/fault-tolerant-work-queue/README.zh.md) | ★★★★☆ | 中等 | SWE · Infra Eng | queue, state-machine, retry |
-| 13 | [三张牌的牌型与弃牌](coding/poker-hands/README.zh.md) | ★★★★☆ | 中等 | SWE | simulation, sorting, rules-engine |
-| 14 | [怪兽对战](coding/monster-battle/README.zh.md) | ★★★☆☆ | 中等 | SWE | oop-design, simulation |
-| 15 | [可持久化 KV 存储：自定义序列化](coding/durable-kv-store/README.zh.md) | ★★★☆☆ | 中等 | SWE · Infra Eng | serialization, persistence, parsing, storage, fault-tolerance |
+| 12 | [可持久化 KV 存储：自定义序列化](coding/durable-kv-store/README.zh.md) | ★★★★☆ | 中等 | SWE · Infra Eng | serialization, persistence, parsing, storage, fault-tolerance, concurrency |
+| 13 | [容错工作队列](coding/fault-tolerant-work-queue/README.zh.md) | ★★★★☆ | 中等 | SWE · Infra Eng | queue, state-machine, retry |
+| 14 | [三张牌的牌型与弃牌](coding/poker-hands/README.zh.md) | ★★★★☆ | 中等 | SWE | simulation, sorting, rules-engine |
+| 15 | [怪兽对战](coding/monster-battle/README.zh.md) | ★★★☆☆ | 中等 | SWE | oop-design, simulation |
 | 16 | [流式熵计算](coding/streaming-entropy/README.zh.md) | ★★★☆☆ | 中等 | RS · RE · MLE | numerical-stability, softmax, streaming |
 | 17 | [聊天机器人重构](coding/chat-bot-refactoring/README.zh.md) | ★★★☆☆ | 中等 | SWE | refactoring, oop-design, event-driven, testing |
 | 18 | [IPv4 / CIDR 迭代器](coding/ipv4-cidr-iterator/README.zh.md) | ★★★☆☆ | 中等 | SWE | bit-manipulation, iterator, string |
@@ -127,16 +127,16 @@ python scripts/run_snippets.py --all                # 全部页面
 | 22 | [滑动窗口事件聚合](coding/event-window-aggregation/README.zh.md) | ★★★☆☆ | 中等 | SWE · Infra Eng | sliding-window, streaming, hashmap, heap |
 | 23 | [文本编辑器：缓冲区、撤销、补全](coding/text-editor/README.zh.md) | ★★★☆☆ | 中等 | SWE · RE | data-structure, stack, trie, collaboration |
 | 24 | [应届生在线测评（OA）](coding/new-grad-online-assessment/README.zh.md) | ★★★☆☆ | 简单 | SWE | graph, counting, simulation, dp |
-| 25 | [带撤销的矩形画板](coding/rectangle-board/README.zh.md) | ★★☆☆☆ | 中等 | SWE | data-structure, state-management, undo, spatial-index |
-| 26 | [应届生在线测评（OA）2](coding/new-grad-online-assessment-2/README.zh.md) | ★★☆☆☆ | 中等 | SWE | counting, parsing, bfs, dp |
-| 27 | [应届生在线测评（OA）3](coding/new-grad-online-assessment-3/README.zh.md) | ★★☆☆☆ | 中等 | SWE | matrix, simulation, dp, game |
-| 28 | [从零实现交叉熵损失](coding/cross-entropy-loss/README.zh.md) | ★☆☆☆☆ | 中等 | MLE · RE | numpy, numerical-stability, loss-functions, kl-divergence |
-| 29 | [最多跳过 K 行的网格最优路径](coding/grid-path-limited-jumps/README.zh.md) | ★☆☆☆☆ | 困难 | SWE | dp, grid, counting |
-| 30 | [cd 命令 / 路径解析](coding/cd-command/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | string-processing, stack, symlinks |
-| 31 | [带单元格依赖的电子表格（OpenSheet）](coding/spreadsheet-dependencies/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | graph, dfs, topological-sort, recursion |
-| 32 | [ModalLock 与 FairModalLock](coding/modal-lock/README.zh.md) | ★☆☆☆☆ | 困难 | SWE · MLE | concurrency, threading, fairness |
-| 33 | [分片矩阵乘法：前向、反向与找 bug](coding/sharded-matmul-backprop/README.zh.md) | ★☆☆☆☆ | 困难 | MLE · RE | linear-algebra, parallelism, autograd, numpy, pytorch, debugging |
-| 34 | [可恢复迭代器（一维、二维到任意深度）](coding/resumable-iterator/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | iterator, oop-design, state |
+| 25 | [可恢复迭代器（一维、二维到任意深度）](coding/resumable-iterator/README.zh.md) | ★★☆☆☆ | 中等 | SWE | iterator, oop-design, state |
+| 26 | [带撤销的矩形画板](coding/rectangle-board/README.zh.md) | ★★☆☆☆ | 中等 | SWE | data-structure, state-management, undo, spatial-index |
+| 27 | [应届生在线测评（OA）2](coding/new-grad-online-assessment-2/README.zh.md) | ★★☆☆☆ | 中等 | SWE | counting, parsing, bfs, dp |
+| 28 | [应届生在线测评（OA）3](coding/new-grad-online-assessment-3/README.zh.md) | ★★☆☆☆ | 中等 | SWE | matrix, simulation, dp, game |
+| 29 | [从零实现交叉熵损失](coding/cross-entropy-loss/README.zh.md) | ★☆☆☆☆ | 中等 | MLE · RE | numpy, numerical-stability, loss-functions, kl-divergence |
+| 30 | [最多跳过 K 行的网格最优路径](coding/grid-path-limited-jumps/README.zh.md) | ★☆☆☆☆ | 困难 | SWE | dp, grid, counting |
+| 31 | [cd 命令 / 路径解析](coding/cd-command/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | string-processing, stack, symlinks |
+| 32 | [带单元格依赖的电子表格（OpenSheet）](coding/spreadsheet-dependencies/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | graph, dfs, topological-sort, recursion |
+| 33 | [ModalLock 与 FairModalLock](coding/modal-lock/README.zh.md) | ★☆☆☆☆ | 困难 | SWE · MLE | concurrency, threading, fairness |
+| 34 | [分片矩阵乘法：前向、反向与找 bug](coding/sharded-matmul-backprop/README.zh.md) | ★☆☆☆☆ | 困难 | MLE · RE | linear-algebra, parallelism, autograd, numpy, pytorch, debugging |
 | 35 | [PyTorch 读代码与扩展](coding/pytorch-code-reading/README.zh.md) | ★☆☆☆☆ | — | RE · MLE | code-reading, pytorch, complexity |
 | 36 | [类 SQL 的内存数据库](coding/in-memory-database/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | data-structure, oop-design, sql |
 | 37 | [按时间点查询的 KV 存储](coding/time-based-kv-store/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | binary-search, testing, concurrency |

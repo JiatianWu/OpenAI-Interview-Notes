@@ -12,7 +12,8 @@
 
 Let $X$ have shape `(B, d_in)`, $W$ have shape `(d_in, d_out)`, and $Y = XW$ have shape `(B, d_out)`. A
 *device* is one entry of a Python list holding a NumPy array; the whole computation still runs on a
-single machine, and every exchange of data between devices goes through one of two explicit functions:
+single machine, and every exchange of data between devices goes through one of two explicit functions
+(Part 3 uses only the first):
 
 - `all_gather(shards, axis)`: `shards[k]` is device $k$'s piece of a logically single array, split
   along `axis`. Returns a list of length $n$ in which every entry is the same array, the concatenation
@@ -72,21 +73,38 @@ uneven.
 
 ### Part 3 — Debug a sharded MLP
 
-The file below implements a two-layer MLP split across $n$ devices: layer 1 is a column-parallel Linear
-from `d_in` to `d_hidden` followed by `tanh`, layer 2 is a row-parallel Linear from `d_hidden` to
-`d_out`, and the loss is the mean squared error against a target. `check_gradients` compares the sharded
-forward and backward pass against an unsharded NumPy reference built from the same weights, and returns
-the maximum absolute error of $Y$ and of each of the three gradients.
+This part works with a single input vector. A layer computes $y = W v$, with $W$ of shape
+`(d_out, d_in)`; sharding $W$ by *output rows* gives device $k$ a block of consecutive rows $W_k$, which is the
+column-parallel sharding of Parts 1 and 2 in transposed notation. A two-layer MLP with a *ReLU* (the
+elementwise $`\max(z, 0)`$) maps an input $x$ of length `D_IN` to
 
-The file contains 5 bugs, each independent of the others: fixing one does not require touching the
-others, and each has its own effect on `check_gradients`. Find and fix all 5; for each, say where it is
-and why it produces the effect you observe. Once all 5 are fixed, `check_gradients()` returns errors
-below `1e-8` for every one of $Y$, `dW1`, `dW2`, `dX`, for any random seed.
+```math
+z_1 = W_1 x, \qquad h = \max(z_1, 0), \qquad y = W_2 h,
+```
+
+where $W_1$ has shape `(D_HIDDEN, D_IN)` and $W_2$ has shape `(D_OUT, D_HIDDEN)`. The loss is
+$L = \frac{1}{2} \lVert y - t \rVert^2$ for a target $t$. Both weight matrices are sharded by output rows
+over $N$ devices, equally (`D_HIDDEN` and `D_OUT` are divisible by $N$), and every device holds $x$ and
+$t$. The only communication is the `all_gather` above, a blocking call: it returns once every device
+has contributed its piece, and gives every device the concatenation. There is no `all_reduce`, so a sum
+over devices has to be built from `all_gather`: gather the partial vectors, then add them up locally.
+
+The forward pass gathers $z_1$ after layer 1 and $y$ after layer 2, so that each next step starts from
+the full vector. `backward` takes `dy` $= \partial L / \partial y$ and returns `dW1_shards` and
+`dW2_shards` (the gradients of every device's block) and `dx` $= \partial L / \partial x$.
+`check_gradients` compares $y$ and these three gradients with an unsharded NumPy reference computed from
+the same weights, and returns the maximum absolute error of each.
+
+The file contains 5 bugs, all in `backward`; `forward` and `check_gradients` are correct. The bugs are
+independent of one another: fixing one does not require touching the others, and each has its own effect
+on `check_gradients`. Find and fix all 5; for each, say where it is and why it produces the effect you
+observe. Once all 5 are fixed, `check_gradients()` returns errors below `1e-8` for each of `y`, `dW1`,
+`dW2`, `dx`, for any random seed.
 
 ```python
 import numpy as np
 
-B, D_IN, D_HIDDEN, D_OUT, N = 5, 4, 7, 3, 3   # warning: D_HIDDEN is not divisible by N
+D_IN, D_HIDDEN, D_OUT, N = 5, 6, 4, 2   # D_HIDDEN and D_OUT are divisible by N
 
 
 def all_gather(shards, axis):
@@ -94,84 +112,60 @@ def all_gather(shards, axis):
     return [full for _ in shards]
 
 
-def all_reduce(shards):
-    total = sum(shards)
-    return [total for _ in shards]
+def rows(n_rows, k):
+    size = n_rows // N
+    return slice(k * size, (k + 1) * size)
 
 
-def shard_columns(A, n):
-    return np.array_split(A, n, axis=1)
+def forward(x, W1_shards, W2_shards):
+    z1 = all_gather([W1_k @ x for W1_k in W1_shards], axis=0)[0]
+    h = np.maximum(z1, 0)
+    y = all_gather([W2_k @ h for W2_k in W2_shards], axis=0)[0]
+    return z1, h, y
 
 
-def shard_rows(A, n):
-    chunk = A.shape[0] // n
-    return [A[i * chunk:(i + 1) * chunk] for i in range(n)]
-
-
-def layer1_forward(X, W1_shards):
-    Z1_shards = [X @ W1k for W1k in W1_shards]
-    H_shards = [np.tanh(Z1k) for Z1k in Z1_shards]
-    return Z1_shards, H_shards
-
-
-def layer1_backward(X, W1_shards, Z1_shards, H_shards, dH_shards):
-    dZ1_shards = [dHk * (1 - Z1k ** 2) for dHk, Z1k in zip(dH_shards, Z1_shards)]
-    dW1_shards = [dZ1k.T @ X for dZ1k in dZ1_shards]
-    dX_shards = [dZ1k @ W1k.T for dZ1k, W1k in zip(dZ1_shards, W1_shards)]
-    return dW1_shards, dX_shards
-
-
-def layer2_forward(H_shards, W2_shards):
-    Y_partial = [Hk @ W2k for Hk, W2k in zip(H_shards, W2_shards)]
-    return Y_partial
-
-
-def layer2_backward(H_shards, W2_shards, dY):
-    dW2_shards = [Hk.T @ dY for Hk in H_shards]
-    dH_shards = [dY @ W2k.T for W2k in W2_shards]
-    return dW2_shards, dH_shards
-
-
-def mse_loss_and_grad(Y, target):
-    diff = Y - target
-    loss = np.mean(diff ** 2)
-    dY = 2 * diff / diff.size
-    return loss, dY
+def backward(x, W1_shards, W2_shards, z1, h, dy):
+    # layer 2
+    dy_shards = [dy[rows(D_HIDDEN, k)] for k in range(N)]
+    dW2_shards = [np.outer(dy_k, z1) for dy_k in dy_shards]
+    dh_partials = [W2_k.T @ dy_k for W2_k, dy_k in zip(W2_shards, dy_shards)]
+    dh = all_gather(dh_partials, axis=0)[0].reshape(N, D_HIDDEN).sum(axis=0)
+    # layer 1
+    dz1 = dh * np.maximum(z1, 0)
+    dz1_shards = [dz1[rows(D_HIDDEN, k)] for k in range(N)]
+    dW1_shards = [np.outer(x, dz1_k) for dz1_k in dz1_shards]
+    dx_partials = [W1_k.T @ dz1_k for W1_k, dz1_k in zip(W1_shards, dz1_shards)]
+    dx = all_gather(dx_partials, axis=0)[0].reshape(D_IN, N).sum(axis=1)
+    return dW1_shards, dW2_shards, dx
 
 
 def check_gradients(seed=0):
     rng = np.random.default_rng(seed)
-    X = rng.standard_normal((B, D_IN))
-    W1 = rng.standard_normal((D_IN, D_HIDDEN)) * 0.5
-    W2 = rng.standard_normal((D_HIDDEN, D_OUT)) * 0.5
-    target = rng.standard_normal((B, D_OUT))
-    W1_shards = shard_columns(W1, N)
-    W2_shards = shard_rows(W2, N)
+    x = rng.standard_normal(D_IN)
+    W1 = rng.standard_normal((D_HIDDEN, D_IN))
+    W2 = rng.standard_normal((D_OUT, D_HIDDEN))
+    target = rng.standard_normal(D_OUT)
+    W1_shards = [W1[rows(D_HIDDEN, k)] for k in range(N)]
+    W2_shards = [W2[rows(D_OUT, k)] for k in range(N)]
 
-    Z1_shards, H_shards = layer1_forward(X, W1_shards)
-    Y_shards = layer2_forward(H_shards, W2_shards)
-    Y = Y_shards[0]
-    loss, dY = mse_loss_and_grad(Y, target)
-    dW2_shards, dH_shards = layer2_backward(H_shards, W2_shards, dY)
-    dW1_shards, dX_shards = layer1_backward(X, W1_shards, Z1_shards, H_shards, dH_shards)
+    z1, h, y = forward(x, W1_shards, W2_shards)
+    dW1_shards, dW2_shards, dx = backward(x, W1_shards, W2_shards, z1, h, y - target)
 
-    W1_full = all_gather(W1_shards, axis=1)[0]
-    W2_full = all_gather(W2_shards, axis=0)[0]
-    Z1 = X @ W1_full
-    H = np.tanh(Z1)
-    Y_ref = H @ W2_full
-    loss_ref, dY_ref = mse_loss_and_grad(Y_ref, target)
-    dW2_ref = H.T @ dY_ref
-    dH_ref = dY_ref @ W2_full.T
-    dZ1_ref = dH_ref * (1 - H ** 2)
-    dW1_ref = X.T @ dZ1_ref
-    dX_ref = dZ1_ref @ W1_full.T
+    z1_ref = W1 @ x
+    h_ref = np.maximum(z1_ref, 0)
+    y_ref = W2 @ h_ref
+    dy_ref = y_ref - target
+    dW2_ref = np.outer(dy_ref, h_ref)
+    dh_ref = W2.T @ dy_ref
+    dz1_ref = dh_ref * (z1_ref > 0)
+    dW1_ref = np.outer(dz1_ref, x)
+    dx_ref = W1.T @ dz1_ref
 
     return {
-        "Y": np.abs(Y - Y_ref).max(),
-        "dW1": np.abs(np.concatenate(dW1_shards, axis=1) - dW1_ref).max(),
+        "y": np.abs(y - y_ref).max(),
+        "dW1": np.abs(np.concatenate(dW1_shards, axis=0) - dW1_ref).max(),
         "dW2": np.abs(np.concatenate(dW2_shards, axis=0) - dW2_ref).max(),
-        "dX": np.abs(dX_shards[0] - dX_ref).max(),
+        "dx": np.abs(dx - dx_ref).max(),
     }
 
 
@@ -184,11 +178,12 @@ if __name__ == "__main__":
 <details>
 <summary>Show the reference solution</summary>
 
-Two things worth confirming with the interviewer: which axis of $W$ is split first, and whether $X$
-starts out replicated or already sharded (the derivation below is symmetric either way, only the
-transposes move to the other side). Writing `all_gather` and `all_reduce` as two separate functions, so
-that every exchange of data goes through one of them and nowhere else, is what makes shape-tracing in
-Part 3 possible.
+Worth confirming with the interviewer: which axis of $W$ is split first, whether $X$ starts out
+replicated or already sharded (the derivation below is symmetric either way, only the transposes move to
+the other side) and, for Part 3, which collective operations exist (only `all_gather` here, so a sum
+over devices has to be built from it). Writing `all_gather` and `all_reduce` as separate functions, so
+that every exchange of data goes through one of them and nowhere else, keeps the traffic visible when
+tracing shapes in Part 3.
 
 ### Part 1
 
@@ -282,92 +277,77 @@ splits alike.
 
 ### Part 3
 
-The rows follow the order in which the bugs surface: each output is what `check_gradients()` prints once the
-bugs of the rows above it are fixed.
+This is Part 1's column-parallel sharding for a vector input: device $k$ computes $y_k = W_k v$, and
+`all_gather` assembles $y$. In the backward pass $\bar W_k = \bar y_k v^\top$ stays local, and
+$\bar v = \sum_k W_k^\top \bar y_k$ is a sum over devices, which Part 1 did with an `all_reduce`. With only
+`all_gather`, the partial vectors $W_k^\top \bar y_k$, each of length $d$, are gathered device after device
+into one vector of length $n d$, and `.reshape(n, d).sum(axis=0)` adds them. Layer 2 needs this sum for
+$\bar h$, layer 1 for $\bar x$; the forward pass needs one gather per layer.
+
+The rows follow the order in which the bugs surface: each output is what `check_gradients()` prints once
+the bugs of the rows above it are fixed.
 
 | Already fixed | Output of `check_gradients()` | Points to |
 | --- | --- | --- |
-| nothing | `ValueError: matmul: ... (size 2 is different from 3)`, raised in `layer2_forward` | `shard_rows` cuts at other boundaries than `shard_columns` |
-| row 1 | `ValueError: ... along dimension 0, the array at index 0 has size 3 and the array at index 1 has size 2`, raised where `dW1_shards` are concatenated | the transpose in `dW1` is swapped |
-| rows 1–2 | errors `Y` 1.01, `dW1` 0.50, `dW2` 0.20, `dX` 0.28 | the forward result is already wrong: `layer2_forward` lacks its all-reduce |
-| rows 1–3 | `Y` and `dW2` exact to `1e-16`; `dW1` 0.77, `dX` 0.31 | only what passes through `layer1_backward` is wrong: the activation derivative |
-| rows 1–4 | `Y`, `dW1`, `dW2` exact; `dX` 0.29 | $\bar X$ alone is wrong: nothing sums it across devices |
-| all five | all four errors at most `1e-16` | — |
+| nothing | `ValueError: matmul: ... (size 3 is different from 2)`, raised in `backward` at `dh_partials` | `dy` is cut into blocks of the wrong size |
+| bug 1 | `ValueError: operands could not be broadcast together with shapes (10,3) (6,5)`, raised where `dW1` is compared | the outer product behind `dW1` has its operands swapped |
+| bugs 1–2 | `y` exact; `dW1` 0.50, `dW2` 3.52, `dx` 21.6 | `dW2` is wrong although `dy` is right: its own line |
+| bugs 1–3 | `y` and `dW2` exact; `dW1` 0.50, `dx` 21.6 | what feeds both `dW1` and `dx`: the ReLU derivative |
+| bugs 1–4 | `y`, `dW1`, `dW2` exact; `dx` 20.6 | only `dx` is wrong: the final sum |
+| all five | all four errors below `1e-12` | — |
 
-**Shard boundaries disagree.** `shard_columns` uses `np.array_split`, giving hidden-dimension widths
-$3, 2, 2$ for `D_HIDDEN = 7`, $n = 3$. `shard_rows`, used for $W_2$, instead floor-divides
-($7 \mathbin{//} 3 = 2$) into fixed chunks of 2, covering only 6 of the 7 rows and never matching
-$W_1$'s column boundaries. Device 0's $H_0$ has 3 columns from $W_1$'s split, but $W_{2,0}$ has only 2
-rows from the mismatched split, so $H_0 @ W_{2,0}$ fails on its first call, inside the row-parallel
-forward pass.
+**The blocks of `dy` have the wrong size.** `rows(n_rows, k)` is device $k$'s block of `n_rows` rows.
+Layer 2 has `D_OUT` rows to split, but the slice copies layer 1's `D_HIDDEN`: with $N = 2$, device 0
+gets the three entries `dy[0:3]` for a `W2_0` of two rows, and `W2_k.T @ dy_k` fails on the mismatch.
 
-```py
-def shard_rows(A, n):
-    return np.array_split(A, n, axis=0)      # same split function as shard_columns, only the axis differs
-```
+**The outer product is transposed.** For $y = W v$, $\bar W = \bar y v^\top$, and a gradient has the shape
+of its parameter: `np.outer(dz1_k, x)` is `(D_HIDDEN // N, D_IN)`, the shape of `W1_k`. The buggy
+`np.outer(x, dz1_k)` is its transpose, `(D_IN, D_HIDDEN // N)`; two of those concatenated along axis 0
+have shape `(10, 3)` against the reference's `(6, 5)`, so the error appears only where `check_gradients`
+subtracts them.
 
-**Transpose swapped.** For $Y = AB$, $\bar B = A^\top \bar Y$; here $Y_k = X W_{1,k}$, so
-$\bar W_{1,k} = X^\top \bar Z_{1,k}$, shape `(d_in, hidden_k)`. The buggy $\bar Z_{1,k}^\top X$ computes
-the transpose of that, shape `(hidden_k, d_in)`. The three `hidden_k` widths are unequal (3, 2, 2), so
-concatenating the three wrongly-shaped pieces along `axis=1` fails outright, catching the bug with a
-shape error instead of silently producing a wrong-shaped `dW1`.
+**`dW2` uses the pre-activation.** $W_2$ multiplies $h = \max(z_1, 0)$, so $\bar W_{2,k} = \bar y_k h^\top$.
+`z1` is in scope, because the forward pass gathered it, and `np.outer(dy_k, z1)` has the right shape: it
+is wrong exactly in the columns where $z_1 < 0$ and $h = 0$. Nothing else reads `dW2_shards`, so
+`y`, `dW1` and `dx` stay exact.
 
-```py
-dW1_shards = [X.T @ dZ1k for dZ1k in dZ1_shards]     # (d_in, hidden_k), matches W1_shards[k]
-```
+**The ReLU derivative is replaced by the ReLU.** $\bar z_1 = \bar h \odot \mathrm{ReLU}'(z_1)$ with
+$\mathrm{ReLU}'(z) = 1$ for $z > 0$ and $0$ otherwise. `np.maximum(z1, 0)` is zero where the derivative is
+zero, but equals $z_1$ where the derivative is one, so it scales the gradient instead of passing it. Both
+`dW1` and `dx` are computed from `dz1`, so both are wrong, while `y` and `dW2` do not depend on it.
 
-**Missing all-reduce.** Row-parallel forward computes only a partial sum $Y_k = H_k W_{2,k}$ per device;
-$Y = \sum_k Y_k$ needs summing across devices, exactly what `all_reduce` does. Skipping it leaves each
-device with just its own term, roughly $1/n$ of $Y$ in magnitude, and every downstream quantity — $\bar
-Y$, both weight gradients, $\bar X$ — inherits the same error, since all are computed from this wrong
-$Y$. Shapes match, so nothing raises.
+**The device axis is not first.** The gathered partials lie device after device, `[partial_0, partial_1]`,
+so the right view is `(N, D_IN)` and the sum runs over axis 0. `reshape(D_IN, N)` has the same number of
+elements, so nothing raises, but it pairs neighbouring entries of the flat vector, and summing axis 1 adds
+those. Layer 2 uses the correct view, which is what makes the copy in layer 1 easy to miss. Nothing
+reads `dx`, so it is the only wrong output.
 
-```py
-def layer2_forward(H_shards, W2_shards):
-    Y_partial = [Hk @ W2k for Hk, W2k in zip(H_shards, W2_shards)]
-    return all_reduce(Y_partial)      # row-parallel forward: sum the partial products across devices
-```
-
-**Activation gradient uses the wrong tensor.** `layer1_backward` computes
-$\bar Z_1 = \bar H \odot \tanh'(Z_1)$. The correct derivative $\tanh'(z) = 1 - \tanh(z)^2 = 1 - h^2$ is a
-function of the *output* $h$, not of the pre-activation $z$; the buggy line uses $z$ in place of $h$,
-giving $1 - z^2$ wherever $z \ne h$, i.e. everywhere `tanh` actually bends the input. Both arrays have
-shape `(B, hidden_k)`, so nothing raises: `dZ1` is silently wrong, corrupting `dW1` and `dX`, while $Y$
-and $\bar W_2$ stay exact since neither depends on this line. With `relu` in place of `tanh` this
-particular slip would be invisible — `z > 0` and `h > 0` are the same mask — and the error that bites
-there instead is writing the derivative as the activation itself, `np.where(z > 0, z, 0)`, which scales
-the gradient by $z$ rather than masking it.
-
-```py
-dZ1_shards = [dHk * (1 - Hk ** 2) for dHk, Hk in zip(dH_shards, H_shards)]   # tanh'(z) = 1 - h^2, h = tanh(z)
-```
-
-**The input gradient is never summed.** Every device multiplies the same $X$, so $X$ reaches the loss
-through all $n$ local products and its gradient is a sum over them,
-$\bar X = \sum_k \bar Z_{1,k} W_{1,k}^\top$: whatever the forward pass replicates or gathers, the
-backward pass has to sum back up. Returning the list of local products leaves device $k$ with a single
-one of those $n$ terms; every array keeps its shape `(B, d_in)`, so nothing raises, and $Y$, $\bar W_1$
-and $\bar W_2$, none of which read $\bar X$, stay exact.
-
-```py
-dX_partial = [dZ1k @ W1k.T for dZ1k, W1k in zip(dZ1_shards, W1_shards)]
-dX_shards = all_reduce(dX_partial)      # X is replicated, so its gradient is summed across devices
+```python
+def backward(x, W1_shards, W2_shards, z1, h, dy):
+    # layer 2: y_k = W2_k @ h, so dW2_k = outer(dy_k, h) is local and dh = sum_k W2_k^T @ dy_k
+    dy_shards = [dy[rows(D_OUT, k)] for k in range(N)]  # bug 1 fix: layer 2 splits D_OUT rows
+    dW2_shards = [np.outer(dy_k, h) for dy_k in dy_shards]  # bug 3 fix: h, not z1; (D_OUT // N, D_HIDDEN)
+    dh_partials = [W2_k.T @ dy_k for W2_k, dy_k in zip(W2_shards, dy_shards)]  # N x (D_HIDDEN,)
+    dh = all_gather(dh_partials, axis=0)[0].reshape(N, D_HIDDEN).sum(axis=0)  # (N * D_HIDDEN,) => (N, D_HIDDEN) => (D_HIDDEN,)
+    # layer 1: the same through the ReLU, z1 = W1 @ x
+    dz1 = dh * (z1 > 0)  # bug 4 fix: ReLU'(z) is 1 for z > 0 and 0 otherwise, not ReLU(z)
+    dz1_shards = [dz1[rows(D_HIDDEN, k)] for k in range(N)]  # N x (D_HIDDEN // N,)
+    dW1_shards = [np.outer(dz1_k, x) for dz1_k in dz1_shards]  # bug 2 fix: (D_HIDDEN // N, D_IN) like W1_k
+    dx_partials = [W1_k.T @ dz1_k for W1_k, dz1_k in zip(W1_shards, dz1_shards)]  # N x (D_IN,)
+    dx = all_gather(dx_partials, axis=0)[0].reshape(N, D_IN).sum(axis=0)  # bug 5 fix: device axis first; (N * D_IN,) => (N, D_IN) => (D_IN,)
+    return dW1_shards, dW2_shards, dx
 ```
 
 ### Follow-ups
 
-- With layer 1 column-parallel and layer 2 row-parallel, layer 1's output is already sharded along
-  `d_hidden`, and an elementwise activation preserves that sharding exactly as layer 2 expects it — no
-  communication happens between the two layers.
-- One `all_reduce` in the forward pass (layer 2's sum) and one in the backward pass (layer 1's `dX`
-  sum); everything else in this MLP is local.
-- A bias is sharded like the weight it follows: column-parallel splits $b$ the same way as $W$'s columns
-  and adds it locally; row-parallel adds the (unsplit) bias once after the forward `all_reduce`, or adds
-  $b / n$ on every device before it, to avoid counting it $n$ times.
-- In a ring implementation every device sends about $2(n-1)/n$ times the array size for an all-reduce and
-  $(n-1)/n$ times for an all-gather: more devices shrink each device's computation, but hardly its traffic.
-- A non-elementwise activation (softmax over `d_hidden`, say) would need the full pre-activation row on
-  every device, turning the free lunch between the two layers into an extra `all_gather`.
+- With layer 1 sharded by output rows and layer 2 by input columns, the pair of Part 1, layer 1's output
+  is already cut the way layer 2 needs it: no gather between the layers, one reduction in the forward
+  pass instead of two gathers.
+- Summing through `all_gather` makes every device receive $(n-1)d$ numbers, where a ring `all_reduce`
+  moves about $2(n-1)d/n$, so about $n/2$ times the traffic.
+- A bias $b$ is sharded by output rows like $W$, and its gradient $\bar b_k = \bar y_k$ is local.
+- This file gathers $z_1$ and applies the ReLU on every device, which works unchanged for a
+  non-elementwise activation such as softmax over `D_HIDDEN`; gathering $h$ after a local ReLU would not.
 
 <details>
 <summary>Checks (runnable)</summary>
@@ -410,194 +390,90 @@ print("Part 2: column- and row-parallel forward/backward match the reference and
 ```
 
 ```python
-import numpy as np
-
-B, D_IN, D_HIDDEN, D_OUT, N = 5, 4, 7, 3, 3   # hidden width not divisible by the shard count
-
-
-def all_gather(shards, axis):
-    full = np.concatenate(shards, axis=axis)
-    return [full for _ in shards]
-
-
-def all_reduce(shards):
-    total = sum(shards)
-    return [total for _ in shards]
-
-
-def shard_columns(A, n):
-    return np.array_split(A, n, axis=1)
+def buggy_backward(x, W1_shards, W2_shards, z1, h, dy, bugs):
+    """The backward of the Problem's file, with each of the five bugs switched on by its number."""
+    dy_shards = [dy[rows(D_HIDDEN if 1 in bugs else D_OUT, k)] for k in range(N)]
+    dW2_shards = [np.outer(dy_k, z1 if 3 in bugs else h) for dy_k in dy_shards]
+    dh_partials = [W2_k.T @ dy_k for W2_k, dy_k in zip(W2_shards, dy_shards)]
+    dh = all_gather(dh_partials, axis=0)[0].reshape(N, D_HIDDEN).sum(axis=0)
+    dz1 = dh * (np.maximum(z1, 0) if 4 in bugs else z1 > 0)
+    dz1_shards = [dz1[rows(D_HIDDEN, k)] for k in range(N)]
+    dW1_shards = [np.outer(x, dz1_k) if 2 in bugs else np.outer(dz1_k, x) for dz1_k in dz1_shards]
+    dx_partials = [W1_k.T @ dz1_k for W1_k, dz1_k in zip(W1_shards, dz1_shards)]
+    gathered = all_gather(dx_partials, axis=0)[0]
+    dx = gathered.reshape(D_IN, N).sum(axis=1) if 5 in bugs else gathered.reshape(N, D_IN).sum(axis=0)
+    return dW1_shards, dW2_shards, dx
 
 
-def shard_rows(A, n):
-    return np.array_split(A, n, axis=0)          # bug 4 fix: same split function as shard_columns
+fixed_backward = backward
 
 
-def layer1_forward(X, W1_shards):
-    Z1_shards = [X @ W1k for W1k in W1_shards]
-    H_shards = [np.tanh(Z1k) for Z1k in Z1_shards]
-    return Z1_shards, H_shards
+def report(bugs, seed=0):
+    """What check_gradients() reports when exactly these bugs are present."""
+    global backward
+    backward = lambda *args: buggy_backward(*args, bugs)
+    try:
+        return {name: float(err) for name, err in check_gradients(seed).items()}
+    except ValueError as err:
+        return str(err)
+    finally:
+        backward = fixed_backward
 
 
-def layer1_backward(X, W1_shards, Z1_shards, H_shards, dH_shards):
-    dZ1_shards = [dHk * (1 - Hk ** 2) for dHk, Hk in zip(dH_shards, H_shards)]   # bug 1 fix: use H, not Z1
-    dW1_shards = [X.T @ dZ1k for dZ1k in dZ1_shards]                            # bug 2 fix: X.T @ dZ1k
-    dX_partial = [dZ1k @ W1k.T for dZ1k, W1k in zip(dZ1_shards, W1_shards)]
-    dX_shards = all_reduce(dX_partial)      # bug 5 fix: X is replicated, so its gradient is summed
-    return dW1_shards, dX_shards
+def exact(errors, *names):
+    return all(errors[name] < 1e-12 for name in names)
 
 
-def layer2_forward(H_shards, W2_shards):
-    Y_partial = [Hk @ W2k for Hk, W2k in zip(H_shards, W2_shards)]
-    return all_reduce(Y_partial)                 # bug 3 fix: sum the partial products
+def wrong(errors, *names):
+    return all(errors[name] > 0.1 for name in names)
 
 
-def layer2_backward(H_shards, W2_shards, dY):
-    dW2_shards = [Hk.T @ dY for Hk in H_shards]
-    dH_shards = [dY @ W2k.T for W2k in W2_shards]
-    return dW2_shards, dH_shards
+# the fixed file is clean for every seed
+for seed in range(50):
+    assert max(check_gradients(seed).values()) < 1e-8, seed
+assert max(report(set()).values()) < 1e-12
 
+# the table, row by row
+assert "size 3 is different from 2" in report({1, 2, 3, 4, 5})
+assert "(10,3) (6,5)" in report({2, 3, 4, 5})
+e = report({3, 4, 5})
+assert exact(e, "y") and wrong(e, "dW1", "dW2", "dx"), e
+e = report({4, 5})
+assert exact(e, "y", "dW2") and wrong(e, "dW1", "dx"), e
+e = report({5})
+assert exact(e, "y", "dW1", "dW2") and wrong(e, "dx"), e
+print("table rows:", {"bugs 1-2": report({3, 4, 5}), "bugs 1-3": report({4, 5}), "bugs 1-4": report({5})})
 
-def mse_loss_and_grad(Y, target):
-    diff = Y - target
-    loss = np.mean(diff ** 2)
-    dY = 2 * diff / diff.size
-    return loss, dY
+# each bug on its own has its own effect
+assert "size 3 is different from 2" in report({1})
+assert "(10,3) (6,5)" in report({2})
+e = report({3})
+assert exact(e, "y", "dW1", "dx") and wrong(e, "dW2"), e                # warning: shapes match, nothing raises
+e = report({4})
+assert exact(e, "y", "dW2") and wrong(e, "dW1", "dx"), e
+e = report({5})
+assert exact(e, "y", "dW1", "dW2") and wrong(e, "dx"), e
 
+# the sharded gradients against PyTorch autograd, with the draws of check_gradients(seed=0)
+import torch
 
-def check_gradients(seed=0):
-    rng = np.random.default_rng(seed)
-    X = rng.standard_normal((B, D_IN))
-    W1 = rng.standard_normal((D_IN, D_HIDDEN)) * 0.5
-    W2 = rng.standard_normal((D_HIDDEN, D_OUT)) * 0.5
-    target = rng.standard_normal((B, D_OUT))
-    W1_shards = shard_columns(W1, N)
-    W2_shards = shard_rows(W2, N)
+rng = np.random.default_rng(0)
+x = rng.standard_normal(D_IN)
+W1 = rng.standard_normal((D_HIDDEN, D_IN))
+W2 = rng.standard_normal((D_OUT, D_HIDDEN))
+target = rng.standard_normal(D_OUT)
+x_t, W1_t, W2_t = (torch.tensor(a, requires_grad=True) for a in (x, W1, W2))
+loss = 0.5 * ((W2_t @ torch.relu(W1_t @ x_t) - torch.tensor(target)) ** 2).sum()
+loss.backward()
 
-    Z1_shards, H_shards = layer1_forward(X, W1_shards)
-    Y_shards = layer2_forward(H_shards, W2_shards)
-    Y = Y_shards[0]
-    loss, dY = mse_loss_and_grad(Y, target)
-    dW2_shards, dH_shards = layer2_backward(H_shards, W2_shards, dY)
-    dW1_shards, dX_shards = layer1_backward(X, W1_shards, Z1_shards, H_shards, dH_shards)
-
-    W1_full = all_gather(W1_shards, axis=1)[0]   # W1 was split by columns, so it is gathered along axis=1
-    W2_full = all_gather(W2_shards, axis=0)[0]
-    Z1 = X @ W1_full
-    H = np.tanh(Z1)
-    Y_ref = H @ W2_full
-    loss_ref, dY_ref = mse_loss_and_grad(Y_ref, target)
-    dW2_ref = H.T @ dY_ref
-    dH_ref = dY_ref @ W2_full.T
-    dZ1_ref = dH_ref * (1 - H ** 2)
-    dW1_ref = X.T @ dZ1_ref
-    dX_ref = dZ1_ref @ W1_full.T
-
-    return {
-        "Y": np.abs(Y - Y_ref).max(),
-        "dW1": np.abs(np.concatenate(dW1_shards, axis=1) - dW1_ref).max(),
-        "dW2": np.abs(np.concatenate(dW2_shards, axis=0) - dW2_ref).max(),
-        "dX": np.abs(dX_shards[0] - dX_ref).max(),
-    }
-
-
-if __name__ == "__main__":
-    print(check_gradients())
-```
-
-```python
-errs = check_gradients()
-assert all(v < 1e-8 for v in errs.values()), errs
-print("clean check_gradients():", {k: float(v) for k, v in errs.items()})
-
-
-def reference(X, W1, W2, target):
-    Z1 = X @ W1
-    H = np.tanh(Z1)
-    Y = H @ W2
-    loss, dY = mse_loss_and_grad(Y, target)
-    dW2 = H.T @ dY
-    dH = dY @ W2.T
-    dZ1 = dH * (1 - H ** 2)
-    dW1 = X.T @ dZ1
-    dX = dZ1 @ W1.T
-    return Y, dW1, dW2, dX
-
-
-def run_with_one_bug(bug, seed=0):
-    """The fixed pipeline with exactly one step swapped back to its buggy form."""
-    rng = np.random.default_rng(seed)
-    X = rng.standard_normal((B, D_IN))
-    W1 = rng.standard_normal((D_IN, D_HIDDEN)) * 0.5
-    W2 = rng.standard_normal((D_HIDDEN, D_OUT)) * 0.5
-    target = rng.standard_normal((B, D_OUT))
-    Y_ref, dW1_ref, dW2_ref, dX_ref = reference(X, W1, W2, target)
-
-    W1_shards = shard_columns(W1, N)
-    if bug == "boundary":
-        chunk = D_HIDDEN // N
-        W2_shards = [W2[i * chunk:(i + 1) * chunk] for i in range(N)]
-    else:
-        W2_shards = shard_rows(W2, N)
-
-    Z1_shards, H_shards = layer1_forward(X, W1_shards)
-    Y_partial = [Hk @ W2k for Hk, W2k in zip(H_shards, W2_shards)]
-    Y_shards = Y_partial if bug == "aggregation" else all_reduce(Y_partial)
-    Y = Y_shards[0]
-    _, dY = mse_loss_and_grad(Y, target)
-    dW2_shards, dH_shards = layer2_backward(H_shards, W2_shards, dY)
-
-    if bug == "activation":
-        dZ1_shards = [dHk * (1 - Z1k ** 2) for dHk, Z1k in zip(dH_shards, Z1_shards)]
-    else:
-        dZ1_shards = [dHk * (1 - Hk ** 2) for dHk, Hk in zip(dH_shards, H_shards)]
-    if bug == "transpose":
-        dW1_shards = [dZ1k.T @ X for dZ1k in dZ1_shards]
-    else:
-        dW1_shards = [X.T @ dZ1k for dZ1k in dZ1_shards]
-    dX_partial = [dZ1k @ W1k.T for dZ1k, W1k in zip(dZ1_shards, W1_shards)]
-    dX_shards = dX_partial if bug == "input-grad" else all_reduce(dX_partial)
-
-    dW1 = np.concatenate(dW1_shards, axis=1)
-    dW2 = np.concatenate(dW2_shards, axis=0)
-    return {
-        "Y": float(np.abs(Y - Y_ref).max()),
-        "dW1": float(np.abs(dW1 - dW1_ref).max()),
-        "dW2": float(np.abs(dW2 - dW2_ref).max()),
-        "dX": float(np.abs(dX_shards[0] - dX_ref).max()),
-    }
-
-
-e = run_with_one_bug("aggregation")                              # warning: shapes match, so nothing raises
-assert e["Y"] > 0.5 and e["dW1"] > 0.1 and e["dX"] > 0.1, e
-print("aggregation bug alone:", e)
-
-e = run_with_one_bug("activation")                                # warning: Y and dW2 stay exact
-assert e["Y"] < 1e-8 and e["dW2"] < 1e-8 and e["dW1"] > 0.5 and e["dX"] > 0.1, e
-print("activation bug alone:", e)
-
-e = run_with_one_bug("input-grad")                                # warning: only dX is wrong, and only by a sum
-assert e["Y"] < 1e-8 and e["dW1"] < 1e-8 and e["dW2"] < 1e-8 and e["dX"] > 0.1, e
-print("missing backward reduction alone:", e)
-
-try:
-    run_with_one_bug("transpose")
-    raise AssertionError("expected a ValueError")
-except ValueError as err:
-    print("transpose bug alone:", err)
-    assert "dimension 0" in str(err) and "size 3" in str(err) and "size 2" in str(err)
-
-try:
-    run_with_one_bug("boundary")
-    raise AssertionError("expected a ValueError")
-except ValueError as err:
-    print("boundary bug alone:", err)
-    assert "matmul" in str(err) and "size 2 is different from 3" in str(err)
-
-z = np.linspace(-2.0, 2.0, 9)                                     # the relu remark of the activation bug
-assert np.array_equal(z > 0, np.maximum(z, 0) > 0)                # the mask is the same from z or from h
-assert not np.array_equal(np.where(z > 0, z, 0), (z > 0).astype(float))     # relu itself is not its derivative
-print("relu: mask(z) == mask(h), and relu(z) != relu'(z)")
+W1_shards = [W1[rows(D_HIDDEN, k)] for k in range(N)]
+W2_shards = [W2[rows(D_OUT, k)] for k in range(N)]
+z1, h, y = forward(x, W1_shards, W2_shards)
+dW1_shards, dW2_shards, dx = backward(x, W1_shards, W2_shards, z1, h, y - target)
+assert np.allclose(np.concatenate(dW1_shards, axis=0), W1_t.grad.numpy())
+assert np.allclose(np.concatenate(dW2_shards, axis=0), W2_t.grad.numpy())
+assert np.allclose(dx, x_t.grad.numpy())
+print("Part 3: the fixed sharded backward matches PyTorch autograd, and the table is reproduced")
 ```
 
 </details>

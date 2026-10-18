@@ -5,7 +5,7 @@
 <!-- meta:begin -->
 | Type | Priority | Difficulty | Roles | Topics | Format |
 | --- | --- | --- | --- | --- | --- |
-| Coding | ★★★☆☆ | Medium | SWE · Infra Eng | serialization, persistence, parsing, storage, fault-tolerance | 3 parts |
+| Coding | ★★★★☆ | Medium | SWE · Infra Eng | serialization, persistence, parsing, storage, fault-tolerance, concurrency | 4 parts |
 <!-- meta:end -->
 
 ## Problem
@@ -69,6 +69,10 @@ that `save()`. `get` returns `None` for a key that has no value, and `load()` le
 if nothing was ever saved to `fs`. A later `save()` fully replaces an earlier one: after it, `load()`
 reproduces only the mapping that the later call saved.
 
+Conversion between a 32-bit integer and its four bytes, in both directions, may be supplied as a pair of
+ready-made helpers; `int.to_bytes` and `int.from_bytes` do that job here, and a length stored in 4 bytes is
+enough for any string shorter than 4 GiB.
+
 ```py
 class KVStore:
     def __init__(self, fs: FileSystem):
@@ -104,8 +108,13 @@ for `""`, `"🙂\n"` for `"emoji"`, and `None` for any other key.
 ### Part 2 — Size-capped files and interrupted saves
 
 Now `fs` is a `FileSystem(max_file_size=...)`, and `fs.write` raises whenever `data` is longer than
-the cap. `ChunkedKVStore` has the same interface and the same guarantees as `KVStore`, plus:
+the cap; a typical cap is 1 KiB, `max_file_size=1024`. `ChunkedKVStore` has the same interface and the same
+guarantees as `KVStore`, plus:
 
+- The saved data is split into *chunks*, each stored as a file no longer than the cap, and a separate
+  *metadata file* tells `load()` which chunk files to read and in what order. `load()` reads the metadata file
+  first, then the chunks, and joins their contents *before* parsing: a record may start in one chunk and end in
+  the next, so a chunk boundary can fall inside a length field, a key or a value.
 - A single key or value that is itself longer than `max_file_size` must still round-trip.
 - When `save()` returns, `fs.list()` contains no file that `load()` does not need for the data just
   saved — nothing left over from earlier saves, whether they completed or were interrupted.
@@ -136,11 +145,28 @@ class ChunkedKVStore:
         """Replaces the in-memory store with what fs currently holds."""
 ```
 
-For example, with `max_file_size=64` and enough key-value pairs that the store takes several hundred
-bytes, `save()` must produce more than one file, and `load()` on a fresh `ChunkedKVStore(fs)` must
-still return every pair unchanged.
+For example, with `max_file_size=1024` and enough key-value pairs that the store takes several kilobytes,
+`save()` must produce more than one chunk file, none longer than 1024 bytes, and `load()` on a fresh
+`ChunkedKVStore(fs)` must still return every pair unchanged, even when a chunk boundary falls inside a length
+field or in the middle of a value.
 
-### Part 3 — Append-only log with crash recovery
+### Part 3 — Thread safety (discussed, not coded)
+
+Several threads share one `ChunkedKVStore` instance and call `put`, `get`, `save` and `load` at any moment, in
+any order. This part has no code: it is answered aloud, and it asks four things.
+
+1. Which interleavings of these calls go wrong with the code of Parts 1 and 2, and what does each do to the
+   in-memory map, to the files on `fs`, or to the caller?
+2. What should `save()` promise about the data it writes while `put` calls are running?
+3. Compare three designs: one lock around every method; a *readers-writer lock* (any number of readers at once,
+   or one writer alone); and taking a *snapshot* (a copy of the map) under a lock, then writing the snapshot out
+   without holding it. For each, which calls can run at the same time and which wait?
+4. Which locks does `save()` take, in what order, and what does each protect?
+
+Scenario to reason about: thread A is inside `save()`, halfway through turning the map into bytes, when thread B
+calls `put` with a new key and thread C calls `save()`.
+
+### Part 4 — Append-only log with crash recovery
 
 `LogKVStore` has no `save()`: `put` and `delete` are durable as soon as they return. Neither may
 rewrite what is already stored — each persists itself with a single `fs.append` whose size depends
@@ -199,7 +225,7 @@ contains the delimiter. Escaping fixes that in principle, but only if the escape
 escaped everywhere it occurs, which is easy to get subtly wrong. A *length-prefixed* encoding removes
 the problem: every string is preceded by the number of bytes it occupies, so reading never searches the
 data for a separator and no byte sequence is forbidden. The code puts a fixed 8-byte big-endian length
-in front of every string.
+in front of every string; 4 bytes, the width of a 32-bit conversion helper, would do for strings shorter than 4 GiB.
 
 ```python
 INT_SIZE = 8  # every integer we store (string length, record length, manifest field) is 8 bytes, big-endian
@@ -264,12 +290,15 @@ class KVStore:
 
 The serialized bytes of Part 1 know nothing about files, and the simplest way to respect the cap is to
 keep it that way: serialize first, then slice the byte string at fixed offsets. A key or value longer
-than `max_file_size` needs no special case, because the slicing never looks at record boundaries;
-`load()` joins the pieces and hands them to the `_deserialize_store` of Part 1.
+than `max_file_size` needs no special case, because the slicing never looks at record boundaries. The price is
+that a record can straddle two chunks, so `load()` joins all the chunks first and only then hands the whole byte
+string to the `_deserialize_store` of Part 1; parsing chunk by chunk would meet half a length field or half a
+character. `save` and `load` are thin wrappers around `_write_snapshot` and `_read_snapshot`, which move a plain
+dict to and from the files.
 
 What needs care is the interrupted `save()`. If a save overwrote `chunk_0`, `chunk_1`, … in place,
 dying halfway would leave new chunks next to old ones, and `load()` would rebuild a store that never
-existed. So every chunk name carries a *generation* number, and a small *manifest* file records which
+existed. So every chunk name carries a *generation* number, and a small *manifest* (the metadata file) records which
 generation is current, together with its chunk count. `save()` reads the current generation $g$ from
 the manifest, writes all its chunks under $g + 1$, then writes the manifest, and only then deletes.
 Every call on `fs` is atomic, so a crash falls between two calls, and there are two cases. Before the
@@ -312,6 +341,13 @@ class ChunkedKVStore(KVStore):
     def save(self) -> None:
         """Persists the entire in-memory store to fs, never writing more than fs.max_file_size
         bytes to any single file."""
+        self._write_snapshot(self._data)
+
+    def load(self) -> None:
+        """Replaces the in-memory store with what fs currently holds."""
+        self._data = self._read_snapshot()
+
+    def _write_snapshot(self, data: dict[str, str]) -> None:
         # we write the chunks under a new generation, then the manifest, then we delete
         # a crash before the manifest write: the manifest still names the old generation, which we never touched
         # a crash after it: every chunk the new manifest names is already in place
@@ -319,7 +355,7 @@ class ChunkedKVStore(KVStore):
         generation = 0 if old_manifest is None else _decode_manifest(old_manifest)[0] + 1  # warning: never the live one
 
         # first the chunks, the serialized bytes sliced at fixed offsets
-        blob = _serialize_store(self._data)
+        blob = _serialize_store(data)
         cap = self.fs.max_file_size or len(blob)  # no cap: a single chunk
         chunks = [blob[i:i + cap] for i in range(0, len(blob), cap)] if blob else []
         chunk_names = [f"chunk_{generation}_{i}" for i in range(len(chunks))]
@@ -337,20 +373,94 @@ class ChunkedKVStore(KVStore):
             if name.startswith("chunk_") and name not in keep:
                 self.fs.delete(name)
 
-    def load(self) -> None:
-        """Replaces the in-memory store with what fs currently holds."""
+    def _read_snapshot(self) -> dict[str, str]:
         manifest = self.fs.read(self.MANIFEST)
         if manifest is None:  # nothing was ever saved
-            self._data = {}
-            return
+            return {}
         generation, n_chunks, total_length, checksum = _decode_manifest(manifest)
         blob = b"".join(self.fs.read(f"chunk_{generation}_{i}") or b"" for i in range(n_chunks))
         if len(blob) != total_length or zlib.crc32(blob) != checksum:  # no crash causes this, only outside damage
             raise CorruptStoreError("chunk contents do not match the manifest")
-        self._data = _deserialize_store(blob)
+        return _deserialize_store(blob)
 ```
 
 ### Part 3
+
+This part is spoken, not coded; the code at the end only shows where the locks go. The answer is an argument: the
+races, then what `save()` promises, then which locks deliver it.
+
+**The races.** `put` and `get` touch the map, `save` reads the map and writes `fs`, `load` reads `fs` and
+replaces the map.
+
+- `save` against `put`. `_serialize_store` walks the map while another thread inserts into it. CPython raises
+  `RuntimeError: dictionary changed size during iteration`; elsewhere the walk is torn or crashes. Even if nothing
+  raised, the bytes would not be the map as it was at any one instant.
+- `save` against `save`. Both read generation $g$ from the manifest and both write chunks named for $g + 1$, so
+  their chunks overwrite each other. The manifest that lands last describes its own save but sits over a mixture
+  of chunks, and the next `load()` raises `CorruptStoreError`.
+- `load` against `save`. The cleanup of a `save` deletes the generation that a `load` has just chosen from the
+  manifest, and the `load` then reads missing chunks. The same race exists between two instances, or two
+  processes, sharing one `fs`.
+- `get` or `put` against `load`. `load` builds a new dict and replaces `self._data` in one assignment, so a reader
+  sees the old map or the new one, never a half-filled one. A `put` that lands on the old dict just before the
+  swap is lost, which is a legal order: the `put` came before the `load`.
+- `put` against `put` or `get`. A single dict operation is atomic in CPython because of the GIL. That is an
+  implementation detail, not a contract, so it is a footnote and not a reason to skip the lock.
+
+**The promise.** A `save()` writes the map as it was at one instant between its call and its return. A `put`
+that returned before the call is in the file, one that overlaps may or may not be, and a state that never
+existed is never written.
+
+| Design | Runs at the same time | Waits |
+| --- | --- | --- |
+| One lock around every method | nothing | every call, for the whole disk work of a `save` |
+| Readers-writer lock | `get` with `get`, and with `save`, which only reads the map | `put` and `load` during a whole `save`; the lock must also avoid starving writers |
+| Snapshot, then write | `get` and `put` with the file work of a `save` | only the copy itself, $O(n)$ at memory speed |
+
+The single lock is correct, and the first thing to say. The readers-writer lock buys little: `get` is a dict
+lookup, the time goes into the file writes of `save`, and as a reader it still keeps every `put` waiting through
+all of them. Snapshot-then-write removes that wait. The values are immutable `str`, so a shallow copy made under
+the lock is a true snapshot, and the serialization and every `fs` call happen after the lock is released; the
+`put` calls that arrive meanwhile belong to the next `save`.
+
+**The locks.** Two. `_lock` guards the map, is held only for in-memory work (the copy included) and never across
+a call on `fs`. `_save_lock` makes `save` and `load` exclusive with each other for the whole sequence of reading
+the manifest, writing the chunks, writing the manifest and cleaning up: the generation number comes from the
+manifest, and the cleanup must not delete what a `load` is reading. The order is fixed, `_save_lock` first and
+`_lock` second, so no thread holds one while waiting for the other and there is no deadlock.
+
+```python
+import threading
+
+
+class ThreadSafeKVStore(ChunkedKVStore):
+    def __init__(self, fs: FileSystem):
+        super().__init__(fs)
+        self._lock = threading.Lock()  # guards self._data; never held across a call on fs
+        self._save_lock = threading.Lock()  # save and load exclude each other; always taken before self._lock
+
+    def put(self, key: str, value: str) -> None:
+        with self._lock:
+            super().put(key, value)
+
+    def get(self, key: str) -> str | None:
+        with self._lock:
+            return super().get(key)
+
+    def save(self) -> None:
+        with self._save_lock:  # warning: two saves would both pick generation g + 1 and overwrite each other's chunks
+            with self._lock:
+                snapshot = dict(self._data)  # strs are immutable, so a shallow copy is a snapshot
+            self._write_snapshot(snapshot)  # warning: the map is unlocked here, puts go on during the disk work
+
+    def load(self) -> None:
+        with self._save_lock:  # warning: a save's cleanup would delete the chunks this load is about to read
+            data = self._read_snapshot()
+            with self._lock:
+                self._data = data  # we build the whole dict first and swap it in with one assignment
+```
+
+### Part 4
 
 Each `put` or `delete` appends one *record* to a single log file, and `load()` replays the records in
 order. A deletion is a record type of its own (a *tombstone*), not a put of an empty value, because
@@ -447,12 +557,18 @@ class LogKVStore(KVStore):
   cost of a decode loop instead of one slice.
 - Bitcask keeps only an index from key to file offset in memory and reads values from the log on demand,
   so the values need not fit in RAM.
+- Across processes neither lock helps. Use an operating-system file lock around `save` and `load`, or let `load`
+  re-read the manifest when a chunk is missing; the commit point of Part 2 makes that retry safe.
+- A persistent (copy-on-write) map makes the snapshot $O(1)$ instead of $O(n)$ under the lock.
+- The log of Part 4 under threads needs one lock around "append, then update the map", so that the order in
+  the log and the order in the map agree.
 
 <details>
 <summary>Checks (runnable)</summary>
 
 ```python
 import random
+import sys
 
 # --- Part 1: round-trip with adversarial strings ---
 WEIRD = ["", "a", "a:b", "a,b", "a=b", "key\nwith\nnewlines", "\x00null\x00byte", "\x00" * 12,
@@ -629,7 +745,148 @@ for damage in ["flip", "delete"]:
     except CorruptStoreError:
         pass
 
-# --- Part 3: replay against a plain dict, a cut at every byte, damaged tails, compaction ---
+# --- Part 3: a put in the middle of a save, or a save inside a save, breaks the unguarded store ---
+class LatePut(str):
+    """A key that lets another thread's put land in the middle of the serialization pass."""
+    target = None
+
+    def encode(self, *args, **kwargs):
+        if LatePut.target is not None:
+            LatePut.target.put("late", "x")
+        return super().encode(*args, **kwargs)
+
+
+for store_cls, guarded in [(ChunkedKVStore, False), (ThreadSafeKVStore, True)]:
+    fs = FileSystem(max_file_size=64)
+    store = store_cls(fs)
+    store.put(LatePut("a"), "1")
+    store.put("b", "2")
+    LatePut.target = store
+    try:
+        store.save()
+        raised = False
+    except RuntimeError:                         # dictionary changed size during iteration
+        raised = True
+    LatePut.target = None
+    assert raised != guarded
+    if guarded:                                  # the put missed this save and belongs to the next one
+        assert saved(fs) == {"a": "1", "b": "2"} and store.get("late") == "x"
+
+
+class InterleavingFS(FileSystem):
+    """After the first chunk write it runs hook(): as if another thread's whole call landed right there."""
+
+    def __init__(self, max_file_size=None):
+        super().__init__(max_file_size)
+        self.hook = None
+
+    def write(self, name, data):
+        super().write(name, data)
+        if self.hook is not None and name.startswith("chunk_"):
+            hook, self.hook = self.hook, None
+            hook()
+
+
+fs = InterleavingFS(max_file_size=64)
+store_a, store_b = ChunkedKVStore(fs), ChunkedKVStore(fs)
+for i in range(20):
+    store_a.put(f"a{i}", "x" * 20)
+store_b.put("b", "y" * 200)
+fs.hook = store_b.save                           # the whole save of b lands inside the save of a
+store_a.save()
+try:
+    saved(fs)
+    raise AssertionError("expected CorruptStoreError")
+except CorruptStoreError:                        # a's manifest over chunks of both saves
+    pass
+
+
+def run_inside_save(store, call):
+    """Starts call() in another thread right after the first chunk write of store.save(); it must wait."""
+    worker = threading.Thread(target=call)
+
+    def hook():
+        store.put("b", "y" * 200)                # a put may run during the disk work
+        worker.start()
+        worker.join(timeout=0.2)
+        assert worker.is_alive()                 # a second save, or a load, waits for the first save
+    store.fs.hook = hook
+    store.save()
+    worker.join()
+
+
+for name in ["save", "load"]:
+    fs = InterleavingFS(max_file_size=64)
+    store = ThreadSafeKVStore(fs)
+    for i in range(20):
+        store.put(f"a{i}", "x" * 20)
+    run_inside_save(store, getattr(store, name))
+    assert saved(fs) == store._data and set(fs.list()) == needed_files(fs)
+
+
+class RecordingStore(ThreadSafeKVStore):
+    """Remembers every snapshot that save() writes, in the order the saves commit."""
+
+    def __init__(self, fs):
+        super().__init__(fs)
+        self.recorded = []
+
+    def _write_snapshot(self, data):
+        self.recorded.append(dict(data))
+        super()._write_snapshot(data)
+
+
+N_WRITERS, N_PUTS, N_SAVES = 4, 1000, 8
+fs = FileSystem(max_file_size=1024)
+shared = RecordingStore(fs)
+failures = []
+
+
+def write_keys(i):
+    for j in range(N_PUTS):
+        shared.put(f"w{i}_{j}", str(j))
+
+
+def save_often():
+    try:
+        for _ in range(N_SAVES):
+            shared.save()
+    except Exception as e:
+        failures.append(e)
+
+
+switch_interval = sys.getswitchinterval()
+sys.setswitchinterval(1e-6)                      # we force a thread switch every few bytecodes
+try:
+    threads = [threading.Thread(target=write_keys, args=(i,)) for i in range(N_WRITERS)]
+    threads += [threading.Thread(target=save_often) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+finally:
+    sys.setswitchinterval(switch_interval)
+assert not failures and len(shared.recorded) == 2 * N_SAVES
+
+
+def is_point_in_time(snapshot):
+    """Writer i puts w<i>_0, w<i>_1, ... in order, so a map as of one instant holds a prefix of each run."""
+    for i in range(N_WRITERS):
+        n_seen = sum(key.startswith(f"w{i}_") for key in snapshot)
+        if any(f"w{i}_{j}" not in snapshot for j in range(n_seen)):
+            return False
+    return True
+
+
+assert all(is_point_in_time(snapshot) for snapshot in shared.recorded)
+assert saved(fs) == shared.recorded[-1] and set(fs.list()) == needed_files(fs)    # the last commit is on disk, nothing is left over
+shared.save()
+assert saved(fs) == shared._data and len(shared._data) == N_WRITERS * N_PUTS
+reloaded = ThreadSafeKVStore(fs)
+reloaded.load()
+assert reloaded._data == shared._data
+
+# --- Part 4: replay against a plain dict, a cut at every byte, damaged tails, compaction ---
 SMALL = [w for w in WEIRD if len(w) < 50]
 fs_log = FileSystem()
 log_writer = LogKVStore(fs_log)
