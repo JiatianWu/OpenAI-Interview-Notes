@@ -10,13 +10,23 @@
 
 ## 题目
 
-一个社交网络维护一组用户，以及用户之间有方向的*关注*（follow）关系：`A` 关注 `B` 并不意味着 `B` 也关注 `A`。
+一个社交网络维护一组*用户*（user），每个用户由一个字符串 id 标识，以及用户之间有方向的*关注*（follow）
+关系：一条*边*（edge）`(u, v)` 表示 `u` 关注 `v`，并不意味着 `(v, u)`。关注关系通过 `follow` 和
+`unfollow` 调用改变；其中不是空操作（no-op）的调用称为一次*变更*（change）。*快照*（snapshot）记录它被
+创建那一刻已注册的用户和全部边，由一个整数*快照 id*（snapshot id）标识；每个查询都要指明针对哪个快照。
 完成下面四个部分。
 
-### Part 1 —— 用户、关注与快照
+所有例子都用同一个网络：在其他任何调用之前，先注册 `alice`、`bob`、`carol`、`dave`、`erin` 和 `frank`；
+每个部分的例子都接着上一个部分的调用继续。
 
-`SocialNetwork` 维护实时的、可变的状态。`Snapshot` 把这个状态冻结在某一时刻：无论之后 `SocialNetwork`
-发生什么变化，一个已经返回的 `Snapshot` 始终只回答它被创建那一刻的状态。
+### Part 1 —— 关注、取消关注与快照
+
+`snapshot()` 第一次调用返回 0，之后每次调用比上一次多 1。一个快照包含它之前的所有变更，不包含它之后的
+任何变更；如果一条边在两个快照之间变了好几次，只有后一个快照被创建那一刻的状态算数。
+
+`snapshot()` 必须在 O(1) 时间内完成，并且不能拷贝整张图：既不能拷贝边的集合，也不能拷贝任何一个用户的
+关注集合。`add_user`、`follow` 和 `unfollow` 的期望时间（expected time）是 O(1)，`is_following` 是
+O(log h)，其中 h 是这一对用户的变更次数；每次调用最多增加 O(1) 的内存。
 
 ```py
 class SocialNetwork:
@@ -28,510 +38,556 @@ class SocialNetwork:
         not a registered user. follower == followee is a no-op, and so is a call for a pair
         that already follows."""
 
-    def create_snapshot(self) -> "Snapshot":
-        """Freezes the current users and follow edges into a Snapshot. Any add_user() or
-        follow() call made on this SocialNetwork afterwards must not change a Snapshot that
-        has already been returned."""
+    def unfollow(self, follower: str, followee: str) -> None:
+        """follower stops following followee. Raises ValueError if follower or followee is
+        not a registered user. A call for a pair that does not follow is a no-op."""
 
+    def snapshot(self) -> int:
+        """Records the current users and edges and returns the new snapshot's id: 0 on the
+        first call, then 1, 2, ... Later calls never change what an earlier snapshot holds."""
 
-class Snapshot:
-    def is_following(self, follower: str, followee: str) -> bool:
-        """Raises ValueError if follower or followee was not a user of this snapshot."""
+    def is_following(self, follower: str, followee: str, snapshot_id: int) -> bool:
+        """Whether follower followed followee at snapshot snapshot_id. Raises ValueError if
+        snapshot() has not returned snapshot_id, or if follower or followee was not yet
+        registered when that snapshot was taken."""
 ```
 
-例子：注册 `alice`、`bob`、`carol`、`dave`；调用 `follow("alice", "bob")` 和 `follow("alice", "carol")`；
-取一个快照 `s1`。之后在这个实时网络上调用 `follow("bob", "dave")`。`s1.is_following("alice", "carol")`
-是 `True`，但 `s1.is_following("bob", "dave")` 是 `False`——`s1` 创建时这条边还不存在。在第二次 `follow`
-调用之后再取一个快照，对同样的查询会返回 `True`。（在任意时刻再调用一次 `follow("alice", "bob")`，
-或者调用 `follow("alice", "alice")`，都不会改变以上任何结果。）
+例子：
+
+```text
+follow("alice", "bob")
+follow("alice", "carol")
+snapshot()                          # -> 0
+unfollow("alice", "bob")
+follow("bob", "dave")
+unfollow("alice", "dave")           # alice 没有关注 dave：空操作
+snapshot()                          # -> 1
+follow("alice", "bob")
+follow("carol", "erin")
+unfollow("carol", "erin")           # carol -> erin 只存在于快照 1 和快照 2 之间
+snapshot()                          # -> 2
+
+is_following("alice", "bob", 0)     # -> True
+is_following("alice", "bob", 1)     # -> False   （快照 1 之前已取消关注）
+is_following("alice", "bob", 2)     # -> True    （快照 2 之前又重新关注）
+is_following("bob", "dave", 0)      # -> False   （快照 0 之后才关注）
+is_following("carol", "erin", 2)    # -> False   （只看快照 2 被创建那一刻的状态）
+is_following("alice", "bob", 3)     # 抛出 ValueError：还没有创建快照 3
+add_user("grace")
+is_following("grace", "alice", 2)   # 抛出 ValueError：grace 在快照 2 之后才注册
+```
 
 ### Part 2 —— 关注列表与粉丝列表
 
-给 `Snapshot` 扩充下面两个方法，返回的列表都按用户 id 升序排列。
+Part 1 的要求仍然成立；此外，列表查询不能扫描网络中的所有用户或所有边。
 
 ```py
-class Snapshot:
-    def get_following(self, user_id: str) -> list[str]:
-        """Users user_id follows, as of this snapshot, sorted by user id ascending.
-        Raises ValueError if user_id is unknown to this snapshot."""
+class SocialNetwork:
+    def get_following(self, user_id: str, snapshot_id: int) -> list[str]:
+        """Users whom user_id followed at snapshot snapshot_id, sorted by user id ascending.
+        Raises ValueError under the same conditions as is_following()."""
 
-    def get_followers(self, user_id: str) -> list[str]:
-        """Users who follow user_id, as of this snapshot, sorted by user id ascending.
-        Raises ValueError if user_id is unknown to this snapshot."""
+    def get_followers(self, user_id: str, snapshot_id: int) -> list[str]:
+        """Users who followed user_id at snapshot snapshot_id, sorted by user id ascending.
+        Raises ValueError under the same conditions as is_following()."""
 ```
 
-例子：接着 Part 1，假设在取第二个快照 `s2` 之前，`bob` 又关注了 `erin`，`carol` 关注了 `dave`、`frank`、
-`bob`、`alice`。`s2.get_following("carol")` 是 `["alice", "bob", "dave", "frank"]`，
-`s2.get_followers("dave")` 是 `["bob", "carol"]`。
+例子：
+
+```text
+follow("bob", "erin")
+follow("carol", "dave")
+follow("carol", "frank")
+follow("carol", "bob")
+follow("carol", "alice")
+snapshot()                          # -> 3
+
+get_following("carol", 3)           # -> ["alice", "bob", "dave", "frank"]
+get_followers("dave", 3)            # -> ["bob", "carol"]
+get_followers("bob", 1)             # -> []                 （alice 已取消关注 bob）
+get_followers("bob", 3)             # -> ["alice", "carol"]
+get_following("carol", 2)           # -> []                 （carol -> erin 不在任何快照里）
+```
 
 ### Part 3 —— 两跳推荐
 
-对 `user_id` 而言，一个*候选人*（candidate）是指通过 `user_id` 的某个关注对象可以到达的用户，
-但要排除 `user_id` 自己，以及 `user_id` 已经直接关注的人。一个候选人的*得分*（score）是能到达它的、
-`user_id` 的不同关注对象的个数。
+在快照 `s` 上，`user_id` 的一个*候选人*（candidate）是指：在 `s` 上被 `user_id` 的某个关注对象所关注的
+任意用户，但要排除 `user_id` 自己，以及在 `s` 上 `user_id` 已经关注的人。候选人的*得分*（score）是在 `s`
+上关注它的、`user_id` 的不同关注对象的个数。
 
 ```py
-class Snapshot:
-    def recommend(self, user_id: str, k: int) -> list[str]:
-        """Top-k two-hop recommendations for user_id, ranked by score descending, ties
-        broken by user id ascending. Returns fewer than k entries if fewer candidates
-        exist. Raises ValueError if user_id is unknown to this snapshot."""
+class SocialNetwork:
+    def recommend(self, user_id: str, snapshot_id: int, k: int) -> list[str]:
+        """The k best candidates for user_id at snapshot snapshot_id, ranked by score
+        descending, ties broken by user id ascending. Returns fewer than k entries if fewer
+        candidates exist. Raises ValueError under the same conditions as is_following()."""
 ```
 
-例子：用 Part 2 的 `s2`（`alice` 关注 `bob`、`carol`；`bob` 关注 `dave`、`erin`；`carol` 关注 `dave`、
-`frank`、`bob`、`alice`），`s2.recommend("alice", 2)` 是 `["dave", "erin"]`——`dave` 同时经 `bob`
-和 `carol` 到达（得分 2），`erin` 只经 `bob` 到达（得分 1，按用户 id 排在同为得分 1 的 `frank` 之前）。
-`bob` 虽然也能经 `carol` 到达，但因为 `alice` 已经直接关注他而被排除。`s2.recommend("alice", 5)` 是
-`["dave", "erin", "frank"]`，因为候选人一共只有三个。
+例子：在快照 3 上，`alice` 关注 `bob` 和 `carol`，`bob` 关注 `dave` 和 `erin`，`carol` 关注 `alice`、
+`bob`、`dave` 和 `frank`。`recommend("alice", 3, 2)` 是 `["dave", "erin"]`：`dave` 同时被 `bob` 和
+`carol` 关注（得分 2），`erin` 只被 `bob` 关注（得分 1，与同为得分 1 的 `frank` 相比，按用户 id 排在前面）。
+`carol` 也关注了 `bob`，但 `alice` 已经关注 `bob`，所以 `bob` 被排除。`recommend("alice", 3, 5)` 是
+`["dave", "erin", "frank"]`，因为候选人一共只有三个。在快照 2 上，`alice` 关注 `bob` 和 `carol`，`bob`
+只关注 `dave`，`carol` 谁也没有关注，所以 `recommend("alice", 2, 5)` 是 `["dave"]`。
 
-### Part 4 —— 按时间点查询
+### Part 4 —— 比较两个快照
 
-现在不再只能在显式调用 `create_snapshot()` 的那些时刻查询，而要让网络支持直接查询任意过去的时刻。
-每次 `follow`/`unfollow` 调用都带上发生的时间 `t`；对同一个 `FollowTimeline`，`follow()`/`unfollow()`
-调用按 `t` 非降序到达，但 `is_following()` 可以用任意 `t` 调用，不必是最近的那个。这个类不需要
-`add_user`：一个用户 id 从它第一次出现在某次调用里开始就存在；对从未有过记录的一对用户，
-`is_following` 恒为 `False`。
+`snapshot_a` 可以小于、等于或大于 `snapshot_b`。只比较两个快照上的状态：在两者之间被删除又重新加回的边
+不出现在任何一个列表里。Part 1 的要求仍然成立；`diff` 的开销不能随图的大小增长，只能取决于两个快照之间
+的变更次数和结果的长度。
 
 ```py
-class FollowTimeline:
-    def follow(self, follower: str, followee: str, t: int) -> None:
-        """follower starts following followee at time t. follower == followee is a no-op,
-        and so is a call that would repeat the pair's current state."""
-
-    def unfollow(self, follower: str, followee: str, t: int) -> None:
-        """follower stops following followee at time t. Same no-op rules as follow()."""
-
-    def is_following(self, follower: str, followee: str, t: int) -> bool:
-        """Whether follower was following followee at time t. If follow() and unfollow()
-        were both called with the same t for this pair, the call made later decides the
-        state at that t."""
+class SocialNetwork:
+    def diff(self, snapshot_a: int, snapshot_b: int) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        """Returns (added, removed): the edges present at snapshot_b but not at snapshot_a, and
+        the edges present at snapshot_a but not at snapshot_b, each as (follower, followee)
+        pairs sorted ascending. Raises ValueError if snapshot() has not returned snapshot_a
+        or snapshot_b."""
 ```
 
-例子：依次调用 `follow("x", "y", 10)`、`unfollow("x", "y", 20)`、`follow("x", "y", 30)`。
-`is_following("x", "y", t)` 在 `t < 10` 时是 `False`，在 `10 <= t < 20` 时是 `True`，
-在 `20 <= t < 30` 时是 `False`，在 `t >= 30` 时是 `True`。
+例子，用 Part 1 和 Part 2 中的快照：
+
+```text
+diff(0, 1)    # -> ([("bob", "dave")], [("alice", "bob")])
+diff(1, 0)    # -> ([("alice", "bob")], [("bob", "dave")])
+diff(1, 2)    # -> ([("alice", "bob")], [])     （carol -> erin 在两者之间出现又消失）
+diff(0, 2)    # -> ([("bob", "dave")], [])      （alice -> bob 被删除后又恢复）
+diff(2, 3)    # -> ([("bob", "erin"), ("carol", "alice"), ("carol", "bob"), ("carol", "dave"),
+              #     ("carol", "frank")], [])
+diff(3, 3)    # -> ([], [])
+```
 
 ## 参考解答
 
 <details>
 <summary>展开参考解答</summary>
 
-动手之前值得确认：`Snapshot` 查询未知 id 时应该报错还是当作“没有关注关系”处理（本文选择报错，
-与 `follow()` 一致）；Part 4 的事件流是否真的保证按 `t` 非降序到达——这正是每一对用户自己的
-事件列表天然有序、不必额外排序的前提。
+动手之前值得确认：查询一个还没创建的快照，或者查询在该快照时还没注册的用户，应该报错还是回答“没有这条
+边”（本文选择报错，与 `follow()` 遇到未知用户时一致）；以及比较结果的输出格式（本文返回两个排好序的列表，
+只根据两个快照上的状态计算）。
 
 ### Part 1
 
-两个类都用 `dict[str, set[str]]` 存邻接关系。用 `set` 之后，`follow` 和判断重复关注都是 O(1) 的：
-对已存在的元素调用 `set.add` 本身就是空操作，所以唯一需要显式判断的规则是自己关注自己。
-真正的坑在 `create_snapshot`：只拷贝*外层*字典是不够的，因为*内层*的 set 仍然是原来那些对象，
-实时的 `SocialNetwork` 还在改它们。
+最先想到的做法是：每次 `snapshot()` 都把每个用户的关注集合拷贝一份，查询时读这份拷贝：
 
-```python
-class SocialNetwork:
-    def __init__(self):
-        self._users = set()
-        self._following = {}  # user -> set of the users they follow
-
-    def add_user(self, user_id: str) -> None:
-        """Registers a new user. Raises ValueError if user_id already exists."""
-        if user_id in self._users:
-            raise ValueError(f"user already exists: {user_id!r}")
-        self._users.add(user_id)
-        self._following[user_id] = set()
-
-    def follow(self, follower: str, followee: str) -> None:
-        """follower starts following followee. Raises ValueError if follower or followee is
-        not a registered user. follower == followee is a no-op, and so is a call for a pair
-        that already follows."""
-        if follower not in self._users or followee not in self._users:
-            raise ValueError("unknown user")
-        if follower == followee:  # warning: checked before any mutation, so self-follow is a no-op
-            return
-        self._following[follower].add(followee)  # warning: set.add is idempotent, so a duplicate follow is a no-op too
-
-    def create_snapshot(self) -> "Snapshot":
-        """Freezes the current users and follow edges into a Snapshot. Any add_user() or
-        follow() call made on this SocialNetwork afterwards must not change a Snapshot that
-        has already been returned."""
-        return Snapshot(self._users, self._following)
-
-
-class Snapshot:
-    def __init__(self, users, following):
-        self._users = set(users)
-        # warning: we copy EACH inner set; following.copy() alone copies the outer dict but keeps the
-        # same inner set objects, so a later SocialNetwork.follow() would still mutate this snapshot
-        self._following = {u: set(followees) for u, followees in following.items()}
-        # we build the reverse index once here, it is used by get_followers below
-        self._followers = {u: set() for u in self._users}
-        for u, followees in self._following.items():
-            for v in followees:
-                self._followers[v].add(u)
-
-    def _check(self, user_id):
-        if user_id not in self._users:
-            raise ValueError(f"unknown user: {user_id!r}")
-
-    def is_following(self, follower: str, followee: str) -> bool:
-        """Raises ValueError if follower or followee was not a user of this snapshot."""
-        self._check(follower)
-        self._check(followee)
-        return followee in self._following[follower]
+```py
+def snapshot(self) -> int:
+    self._snapshots.append({u: set(vs) for u, vs in self._following.items()})  # O(n + m) per call
+    return len(self._snapshots) - 1
 ```
 
-### Part 2
+这样查询是 O(1)，但对 n 个用户、m 条边的图，每个快照都要花 O(n + m) 的时间和内存；一张几乎不变的图取
+s 个快照，就要占 O(s (n + m)) 的内存——这正是题目禁止的整图拷贝。（只拷贝外层字典甚至是错的：里面的
+set 仍然是实时状态里的那些对象。）
 
-`get_following` 只是把存好的 set 排序返回。`get_followers` 如果在调用时才去扫描每个用户的关注集合，
-无论答案有多小，代价都是每次 O(用户数 + 边数)；把反向索引放到上面那个本来就是 O(用户数 + 边数) 的
-构造过程里一次性建好，两个方法的开销就都只取决于各自答案的大小。
-
-```python
-def get_following(self, user_id: str) -> list[str]:
-    """Users user_id follows, as of this snapshot, sorted by user id ascending.
-    Raises ValueError if user_id is unknown to this snapshot."""
-    self._check(user_id)
-    return sorted(self._following[user_id])  # warning: sets have no reliable order, we sort for determinism
-
-
-def get_followers(self, user_id: str) -> list[str]:
-    """Users who follow user_id, as of this snapshot, sorted by user id ascending.
-    Raises ValueError if user_id is unknown to this snapshot."""
-    self._check(user_id)
-    return sorted(self._followers[user_id])  # the reverse index costs only the size of the answer
-
-
-Snapshot.get_following = get_following  # we attach both methods to the Snapshot class of Part 1
-Snapshot.get_followers = get_followers
-```
-
-### Part 3
-
-对 `user_id` 的每个关注对象 `f`，`f` 自己关注的每个 `c` 都在 `Counter` 里记一分；因为 `_following[f]`
-是一个 set，每个 `f` 对同一个 `c` 最多贡献一次，所以候选人最终的得分恰好就是能到达它的、不同 `f`
-的个数。按 `(-score, user_id)` 排序，一步就同时得到“得分降序”和“按字母序打破并列”；切片 `[:k]`
-顺带处理了 `k` 大于候选人数量的情况。
-
-```python
-from collections import Counter
-
-
-def recommend(self, user_id: str, k: int) -> list[str]:
-    """Top-k two-hop recommendations for user_id, ranked by score descending, ties
-    broken by user id ascending. Returns fewer than k entries if fewer candidates
-    exist. Raises ValueError if user_id is unknown to this snapshot."""
-    # we give one point to every followee c of every followee f of user_id
-    # _following[f] is a set, so c gets at most one point per f: the score is the number of distinct f
-    self._check(user_id)
-    direct = self._following[user_id]
-    score = Counter()
-    for f in direct:
-        for c in self._following[f]:
-            if c != user_id and c not in direct:  # warning: exclude the user itself and already-followed accounts
-                score[c] += 1
-    ranked = sorted(score, key=lambda c: (-score[c], c))  # warning: ties broken by user id ascending
-    return ranked[:k]  # warning: k > len(ranked) just returns every candidate, no error or padding
-
-
-Snapshot.recommend = recommend  # we attach it to the Snapshot class of Part 1
-```
-
-设 $n$ 为快照时刻的用户数，$`m`$ 为关注边数，$`d(u)`$ 为 $u$ 关注的人数，$`d^-(u)`$ 为关注 $u$ 的人数。
-对 `recommend`，记 $`F = d(\text{user\_id})`$，$`C`$ 为找到的候选人个数；内层双重循环一共要访问
-$\sum_{f} d(f) = O(F \cdot G)$ 对 $(f, c)$，其中 $G$ 是 `user_id` 各个关注对象出度的平均值。
-
-| 方法 | 时间 | 空间 |
-| --- | --- | --- |
-| `add_user`、`follow` | O(1) | O(1) |
-| `create_snapshot` | O(n + m) | O(n + m) |
-| `is_following` | O(1) | O(1) |
-| `get_following(u)` | $O(d(u) \log d(u))$ | $O(d(u))$ |
-| `get_followers(u)` | $O(d^-(u) \log d^-(u))$ | $O(d^-(u))$ |
-| `recommend(u, k)` | $O(F \cdot G + C \log C)$ | $O(C)$ |
-
-### Part 4
-
-对每一对 `(follower, followee)`，只保存它状态翻转的那些时刻，按调用发生的先后顺序存放。
-因为整体的调用流按 `t` 非降序到达，每一对用户自己的列表也是递增地被追加的，天然有序，
-不需要额外排序。这个列表的内容永远是 开始、结束、开始、结束……交替，并且以“开始”打头，
-因为在没有关注时调用 `unfollow` 是空操作，在已经关注时调用 `follow` 也是空操作；因此
-`is_following(follower, followee, t)` 只需要数出“时刻不超过 `t` 的事件有多少个”：这个数是奇数，
-就说明最近一次事件是“开始”。
+这份拷贝的大部分内容都和上一份重复，因为两个快照之间只有少数几条边会变。所以我们存变更，而不存状态。
+一次变更的*版本*（version）定义为它之前已经创建的快照个数；于是快照 `s` 恰好包含版本不超过 `s` 的那些
+变更，一条边在快照 `s` 上的状态，就是它最后一次版本不超过 `s` 的变更所设置的状态（没有这样的变更：不是
+边）。对每一对曾经成为过边的用户，我们记录它每次变更的版本以及变更后的状态。版本只会按非降序追加，所以
+每个列表天然有序，`bisect_right` 能在 O(log h) 内找到那最后一次变更。`snapshot()` 只需要把版本计数器加一。
+每个用户只需要一个数：它注册时的版本；这个数不超过 `s` 时，它属于快照 `s`。
 
 ```python
 import bisect
 
 
-class FollowTimeline:
+class SocialNetwork:
     def __init__(self):
-        self._events = {}  # (follower, followee) -> toggle timestamps, always sorted by construction
+        self._joined = {}    # user -> version at which it was registered
+        self._versions = {}  # (follower, followee) -> versions of its changes, non-decreasing
+        self._states = {}    # (follower, followee) -> state after each of those changes
+        self._n_snapshots = 0  # also the version of a change made now
 
-    def _following_at(self, key, t):
-        # we store only the toggle timestamps of each pair; they alternate start, stop, start, ...
-        # so an odd number of events at or before t means the most recent one was a start
-        events = self._events.get(key)
-        if not events:
-            return False
-        # warning: we binary search this one pair's own event list; keeping a full graph snapshot for every
-        # past instant would cost O(n + m) per event instead of the O(1) amortized appends of follow()/unfollow()
-        n_events = bisect.bisect_right(events, t)  # warning: bisect_right, so a stop/start AT t is already in effect
-        return n_events % 2 == 1  # warning: relies on the log alternating start/stop, first event a start
+    def add_user(self, user_id: str) -> None:
+        """Registers a new user. Raises ValueError if user_id already exists."""
+        if user_id in self._joined:
+            raise ValueError(f"user already exists: {user_id!r}")
+        self._joined[user_id] = self._n_snapshots
 
-    def follow(self, follower: str, followee: str, t: int) -> None:
-        """follower starts following followee at time t. follower == followee is a no-op,
-        and so is a call that would repeat the pair's current state."""
-        if follower == followee:
-            return
+    def _check(self, snapshot_id, *users):
+        if not 0 <= snapshot_id < self._n_snapshots:  # warning: the current version is not a snapshot yet
+            raise ValueError(f"unknown snapshot: {snapshot_id!r}")
+        for user_id in users:
+            if user_id not in self._joined or self._joined[user_id] > snapshot_id:
+                raise ValueError(f"unknown user at snapshot {snapshot_id}: {user_id!r}")
+
+    def _state(self, key, version):
+        # we find the last change of the pair at or before this version
+        versions = self._versions.get(key, [])
+        i = bisect.bisect_right(versions, version)  # warning: bisect_right, a change with this very version counts
+        return i > 0 and self._states[key][i - 1]  # warning: of several changes in one version, the last one wins
+
+    def _set_edge(self, follower, followee, state):
         key = (follower, followee)
-        if self._following_at(key, t):  # already following: a duplicate call is a no-op
-            return
-        self._events.setdefault(key, []).append(t)
+        self._versions.setdefault(key, []).append(self._n_snapshots)
+        self._states.setdefault(key, []).append(state)
 
-    def unfollow(self, follower: str, followee: str, t: int) -> None:
-        """follower stops following followee at time t. Same no-op rules as follow()."""
-        if follower == followee:
+    def _update(self, follower, followee, state):
+        if follower not in self._joined or followee not in self._joined:
+            raise ValueError("unknown user")
+        states = self._states.get((follower, followee))
+        live = bool(states) and states[-1]  # the newest change is the live state, no search needed
+        if follower == followee or live == state:  # warning: self-follow, repeated follow, unfollow of a non-edge are no-ops
             return
-        key = (follower, followee)
-        if not self._following_at(key, t):  # not following: a duplicate call is a no-op
-            return
-        self._events[key].append(t)
+        self._set_edge(follower, followee, state)
 
-    def is_following(self, follower: str, followee: str, t: int) -> bool:
-        """Whether follower was following followee at time t. If follow() and unfollow()
-        were both called with the same t for this pair, the call made later decides the
-        state at that t."""
-        return self._following_at((follower, followee), t)
+    def follow(self, follower: str, followee: str) -> None:
+        """follower starts following followee. Raises ValueError if follower or followee is
+        not a registered user. follower == followee is a no-op, and so is a call for a pair
+        that already follows."""
+        self._update(follower, followee, True)
+
+    def unfollow(self, follower: str, followee: str) -> None:
+        """follower stops following followee. Raises ValueError if follower or followee is
+        not a registered user. A call for a pair that does not follow is a no-op."""
+        self._update(follower, followee, False)
+
+    def snapshot(self) -> int:
+        """Records the current users and edges and returns the new snapshot's id: 0 on the
+        first call, then 1, 2, ... Later calls never change what an earlier snapshot holds."""
+        # we close the current version; nothing is copied
+        self._n_snapshots += 1
+        return self._n_snapshots - 1
+
+    def is_following(self, follower: str, followee: str, snapshot_id: int) -> bool:
+        """Whether follower followed followee at snapshot snapshot_id. Raises ValueError if
+        snapshot() has not returned snapshot_id, or if follower or followee was not yet
+        registered when that snapshot was taken."""
+        self._check(snapshot_id, follower, followee)
+        return self._state((follower, followee), snapshot_id)
 ```
 
-用 `bisect_right` 而不是 `bisect_left`，正是为了让恰好发生在 `t` 时刻的事件已经生效——这等价于把每一段
-关注关系存成一个 `[开始, 结束)` 区间，再判断 `t` 是否落在其中一段里。`follow`/`unfollow` 均摊 O(1)；
-`is_following` 是 $O(\log e)$，$`e`$ 为这一对用户目前记录下的翻转事件数。朴素做法——每次查询都从头
-重放整个调用日志——则要付出 O(目前为止全部调用次数) 的代价。
+### Part 2
+
+列表查询需要找出在快照 `s` 上可能是边的那些用户对，而不去看网络的其余部分。我们为每个用户建两个索引：
+它曾经关注过的所有人，以及曾经关注过它的所有人；每次变更以 O(1) 往两个索引里添加，取消关注时不删除，
+因为更早的快照可能还包含这条边。`get_following(u, s)` 用 Part 1 的二分查找（binary search）逐个检查 `u`
+的索引中每一对在 `s` 上的状态，再把留下的排序。从这里开始，每个部分都用同一个名字 `SocialNetwork`
+继承上一个部分的类。
+
+```python
+from collections import defaultdict
+
+
+class SocialNetwork(SocialNetwork):
+    def __init__(self):
+        super().__init__()
+        self._out = defaultdict(set)  # user -> users it has ever followed
+        self._in = defaultdict(set)   # user -> users that have ever followed it
+
+    def _set_edge(self, follower, followee, state):
+        super()._set_edge(follower, followee, state)
+        self._out[follower].add(followee)  # warning: kept after an unfollow, an earlier snapshot may hold the edge
+        self._in[followee].add(follower)
+
+    def _following_at(self, user_id, snapshot_id):
+        return [v for v in self._out.get(user_id, ()) if self._state((user_id, v), snapshot_id)]
+
+    def get_following(self, user_id: str, snapshot_id: int) -> list[str]:
+        """Users whom user_id followed at snapshot snapshot_id, sorted by user id ascending.
+        Raises ValueError under the same conditions as is_following()."""
+        self._check(snapshot_id, user_id)
+        return sorted(self._following_at(user_id, snapshot_id))  # warning: sets have no reliable order, we sort
+
+    def get_followers(self, user_id: str, snapshot_id: int) -> list[str]:
+        """Users who followed user_id at snapshot snapshot_id, sorted by user id ascending.
+        Raises ValueError under the same conditions as is_following()."""
+        self._check(snapshot_id, user_id)
+        return sorted(u for u in self._in.get(user_id, ()) if self._state((u, user_id), snapshot_id))
+```
+
+### Part 3
+
+在快照 `s` 上，`user_id` 的每个关注对象 `f` 的每个关注对象 `c` 都得一分。`f` 的关注列表里 `c` 最多出现
+一次，所以 `c` 的总分恰好是关注它的不同 `f` 的个数，也就是它的得分。用键 `(-score, user id)` 调用
+`heapq.nsmallest`，可以在 O(C log k) 内从 C 个候选人中取出最好的 k 个，不必把全部候选人排序；k 不小于 C
+时就返回全部候选人。
+
+```python
+import heapq
+from collections import Counter
+
+
+class SocialNetwork(SocialNetwork):
+    def recommend(self, user_id: str, snapshot_id: int, k: int) -> list[str]:
+        """The k best candidates for user_id at snapshot snapshot_id, ranked by score
+        descending, ties broken by user id ascending. Returns fewer than k entries if fewer
+        candidates exist. Raises ValueError under the same conditions as is_following()."""
+        # we give one point to every followee c of every followee f of user_id, all at snapshot_id
+        # f lists each c at most once, so c's points count the distinct f that follow it
+        self._check(snapshot_id, user_id)
+        direct = set(self._following_at(user_id, snapshot_id))
+        score = Counter()
+        for f in direct:
+            for c in self._following_at(f, snapshot_id):
+                if c != user_id and c not in direct:  # warning: exclude the user itself and accounts it already follows
+                    score[c] += 1
+        return heapq.nsmallest(k, score, key=lambda c: (-score[c], c))  # warning: ties broken by user id ascending
+```
+
+### Part 4
+
+只有在两个快照之间变更过的边才可能不同。设 `lo < hi`，这些变更的版本落在 `(lo, hi]` 内，也就是快照 `lo`
+创建之后、快照 `hi` 创建之前的那些调用。我们把每次变更的用户对追加到一个全局日志里，并在每次创建快照时
+记下当时日志的长度；要找的变更就正好是日志的一段切片。切片中每个不同的用户对，再用 Part 1 的二分查找
+分别求出它在两个快照上的状态。`snapshot()` 仍然是 O(1)：只多追加一个整数。
+
+```python
+class SocialNetwork(SocialNetwork):
+    def __init__(self):
+        super().__init__()
+        self._log = []      # the pair of every change, in call order
+        self._log_end = []  # snapshot id -> len(self._log) when that snapshot was taken
+
+    def _set_edge(self, follower, followee, state):
+        super()._set_edge(follower, followee, state)
+        self._log.append((follower, followee))
+
+    def snapshot(self) -> int:
+        """Records the current users and edges and returns the new snapshot's id: 0 on the
+        first call, then 1, 2, ... Later calls never change what an earlier snapshot holds."""
+        self._log_end.append(len(self._log))  # one integer, still O(1)
+        return super().snapshot()
+
+    def diff(self, snapshot_a: int, snapshot_b: int) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        """Returns (added, removed): the edges present at snapshot_b but not at snapshot_a, and
+        the edges present at snapshot_a but not at snapshot_b, each as (follower, followee)
+        pairs sorted ascending. Raises ValueError if snapshot() has not returned snapshot_a
+        or snapshot_b."""
+        self._check(snapshot_a)
+        self._check(snapshot_b)
+        # we only look at pairs changed after the earlier snapshot and before the later one
+        lo, hi = sorted((snapshot_a, snapshot_b))
+        changed = set(self._log[self._log_end[lo]:self._log_end[hi]])  # warning: a pair may change many times, test it once
+        added, removed = [], []
+        for key in changed:
+            before, after = self._state(key, snapshot_a), self._state(key, snapshot_b)
+            if after and not before:
+                added.append(key)
+            elif before and not after:
+                removed.append(key)
+        return sorted(added), sorted(removed)  # warning: set order depends on the hash seed, we sort
+```
+
+各方法的开销如下。其中 h 是一对用户的变更次数，D(u) 是 `u` 曾经关注过的用户数（对 `get_followers` 而言
+是曾经关注过 `u` 的用户数），r 是结果的长度，C 是候选人个数，c 是两个快照之间的变更次数：
+
+| 方法 | 时间 |
+| --- | --- |
+| `add_user`、`follow`、`unfollow`、`snapshot` | 期望 O(1) |
+| `is_following` | O(log h) |
+| `get_following(u, s)`、`get_followers(u, s)` | O(D(u) log h + r log r) |
+| `recommend(u, s, k)` | O((D(u) + 所有关注对象 f 的 D(f) 之和) log h + C log k) |
+| `diff(a, b)` | O(c log h + r log r) |
+
+每次调用增加 O(1) 内存，所以总内存与调用次数成线性关系。
 
 ### 追问
 
-- 每次 `create_snapshot()` 都深拷贝全部关注集合，图很大、快照又频繁时很浪费。写时复制
-  （copy-on-write）能把这个代价降到 O(1)：快照之后的 `follow()` 只替换它实际改动的那一个关注集合，
-  不去碰仍然与更早快照共享的那些，而任何早先的快照都不会看到这次替换。
-- 只保存相邻快照之间的差量，或者给每条边单独存一个 `[开始, 结束)` 有效区间，都能避免每次快照都
-  拷贝一整张图，并且可以靠过滤这份记录还原任意历史时刻。
-- 多个 `Snapshot` 的读操作可以完全并行，因为它们只读冻结的状态；一把读写锁（或者上面那种
-  写时复制方案，读者甚至完全不需要加锁）就能让 `follow()` 的写操作与它们互斥，而不阻塞读。
-- `recommend` 可以不对每个中间人一视同仁，而是按 `user_id` 与其互动的新近程度加权；也可以把同一个
-  计数步骤再往外推一层，得到三跳推荐。
-- 这四个 Part 也可以拆成两道题来考：一道只到快照与历史查询为止（Part 1、2、4）；另一道换一套说法，把
-  同样的快照接口包装成一个带版本号的键值存储（按版本号 `SET`/`GET`，而不是 `follow`/`is_following`）。
+- 用写时复制（copy-on-write）代替每条边的历史：各个快照共享每个用户的关注集合，快照之后对某个集合的第一
+  次写入只拷贝这一个集合（从用户到集合的映射用持久化映射（persistent map）实现，外层映射也就不必拷贝）；
+  列表查询于是可以直接读现成的集合，代价是那一次拷贝。
+- 并发：查询只读，所以读写锁（read-write lock）可以让查询并行，`follow`、`unfollow` 和 `snapshot` 独占
+  这把锁；一个已经创建的快照只依赖之后再也不会改变的条目，所以只要列表和索引都是只追加、并能安全发布
+  自身长度的结构，读者完全不需要加锁。
+- 按时间点查询：如果每次 `follow`/`unfollow` 都带一个非降序的时间戳 `t`，而查询可以问任意 `t`，就把 `t`
+  当作版本；同样的历史和 `bisect_right` 就能回答，并且同一个 `t` 上的两次调用由后一次决定，和这里同一
+  版本内的多次变更一样。
+- 一个关注又取关过很多账号的用户，会让 `get_following` 检查许多已经失效的用户对；为每个用户维护一份变更
+  日志，并每隔若干次变更存一份完整列表，可以限制这部分开销。
+- 同样的“每个 key 一份历史”的做法，也能实现带版本的集合（`add`、`remove`、`snapshot`、查询某个快照上
+  的成员），或带版本的键值存储（`set`，以及按快照 id 的 `get`）。
+- `recommend` 可以给每个中间人加权，比如按关注它的时间远近，或者把计数步骤再重复一次，得到三跳推荐。
 
 <details>
 <summary>验证代码（可运行）</summary>
 
 ```python
 import random
+import time
 
+
+def raises(fn, *args):
+    try:
+        fn(*args)
+    except ValueError:
+        return True
+    return False
+
+
+# --- the examples of Parts 1 to 4, on one network ---
 net = SocialNetwork()
 for u in ["alice", "bob", "carol", "dave", "erin", "frank"]:
     net.add_user(u)
 net.follow("alice", "bob")
 net.follow("alice", "carol")
-net.follow("alice", "alice")   # self-follow -> no-op
-net.follow("alice", "bob")     # duplicate -> no-op
-s1 = net.create_snapshot()
+assert net.snapshot() == 0
+net.unfollow("alice", "bob")
 net.follow("bob", "dave")
+net.unfollow("alice", "dave")   # not an edge -> no-op
+assert net.snapshot() == 1
+net.follow("alice", "bob")
+net.follow("carol", "erin")
+net.unfollow("carol", "erin")
+assert net.snapshot() == 2
+
+assert [net.is_following("alice", "bob", s) for s in range(3)] == [True, False, True]
+assert net.is_following("bob", "dave", 0) is False and net.is_following("bob", "dave", 1) is True
+assert net.is_following("carol", "erin", 2) is False
+assert raises(net.is_following, "alice", "bob", 3) and raises(net.is_following, "alice", "bob", -1)
+net.add_user("grace")
+assert raises(net.is_following, "grace", "alice", 2)
+assert raises(net.add_user, "alice") and raises(net.follow, "ghost", "bob") and raises(net.unfollow, "bob", "ghost")
+
 net.follow("bob", "erin")
 net.follow("carol", "dave")
 net.follow("carol", "frank")
 net.follow("carol", "bob")
 net.follow("carol", "alice")
-s2 = net.create_snapshot()
+net.follow("alice", "alice")    # self-follow -> no-op
+net.follow("alice", "carol")    # already follows -> no-op
+assert net.snapshot() == 3
+assert net.is_following("grace", "alice", 3) is False   # grace is a user of snapshot 3
+assert net.get_following("carol", 3) == ["alice", "bob", "dave", "frank"]
+assert net.get_followers("dave", 3) == ["bob", "carol"]
+assert net.get_followers("bob", 1) == [] and net.get_followers("bob", 3) == ["alice", "carol"]
+assert net.get_following("carol", 2) == []
+assert raises(net.get_following, "grace", 2) and raises(net.get_followers, "alice", 4)
 
-assert s1.is_following("alice", "carol") is True
-assert s1.is_following("bob", "dave") is False       # not yet followed when s1 was taken
-assert s2.is_following("bob", "dave") is True
-assert s1.get_following("alice") == ["bob", "carol"]
-assert s2.get_following("carol") == ["alice", "bob", "dave", "frank"]
-assert s2.get_followers("dave") == ["bob", "carol"]
-assert s2.get_followers("alice") == ["carol"]
-assert s2.recommend("alice", 2) == ["dave", "erin"]
-assert s2.recommend("alice", 5) == ["dave", "erin", "frank"]   # only 3 candidates exist
-assert s2.recommend("alice", 0) == []
+assert net.recommend("alice", 3, 2) == ["dave", "erin"]
+assert net.recommend("alice", 3, 5) == ["dave", "erin", "frank"]
+assert net.recommend("alice", 2, 5) == ["dave"]
+assert net.recommend("alice", 3, 0) == []
+assert raises(net.recommend, "ghost", 3, 1)
 
-for missing_call in (lambda: net.add_user("alice"), lambda: net.follow("ghost", "bob"),
-                     lambda: s1.is_following("ghost", "bob"), lambda: s1.get_following("ghost")):
-    try:
-        missing_call()
-        raise AssertionError("expected ValueError")
-    except ValueError:
-        pass
-
-tl = FollowTimeline()
-tl.follow("x", "y", 10)
-tl.unfollow("x", "y", 20)
-tl.follow("x", "y", 30)
-tl.follow("x", "y", 35)   # duplicate: already following as of the t=30 event -> no-op
-expected = {5: False, 10: True, 15: True, 20: False, 25: False, 30: True, 32: True, 100: True}
-for t, exp in expected.items():
-    assert tl.is_following("x", "y", t) == exp
-
-tl2 = FollowTimeline()      # a tie at the same timestamp: the later call wins
-tl2.follow("p", "q", 50)
-tl2.unfollow("p", "q", 50)
-assert tl2.is_following("p", "q", 50) is False
-assert tl2.is_following("p", "q", 49) is False
-
-tl3 = FollowTimeline()
-tl3.follow("m", "m", 5)     # self-follow -> no-op
-assert tl3.is_following("m", "m", 999) is False
-assert tl3.is_following("nobody", "else", 999) is False   # a pair with no recorded event
+assert net.diff(0, 1) == ([("bob", "dave")], [("alice", "bob")])
+assert net.diff(1, 0) == ([("alice", "bob")], [("bob", "dave")])
+assert net.diff(1, 2) == ([("alice", "bob")], [])
+assert net.diff(0, 2) == ([("bob", "dave")], [])
+assert net.diff(2, 3) == ([("bob", "erin"), ("carol", "alice"), ("carol", "bob"), ("carol", "dave"),
+                           ("carol", "frank")], [])
+assert net.diff(3, 3) == ([], [])
+assert raises(net.diff, 0, 4)
 
 
-# --- cross-validation against a naive reference ---
-class NaiveSnapshot:
-    """Deep-copies the whole graph and brute-force scans every query; used only to check Snapshot."""
-
-    def __init__(self, users, following):
-        self.users = set(users)
-        self.following = {u: set(fs) for u, fs in following.items()}
-
-    def is_following(self, a, b):
-        if a not in self.users or b not in self.users:
-            raise ValueError("unknown")
-        return b in self.following[a]
-
-    def get_following(self, u):
-        if u not in self.users:
-            raise ValueError("unknown")
-        return sorted(self.following[u])
-
-    def get_followers(self, u):
-        if u not in self.users:
-            raise ValueError("unknown")
-        return sorted(a for a in self.users if u in self.following[a])
-
-    def recommend(self, u, k):
-        if u not in self.users:
-            raise ValueError("unknown")
-        direct = self.following[u]
-        counts = Counter()
-        for a in self.users:
-            if a == u or a in direct:
-                continue
-            score = sum(1 for f in direct if a in self.following.get(f, ()))
-            if score:
-                counts[a] = score
-        ranked = sorted(counts, key=lambda c: (-counts[c], c))
-        return ranked[:k]
-
-
-def random_cross_check_snapshot(trials=300, seed=0):
-    rng = random.Random(seed)
-    names = list("abcdefgh")
-    for _ in range(trials):
-        net = SocialNetwork()
-        naive_users, naive_following = set(), {}
-        snaps, naive_snaps = [], []
-        for _ in range(rng.randint(5, 40)):
-            op = rng.random()
-            if op < 0.25:                                    # add_user, including duplicates
-                u = rng.choice(names)
-                would_ok = u not in naive_users
-                try:
-                    net.add_user(u)
-                    assert would_ok
-                except ValueError:
-                    assert not would_ok
-                if would_ok:
-                    naive_users.add(u)
-                    naive_following[u] = set()
-            elif op < 0.75:                                  # follow, including self- and duplicate follows
-                a, b = rng.choice(names), rng.choice(names)
-                would_ok = a in naive_users and b in naive_users
-                try:
-                    net.follow(a, b)
-                    assert would_ok
-                except ValueError:
-                    assert not would_ok
-                if would_ok and a != b:
-                    naive_following[a].add(b)
-            else:                                             # snapshot, possibly followed by more edits
-                snaps.append(net.create_snapshot())
-                naive_snaps.append(NaiveSnapshot(naive_users, naive_following))
-
-        for s, ns in zip(snaps, naive_snaps):                 # every earlier snapshot must still match
-            for u in list(naive_users) + ["unseen"]:
-                try:
-                    exp, exp_err = ns.get_following(u), False
-                except ValueError:
-                    exp, exp_err = None, True
-                try:
-                    got, got_err = s.get_following(u), False
-                except ValueError:
-                    got, got_err = None, True
-                assert exp_err == got_err
-                if not exp_err:
-                    assert exp == got
-                    assert ns.get_followers(u) == s.get_followers(u)
-                    for k in (0, 1, 2, 100):
-                        assert ns.recommend(u, k) == s.recommend(u, k)
-            for a in list(naive_users)[:3]:
-                for b in list(naive_users)[:3]:
-                    try:
-                        exp, exp_err = ns.is_following(a, b), False
-                    except ValueError:
-                        exp, exp_err = None, True
-                    try:
-                        got, got_err = s.is_following(a, b), False
-                    except ValueError:
-                        got, got_err = None, True
-                    assert exp_err == got_err and (exp_err or exp == got)
-
-
-class NaiveFollowTimeline:
-    """Replays the full call log, in call order, up to time t on every query."""
+# --- brute force: the first idea, a full copy of the graph at every snapshot ---
+class NaiveNetwork:
+    """Copies all users and edges on every snapshot and answers each query by scanning the copy."""
 
     def __init__(self):
-        self.log = []
+        self.users, self.edges, self.snaps = set(), set(), []
 
-    def follow(self, follower, followee, t):
-        if follower == followee or self.is_following(follower, followee, t):
-            return
-        self.log.append(("follow", follower, followee, t))
+    def add_user(self, u):
+        if u in self.users:
+            raise ValueError(u)
+        self.users.add(u)
 
-    def unfollow(self, follower, followee, t):
-        if follower == followee or not self.is_following(follower, followee, t):
-            return
-        self.log.append(("unfollow", follower, followee, t))
+    def follow(self, a, b):
+        if a not in self.users or b not in self.users:
+            raise ValueError((a, b))
+        if a != b:
+            self.edges.add((a, b))
 
-    def is_following(self, follower, followee, t):
-        state = False
-        for kind, a, b, et in self.log:
-            if a == follower and b == followee and et <= t:
-                state = kind == "follow"
-        return state
+    def unfollow(self, a, b):
+        if a not in self.users or b not in self.users:
+            raise ValueError((a, b))
+        self.edges.discard((a, b))
+
+    def snapshot(self):
+        self.snaps.append((frozenset(self.users), frozenset(self.edges)))
+        return len(self.snaps) - 1
+
+    def at(self, s, *names):
+        if not 0 <= s < len(self.snaps) or any(x not in self.snaps[s][0] for x in names):
+            raise ValueError(s)
+        return self.snaps[s]
+
+    def is_following(self, a, b, s):
+        return (a, b) in self.at(s, a, b)[1]
+
+    def get_following(self, u, s):
+        users, edges = self.at(s, u)
+        return sorted(v for v in users if (u, v) in edges)
+
+    def get_followers(self, u, s):
+        users, edges = self.at(s, u)
+        return sorted(v for v in users if (v, u) in edges)
+
+    def recommend(self, u, s, k):
+        users, edges = self.at(s, u)
+        scores = {}
+        for c in users:
+            if c != u and (u, c) not in edges:
+                score = sum(1 for f in users if (u, f) in edges and (f, c) in edges)
+                if score:
+                    scores[c] = score
+        return sorted(scores, key=lambda c: (-scores[c], c))[:k]
+
+    def diff(self, a, b):
+        edges_a, edges_b = self.at(a)[1], self.at(b)[1]
+        return sorted(edges_b - edges_a), sorted(edges_a - edges_b)
 
 
-def random_cross_check_timeline(trials=300, seed=1):
+def outcome(fn, *args):
+    try:
+        return fn(*args)
+    except ValueError:
+        return "ValueError"
+
+
+def random_cross_check(trials=300, seed=0):
     rng = random.Random(seed)
-    names = list("xyz")
+    names = list("abcdef")
     for _ in range(trials):
-        eff, naive = FollowTimeline(), NaiveFollowTimeline()
-        t = 0
-        for _ in range(rng.randint(5, 30)):
-            t += rng.choice([0, 1, 1, 2])             # non-decreasing, with repeated timestamps sometimes
-            a, b = rng.choice(names), rng.choice(names)
-            if rng.random() < 0.5:
-                eff.follow(a, b, t)
-                naive.follow(a, b, t)
+        fast, naive = SocialNetwork(), NaiveNetwork()
+        for _ in range(rng.randint(1, 50)):
+            op = rng.random()
+            if op < 0.15:                                    # add_user, including duplicates
+                u = rng.choice(names)
+                assert outcome(fast.add_user, u) == outcome(naive.add_user, u)
+            elif op < 0.8:                                   # follow / unfollow, including no-ops and unknown users
+                a, b = rng.choice(names), rng.choice(names)
+                method = "follow" if rng.random() < 0.6 else "unfollow"
+                assert outcome(getattr(fast, method), a, b) == outcome(getattr(naive, method), a, b)
             else:
-                eff.unfollow(a, b, t)
-                naive.unfollow(a, b, t)
-        for _ in range(60):                           # includes t before the first event and between events
-            qt = rng.randint(-1, t + 2)
-            a, b = rng.choice(names), rng.choice(names)
-            assert eff.is_following(a, b, qt) == naive.is_following(a, b, qt)
+                assert fast.snapshot() == naive.snapshot()
+        ids = range(-1, len(naive.snaps) + 1)               # includes ids never returned
+        for s in ids:
+            for u in names + ["zz"]:
+                for method in ("get_following", "get_followers"):
+                    assert outcome(getattr(fast, method), u, s) == outcome(getattr(naive, method), u, s)
+                for k in (0, 1, 2, 10):
+                    assert outcome(fast.recommend, u, s, k) == outcome(naive.recommend, u, s, k)
+                for v in names:
+                    assert outcome(fast.is_following, u, v, s) == outcome(naive.is_following, u, v, s)
+        for a in ids:
+            for b in ids:
+                assert outcome(fast.diff, a, b) == outcome(naive.diff, a, b)
 
 
-random_cross_check_snapshot()
-random_cross_check_timeline()
+random_cross_check()
+
+# --- snapshot() copies nothing: snapshots of a 20,000-edge graph, against the copying brute force ---
+rng = random.Random(1)
+users = [f"u{i}" for i in range(300)]
+pairs = rng.sample([(a, b) for a in users for b in users if a != b], 20_000)
+fast, naive = SocialNetwork(), NaiveNetwork()
+for net_ in (fast, naive):
+    for u in users:
+        net_.add_user(u)
+    for a, b in pairs:
+        net_.follow(a, b)
+seconds = []
+for net_ in (fast, naive):
+    start = time.perf_counter()
+    for i in range(200):
+        net_.unfollow(*pairs[i])
+        net_.snapshot()
+    seconds.append(time.perf_counter() - start)
+assert seconds[1] > 20 * seconds[0], seconds   # the copy costs O(n + m) per snapshot, the history O(1)
+for s in (0, 99, 199):
+    assert fast.get_following("u7", s) == naive.get_following("u7", s)
+    assert fast.diff(0, s) == naive.diff(0, s)
 ```
 
 </details>
