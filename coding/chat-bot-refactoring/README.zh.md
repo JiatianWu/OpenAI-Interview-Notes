@@ -5,7 +5,7 @@
 <!-- meta:begin -->
 | 题型 | 优先级 | 难度 | 岗位 | 考点 | 形式 |
 | --- | --- | --- | --- | --- | --- |
-| 重构 | ★★★☆☆ | 中等 | SWE | refactoring, oop-design, event-driven, testing | 4 个部分 |
+| 重构 | ★★★☆☆ | 中等 | SWE | refactoring, oop-design, event-driven, testing | 5 个部分 |
 <!-- meta:end -->
 
 ## 题目
@@ -31,11 +31,12 @@
   （缺失、负数、非数字）都不是合法命令。
 - 收到合法命令时，为发送者开启一段在第 `now + n` 分钟结束的专注时段，取代发送者已有的专注时段，并宣布
   发送者和这段时段结束的钟点时间，格式为 `HH:MM`（时段可以跨过午夜：23:50 开始的 20 分钟时段在 00:10
-  结束）。
-- 与此独立，对*每一条*到达的消息——包括这个机器人自己的命令，以及其他机器人的命令——只要原始文本里
-  包含某个用户名作为子串，并且这个用户的专注时段仍在进行（这条消息的 `now` 严格早于时段的结束时刻），
-  机器人就为这个用户追加一行提醒，多个用户按他们第一次开启专注时段的先后顺序排列。这些提醒排在这条消息
-  所有其他机器人的行之前，并且在同一条消息里的 `/focus` 生效之前就已确定。
+  结束）。用户在自己的某段专注时段进行期间处于*离开*（away）状态，也就是在严格早于时段结束时刻的每个
+  `now` 上都是。
+- 与此独立，对*每一条*到达的消息——包括这个机器人自己的命令，以及其他机器人的命令——机器人都会为每个被
+  *提及*（mention）的离开用户作出回应，所谓提及，就是这个用户名作为子串出现在原始文本里：为这个用户追加
+  一行说明其离开状态的提醒，多个用户按他们第一次开启专注时段的先后顺序排列。这些提醒排在这条消息所有
+  其他机器人的行之前，并且在同一条消息里的 `/focus` 生效之前就已确定。
 
 **PollBot**
 
@@ -206,6 +207,8 @@ assert messages == EXPECTED_LOG
    （如果有的话）是什么机制阻止了两个机器人悄悄抢占同一个命令前缀。
 4. 说出两处不经过整个 `handle_message` 就无法单独做单元测试的行为，并解释原因。如果它上方的循环
    （第 15–18 行）在执行到一半时抛出异常，`# CheerBot logic` 之后的那些代码块会发生什么？
+5. 第 17 行用 `user in msg` 判断谁被提及。给出一条消息，让 FocusBot 为一个没有任何人提到过的用户作出
+   回应，并说明为什么这一行为必须在后面的重构中保留下来。
 
 ### Part 2 —— 机器人接口
 
@@ -283,7 +286,62 @@ class EventBus:
 CheerBot: Maya's poll reached 3 votes! Maya's cheer count is now 1.
 ```
 
-### Part 4 —— 测试
+### Part 4 —— 多个频道
+
+服务现在有多个*频道*（channel），每个频道用一个字符串 `channel_id` 命名，每条消息恰好发往其中一个频道。
+频道从第一条发给它的消息起存在。每个频道都有自己的日志，以及自己的三个机器人（带 Part 3 的规则），
+并且每个频道的机器人各自保存自己的状态：欢呼计数、专注时段（所以用户只在开启时段的那个频道里处于离开
+状态）、进行中的投票，以及事件总线。一条消息只会被它所在频道的机器人看到，一个机器人在某个频道里做的
+任何事都不会出现在别的频道里。`now` 是整个服务共用的同一条时间线：不论相邻两条消息发往哪个频道，它都不会
+减小。新增一个频道不需要改任何机器人类，也不需要改分发代码；新增一种机器人，仍然只需把它加进频道启动时
+使用的机器人列表。
+
+```py
+class ChatService:
+    def __init__(self, make_bots: Callable[[Clock], list[ChatBot]]):
+        """make_bots(clock) returns a new list of bots, with state of their own."""
+
+    def send(self, channel_id: str, sender: str, text: str, now: int) -> list[str]:
+        """Delivers the message to channel_id only, creating the channel on its first message;
+        returns that channel's log."""
+
+    def log(self, channel_id: str) -> list[str]:
+        """The log of channel_id; empty for a channel that has not received a message."""
+```
+
+例子：服务按下面的顺序收到这些消息，最后得到这两份日志。
+
+```py
+CHANNEL_SCRIPT = [
+    ("general", "Theo", "/focus 20", 545),
+    ("random", "Priya", "Hey Theo, quick question", 550),
+    ("general", "Priya", "Hey Theo, quick question", 551),
+    ("general", "Noah", "/cheer @Priya", 552),
+    ("random", "Sana", "/cheer @Priya", 553),
+    ("general", "Maya", "/poll Lunch? | Tacos | Pasta", 554),
+    ("random", "Leo", "/vote A", 555),
+]
+```
+
+```text
+general:
+Theo: /focus 20
+FocusBot: Theo is heads-down for 20 min, back at 09:25.
+Priya: Hey Theo, quick question
+FocusBot: Theo is heads-down until 09:25, try again later.
+Noah: /cheer @Priya
+CheerBot: Noah cheers for @Priya! @Priya's cheer count is now 1.
+Maya: /poll Lunch? | Tacos | Pasta
+PollBot: Maya started a poll -- Lunch? [A) Tacos, B) Pasta]
+
+random:
+Priya: Hey Theo, quick question
+Sana: /cheer @Priya
+CheerBot: Sana cheers for @Priya! @Priya's cheer count is now 1.
+Leo: /vote A
+```
+
+### Part 5 —— 测试
 
 用标准库的 `unittest`（用普通函数加 `assert` 也可以）：
 
@@ -291,13 +349,16 @@ CheerBot: Maya's poll reached 3 votes! Maya's cheer count is now 1.
   显式的 `dict`），不经过 `ChatRoom`，覆盖至少一条核心规则，以及至少一种题目规定会被忽略的输入。
 - 写一个端到端测试：新建一个装好三个机器人的 `ChatRoom`，重放 `SCRIPT`，断言得到的日志等于
   `EXPECTED_LOG`。
+- 写一个两个频道的测试：只要两个频道之间共享了任何机器人状态，这个测试就会失败。
 
 ## 参考解答
 
 <details>
 <summary>展开参考解答</summary>
 
-先和面试官确认：格式不对的命令是静默忽略，而不是回复一条错误信息（下面都这样假设）。
+先和面试官确认两点：格式不对的命令是静默忽略，而不是回复一条错误信息；以及（针对 Part 4）机器人的全部状态
+都归属于单个频道（某个频道里的专注时段不会让该用户在别的频道里也处于离开状态），而 `now` 仍是整个服务共用的
+同一条时间线。下面都这样假设。
 
 ### Part 1
 
@@ -315,6 +376,10 @@ CheerBot: Maya's poll reached 3 votes! Maya's cheer count is now 1.
 4. CheerBot 的计数（第 21–38 行）和 PollBot 的投票校验（第 61–71 行）只是同一个函数体里的语句，要运行
    它们只能调用 `handle_message`，连带在共享的全局变量上运行其余代码块。第 15–18 行中途抛出异常时，
    异常会立刻离开 `handle_message`，第 20 行之后的代码块对这条消息都不会运行。
+5. `user in msg` 是子串判断，所以在 `focus_until == {"Theo": 565}` 时，第 561 分钟的消息 `Ask Theodore`
+   包含 `Theo`，会触发提醒，尽管没有人提到过 Theo；任何出现在更长单词里的用户名都会这样。重构后的日志必须
+   与遗留日志逐行一致，所以 Part 2–4 都保留这个判断；改成只匹配完整的 `@name` 提及会改变日志，是另一个
+   需要另行决定的改动（见追问）。
 
 ### Part 2
 
@@ -527,9 +592,49 @@ class RewardedCheerBot(CheerBot):
 
 ### Part 4
 
+Part 2 把每一份状态都通过构造函数交给了机器人，所以一个频道不过是多一个 `ChatRoom`，配上它自己的 `Clock`
+和专为它构造的一组机器人；服务就是一个从频道 id 到聊天室的字典，在第一条消息到达时才创建。只要
+`make_bots` 在每次调用时都把要交出去的东西全部新建（各个字典和 `EventBus`），频道之间就保持独立。事件总线是
+最容易不小心共享的一个：如果只有一条总线，一个频道里决定的投票会传到每个频道的 `RewardedCheerBot`。
+
+```python
+from collections.abc import Callable
+
+
+def make_bots(clock: Clock) -> list[ChatBot]:
+    # warning: build every dict and the bus inside this call, anything created outside is shared by all channels
+    bus = EventBus()
+    return [FocusBot(clock, {}), DecisivePollBot({}, bus), RewardedCheerBot({}, bus)]
+
+
+class ChatService:
+    def __init__(self, make_bots: Callable[[Clock], list[ChatBot]]):
+        """make_bots(clock) returns a new list of bots, with state of their own."""
+        self.make_bots = make_bots
+        self.rooms = {}  # channel_id -> ChatRoom
+
+    def send(self, channel_id: str, sender: str, text: str, now: int) -> list[str]:
+        """Delivers the message to channel_id only, creating the channel on its first message;
+        returns that channel's log."""
+        if channel_id not in self.rooms:
+            clock = Clock()
+            room = ChatRoom(clock)
+            for bot in self.make_bots(clock):
+                room.register(bot)
+            self.rooms[channel_id] = room
+        return self.rooms[channel_id].send(sender, text, now)
+
+    def log(self, channel_id: str) -> list[str]:
+        """The log of channel_id; empty for a channel that has not received a message."""
+        return self.rooms[channel_id].log if channel_id in self.rooms else []
+```
+
+### Part 5
+
 依赖都是构造函数的参数，单元测试只构造一个机器人：`CheerBot({})` 测计数从 1 开始、缺 `@` 被忽略；
 `FocusBot(Clock(now=1430), {})` 测 23:50 起 20 分钟显示为 `00:10`、非数字参数被忽略。端到端测试依次注册
-三个机器人，重放 `SCRIPT` 并与 `EXPECTED_LOG` 比较。
+三个机器人，重放 `SCRIPT` 并与 `EXPECTED_LOG` 比较。频道测试向一个 `ChatService` 的两个频道各发一条
+`/cheer @Priya`，期望两边都是 `is now 1.`；只要共享了任何字典或总线，它就会失败。
 
 ### 追问
 
@@ -537,6 +642,10 @@ class RewardedCheerBot(CheerBot):
   返回说明；`ChatRoom` 和其他机器人都不用改。
 - Part 1 第 3 问里的前缀冲突可以在 `register` 时发现：每个机器人声明自己的命令前缀，前缀已被占用时
   `register` 抛出异常。
+- Part 1 第 5 问里的误报，可以通过要求提及必须是 `@name` 且后面跟一个不可能属于用户名的字符、并且不区分
+  大小写来消除；这会改变日志，所以是需要另行约定的新规则，不属于这次重构。
+- 需要跨频道的状态，比如整个服务共用一份欢呼排行榜，由 `make_bots` 从外部传给每个频道的机器人；工厂函数是
+  唯一决定哪些东西被共享的地方。
 
 <details>
 <summary>验证代码（可运行）</summary>
@@ -545,7 +654,7 @@ class RewardedCheerBot(CheerBot):
 import random
 
 
-# Part 4: two unit tests, each building one bot without ChatRoom, and one end-to-end test
+# Part 5: two unit tests, each building one bot without ChatRoom, one end-to-end test and one for the channels
 def test_cheer_bot():
     bot = CheerBot({})
     assert not bot.can_handle("Iris", "/cheer Kofi")  # no "@": ignored
@@ -567,7 +676,15 @@ def test_script_end_to_end():
     assert room.log == EXPECTED_LOG
 
 
-for test in (test_cheer_bot, test_focus_bot, test_script_end_to_end):
+def test_channels_are_independent():
+    service = ChatService(make_bots)
+    service.send("general", "Noah", "/cheer @Priya", 540)
+    service.send("random", "Sana", "/cheer @Priya", 541)
+    assert service.log("general")[-1].endswith("cheer count is now 1.")
+    assert service.log("random")[-1].endswith("cheer count is now 1.")
+
+
+for test in (test_cheer_bot, test_focus_bot, test_script_end_to_end, test_channels_are_independent):
     test()
 
 
@@ -635,22 +752,17 @@ def handle_message_part3(name, msg, now):
                         f"{author}'s cheer count is now {cheer_counts[author]}.")
 
 
-def part3_bots(clock):
-    bus = EventBus()
-    return [FocusBot(clock, {}), DecisivePollBot({}, bus), RewardedCheerBot({}, bus)]
-
-
 VOTE_HEAVY = ALL_KINDS + ["vote"] * 6                             # so that polls actually reach 3 votes
 decided = 0
 for seed in range(30):
-    fuzz(seed, 400, handle_message_part3, part3_bots, VOTE_HEAVY)
+    fuzz(seed, 400, handle_message_part3, make_bots, VOTE_HEAVY)
     decided += sum("poll reached 3 votes" in line for line in messages)
 assert decided > 100
 print(f"Part 3: 30 seeds x 400 messages, {decided} polls closed, identical to the direct version")
 
 # the script from the statement, then one more vote: the poll is closed, so no line at all
 room = ChatRoom(clock := Clock())
-for bot in part3_bots(clock):
+for bot in make_bots(clock):
     room.register(bot)
 for sender, text, now in SCRIPT + [("Noah", "/vote A", 615)]:
     room.send(sender, text, now)
@@ -674,6 +786,80 @@ bus.subscribe("b", lambda e: seen.append("b1"))
 bus.subscribe("b", lambda e: bus.subscribe("b", lambda e: seen.append("late")))
 bus.publish(Event("a", {}))
 assert seen == ["a1", "b1", "a2"]
+
+
+# Part 4: the statement's example, one log per channel
+CHANNEL_SCRIPT = [
+    ("general", "Theo", "/focus 20", 545),
+    ("random", "Priya", "Hey Theo, quick question", 550),
+    ("general", "Priya", "Hey Theo, quick question", 551),
+    ("general", "Noah", "/cheer @Priya", 552),
+    ("random", "Sana", "/cheer @Priya", 553),
+    ("general", "Maya", "/poll Lunch? | Tacos | Pasta", 554),
+    ("random", "Leo", "/vote A", 555),
+]
+service = ChatService(make_bots)
+for channel_id, sender, text, now in CHANNEL_SCRIPT:
+    service.send(channel_id, sender, text, now)
+assert service.log("general") == [
+    "Theo: /focus 20",
+    "FocusBot: Theo is heads-down for 20 min, back at 09:25.",
+    "Priya: Hey Theo, quick question",
+    "FocusBot: Theo is heads-down until 09:25, try again later.",
+    "Noah: /cheer @Priya",
+    "CheerBot: Noah cheers for @Priya! @Priya's cheer count is now 1.",
+    "Maya: /poll Lunch? | Tacos | Pasta",
+    "PollBot: Maya started a poll -- Lunch? [A) Tacos, B) Pasta]",
+]
+assert service.log("random") == [
+    "Priya: Hey Theo, quick question",
+    "Sana: /cheer @Priya",
+    "CheerBot: Sana cheers for @Priya! @Priya's cheer count is now 1.",
+    "Leo: /vote A",
+]
+assert service.log("elsewhere") == []
+
+
+# Part 4: whatever the interleaving, a channel's log equals what a lone room writes for that channel's
+# own messages, replayed through the legacy code from a clean state
+CHANNELS = ["general", "random", "dev"]
+
+
+def fuzz_channels(seed, n):
+    rng = random.Random(seed)
+    service, sent, now = ChatService(make_bots), {}, 0
+    for _ in range(n):
+        now += rng.choice([0, 1, 5, 15, 120, 700])
+        channel_id = rng.choice(CHANNELS)
+        sender, text = random_message(rng, VOTE_HEAVY)
+        service.send(channel_id, sender, text, now)
+        sent.setdefault(channel_id, []).append((sender, text, now))
+    n_decided = 0
+    for channel_id, channel_messages in sent.items():
+        reset_legacy()
+        for sender, text, now in channel_messages:
+            handle_message_part3(sender, text, now)
+        assert service.log(channel_id) == messages, f"channel {channel_id} differs at seed {seed}"
+        n_decided += sum("poll reached 3 votes" in line for line in messages)
+    return n_decided
+
+
+decided = sum(fuzz_channels(seed, 600) for seed in range(30))
+assert decided > 100
+print(f"Part 4: 30 seeds x 600 messages over {len(CHANNELS)} channels, {decided} polls closed, "
+      "each channel identical to a lone room")
+
+# the trap: one bus for all channels carries a decided poll into the other channels
+shared_bus, isolated = EventBus(), ChatService(make_bots)
+leaky = ChatService(lambda clock: [FocusBot(clock, {}), DecisivePollBot({}, shared_bus),
+                                   RewardedCheerBot({}, shared_bus)])
+for channel_id, sender, text, now in [("dev", "Noah", "hi", 600), ("general", "Maya", "/poll Q? | x | y", 601),
+                                      ("general", "Theo", "/vote A", 602), ("general", "Sana", "/vote A", 603),
+                                      ("general", "Leo", "/vote A", 604), ("dev", "Noah", "hi again", 605)]:
+    leaky.send(channel_id, sender, text, now)
+    isolated.send(channel_id, sender, text, now)
+assert leaky.log("dev")[-1] == "CheerBot: Maya's poll reached 3 votes! Maya's cheer count is now 1."
+assert isolated.log("dev") == ["Noah: hi", "Noah: hi again"]
 ```
 
 </details>

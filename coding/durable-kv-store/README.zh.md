@@ -5,7 +5,7 @@
 <!-- meta:begin -->
 | 题型 | 优先级 | 难度 | 岗位 | 考点 | 形式 |
 | --- | --- | --- | --- | --- | --- |
-| 编程 | ★★★☆☆ | 中等 | SWE · Infra Eng | serialization, persistence, parsing, storage, fault-tolerance | 3 个部分 |
+| 编程 | ★★★★☆ | 中等 | SWE · Infra Eng | serialization, persistence, parsing, storage, fault-tolerance, concurrency | 4 个部分 |
 <!-- meta:end -->
 
 ## 题目
@@ -57,6 +57,9 @@ class FileSystem:
 
 实现 `KVStore`。`save()` 把整个内存映射持久化到 `fs`；在同一个 `fs` 上新建一个 `KVStore` 并调用 `load()` 之后，`get` 返回的必须与那次 `save()` 之前 `put` 的内容完全一致。键没有值时 `get` 返回 `None`；`fs` 上从未保存过任何内容时，`load()` 之后存储为空。后一次 `save()` 完全取代前一次：此后 `load()` 还原的只是后一次保存的映射。
 
+32 位整数与它的 4 个字节之间的互相转换，可能由现成的两个 helper 提供；这里由 `int.to_bytes` 和 `int.from_bytes`
+承担这项工作，长度用 4 字节存放，就足以表示任何短于 4 GiB 的字符串。
+
 ```py
 class KVStore:
     def __init__(self, fs: FileSystem):
@@ -90,8 +93,9 @@ store.save()
 
 ### Part 2 —— 有大小上限的文件与被中断的保存
 
-现在 `fs` 是 `FileSystem(max_file_size=...)`，只要 `data` 的长度超过上限，`fs.write` 就抛出异常。`ChunkedKVStore` 的接口和约定与 `KVStore` 相同，此外还要满足：
+现在 `fs` 是 `FileSystem(max_file_size=...)`，只要 `data` 的长度超过上限，`fs.write` 就抛出异常；常见的上限是 1 KiB，即 `max_file_size=1024`。`ChunkedKVStore` 的接口和约定与 `KVStore` 相同，此外还要满足：
 
+- 保存的数据被切成若干*分片*（chunk），每个分片存成一个不超过上限的文件，另有一个单独的*元数据文件*（metadata file）告诉 `load()` 该读哪些分片文件、按什么顺序读。`load()` 先读元数据文件，再读各个分片，并在解析*之前*把它们的内容拼接起来：一条记录可能起于一个分片、止于下一个分片，所以分片的边界可能落在长度字段、键或值的中间。
 - 单个键或值本身就比 `max_file_size` 长时，仍然要能原样往返。
 - `save()` 返回时，`fs.list()` 里的每个文件都必须是 `load()` 还原刚保存的这份数据时要用到的——更早的保存留下的文件，无论那次保存是完成了还是被中断了，都要清掉。
 - `save()` 可能被中断：进程可能在它对 `fs` 的任意一次调用之前或之后崩溃（不会在一次调用的中间崩溃，因为 `write` 和 `delete` 是*原子*（atomic）的）。此后在同一个 `fs` 上新建实例并调用 `load()`，得到的要么完整地是被中断的这次 `save()` 的映射，要么是这次 `save()` 开始之前 `load()` 本来会得到的内容（从未保存过就是空存储）——不能是两次保存的混合，也不能抛出异常。
@@ -116,9 +120,25 @@ class ChunkedKVStore:
         """Replaces the in-memory store with what fs currently holds."""
 ```
 
-例如，`max_file_size=64`，键值对多到整个存储有几百字节，`save()` 就必须产生不止一个文件；而在一个全新的 `ChunkedKVStore(fs)` 上调用 `load()`，每一对键值都必须原样返回。
+例如，`max_file_size=1024`，键值对多到整个存储有几千字节，`save()` 就必须产生不止一个分片文件，每个都不超过 1024 字节；而在一个全新的 `ChunkedKVStore(fs)` 上调用 `load()`，每一对键值都必须原样返回，哪怕分片边界正好落在某个长度字段里或某个值的中间。
 
-### Part 3 —— 只追加日志与崩溃恢复
+### Part 3 —— 线程安全（口头讨论，不写代码）
+
+多个线程共享同一个 `ChunkedKVStore` 实例，随时以任意顺序调用 `put`、`get`、`save` 和 `load`。这一部分不写代码，
+口头回答，共有四问。
+
+1. 对于 Part 1 和 Part 2 的代码，这些调用的哪些交错执行方式会出错？每一种会对内存里的映射、`fs` 上的文件或调用方
+   造成什么后果？
+2. 在有 `put` 同时运行的情况下，`save()` 对它写出的数据应当保证什么？
+3. 比较三种设计：给每个方法加同一把锁；*读写锁*（readers-writer lock，同一时刻允许任意多个读者，或者只允许一个写者）；
+   以及先在锁内取一份*快照*（snapshot，即映射的一份拷贝），再在不持锁的情况下把快照写出去。对每一种，哪些调用可以
+   同时运行，哪些要等待？
+4. `save()` 要拿哪些锁，按什么顺序，各自保护什么？
+
+可以拿来推演的场景：线程 A 正在 `save()` 里，刚把映射转成字节转到一半，这时线程 B 用一个新键调用 `put`，线程 C
+又调用了 `save()`。
+
+### Part 4 —— 只追加日志与崩溃恢复
 
 `LogKVStore` 没有 `save()`：`put` 和 `delete` 一返回就已经持久化。两者都不能重写已经存下的内容——每次操作只用一次 `fs.append` 把自己记下来，写入的大小只取决于这次操作自己的键和值，因此 `put`、`delete`、`get` 各自的耗时都必须与日志里已有多少条记录无关。新实例通过 `load()` 恢复，`load()` 必须在 $O(N)$ 时间内重放完 $N$ 条记录的日志，而不是 $O(N^2)$。这里的 `fs` 是普通的 `FileSystem()`，没有大小上限。
 
@@ -159,7 +179,7 @@ class LogKVStore:
 
 ### Part 1
 
-像 `key + ":" + value + "\n"` 这样用分隔符拼接的格式，键或值里一旦含有分隔符就有歧义。转义在原理上能解决，但转义字符自身在每一处出现时也都要转义，很容易写出隐蔽的错误。*长度前缀*（length-prefixed）编码从根本上避开了这个问题：每个字符串前面先写它占多少字节，读取时不需要在数据里寻找分隔符，也就没有哪种字节序列是不允许出现的。下面的实现在每个字符串前放一个定长 8 字节、大端序的长度。
+像 `key + ":" + value + "\n"` 这样用分隔符拼接的格式，键或值里一旦含有分隔符就有歧义。转义在原理上能解决，但转义字符自身在每一处出现时也都要转义，很容易写出隐蔽的错误。*长度前缀*（length-prefixed）编码从根本上避开了这个问题：每个字符串前面先写它占多少字节，读取时不需要在数据里寻找分隔符，也就没有哪种字节序列是不允许出现的。下面的实现在每个字符串前放一个定长 8 字节、大端序的长度；32 位整数转换 helper 对应的 4 字节，对短于 4 GiB 的字符串也够用。
 
 ```python
 INT_SIZE = 8  # every integer we store (string length, record length, manifest field) is 8 bytes, big-endian
@@ -222,9 +242,9 @@ class KVStore:
 
 ### Part 2
 
-Part 1 序列化出的字节串与文件无关，满足上限最简单的办法就是保持这一点：先序列化，再按固定偏移切片。比 `max_file_size` 还长的键或值不需要特殊处理，因为切片时根本不看记录的边界；`load()` 把各段拼起来，交给 Part 1 的 `_deserialize_store`。
+Part 1 序列化出的字节串与文件无关，满足上限最简单的办法就是保持这一点：先序列化，再按固定偏移切片。比 `max_file_size` 还长的键或值不需要特殊处理，因为切片时根本不看记录的边界。代价是一条记录可能横跨两个分片，所以 `load()` 先把全部分片拼起来，再把整个字节串交给 Part 1 的 `_deserialize_store`；逐个分片解析会碰到被切成两半的长度字段或字符。`save` 和 `load` 只是 `_write_snapshot` 与 `_read_snapshot` 的薄封装，后两者负责把一个普通的 dict 写入文件或从文件读回。
 
-需要小心的是被中断的 `save()`。如果每次保存都原地覆盖 `chunk_0`、`chunk_1`……，写到一半崩溃就会留下新旧混杂的分片，`load()` 会拼出一个从未存在过的存储。所以分片的文件名里带一个*代*（generation）号，再用一个很小的*清单*（manifest）文件记录当前是哪一代、有几个分片。`save()` 从清单读出当前的代号 $g$，把全部分片写在 $g + 1$ 名下，然后写清单，最后才删除旧文件。对 `fs` 的每次调用都是原子的，崩溃只会落在两次调用之间，因此只有两种情形。清单写入之前：清单仍指向第 $g$ 代，这一代的文件这次保存没有碰过，`load()` 得到上一次保存的内容。清单写入之后：新清单提到的分片都已就位，`load()` 得到新的内容，删除进行到哪一步都不影响。写清单的那一次调用就是提交点。
+需要小心的是被中断的 `save()`。如果每次保存都原地覆盖 `chunk_0`、`chunk_1`……，写到一半崩溃就会留下新旧混杂的分片，`load()` 会拼出一个从未存在过的存储。所以分片的文件名里带一个*代*（generation）号，再用一个很小的*清单*（manifest，也就是元数据文件）记录当前是哪一代、有几个分片。`save()` 从清单读出当前的代号 $g$，把全部分片写在 $g + 1$ 名下，然后写清单，最后才删除旧文件。对 `fs` 的每次调用都是原子的，崩溃只会落在两次调用之间，因此只有两种情形。清单写入之前：清单仍指向第 $g$ 代，这一代的文件这次保存没有碰过，`load()` 得到上一次保存的内容。清单写入之后：新清单提到的分片都已就位，`load()` 得到新的内容，删除进行到哪一步都不影响。写清单的那一次调用就是提交点。
 
 被中断的保存会留下不属于任何清单的分片文件，而下一次保存用的还是同一个代号 $g + 1$。这不会误导 `load()`，因为一次保存在提交之前会把清单将要提到的每个分片重新写一遍；但下标更大的残留文件会永远留下，崩溃发生在删除阶段时没删完的第 $g$ 代分片也一样。所以清理时删除的是新一代之外的全部分片文件，而不只是第 $g$ 代的。
 
@@ -253,6 +273,13 @@ class ChunkedKVStore(KVStore):
     def save(self) -> None:
         """Persists the entire in-memory store to fs, never writing more than fs.max_file_size
         bytes to any single file."""
+        self._write_snapshot(self._data)
+
+    def load(self) -> None:
+        """Replaces the in-memory store with what fs currently holds."""
+        self._data = self._read_snapshot()
+
+    def _write_snapshot(self, data: dict[str, str]) -> None:
         # we write the chunks under a new generation, then the manifest, then we delete
         # a crash before the manifest write: the manifest still names the old generation, which we never touched
         # a crash after it: every chunk the new manifest names is already in place
@@ -260,7 +287,7 @@ class ChunkedKVStore(KVStore):
         generation = 0 if old_manifest is None else _decode_manifest(old_manifest)[0] + 1  # warning: never the live one
 
         # first the chunks, the serialized bytes sliced at fixed offsets
-        blob = _serialize_store(self._data)
+        blob = _serialize_store(data)
         cap = self.fs.max_file_size or len(blob)  # no cap: a single chunk
         chunks = [blob[i:i + cap] for i in range(0, len(blob), cap)] if blob else []
         chunk_names = [f"chunk_{generation}_{i}" for i in range(len(chunks))]
@@ -278,20 +305,84 @@ class ChunkedKVStore(KVStore):
             if name.startswith("chunk_") and name not in keep:
                 self.fs.delete(name)
 
-    def load(self) -> None:
-        """Replaces the in-memory store with what fs currently holds."""
+    def _read_snapshot(self) -> dict[str, str]:
         manifest = self.fs.read(self.MANIFEST)
         if manifest is None:  # nothing was ever saved
-            self._data = {}
-            return
+            return {}
         generation, n_chunks, total_length, checksum = _decode_manifest(manifest)
         blob = b"".join(self.fs.read(f"chunk_{generation}_{i}") or b"" for i in range(n_chunks))
         if len(blob) != total_length or zlib.crc32(blob) != checksum:  # no crash causes this, only outside damage
             raise CorruptStoreError("chunk contents do not match the manifest")
-        self._data = _deserialize_store(blob)
+        return _deserialize_store(blob)
 ```
 
 ### Part 3
+
+这一部分是口头回答，不要求写代码；文末的代码只是说明锁加在哪里。回答是一段论证：先讲有哪些竞态，再讲 `save()` 应当保证什么，最后讲用哪些锁来做到。
+
+**竞态。** `put` 和 `get` 碰的是映射，`save` 读映射并写 `fs`，`load` 读 `fs` 并替换映射。
+
+- `save` 对 `put`。`_serialize_store` 遍历映射时，另一个线程往里插入。CPython 会抛出
+  `RuntimeError: dictionary changed size during iteration`；别的运行时里，遍历会错乱甚至崩溃。即使什么也没抛，写出的
+  字节也不是映射在某一个时刻的样子。
+- `save` 对 `save`。两者都从清单读出代号 $g$，都把分片写在 $g + 1$ 名下，于是分片互相覆盖。最后落盘的那份清单描述的是
+  它自己那次保存，却压在两次保存混杂的分片上，下一次 `load()` 会抛出 `CorruptStoreError`。
+- `load` 对 `save`。一次 `save` 的清理会删掉某个 `load` 刚从清单里选定的那一代，`load` 随后读到的就是缺失的分片。
+  共用同一个 `fs` 的两个实例或两个进程之间，同样存在这个竞态。
+- `get` 或 `put` 对 `load`。`load` 先建好一个新 dict，再用一次赋值替换 `self._data`，所以读者看到的是旧映射或新映射，
+  绝不会是填了一半的。恰好在替换前落在旧 dict 上的 `put` 会丢失，这是合法的顺序：该 `put` 发生在 `load` 之前。
+- `put` 对 `put` 或 `get`。CPython 里，单个 dict 操作因为 GIL 而是原子的。这是实现细节，不是约定，所以只能当作
+  脚注，不能成为不加锁的理由。
+
+**保证。** `save()` 写出的是映射在它被调用到它返回之间某一个时刻的样子。在调用之前已经返回的 `put` 一定在文件里，
+与它重叠的 `put` 可能在、也可能不在，而从未存在过的状态绝不会被写出。
+
+| 设计 | 可以同时运行 | 要等待 |
+| --- | --- | --- |
+| 每个方法加同一把锁 | 没有 | 所有调用，要等一次 `save` 的整个磁盘操作 |
+| 读写锁 | `get` 与 `get`，以及 `get` 与只读映射的 `save` | 一次完整的 `save` 期间的 `put` 和 `load`；锁还要避免写者饿死 |
+| 先快照，再写 | `get`、`put` 与 `save` 的文件操作 | 只有拷贝本身，内存速度下 $O(n)$ |
+
+单把锁是正确的，也是应当先说的。读写锁收益不大：`get` 只是一次字典查找，时间花在 `save` 的文件写入上，而 `save`
+作为读者，仍然让每个 `put` 在这整段时间里等着。先快照再写消除了这段等待。值是不可变的 `str`，所以在锁内做一次浅拷贝就是
+一份真正的快照，序列化和每一次 `fs` 调用都在放锁之后进行；这期间到达的 `put` 属于下一次 `save`。
+
+**锁。** 两把。`_lock` 保护映射，只在做内存操作时持有（拷贝也算），绝不跨越对 `fs` 的调用。`_save_lock` 让 `save` 和
+`load` 在“读清单、写分片、写清单、清理”这整个过程中互斥：代号来自清单，而且清理不能删掉 `load` 正在读的东西。加锁
+顺序固定，先 `_save_lock` 后 `_lock`，没有线程会持有其中一把去等另一把，所以不会死锁。
+
+```python
+import threading
+
+
+class ThreadSafeKVStore(ChunkedKVStore):
+    def __init__(self, fs: FileSystem):
+        super().__init__(fs)
+        self._lock = threading.Lock()  # guards self._data; never held across a call on fs
+        self._save_lock = threading.Lock()  # save and load exclude each other; always taken before self._lock
+
+    def put(self, key: str, value: str) -> None:
+        with self._lock:
+            super().put(key, value)
+
+    def get(self, key: str) -> str | None:
+        with self._lock:
+            return super().get(key)
+
+    def save(self) -> None:
+        with self._save_lock:  # warning: two saves would both pick generation g + 1 and overwrite each other's chunks
+            with self._lock:
+                snapshot = dict(self._data)  # strs are immutable, so a shallow copy is a snapshot
+            self._write_snapshot(snapshot)  # warning: the map is unlocked here, puts go on during the disk work
+
+    def load(self) -> None:
+        with self._save_lock:  # warning: a save's cleanup would delete the chunks this load is about to read
+            data = self._read_snapshot()
+            with self._lock:
+                self._data = data  # we build the whole dict first and swap it in with one assignment
+```
+
+### Part 4
 
 每次 `put` 或 `delete` 向同一个日志文件追加一条*记录*（record），`load()` 按顺序重放这些记录。删除是一种单独的记录类型（*墓碑*，tombstone），而不是写入空值，因为 `put(key, "")` 是合法的、含义不同的操作。
 
@@ -373,12 +464,17 @@ class LogKVStore(KVStore):
 - 真实的文件系统上，原地覆盖一个文件不是原子的。与这里的 `fs.write` 等价的做法是先写临时文件、`fsync`，再 `rename` 覆盖旧文件名；追加也要在 `fsync` 之后才算持久。
 - 变长整数（varint，每字节存 7 位）能把短字符串的长度开销从 8 字节降到 1 字节，代价是解码要写循环，而不是一次切片。
 - Bitcask 在内存里只保留从键到文件偏移量的索引，值在需要时才从日志里读，因此全部的值不必放得进内存。
+- 跨进程时两把锁都帮不上忙。可以在 `save` 和 `load` 外面套一把操作系统的文件锁，或者让 `load` 在发现缺分片时重新读一遍
+  清单；Part 2 的提交点保证这样重试是安全的。
+- 持久化（写时复制，copy-on-write）的映射能让加锁期间的快照从 $O(n)$ 变成 $O(1)$。
+- Part 4 的日志放到多线程下，需要用一把锁把“追加，再更新映射”整体包住，使日志里的顺序与映射里的顺序一致。
 
 <details>
 <summary>验证代码（可运行）</summary>
 
 ```python
 import random
+import sys
 
 # --- Part 1: round-trip with adversarial strings ---
 WEIRD = ["", "a", "a:b", "a,b", "a=b", "key\nwith\nnewlines", "\x00null\x00byte", "\x00" * 12,
@@ -555,7 +651,148 @@ for damage in ["flip", "delete"]:
     except CorruptStoreError:
         pass
 
-# --- Part 3: replay against a plain dict, a cut at every byte, damaged tails, compaction ---
+# --- Part 3: a put in the middle of a save, or a save inside a save, breaks the unguarded store ---
+class LatePut(str):
+    """A key that lets another thread's put land in the middle of the serialization pass."""
+    target = None
+
+    def encode(self, *args, **kwargs):
+        if LatePut.target is not None:
+            LatePut.target.put("late", "x")
+        return super().encode(*args, **kwargs)
+
+
+for store_cls, guarded in [(ChunkedKVStore, False), (ThreadSafeKVStore, True)]:
+    fs = FileSystem(max_file_size=64)
+    store = store_cls(fs)
+    store.put(LatePut("a"), "1")
+    store.put("b", "2")
+    LatePut.target = store
+    try:
+        store.save()
+        raised = False
+    except RuntimeError:                         # dictionary changed size during iteration
+        raised = True
+    LatePut.target = None
+    assert raised != guarded
+    if guarded:                                  # the put missed this save and belongs to the next one
+        assert saved(fs) == {"a": "1", "b": "2"} and store.get("late") == "x"
+
+
+class InterleavingFS(FileSystem):
+    """After the first chunk write it runs hook(): as if another thread's whole call landed right there."""
+
+    def __init__(self, max_file_size=None):
+        super().__init__(max_file_size)
+        self.hook = None
+
+    def write(self, name, data):
+        super().write(name, data)
+        if self.hook is not None and name.startswith("chunk_"):
+            hook, self.hook = self.hook, None
+            hook()
+
+
+fs = InterleavingFS(max_file_size=64)
+store_a, store_b = ChunkedKVStore(fs), ChunkedKVStore(fs)
+for i in range(20):
+    store_a.put(f"a{i}", "x" * 20)
+store_b.put("b", "y" * 200)
+fs.hook = store_b.save                           # the whole save of b lands inside the save of a
+store_a.save()
+try:
+    saved(fs)
+    raise AssertionError("expected CorruptStoreError")
+except CorruptStoreError:                        # a's manifest over chunks of both saves
+    pass
+
+
+def run_inside_save(store, call):
+    """Starts call() in another thread right after the first chunk write of store.save(); it must wait."""
+    worker = threading.Thread(target=call)
+
+    def hook():
+        store.put("b", "y" * 200)                # a put may run during the disk work
+        worker.start()
+        worker.join(timeout=0.2)
+        assert worker.is_alive()                 # a second save, or a load, waits for the first save
+    store.fs.hook = hook
+    store.save()
+    worker.join()
+
+
+for name in ["save", "load"]:
+    fs = InterleavingFS(max_file_size=64)
+    store = ThreadSafeKVStore(fs)
+    for i in range(20):
+        store.put(f"a{i}", "x" * 20)
+    run_inside_save(store, getattr(store, name))
+    assert saved(fs) == store._data and set(fs.list()) == needed_files(fs)
+
+
+class RecordingStore(ThreadSafeKVStore):
+    """Remembers every snapshot that save() writes, in the order the saves commit."""
+
+    def __init__(self, fs):
+        super().__init__(fs)
+        self.recorded = []
+
+    def _write_snapshot(self, data):
+        self.recorded.append(dict(data))
+        super()._write_snapshot(data)
+
+
+N_WRITERS, N_PUTS, N_SAVES = 4, 1000, 8
+fs = FileSystem(max_file_size=1024)
+shared = RecordingStore(fs)
+failures = []
+
+
+def write_keys(i):
+    for j in range(N_PUTS):
+        shared.put(f"w{i}_{j}", str(j))
+
+
+def save_often():
+    try:
+        for _ in range(N_SAVES):
+            shared.save()
+    except Exception as e:
+        failures.append(e)
+
+
+switch_interval = sys.getswitchinterval()
+sys.setswitchinterval(1e-6)                      # we force a thread switch every few bytecodes
+try:
+    threads = [threading.Thread(target=write_keys, args=(i,)) for i in range(N_WRITERS)]
+    threads += [threading.Thread(target=save_often) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+finally:
+    sys.setswitchinterval(switch_interval)
+assert not failures and len(shared.recorded) == 2 * N_SAVES
+
+
+def is_point_in_time(snapshot):
+    """Writer i puts w<i>_0, w<i>_1, ... in order, so a map as of one instant holds a prefix of each run."""
+    for i in range(N_WRITERS):
+        n_seen = sum(key.startswith(f"w{i}_") for key in snapshot)
+        if any(f"w{i}_{j}" not in snapshot for j in range(n_seen)):
+            return False
+    return True
+
+
+assert all(is_point_in_time(snapshot) for snapshot in shared.recorded)
+assert saved(fs) == shared.recorded[-1] and set(fs.list()) == needed_files(fs)    # the last commit is on disk, nothing is left over
+shared.save()
+assert saved(fs) == shared._data and len(shared._data) == N_WRITERS * N_PUTS
+reloaded = ThreadSafeKVStore(fs)
+reloaded.load()
+assert reloaded._data == shared._data
+
+# --- Part 4: replay against a plain dict, a cut at every byte, damaged tails, compaction ---
 SMALL = [w for w in WEIRD if len(w) < 50]
 fs_log = FileSystem()
 log_writer = LogKVStore(fs_log)

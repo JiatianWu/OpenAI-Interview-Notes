@@ -5,7 +5,7 @@
 <!-- meta:begin -->
 | Type | Priority | Difficulty | Roles | Topics | Format |
 | --- | --- | --- | --- | --- | --- |
-| Refactoring | ★★★☆☆ | Medium | SWE | refactoring, oop-design, event-driven, testing | 4 parts |
+| Refactoring | ★★★☆☆ | Medium | SWE | refactoring, oop-design, event-driven, testing | 5 parts |
 <!-- meta:end -->
 
 ## Problem
@@ -35,13 +35,13 @@ Three bots are registered.
 - On a valid command, starts a focus session for the sender that ends at minute `now + n`,
   replacing any session the sender already has, and announces the sender and the time of day the
   session ends at, formatted `HH:MM` (a session can run past midnight: one started at 23:50 for 20
-  minutes ends at 00:10).
+  minutes ends at 00:10). A user is *away* while a session of theirs is running, that is, at every
+  `now` strictly before the session's end.
 - Independently of that, on *every* incoming message — including this bot's own command and every
-  other bot's — for every user whose name appears as a substring of the raw text and whose session
-  is still running (this message's `now` strictly before the session's end), the bot appends one
-  reminder line, in the order those users first ever started a session. Reminders come before
-  every other bot's line for the message, and are decided before a `/focus` in the same message
-  takes effect.
+  other bot's — the bot answers for each away user who is *mentioned*, meaning the user's name appears
+  as a substring of the raw text: it appends one reminder line stating that user's away status, in
+  the order those users first ever started a session. Reminders come before every other bot's line
+  for the message, and are decided before a `/focus` in the same message takes effect.
 
 **PollBot**
 
@@ -218,6 +218,8 @@ Answer the following, each grounded in specific lines of the code above.
 4. Name two pieces of behavior that cannot be unit-tested without exercising all of
    `handle_message`, and explain why. What happens to the blocks after `# CheerBot logic` if the
    loop above it (lines 15-18) were to raise an exception partway through?
+5. Line 17 decides who is mentioned with `user in msg`. Give a message that makes FocusBot answer
+   for a user whom nobody mentioned, and say why this behavior must survive the refactoring below.
 
 ### Part 2 — A bot interface
 
@@ -299,7 +301,64 @@ the new rule, the log is `EXPECTED_LOG` followed by one more line:
 CheerBot: Maya's poll reached 3 votes! Maya's cheer count is now 1.
 ```
 
-### Part 4 — Testing
+### Part 4 — Multiple channels
+
+The service now hosts several *channels*, each named by a string `channel_id`, and a message is sent
+to exactly one of them. A channel exists from the first message sent to it. Each channel has its own
+log and its own three bots with the rule of Part 3, and each channel's bots keep state of their own:
+the cheer counts, the focus sessions (so a user is away only in the channel where they started the
+session), the poll in progress and the event bus. A message is seen only by the bots of its channel,
+and nothing a bot does in one channel shows in another. `now` is one timeline for the whole service:
+it never decreases from one message to the next, whichever channel they go to. Adding a channel
+changes no bot class and no dispatch code, and a new bot type still joins by being added to the list
+of bots a channel starts with.
+
+```py
+class ChatService:
+    def __init__(self, make_bots: Callable[[Clock], list[ChatBot]]):
+        """make_bots(clock) returns a new list of bots, with state of their own."""
+
+    def send(self, channel_id: str, sender: str, text: str, now: int) -> list[str]:
+        """Delivers the message to channel_id only, creating the channel on its first message;
+        returns that channel's log."""
+
+    def log(self, channel_id: str) -> list[str]:
+        """The log of channel_id; empty for a channel that has not received a message."""
+```
+
+Example: the service receives the messages below in this order and ends with these two logs.
+
+```py
+CHANNEL_SCRIPT = [
+    ("general", "Theo", "/focus 20", 545),
+    ("random", "Priya", "Hey Theo, quick question", 550),
+    ("general", "Priya", "Hey Theo, quick question", 551),
+    ("general", "Noah", "/cheer @Priya", 552),
+    ("random", "Sana", "/cheer @Priya", 553),
+    ("general", "Maya", "/poll Lunch? | Tacos | Pasta", 554),
+    ("random", "Leo", "/vote A", 555),
+]
+```
+
+```text
+general:
+Theo: /focus 20
+FocusBot: Theo is heads-down for 20 min, back at 09:25.
+Priya: Hey Theo, quick question
+FocusBot: Theo is heads-down until 09:25, try again later.
+Noah: /cheer @Priya
+CheerBot: Noah cheers for @Priya! @Priya's cheer count is now 1.
+Maya: /poll Lunch? | Tacos | Pasta
+PollBot: Maya started a poll -- Lunch? [A) Tacos, B) Pasta]
+
+random:
+Priya: Hey Theo, quick question
+Sana: /cheer @Priya
+CheerBot: Sana cheers for @Priya! @Priya's cheer count is now 1.
+Leo: /vote A
+```
+
+### Part 5 — Testing
 
 Using the standard library's `unittest` (plain functions with `assert` work too):
 
@@ -308,14 +367,17 @@ Using the standard library's `unittest` (plain functions with `assert` work too)
   covering at least one core rule and at least one input the bot is specified to ignore.
 - Write one end-to-end test that builds a fresh `ChatRoom` with the three bots, replays `SCRIPT`,
   and asserts the resulting log equals `EXPECTED_LOG`.
+- Write one test with two channels that fails if any bot state is shared between them.
 
 ## Reference solution
 
 <details>
 <summary>Show the reference solution</summary>
 
-Confirm with the interviewer that a malformed command is silently ignored rather than answered
-with an error (assumed below).
+Confirm two points with the interviewer: that a malformed command is silently ignored rather than
+answered with an error, and, for Part 4, that all bot state belongs to a single channel (a focus
+session in one channel does not make the user away in another) while `now` stays one timeline for the
+whole service. Both are assumed below.
 
 ### Part 1
 
@@ -339,6 +401,11 @@ with an error (assumed below).
    one function body; the only way to run them is `handle_message`, which also runs every other
    block against the shared globals. If lines 15-18 raised partway through, the exception would
    leave `handle_message` at once and none of the blocks from line 20 on would run for that message.
+5. `user in msg` is a substring test, so with `focus_until == {"Theo": 565}` the message `Ask Theodore`
+   at minute 561 contains `Theo` and draws the reminder, although nobody mentioned Theo; any name
+   inside a longer word does the same. The refactored log must equal the legacy log line for line, so
+   Parts 2-4 keep this test; matching whole `@name` mentions would change the log and is a separate
+   decision (see the follow-ups).
 
 ### Part 2
 
@@ -555,11 +622,53 @@ class RewardedCheerBot(CheerBot):
 
 ### Part 4
 
+Part 2 handed every piece of state to the bots through their constructors, so a channel is nothing but
+one more `ChatRoom` with a `Clock` and a list of bots built for it, and the service is a dictionary
+from channel id to room, filled on the first message. The channels stay independent as long as
+`make_bots` builds everything it hands out on each call, the dicts and the `EventBus`. The bus is the
+one that is easy to share by accident: with a single bus, a poll decided in one channel would reach
+the `RewardedCheerBot` of every channel.
+
+```python
+from collections.abc import Callable
+
+
+def make_bots(clock: Clock) -> list[ChatBot]:
+    # warning: build every dict and the bus inside this call, anything created outside is shared by all channels
+    bus = EventBus()
+    return [FocusBot(clock, {}), DecisivePollBot({}, bus), RewardedCheerBot({}, bus)]
+
+
+class ChatService:
+    def __init__(self, make_bots: Callable[[Clock], list[ChatBot]]):
+        """make_bots(clock) returns a new list of bots, with state of their own."""
+        self.make_bots = make_bots
+        self.rooms = {}  # channel_id -> ChatRoom
+
+    def send(self, channel_id: str, sender: str, text: str, now: int) -> list[str]:
+        """Delivers the message to channel_id only, creating the channel on its first message;
+        returns that channel's log."""
+        if channel_id not in self.rooms:
+            clock = Clock()
+            room = ChatRoom(clock)
+            for bot in self.make_bots(clock):
+                room.register(bot)
+            self.rooms[channel_id] = room
+        return self.rooms[channel_id].send(sender, text, now)
+
+    def log(self, channel_id: str) -> list[str]:
+        """The log of channel_id; empty for a channel that has not received a message."""
+        return self.rooms[channel_id].log if channel_id in self.rooms else []
+```
+
+### Part 5
+
 Dependencies are constructor arguments, so a unit test builds just one bot: `CheerBot({})` checks
 that the count starts at 1 and that a missing `@` is ignored; `FocusBot(Clock(now=1430), {})` checks
 that 20 minutes from 23:50 shows as `00:10` and that a non-numeric argument is ignored. The
 end-to-end test registers the three bots in turn, replays `SCRIPT`, and compares the log with
-`EXPECTED_LOG`.
+`EXPECTED_LOG`. The channel test sends `/cheer @Priya` to two channels of a `ChatService` and expects
+`is now 1.` in both, which fails as soon as a dict or a bus is shared.
 
 ### Follow-ups
 
@@ -567,6 +676,12 @@ end-to-end test registers the three bots in turn, replays `SCRIPT`, and compares
   return the usage text where the parser gives `None`; `ChatRoom` and the other bots do not change.
 - The prefix collision from Part 1, question 3 can be caught at `register`: each bot declares its
   command prefixes, and `register` raises if one is already taken.
+- The false replies from Part 1, question 5 go away if a mention must be `@name` followed by a
+  character that cannot be part of a name, compared case-insensitively; that changes the log, so it is
+  a new rule to agree on, not part of the refactoring.
+- State that should span channels, such as one cheer leaderboard for the whole service, is passed to
+  every channel's bots by `make_bots` from the outside; the factory is the one place that decides
+  what is shared.
 
 <details>
 <summary>Checks (runnable)</summary>
@@ -575,7 +690,7 @@ end-to-end test registers the three bots in turn, replays `SCRIPT`, and compares
 import random
 
 
-# Part 4: two unit tests, each building one bot without ChatRoom, and one end-to-end test
+# Part 5: two unit tests, each building one bot without ChatRoom, one end-to-end test and one for the channels
 def test_cheer_bot():
     bot = CheerBot({})
     assert not bot.can_handle("Iris", "/cheer Kofi")  # no "@": ignored
@@ -597,7 +712,15 @@ def test_script_end_to_end():
     assert room.log == EXPECTED_LOG
 
 
-for test in (test_cheer_bot, test_focus_bot, test_script_end_to_end):
+def test_channels_are_independent():
+    service = ChatService(make_bots)
+    service.send("general", "Noah", "/cheer @Priya", 540)
+    service.send("random", "Sana", "/cheer @Priya", 541)
+    assert service.log("general")[-1].endswith("cheer count is now 1.")
+    assert service.log("random")[-1].endswith("cheer count is now 1.")
+
+
+for test in (test_cheer_bot, test_focus_bot, test_script_end_to_end, test_channels_are_independent):
     test()
 
 
@@ -665,22 +788,17 @@ def handle_message_part3(name, msg, now):
                         f"{author}'s cheer count is now {cheer_counts[author]}.")
 
 
-def part3_bots(clock):
-    bus = EventBus()
-    return [FocusBot(clock, {}), DecisivePollBot({}, bus), RewardedCheerBot({}, bus)]
-
-
 VOTE_HEAVY = ALL_KINDS + ["vote"] * 6                             # so that polls actually reach 3 votes
 decided = 0
 for seed in range(30):
-    fuzz(seed, 400, handle_message_part3, part3_bots, VOTE_HEAVY)
+    fuzz(seed, 400, handle_message_part3, make_bots, VOTE_HEAVY)
     decided += sum("poll reached 3 votes" in line for line in messages)
 assert decided > 100
 print(f"Part 3: 30 seeds x 400 messages, {decided} polls closed, identical to the direct version")
 
 # the script from the statement, then one more vote: the poll is closed, so no line at all
 room = ChatRoom(clock := Clock())
-for bot in part3_bots(clock):
+for bot in make_bots(clock):
     room.register(bot)
 for sender, text, now in SCRIPT + [("Noah", "/vote A", 615)]:
     room.send(sender, text, now)
@@ -704,6 +822,80 @@ bus.subscribe("b", lambda e: seen.append("b1"))
 bus.subscribe("b", lambda e: bus.subscribe("b", lambda e: seen.append("late")))
 bus.publish(Event("a", {}))
 assert seen == ["a1", "b1", "a2"]
+
+
+# Part 4: the statement's example, one log per channel
+CHANNEL_SCRIPT = [
+    ("general", "Theo", "/focus 20", 545),
+    ("random", "Priya", "Hey Theo, quick question", 550),
+    ("general", "Priya", "Hey Theo, quick question", 551),
+    ("general", "Noah", "/cheer @Priya", 552),
+    ("random", "Sana", "/cheer @Priya", 553),
+    ("general", "Maya", "/poll Lunch? | Tacos | Pasta", 554),
+    ("random", "Leo", "/vote A", 555),
+]
+service = ChatService(make_bots)
+for channel_id, sender, text, now in CHANNEL_SCRIPT:
+    service.send(channel_id, sender, text, now)
+assert service.log("general") == [
+    "Theo: /focus 20",
+    "FocusBot: Theo is heads-down for 20 min, back at 09:25.",
+    "Priya: Hey Theo, quick question",
+    "FocusBot: Theo is heads-down until 09:25, try again later.",
+    "Noah: /cheer @Priya",
+    "CheerBot: Noah cheers for @Priya! @Priya's cheer count is now 1.",
+    "Maya: /poll Lunch? | Tacos | Pasta",
+    "PollBot: Maya started a poll -- Lunch? [A) Tacos, B) Pasta]",
+]
+assert service.log("random") == [
+    "Priya: Hey Theo, quick question",
+    "Sana: /cheer @Priya",
+    "CheerBot: Sana cheers for @Priya! @Priya's cheer count is now 1.",
+    "Leo: /vote A",
+]
+assert service.log("elsewhere") == []
+
+
+# Part 4: whatever the interleaving, a channel's log equals what a lone room writes for that channel's
+# own messages, replayed through the legacy code from a clean state
+CHANNELS = ["general", "random", "dev"]
+
+
+def fuzz_channels(seed, n):
+    rng = random.Random(seed)
+    service, sent, now = ChatService(make_bots), {}, 0
+    for _ in range(n):
+        now += rng.choice([0, 1, 5, 15, 120, 700])
+        channel_id = rng.choice(CHANNELS)
+        sender, text = random_message(rng, VOTE_HEAVY)
+        service.send(channel_id, sender, text, now)
+        sent.setdefault(channel_id, []).append((sender, text, now))
+    n_decided = 0
+    for channel_id, channel_messages in sent.items():
+        reset_legacy()
+        for sender, text, now in channel_messages:
+            handle_message_part3(sender, text, now)
+        assert service.log(channel_id) == messages, f"channel {channel_id} differs at seed {seed}"
+        n_decided += sum("poll reached 3 votes" in line for line in messages)
+    return n_decided
+
+
+decided = sum(fuzz_channels(seed, 600) for seed in range(30))
+assert decided > 100
+print(f"Part 4: 30 seeds x 600 messages over {len(CHANNELS)} channels, {decided} polls closed, "
+      "each channel identical to a lone room")
+
+# the trap: one bus for all channels carries a decided poll into the other channels
+shared_bus, isolated = EventBus(), ChatService(make_bots)
+leaky = ChatService(lambda clock: [FocusBot(clock, {}), DecisivePollBot({}, shared_bus),
+                                   RewardedCheerBot({}, shared_bus)])
+for channel_id, sender, text, now in [("dev", "Noah", "hi", 600), ("general", "Maya", "/poll Q? | x | y", 601),
+                                      ("general", "Theo", "/vote A", 602), ("general", "Sana", "/vote A", 603),
+                                      ("general", "Leo", "/vote A", 604), ("dev", "Noah", "hi again", 605)]:
+    leaky.send(channel_id, sender, text, now)
+    isolated.send(channel_id, sender, text, now)
+assert leaky.log("dev")[-1] == "CheerBot: Maya's poll reached 3 votes! Maya's cheer count is now 1."
+assert isolated.log("dev") == ["Noah: hi", "Noah: hi again"]
 ```
 
 </details>

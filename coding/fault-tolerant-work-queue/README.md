@@ -5,7 +5,7 @@
 <!-- meta:begin -->
 | Type | Priority | Difficulty | Roles | Topics | Format |
 | --- | --- | --- | --- | --- | --- |
-| Coding | ★★★★☆ | Medium | SWE · Infra Eng | queue, state-machine, retry | 4 parts |
+| Coding | ★★★★☆ | Medium | SWE · Infra Eng | queue, state-machine, retry | 5 parts |
 <!-- meta:end -->
 
 ## Problem
@@ -46,6 +46,11 @@ task, that `complete` and `fail` must present back. Returns `None` if no task is
 goes back to `ready`, with its submission number unchanged, so `reserve` picks it ahead of every ready
 task submitted after it. This part places no limit on how many times a task may
 fail and be retried.
+
+> **Settle with the interviewer: where a returned task goes.** After a failure (and, from Part 2 on, after a
+> lease timeout) this page puts the task back at its original place, as above. The alternative puts it behind
+> every task already `ready`, as if it were newly submitted, so that `reserve` no longer follows the
+> submission order.
 
 Reserving a task again — after it fails, or after any other event returns it to `ready` — issues a brand
 new token. A token from an earlier reservation of the task never works again for `complete` or `fail`,
@@ -204,6 +209,11 @@ counts once.
   task is currently `dead`. It revives only that one task: tasks that died with it stay `dead` until they are
   requeued themselves, after their own dependencies are no longer `dead`.
 
+> **Settle with the interviewer: what a dead dependency does.** This page kills every dependant of a dead
+> task, as above. The alternative leaves them `ready` but blocked, since a `dead` dependency is not
+> `completed` until `requeue_dead` revives it and it completes: nothing cascades, `dead_letters()` lists only
+> tasks that used up their attempts, and neither `submit` nor `requeue_dead` raises over a dead dependency.
+
 ```py
 class WorkQueue:
     def submit(self, task_id: str, payload: Any, depends_on: "Sequence[str]" = ()) -> None: ...
@@ -234,14 +244,62 @@ q.dead_letters()                  # -> ['b', 'd', 'f']
 q.requeue_dead('d')               # raises ValueError: b is dead
 ```
 
+### Part 5 — Preemption with cooldown
+
+A worker can be told to give a task back before it is done, for example because more urgent work needs its
+machine. This is a *preemption*. It is not a failure of the task, and the task should not be handed out again at
+once: it first waits out a *cooldown*. A fifth state, `cooling`, holds a preempted task during that wait; a
+`cooling` task is not eligible for `reserve`.
+
+`preempt(task_id, token, cooldown)` checks `token` under the exact same rule as `complete` and `fail`;
+`cooldown` is a positive integer, at most $10^9$. Once it matches, the reservation ends and the task becomes
+`cooling` with *release time* `t + cooldown`, where `t = clock.now()` at the call. As after `fail`, the token
+never works again.
+
+- A preemption is not an attempt. The reservation it ends is not counted: the task's attempt count returns to
+  its value before that reservation. A task can be preempted any number of times without getting closer to
+  `dead`.
+- The reclaiming pass that every call runs first now has a second step after the expired leases: every
+  `cooling` task whose release time is at most `clock.now()` returns to `ready`. Unlike a lease, a cooldown is
+  over at its release time itself.
+- A task that returns this way keeps its submission number, so among the `ready` tasks it is ordered by that
+  number and not by when it came back: it is reserved ahead of every `ready` task submitted after it.
+- A `cooling` task holds no reservation, so the lease of the reservation that was ended never affects it.
+  `complete`, `fail` and `preempt` on a `cooling` task raise `InvalidReservationError`, `requeue_dead` raises
+  `ValueError` as for any task that is not `dead`, and the tasks that depend on it stay blocked until it has
+  been `completed`.
+
+```py
+class WorkQueue:
+    def preempt(self, task_id: str, token: object, cooldown: int) -> None: ...
+```
+
+Example, with `lease_duration = 10` and `max_attempts = 2`:
+
+```text
+t=0  q.submit('a', 'x');  q.submit('b', 'x');  q.submit('c', 'x')    # submission numbers 1, 2, 3
+t=0  rA = q.reserve('w1')                  # 'a'; attempt count 1
+t=2  clock.advance(2)
+t=2  q.preempt('a', rA.token, 5)           # 'a' is cooling until 2 + 5 = 7; attempt count back to 0
+t=2  q.complete('a', rA.token)             # raises InvalidReservationError: that reservation has ended
+t=2  rB = q.reserve('w2')                  # 'b': the cooling 'a' is skipped
+t=7  clock.advance(5)
+t=7  rA2 = q.reserve('w3')                 # 'a' again, new token: its cooldown ends at t=7, and 1 < 3 puts it ahead of 'c'
+t=7  q.fail('a', rA2.token)                # attempt count 1 < 2 -> ready, not dead
+     q.dead_letters()                      # -> []
+```
+
 ## Reference solution
 
 <details>
 <summary>Show the reference solution</summary>
 
-Two things worth confirming with the interviewer before coding: whether a task that comes back to
-`ready` (after a failure, a timeout, or `requeue_dead`) goes behind everything queued so far or keeps
-its original place in the submission order, which the statement fixes as the latter; and whether the retry cap counts reservations or retries after the first —
+Three things to settle with the interviewer before coding, each a small change to the code below. Where a task
+that comes back to `ready` after a failure or a timeout goes: back to its original place, which the statement
+fixes, or behind everything queued so far (then `_release` pushes a fresh counter instead of `task.seq`, and only
+the cooldown return of Part 5 keeps the original place). Whether the dependants of a dead task die with it,
+which the statement fixes, or stay blocked (then the DFS in `_release` and the dead-dependency checks in
+`submit` and `requeue_dead` go away). And whether the retry cap counts reservations or retries after the first:
 `max_attempts = 3` allows three reservations where "3 retries" would allow four, the usual off-by-one.
 
 ### Part 1
@@ -668,6 +726,93 @@ except ValueError:
     pass
 ```
 
+### Part 5
+
+A preempted task is in none of the sets tracked so far: it is not `ready`, and it holds no lease. A third
+min-heap, `_cooling`, of `(release_time, task_id)` holds it. Its entries never go stale, because nothing else
+can move a `cooling` task: it has no token to complete or fail with, `requeue_dead` rejects it, and a cascade
+cannot reach it, since a task that depends on a dead task has an unfinished dependency and was never reserved.
+
+`preempt` is `_release` with another destination: it takes the attempt back and pushes into `_cooling` instead of
+the ready heap. The entry that the ended reservation left in the lease heap needs no removal, because
+`_reclaim_expired` already discards an entry whose task is no longer `reserved` under that token.
+
+The reclaiming pass gets its second step. A due entry moves to the ready heap under the key `(seq, task_id)`,
+the same key as every other return to `ready`, and that key is what "ordered by original enqueue time" asks for;
+with a FIFO `deque` we would have to search for the insertion point. A preemption costs one push and one pop,
+$O(\log n)$.
+
+```python
+COOLING = "cooling"
+
+
+def __init__(self, clock: ManualClock, lease_duration: int, max_attempts: int) -> None:
+    self._clock = clock
+    self._lease_duration = lease_duration
+    self._max_attempts = max_attempts
+    self._tasks: dict[str, _Task] = {}
+    self._ready = []  # min-heap of (seq, task_id), of the ready tasks with pending == 0, and only those
+    self._dead = []
+    self._next_token = 0
+    self._leases = []
+    self._dependents: dict[str, dict[str, None]] = {}
+    self._cooling = []  # min-heap of (release_time, task_id)
+
+
+WorkQueue.__init__ = __init__
+
+
+def preempt(self, task_id: str, token: object, cooldown: int) -> None:
+    task = self._lookup_reserved(task_id, token)  # the same check as complete and fail
+    task.attempts -= 1  # warning: a preemption is not an attempt, or it would eat into the retry budget
+    task.status, task.token, task.deadline = COOLING, None, None  # the lease heap entry goes stale by itself
+    heapq.heappush(self._cooling, (self._clock.now() + cooldown, task_id))
+
+
+WorkQueue.preempt = preempt
+
+
+_expire_leases = WorkQueue._reclaim_expired  # the pass of Part 2, first step
+
+
+def _reclaim_expired(self) -> None:
+    _expire_leases(self)
+    # then the second step: every cooldown that has ended returns to the ready heap
+    now = self._clock.now()
+    while self._cooling and self._cooling[0][0] <= now:  # warning: '<=', a cooldown is over at its release time itself
+        _, task_id = heapq.heappop(self._cooling)
+        task = self._tasks[task_id]
+        task.status = READY
+        # warning: the original seq, so it sorts by enqueue order and not by when it came back
+        heapq.heappush(self._ready, (task.seq, task_id))
+
+
+WorkQueue._reclaim_expired = _reclaim_expired
+```
+
+The Part 5 example, run on this class:
+
+```python
+clock = ManualClock()
+q = WorkQueue(clock, lease_duration=10, max_attempts=2)
+for name in 'abc':
+    q.submit(name, 'x')
+rA = q.reserve('w1')
+clock.advance(2)
+q.preempt('a', rA.token, 5)
+try:
+    q.complete('a', rA.token)
+    raise AssertionError("token of a preempted reservation accepted")
+except InvalidReservationError:
+    pass
+assert q.reserve('w2').task_id == 'b'                # a is cooling and is skipped
+clock.advance(5)
+rA2 = q.reserve('w3')
+assert rA2.task_id == 'a' and rA2.token != rA.token  # the cooldown ends at t = 7, and a goes ahead of c
+q.fail('a', rA2.token)
+assert q.dead_letters() == []                        # one counted attempt so far, not two
+```
+
 ### Follow-ups
 
 - This queue only gives *at-least-once* delivery: a lease expiring does not mean the first worker
@@ -679,10 +824,9 @@ except ValueError:
   forward lets the lease stay short.
 - The queue lives in memory, so a crash loses everything. Durability means logging each state transition
   before applying it in memory and replaying the log after a restart.
-- A per-task `cooldown`: a task that fails or expires becomes reservable again only at
-  `failure_time + cooldown`, still under its original submission number. Park it in a second min-heap keyed
-  by that release time and, at the start of every call after the reclaiming pass, move every entry that is
-  due into the ready heap; a cascade must not touch parked tasks that are not dead.
+- A back-off after a failure too: a task that fails or expires becomes reservable again only at
+  `failure_time + backoff`, usually growing with its attempt count, still under its original submission
+  number. The cooling heap of Part 5 serves unchanged: `_release` pushes into it instead of into the ready heap.
 
 <details>
 <summary>Checks (runnable)</summary>
@@ -694,8 +838,8 @@ import time
 
 class NaiveWorkQueue:
     """A direct reading of the statement: no heap, no helper shared with WorkQueue.
-    Every call scans every task: for expired leases, for the next task to reserve,
-    and for the dependants of a task that died."""
+    Every call scans every task: for expired leases, for cooldowns that have ended, for the next
+    task to reserve, and for the dependants of a task that died."""
 
     def __init__(self, clock, lease_duration, max_attempts):
         self.clock = clock
@@ -703,6 +847,7 @@ class NaiveWorkQueue:
         self.max_attempts = max_attempts
         self.status, self.payload, self.attempts = {}, {}, {}
         self.token, self.deadline, self.order, self.deps = {}, {}, {}, {}
+        self.release_at = {}                 # release time of every cooling task
         self._next_token = 0
         self.dead_order = []
 
@@ -719,6 +864,9 @@ class NaiveWorkQueue:
         )
         for _, task_id in expired:
             self._expire_or_kill(task_id)
+        for task_id in self.status:          # then every cooldown that has ended, at its release time itself
+            if self.status[task_id] == "cooling" and self.release_at[task_id] <= now:
+                self._mark_ready(task_id)
 
     def _expire_or_kill(self, task_id):
         if self.attempts[task_id] < self.max_attempts:
@@ -786,6 +934,14 @@ class NaiveWorkQueue:
     def fail(self, task_id, token):
         self._check(task_id, token)
         self._expire_or_kill(task_id)
+
+    def preempt(self, task_id, token, cooldown):
+        self._check(task_id, token)
+        self.attempts[task_id] -= 1          # the ended reservation is not an attempt
+        self.status[task_id] = "cooling"
+        self.token[task_id] = None
+        self.deadline[task_id] = None
+        self.release_at[task_id] = self.clock.now() + cooldown
 
     def dead_letters(self):
         self._reclaim_all()
@@ -911,6 +1067,68 @@ for Queue in (WorkQueue, NaiveWorkQueue):
     q.requeue_dead('a')
     q.submit('b', 0, depends_on=['a'])
 
+    clock = ManualClock()                                # the Part 5 example
+    q = Queue(clock, lease_duration=10, max_attempts=2)
+    for name in 'abc':
+        q.submit(name, 0)
+    rA = q.reserve('w1')
+    clock.advance(2)
+    q.preempt('a', rA.token, 5)                          # cooling until t = 7, attempt count back to 0
+    expect(InvalidReservationError, q.complete, 'a', rA.token)
+    expect(InvalidReservationError, q.preempt, 'a', rA.token, 5)          # a cooling task holds no reservation
+    expect(ValueError, q.requeue_dead, 'a')              # and is not dead
+    assert q.reserve('w2').task_id == 'b'                # a is skipped
+    clock.advance(5)
+    rA2 = q.reserve('w3')
+    assert rA2.task_id == 'a' and rA2.token != rA.token  # back at t = 7, ahead of c
+    q.fail('a', rA2.token)
+    assert q.dead_letters() == []                        # 1 < 2 attempts, the preempted reservation did not count
+    rA3 = q.reserve('w3')
+    assert rA3.task_id == 'a'
+    q.fail('a', rA3.token)
+    assert q.dead_letters() == ['a']                     # the second counted attempt kills it
+    expect(UnknownTaskError, q.preempt, 'nope', 1, 5)
+    expect(InvalidReservationError, q.preempt, 'c', 1, 5)                 # c is ready, not reserved
+
+    clock = ManualClock()                                # a cooldown ends exactly at its release time
+    q = Queue(clock, lease_duration=3, max_attempts=1)
+    q.submit('a', 0)
+    r = q.reserve('w')                                   # lease deadline 3
+    clock.advance(1)
+    q.preempt('a', r.token, 10)                          # release time 11
+    clock.advance(4)                                     # t = 5, past the deadline of the ended lease
+    assert q.reserve('w') is None and q.dead_letters() == []      # that lease does not fire; a is still cooling
+    clock.advance(5)                                     # t = 10
+    assert q.reserve('w') is None
+    clock.advance(1)                                     # t = 11
+    r2 = q.reserve('w')
+    assert r2.task_id == 'a' and r2.token != r.token
+
+    clock = ManualClock()                                # tasks come back in submission order, not release order
+    q = Queue(clock, lease_duration=10, max_attempts=3)
+    for name in 'abcd':
+        q.submit(name, 0)
+    ra, rb, rc = q.reserve('w'), q.reserve('w'), q.reserve('w')
+    q.preempt('c', rc.token, 1)
+    q.preempt('a', ra.token, 3)
+    clock.advance(1)
+    assert q.reserve('w').task_id == 'c'                 # c is back at t = 1, ahead of d
+    clock.advance(2)
+    assert [q.reserve('w').task_id for _ in range(2)] == ['a', 'd']      # a is back at t = 3, ahead of d
+    expect(InvalidReservationError, q.complete, 'a', ra.token)
+
+    clock = ManualClock()                                # a cooling task keeps its dependants blocked
+    q = Queue(clock, lease_duration=10, max_attempts=2)
+    q.submit('a', 0)
+    q.submit('b', 0, depends_on=['a'])
+    r = q.reserve('w')
+    q.preempt('a', r.token, 1)
+    clock.advance(1)
+    r2 = q.reserve('w')
+    assert r2.task_id == 'a' and q.reserve('w') is None
+    q.complete('a', r2.token)
+    assert q.reserve('w').task_id == 'b'
+
 
 # --- randomized cross-check against NaiveWorkQueue, plus the statement's invariants ---
 def outcome_of(fn, *args, **kwargs):
@@ -928,6 +1146,7 @@ def fuzz(seed, n_ops):
     fast = WorkQueue(clock, lease_duration, max_attempts)
     slow = NaiveWorkQueue(clock, lease_duration, max_attempts)
     all_task_ids, issued, retired, ever_completed, outcomes = [], [], set(), set(), {}
+    previous = {}
 
     def run(name, *args, **kwargs):
         of = outcome_of(getattr(fast, name), *args, **kwargs)
@@ -956,17 +1175,21 @@ def fuzz(seed, n_ops):
                 assert all(of[1].token != tok for _, tok in issued)     # every token is fresh
                 issued.append((of[1].task_id, of[1].token))
         elif pick < 0.85:
-            method = "complete" if pick < 0.65 else "fail"
+            method = "complete" if pick < 0.6 else "fail" if pick < 0.72 else "preempt"
             if issued and rng.random() < 0.75:
                 tid, token = rng.choice(issued[-4:] if rng.random() < 0.6 else issued)
             elif rng.random() < 0.3:
                 tid, token = f"ghost{step}", rng.randint(-5, 5)
             else:
                 tid, token = rng.choice(all_task_ids), rng.randint(-5, 5)
+            args = (tid, token, rng.choice([1, 2, 3, 5])) if method == "preempt" else (tid, token)
             before = len(slow.dead_order)
-            of = run(method, tid, token)
+            of = run(method, *args)
             if len(slow.dead_order) - before >= 2:
                 outcomes["cascade"] = outcomes.get("cascade", 0) + 1
+            if method == "preempt":
+                assert len(slow.dead_order) == before        # a preemption never kills a task
+                assert of[0] != "ok" or slow.status[tid] == "cooling"
             if (tid, token) in retired:
                 assert of == ("err", "InvalidReservationError")          # an ended reservation never revives
             if of[0] == "ok" and method == "complete":
@@ -984,8 +1207,11 @@ def fuzz(seed, n_ops):
             assert tid not in ever_completed or task.status == "completed"
             if slow.status[tid] in ("ready", "reserved"):
                 assert all(slow.status[d] != "dead" for d in slow.deps[tid])      # nothing live waits on a dead task
-            if slow.status[tid] == "reserved":
+            if slow.status[tid] in ("reserved", "cooling"):
                 assert all(slow.status[d] == "completed" for d in slow.deps[tid])
+            if previous.get(tid) == "cooling" and slow.status[tid] == "ready":
+                outcomes["cooling:returned"] = outcomes.get("cooling:returned", 0) + 1
+            previous[tid] = slow.status[tid]
         assert fast.dead_letters() == slow.dead_letters()
         retired.update(r for r in issued if slow.token[r[0]] != r[1])
     return outcomes
@@ -1001,7 +1227,8 @@ for name in ["submit:ok", "submit:err:ValueError", "submit:err:UnknownTaskError"
              "dead_letters:ok", "complete:ok", "complete:err:UnknownTaskError",
              "complete:err:InvalidReservationError", "fail:ok", "fail:err:UnknownTaskError",
              "fail:err:InvalidReservationError", "requeue_dead:ok", "requeue_dead:err:UnknownTaskError",
-             "requeue_dead:err:ValueError", "cascade"]:
+             "requeue_dead:err:ValueError", "cascade", "preempt:ok", "preempt:err:UnknownTaskError",
+             "preempt:err:InvalidReservationError", "cooling:returned"]:
     assert totals.get(name, 0) > 50, (name, totals.get(name, 0))    # every branch fires many times
 assert elapsed < 20, elapsed                             # loose bound: 120,000 steps on two queues
 
