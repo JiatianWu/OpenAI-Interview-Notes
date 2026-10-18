@@ -103,20 +103,20 @@ python scripts/run_snippets.py --all                # 全部页面
 
 | # | 题目 | 优先级 | 难度 | 岗位 | 考点 |
 | ---: | --- | --- | --- | --- | --- |
-| 1 | [感染扩散（网格元胞自动机）](coding/infection-spread/README.zh.md) | ★★★★★ | 中等 | SWE · MLE · RE · RS · EM | bfs, simulation, grid |
+| 1 | [感染扩散（网格元胞自动机）](coding/infection-spread/README.zh.md) | ★★★★★ | 中等 | SWE · MLE · RE · RS · EM | bfs, simulation, grid, heap |
 | 2 | [关注图与两跳推荐（社交网络）](coding/social-network/README.zh.md) | ★★★★★ | 中等 | SWE · RE | graph, hashmap, snapshot, binary-search |
 | 3 | [集群节点计数与拓扑（树上消息传递）](coding/cluster-count-topology/README.zh.md) | ★★★★☆ | 中等 | SWE | tree, message-passing, distributed-systems, idempotency |
 | 4 | [GPU 额度账本](coding/gpu-credits/README.zh.md) | ★★★★☆ | 中等 | SWE | data-structure, simulation, heap |
 | 5 | [前缀矩阵连乘：Autograd、手写反向、Hillis–Steele 扫描](coding/autograd-hillis-steele/README.zh.md) | ★★★★☆ | 困难 | RS · RE · MLE | autograd, linear-algebra, parallel-scan, pytorch |
 | 6 | [NumPy 1-NN 写成一层 Wx+b](coding/numpy-1nn-affine/README.zh.md) | ★★★★☆ | 中等 | MLE · RE | numpy, vectorization, broadcasting, linear-algebra |
-| 7 | [怪兽对战](coding/monster-battle/README.zh.md) | ★★★★☆ | 中等 | SWE | oop-design, simulation |
-| 8 | [Transformer 找 bug](coding/transformer-bug-hunt/README.zh.md) | ★★★★☆ | 中等 | MLE · RS · RE | transformer, debugging, kv-cache, pytorch |
-| 9 | [内存分配器](coding/memory-allocator/README.zh.md) | ★★★★☆ | 困难 | SWE · MLE · RE | data-structure, intervals, balanced-bst |
-| 10 | [含噪标注者](coding/noisy-annotators/README.zh.md) | ★★★★☆ | 中等 | MLE · RS · RE | data-cleaning, label-noise, evaluation, numpy |
-| 11 | [玩具语言的类型推断](coding/type-inference/README.zh.md) | ★★★★☆ | 中等 | SWE · RE | recursion, unification, tree |
-| 12 | [数据标注任务调度](coding/labeling-task-scheduler/README.zh.md) | ★★★★☆ | 中等 | SWE · RE · MLE | scheduling, greedy, fairness |
-| 13 | [容错工作队列](coding/fault-tolerant-work-queue/README.zh.md) | ★★★★☆ | 中等 | SWE · Infra Eng | queue, state-machine, retry |
-| 14 | [三张牌的牌型与弃牌](coding/poker-hands/README.zh.md) | ★★★★☆ | 中等 | SWE | simulation, sorting, rules-engine |
+| 7 | [Transformer 找 bug](coding/transformer-bug-hunt/README.zh.md) | ★★★★☆ | 中等 | MLE · RS · RE | transformer, debugging, kv-cache, pytorch |
+| 8 | [内存分配器](coding/memory-allocator/README.zh.md) | ★★★★☆ | 困难 | SWE · MLE · RE | data-structure, intervals, balanced-bst |
+| 9 | [含噪标注者](coding/noisy-annotators/README.zh.md) | ★★★★☆ | 中等 | MLE · RS · RE | label-noise, evaluation, f1, auroc, numpy |
+| 10 | [玩具语言的类型推断](coding/type-inference/README.zh.md) | ★★★★☆ | 中等 | SWE · RE | recursion, unification, tree |
+| 11 | [数据标注任务调度](coding/labeling-task-scheduler/README.zh.md) | ★★★★☆ | 中等 | SWE · RE · MLE | scheduling, greedy, fairness |
+| 12 | [容错工作队列](coding/fault-tolerant-work-queue/README.zh.md) | ★★★★☆ | 中等 | SWE · Infra Eng | queue, state-machine, retry |
+| 13 | [三张牌的牌型与弃牌](coding/poker-hands/README.zh.md) | ★★★★☆ | 中等 | SWE | simulation, sorting, rules-engine |
+| 14 | [怪兽对战](coding/monster-battle/README.zh.md) | ★★★☆☆ | 中等 | SWE | oop-design, simulation |
 | 15 | [可持久化 KV 存储：自定义序列化](coding/durable-kv-store/README.zh.md) | ★★★☆☆ | 中等 | SWE · Infra Eng | serialization, persistence, parsing, storage, fault-tolerance |
 | 16 | [流式熵计算](coding/streaming-entropy/README.zh.md) | ★★★☆☆ | 中等 | RS · RE · MLE | numerical-stability, softmax, streaming |
 | 17 | [聊天机器人重构](coding/chat-bot-refactoring/README.zh.md) | ★★★☆☆ | 中等 | SWE | refactoring, oop-design, event-driven, testing |
