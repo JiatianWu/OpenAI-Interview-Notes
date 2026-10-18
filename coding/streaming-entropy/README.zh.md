@@ -5,7 +5,7 @@
 <!-- meta:begin -->
 | 题型 | 优先级 | 难度 | 岗位 | 考点 | 形式 |
 | --- | --- | --- | --- | --- | --- |
-| 编程（含数学推导）· NumPy | ★★★☆☆ | 中等 | RS · RE · MLE | numerical-stability, softmax, streaming | 4 个部分 / 60 分钟 |
+| 编程（含数学推导）· NumPy | ★★★★☆ | 中等 | RS · RE · MLE | numerical-stability, softmax, streaming | 4 个部分 / 60 分钟 |
 <!-- meta:end -->
 
 ## 题目

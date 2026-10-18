@@ -92,6 +92,21 @@ board = [[ 2,  5],
 `(0,0) -> (1,0) -> (2,0)` (values `2, 0, 3`) and `(0,0) -> (2,0)` (values `2, 3`, using the special move) —
 so `count_optimal_paths(board, 0, 1) == 2`.
 
+A second example, on a $4 \times 4$ board, for Parts 1 to 3 together:
+
+```text
+board = [[-5,  4, -3,  5],
+         [-5, -5, -1, -3],
+         [ 1, -4, -3, -5],
+         [-4, -6, -2,  9]]
+```
+
+`p = 2`, `K = 1`: `max_score(board, 2, 1) == 3` and `count_optimal_paths(board, 2, 1) == 2`. Both optimal
+paths use the special move, at different rows: `(0,2) -> (1,3) -> (3,3)` (values `-3, -3, 9`, jumping from
+row 1 to row 3) and `(0,2) -> (2,2) -> (3,3)` (values `-3, -3, 9`, jumping from row 0 to row 2). Since
+`(1,3) < (2,2)`, `optimal_path(board, 2, 1)` returns the first one. With `K = 0` the maximum is only `2`,
+attained by `(0,2) -> (1,2) -> (2,2) -> (3,3)` alone (values `-3, -1, -3, 9`).
+
 ### Part 4 — Bonuses
 
 Two bonus rules apply on top of the base score, both stated in terms of the order cells are *visited* —
@@ -428,6 +443,14 @@ assert optimal_path(boardA, 0, 1) == [(0, 0), (1, 1), (3, 1), (4, 0)]
 
 boardC = [[2, 5], [0, -9], [3, 1]]
 assert count_optimal_paths(boardC, 0, 1) == 2
+
+boardE = [[-5, 4, -3, 5], [-5, -5, -1, -3], [1, -4, -3, -5], [-4, -6, -2, 9]]
+assert max_score(boardE, 2, 1) == 3 and max_score(boardE, 2, 0) == 2
+assert optimal_path(boardE, 2, 1) == [(0, 2), (1, 3), (3, 3)]
+assert optimal_path(boardE, 2, 0) == [(0, 2), (1, 2), (2, 2), (3, 3)]
+assert count_optimal_paths(boardE, 2, 1) == 2 and count_optimal_paths(boardE, 2, 0) == 1
+assert sorted(path for path in brute_force_all_paths(boardE, 2, 1)
+              if _base_score(boardE, path) == 3) == [[(0, 2), (1, 3), (3, 3)], [(0, 2), (2, 2), (3, 3)]]
 
 boardD = [[3, 1], [-2, 5], [1, 2], [6, 6], [5, 6]]
 assert max_score(boardD, 0, 1) == 22

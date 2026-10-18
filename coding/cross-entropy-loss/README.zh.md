@@ -127,10 +127,16 @@ def cross_entropy_grad(logits: np.ndarray, targets: np.ndarray, mask: np.ndarray
 <details>
 <summary>展开参考解答</summary>
 
-动手之前有两点值得确认：全部位置都被 mask 时返回 `0.0` 是一个选择——
+动手之前有三点值得确认：全部位置都被 mask 时返回 `0.0` 是一个选择——
 `torch.nn.functional.cross_entropy(..., reduction='mean')` 在同样的情况下返回 `nan`（`0 / 0`）；
 标签平滑把 $\varepsilon$ 均匀分给全部 $V$ 个类别（含目标类自己），
-而非只分给其余 $V - 1$ 个类别——PyTorch 的 `label_smoothing` 参数用的是前一种约定。
+而非只分给其余 $V - 1$ 个类别——PyTorch 的 `label_smoothing` 参数用的是前一种约定；
+输入是 logits（本文的假设），还是已经归一化的概率。
+
+如果输入是形状为 `(B, T, V)` 的概率数组 `probs`，就没有最大值可减：损失是目标类那一项的 $-\log$，写成
+`-np.log(np.clip(chosen, eps, 1.0))`，`eps` 取 `1e-12` 之类的小数。已经舍入为 `0` 的概率会让 `log` 返回 `-inf`，
+clip 把它变成有限的下界 $-\log \varepsilon$，但真实的值已经找不回来。logits 上的 log-softmax（Part 1）
+从头到尾不构造概率，所以在 `probs` 会下溢的地方仍然精确（见验证代码）。
 
 ### Part 1
 
@@ -358,6 +364,27 @@ assert cross_entropy(big, np.array([[0]])) == 0.0
 with np.errstate(over="ignore", invalid="ignore"):
     bad = np.exp(big[0, 0]) / np.exp(big[0, 0]).sum()
     assert np.isnan(-np.log(bad[0]))
+
+# probabilities instead of logits: clipping floors the loss at -log(eps), log-softmax of the logits stays exact
+def cross_entropy_from_probs(probs, targets, eps=1e-12):
+    chosen = np.take_along_axis(probs, targets[..., None], axis=-1)  # (B, T, 1)
+    return -np.mean(np.log(np.clip(chosen, eps, 1.0)))
+
+
+def softmax_probs(logits):
+    exp_logits = np.exp(logits - logits.max(axis=-1, keepdims=True))  # (B, T, V)
+    return exp_logits / exp_logits.sum(axis=-1, keepdims=True)
+
+
+mild, mild_targets = rng.normal(size=(2, 3, 4)), rng.integers(0, 4, (2, 3))
+assert np.allclose(cross_entropy_from_probs(softmax_probs(mild), mild_targets), cross_entropy(mild, mild_targets))
+far = np.array([[[0.0, -800.0]]])                   # the target has probability e^-800, below the smallest float64
+far_targets = np.array([[1]])
+assert softmax_probs(far)[0, 0, 1] == 0.0
+assert cross_entropy(far, far_targets) == 800.0
+assert np.isclose(cross_entropy_from_probs(softmax_probs(far), far_targets), -np.log(1e-12))
+with np.errstate(divide="ignore"):
+    assert np.isinf(-np.log(softmax_probs(far)[0, 0, 1]))     # without the clip: log(0)
 
 # all-masked returns 0.0; torch returns nan for the same situation
 zeros_mask = np.zeros((2, 3), dtype=int)

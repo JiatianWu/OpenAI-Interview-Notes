@@ -348,7 +348,9 @@ def generate(model, prompt, n_new, use_cache=False):
 ```
 
 题目里的那段检查在两层的模型上通过，`generate` 用不用缓存返回的 token 都相同。解码一步时注意力的代价由 $O(T^2)$ 降为 $O(T)$，
-缓存里保存 `2 * n_layer * B * T * d_model` 个数。
+缓存里保存 `2 * n_layer * B * T * d_model` 个数。这段检查也能抓出把错误的张量存进 value 缓存的实现，比如存成了 key，
+或者存成了注意力输出 `y`：第一个分块仍可能是对的，因为这次调用用的是它自己的 `v`，但从第二个分块起缓存里的 value 就错了，logits 随之不同。
+所以要比较每一个分块，包括只有一个 token 的分块。
 
 ### 追问
 
@@ -358,6 +360,9 @@ def generate(model, prompt, n_new, use_cache=False):
 - 同类的其他 bug：在错误的维度上做归约、漏掉缩放因子 `d_head ** 0.5`、手写 softmax 时没有先减去每行的
   最大值就取指数、变量名里一个字符的笔误。
   把本文件改成 `softmax(dim=-2)`，损失照样能降到 0.0014，但测试 1 失败，`generate` 只有 2% 的提示补全正确。
+- bug 也可能出在损失的计算上，而不是模型里。把 `logits[:, -N_DIGITS:]` 和 `seq[:, -N_DIGITS - 1:-1]` 对比，即每个位置对着自己的输入 token 打分，
+  损失照样降到 0.0004（模型只是在复制输入），测试 1 和 2 也通过，但 `generate` 的补全正确率是 0%。在 `F.cross_entropy` 之前先做 `softmax`
+  （它要的是 logits）则会让损失停在 1.5 附近。
 - `torch.cat` 每一步都会把整个缓存复制一遍。实际系统会一次性分配 `(B, n_head, max_len, d_head)`，再把新的键和值写进切片 `[:, :, past:past + T]`。
 - 长度不同的数需要填充（padding）。填充位置在注意力里要作为键被屏蔽，在 Part 2 取平均时也要排除。
 
@@ -534,12 +539,36 @@ with torch.no_grad():
 # Part 3: chunks of lengths 3, 1, 5, 2, 2 against one full forward pass (two layers)
 deep = TinyGPT(n_layer=2)
 seq = make_batch(8, rng)
+chunks = [(0, 3), (3, 4), (4, 9), (9, 11), (11, 13)]
 with torch.no_grad():
     cache, out = KVCache(n_layer=2), []
-    for a, b in [(0, 3), (3, 4), (4, 9), (9, 11), (11, 13)]:
+    for a, b in chunks:
         out.append(deep(seq[:, a:b], cache))
         assert cache.length == b                    # warning: a call adds its own positions and no others
-    assert torch.allclose(torch.cat(out, dim=1), deep(seq), atol=1e-5)
+    full = deep(seq)
+    assert torch.allclose(torch.cat(out, dim=1), full, atol=1e-5)
+
+    # the value slot holds the value projections of layer 0, recomputed here from the embeddings, and not the keys
+    layer0 = deep.blocks[0]
+    x0 = deep.tok_emb(seq) + deep.pos_emb[:, :13]   # (B, 13, d_model), the input of layer 0
+    assert torch.allclose(cache.v[0], layer0.attn.split_heads(layer0.attn.w_v(layer0.ln1(x0))), atol=1e-5)
+    assert not torch.allclose(cache.v[0], cache.k[0], atol=1e-5)
+
+
+class ValueSlotHoldsKeys(KVCache):                  # a wrong cache: the value slot is filled with k instead of v
+    def update(self, layer, k, v):
+        past_v = self.v[layer]
+        k_all, _ = super().update(layer, k, k)
+        return k_all, v if past_v is None else torch.cat([past_v, v], dim=2)   # the call itself still sees its own v
+
+
+with torch.no_grad():
+    wrong_cache, wrong = ValueSlotHoldsKeys(n_layer=2), []
+    for a, b in chunks:
+        wrong.append(deep(seq[:, a:b], wrong_cache))
+    assert torch.allclose(wrong[0], full[:, :3], atol=1e-5)         # the first chunk is still right
+    assert not torch.allclose(wrong[1], full[:, 3:4], atol=1e-5)    # a one-token chunk already shows the bug
+    assert not torch.allclose(torch.cat(wrong, dim=1), full, atol=1e-5)
 
 row = torch.tensor([[0.0, 120.0, float("-inf")]])   # a softmax that skips the row maximum: exp(120) overflows
 naive = row.exp() / row.exp().sum(dim=-1, keepdim=True)

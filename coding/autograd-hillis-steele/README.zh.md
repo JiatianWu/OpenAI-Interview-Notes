@@ -74,6 +74,8 @@ def prefix_products_backward(W: torch.Tensor, P: torch.Tensor, G: torch.Tensor) 
     Returns dW of shape (N, D, D) with dW[i] = dL/dW[i]."""
 ```
 
+除 `W`、`P`、`G` 和返回的张量之外，函数在任何时刻只允许持有常数个 $D \times D$ 矩阵：不论 $N$ 多大，工作内存都是 $O(D^2)$。
+
 用两种方式之一验证结果：与 autograd 对 Part 2 的函数算出的 `W.grad` 比较；或与中心有限差分
 $\bigl(L(W + \varepsilon E) - L(W - \varepsilon E)\bigr) / 2\varepsilon$ 比较，其中 $E$ 只在一个位置上为 1，其余为 0。
 
@@ -161,6 +163,7 @@ $W_i$ 只被用了一次，作为 $P_i = P_{i-1} W_i$ 的右因子，因此
 $$\frac{\partial L}{\partial W_i} = P\_{i-1}^\top A_i \quad (i \ge 1), \qquad \frac{\partial L}{\partial W_0} = A_0 .$$
 
 一个从 $i = N - 1$ 到 $0$ 的循环就能算出全部结果，代价是 $O(N D^3)$，与前向传播相同。
+每个 $A_i$ 只用来算 $A_{i-1}$ 和 $\partial L / \partial W_i$，所以除输出外只需保留一个 $D \times D$ 矩阵 `carry`，满足内存限制。
 
 ```python
 def prefix_products_backward(W: torch.Tensor, P: torch.Tensor, G: torch.Tensor) -> torch.Tensor:
@@ -230,6 +233,10 @@ def scan_backward(tape: list, G: torch.Tensor) -> torch.Tensor:
 - 降低 tape 的内存：在反向传播时重新计算各轮，或者改用 Blelloch 的 work-efficient 扫描，它的计算量是 $O(N)$，轮数约为 $2 \log_2 N$。
 - 实际用途：线性递推 $h_t = A_t h_{t-1} + b_t$ 是在二元组 $(A_t, b_t)$ 上对一个满足结合律的运算做前缀扫描，
   线性循环网络和状态空间模型就是靠它在序列维度上并行训练的。
+- 穿过排序和中位数的反向传播。设 $f(x) = \mathrm{sort}(x) / \mathrm{median}(x)$，其中 $x \in \mathbb{R}^n$，$`n`$ 为奇数且各分量互不相同；
+  记 $\pi$ 为满足 $`\mathrm{sort}(x)_k = x_{\pi(k)}`$ 的置换，$`m = x_{\pi((n-1)/2)}`$ 为中位数。局部来看 $f$ 是一个置换再除以其中一个分量，
+  所以对上游梯度 $v$，第 $k$ 个输出把 $v_k / m$ 送回 $x_{\pi(k)}$，中位数所在的分量再额外得到 $`-\sum_k v_k \, \mathrm{sort}(x)_k / m^2`$。
+  排序的代价是 $O(n \log n)$；有并列时 $\pi$ 不唯一，$`f`$ 在那里不可导（代码见验证代码）。
 - 取 $D = 1$，Part 3–4 就变成一个一维版本——对标量 $x_1, \dots, x_n$（$`n \le 2 \times 10^5`$）求前缀积，
   并由上游梯度 $g$ 算出 $dx$——Part 3 的同一个 carry 递推本身就只用乘法完成这件事，不需要除法，
   即便某个 $x_i = 0$，$`dx`$ 依然正确。
@@ -303,6 +310,24 @@ p_vec = prefix_products(x_vec)
 (dx_autograd,) = torch.autograd.grad((p_vec * g_vec).sum(), x_vec)
 dx_hand = prefix_products_backward(x_vec.detach(), p_vec.detach(), g_vec)
 assert torch.allclose(dx_hand, dx_autograd)
+
+
+# Follow-up: f(x) = sort(x) / median(x), by hand
+def sort_median_backward(x, v):
+    """x: (n,) with n odd and distinct entries, v: (n,) upstream gradient. Returns dL/dx, shape (n,)."""
+    order = torch.argsort(x)  # (n,), sort(x)[k] = x[order[k]]
+    sorted_x = x[order]  # (n,)
+    mid = len(x) // 2
+    dx = torch.zeros_like(x)  # (n,)
+    dx[order] = v / sorted_x[mid]  # (n,), the permutation sends v_k / m back to the entry that produced output k
+    dx[order[mid]] -= (v * sorted_x).sum() / sorted_x[mid] ** 2  # warning: only the middle entry gets the term of m
+    return dx
+
+
+x_med = torch.tensor([3., -1., 2., 5., 4.], dtype=torch.float64, requires_grad=True)  # median 3
+v_med = torch.randn(5, dtype=torch.float64)
+(dx_autograd,) = torch.autograd.grad(x_med.sort().values / x_med.median(), x_med, v_med)
+assert torch.allclose(sort_median_backward(x_med.detach(), v_med), dx_autograd)
 ```
 
 </details>
