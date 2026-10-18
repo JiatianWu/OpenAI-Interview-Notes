@@ -5,7 +5,7 @@
 <!-- meta:begin -->
 | Type | Priority | Difficulty | Roles | Topics | Format |
 | --- | --- | --- | --- | --- | --- |
-| Coding · object-oriented design | ★★★★☆ | Medium | SWE | oop-design, simulation | 3 parts |
+| Coding · object-oriented design | ★★★☆☆ | Medium | SWE | oop-design, simulation | 3 parts |
 <!-- meta:end -->
 
 ## Problem
@@ -13,29 +13,38 @@
 Team `A` and Team `B` each have a non-empty, ordered list of monsters. Every monster starts with a
 positive integer HP and a positive integer attack power. Complete the following three parts.
 
-### Part 1 — Plain attacks
+### Part 1 — Strikes and counterattacks
 
-A monster is *alive* while its HP is above 0, and *eliminated* once its HP drops to 0 or below. A team
-is *defeated* once every monster in its list is eliminated.
+A monster is *alive* while its HP is above 0, and *eliminated* once its HP drops to 0 or below; HP is
+never clamped, so it can go negative. A team is *defeated* once every monster in its list is
+eliminated. A *hit* of monster `x` on monster `y` decreases the HP of `y` by exactly the attack power
+of `x`.
 
-The battle is a fixed sequence of individual attacks:
+The battle is a sequence of *rounds*. In every round:
 
-- Team `A` attacks first; the two teams alternate after every single attack, whether or not that attack
-  eliminated anyone.
-- On a team's turn, the *attacker* is the first alive monster in its list (index 0 first), and the
-  *defender* is the first alive monster in the other team's list.
-- The defender's HP decreases by exactly the attacker's attack power; the attacker takes no damage back.
-- The battle ends the moment one team is defeated. (Only the side being hit ever loses HP, so the two
-  teams cannot become defeated on the same attack.)
+1. The *attacker* is the first alive monster in Team `A`'s list (index 0 first), and the *defender* is
+   the first alive monster in Team `B`'s list.
+2. The attacker hits the defender: the *strike*.
+3. If the defender is still alive, it hits the attacker back: the *counterattack*. A defender that
+   the strike eliminated does not reply, with one exception: if the attacker is the last alive
+   monster of Team `A` and the defender is the last alive monster of Team `B`, the defender replies
+   once even though it is eliminated.
 
-Record one line for every event, in exactly this format (the line after `damage.` depends on whether the
-defender is still alive):
+Team `A` strikes first in every round, including the round after its attacker was eliminated by a
+counterattack. The battle ends after the first round that leaves a team defeated. The other team
+wins; if both teams are defeated, the battle is a *draw*, which happens exactly when the last alive
+monsters of the two teams eliminate each other in the same round.
+
+Record one line for every hit, in the order the hits happen, where `hitter` is the monster that makes
+the hit and `target` the monster it hits, in exactly this format (the line after `damage.` depends on
+whether the target is still alive), followed by one final line:
 
 ```text
 Match start: {A.name} takes on {B.name}
-{attacker.name} hits {defender.name} for {damage} damage. {defender.name} has {defender.hp} HP left.
-{attacker.name} hits {defender.name} for {damage} damage. {defender.name} is defeated!
+{hitter.name} hits {target.name} for {damage} damage. {target.name} has {target.hp} HP left.
+{hitter.name} hits {target.name} for {damage} damage. {target.name} is defeated!
 Match over: {winner.name} wins!
+Match over: draw!
 ```
 
 ```py
@@ -52,6 +61,7 @@ class Team:
         """monsters is the attack/defense order; it is non-empty."""
 
     def first_alive(self) -> "Monster | None": ...
+    def n_alive(self) -> int: ...
     def is_defeated(self) -> bool: ...
 
 
@@ -65,11 +75,27 @@ Example: team `Vanguard` has a single monster `Talonis` (hp 25, attack 14); team
 ```text
 Match start: Vanguard takes on Marsh
 Talonis hits Sable for 14 damage. Sable is defeated!
-Thornback hits Talonis for 6 damage. Talonis has 19 HP left.
 Talonis hits Thornback for 14 damage. Thornback has 6 HP left.
-Thornback hits Talonis for 6 damage. Talonis has 13 HP left.
+Thornback hits Talonis for 6 damage. Talonis has 19 HP left.
 Talonis hits Thornback for 14 damage. Thornback is defeated!
+Thornback hits Talonis for 6 damage. Talonis has 13 HP left.
 Match over: Vanguard wins!
+```
+
+Round 1 ends without a reply, since `Thornback` is still alive on Team `Marsh`; in round 3 `Talonis` and
+`Thornback` are the last alive monsters, so `Thornback` replies although it is eliminated.
+
+Example ending in a draw: team `Tidewall` has `Brine` (hp 6, attack 5) followed by `Coral` (hp 7,
+attack 8); team `Gale` has `Zephyr` (hp 5, attack 4) followed by `Squall` (hp 8, attack 7).
+
+```text
+Match start: Tidewall takes on Gale
+Brine hits Zephyr for 5 damage. Zephyr is defeated!
+Brine hits Squall for 5 damage. Squall has 3 HP left.
+Squall hits Brine for 7 damage. Brine is defeated!
+Coral hits Squall for 8 damage. Squall is defeated!
+Squall hits Coral for 7 damage. Coral is defeated!
+Match over: draw!
 ```
 
 ### Part 2 — Elemental types
@@ -88,13 +114,16 @@ the row, defender's element in the column:
 | Bramble | 0.5x | 2x | 1x | 1x |
 | Spark | 2x | 0.5x | 1x | 1x |
 
-Damage is $\lfloor \text{attack} \times \text{multiplier} \rfloor$; if that value is below 1, use 1
-instead. The attacker and defender are still chosen exactly as in Part 1. Each hit line now also names
-the multiplier that applied, written with no trailing `.0` (`2x`, `0.5x`, `1x`):
+A hit of `x` on `y` now decreases the HP of `y` by $\lfloor \text{attack} \times \text{multiplier} \rfloor$,
+where the multiplier is the table entry for the element of `x` against the element of `y`; if that
+value is below 1, the damage is 1 instead. Rounds, attackers, defenders, strikes and counterattacks
+are exactly as in Part 1, and a counterattack uses the same damage rule with the replying monster as
+the hitter. Each hit line now also names the multiplier that applied, written with no trailing `.0`
+(`2x`, `0.5x`, `1x`):
 
 ```text
-{attacker.name} hits {defender.name} for {damage} damage ({multiplier}). {defender.name} has {defender.hp} HP left.
-{attacker.name} hits {defender.name} for {damage} damage ({multiplier}). {defender.name} is defeated!
+{hitter.name} hits {target.name} for {damage} damage ({multiplier}). {target.name} has {target.hp} HP left.
+{hitter.name} hits {target.name} for {damage} damage ({multiplier}). {target.name} is defeated!
 ```
 
 ```py
@@ -119,15 +148,17 @@ Match start: Wildfire takes on Thicket
 Cinder hits Mossken for 18 damage (2x). Mossken has 8 HP left.
 Mossken hits Cinder for 3 damage (0.5x). Cinder has 27 HP left.
 Cinder hits Mossken for 18 damage (2x). Mossken is defeated!
+Mossken hits Cinder for 3 damage (0.5x). Cinder has 24 HP left.
 Match over: Wildfire wins!
 ```
 
 ### Part 3 — Smart targeting
 
-The attacking team no longer always leads with its first alive monster. Instead, among all of its alive
+Team `A` no longer always strikes with its first alive monster. Instead, among all of its alive
 monsters, it picks the one whose `calculate_damage` against the current defender is highest; if several
-tie for the highest, the one that appears earliest in the list attacks. The defender is unchanged from
-Parts 1 and 2: whichever monster is alive and comes first in the defending team's list.
+tie for the highest, the one that appears earliest in the list strikes. The defender is unchanged from
+Parts 1 and 2: whichever monster is alive and comes first in Team `B`'s list. The counterattack hits
+the monster that struck, which need not be the first alive monster of Team `A`.
 
 ```py
 class Team:
@@ -142,7 +173,7 @@ Example: team `Skyfleet` has `Talos` (hp 20, attack 10, `Spark`) followed by `Dr
 ```text
 Match start: Skyfleet takes on Depths
 Draketh hits Coraline for 12 damage (1x). Coraline has 10 HP left.
-Coraline hits Talos for 16 damage (2x). Talos has 4 HP left.
+Coraline hits Draketh for 8 damage (1x). Draketh has 17 HP left.
 Draketh hits Coraline for 12 damage (1x). Coraline is defeated!
 Match over: Skyfleet wins!
 ```
@@ -152,21 +183,29 @@ Match over: Skyfleet wins!
 <details>
 <summary>Show the reference solution</summary>
 
-Confirm with the interviewer which rule Part 3 means: attack with whoever's `calculate_damage` against
-the current defender is highest (the rule used below), or attack with whoever is type-advantaged against
-the defender regardless of the raw number — the two disagree whenever a `1x` attacker's attack stat is
-high enough to out-damage a `2x` one, e.g. attack `10` at `1x` (damage `10`) against attack `3` at `2x`
-(damage `6`): the highest-damage rule below picks the first, the type-advantage rule the second.
+Confirm two rules with the interviewer. First, the shape of a round: whether the teams alternate
+single attacks or a round is a strike followed by a counterattack, and whether a monster that the
+strike eliminated may still reply. The rule used below lets it reply only when it and the attacker are
+the last alive monsters of their teams, which is the only way to a draw. Second, which rule Part 3
+means: attack with whoever's `calculate_damage` against the current defender is highest (the rule used
+below), or attack with whoever is type-advantaged against the defender regardless of the raw number —
+the two disagree whenever a `1x` attacker's attack stat is high enough to out-damage a `2x` one, e.g.
+attack `10` at `1x` (damage `10`) against attack `3` at `2x` (damage `6`): the highest-damage rule
+below picks the first, the type-advantage rule the second.
 
-Write `Monster` and `Team` first, then turn "who attacks" and "what the log line says about the hit"
+Write `Monster` and `Team` first, then turn "who strikes" and "what the log line says about the hit"
 into two swappable hooks with the simplest possible default; Part 2 only has to supply a new hit
 description, and Part 3 only a new attacker choice — `run_battle` itself never needs to change again.
 
 ### Part 1
 
-`choose_attacker` picks the attacker and gets the current defender as an argument even though Part 1's
-default ignores it; that is what lets Part 3 plug in a defender-aware strategy later without touching
-`run_battle`. `describe_hit` similarly starts as a no-op so the log has no multiplier tag yet.
+A round is two calls of one helper, `hit`: the strike, and the counterattack with the two roles
+swapped. The only decision is whether the reply happens, `defender.is_alive() or is_final_pair`, and
+the final pair has to be read before the strike, because the strike can eliminate the defender.
+`choose_attacker` picks the striker of Team `A` and gets the current defender as an argument even
+though Part 1's default ignores it; that is what lets Part 3 plug in a defender-aware strategy later
+without touching `run_battle`. `describe_hit` similarly starts as a no-op so the log has no
+multiplier tag yet.
 
 ```python
 class Monster:
@@ -195,11 +234,14 @@ class Team:
     def first_alive(self) -> "Monster | None":
         return next((monster for monster in self.monsters if monster.is_alive()), None)
 
+    def n_alive(self) -> int:
+        return sum(monster.is_alive() for monster in self.monsters)
+
     def is_defeated(self) -> bool:
         return self.first_alive() is None
 
 
-# we make "who attacks" and "what the hit line adds" two hooks, so run_battle never changes in Parts 2-3
+# we make "who strikes" and "what the hit line adds" two hooks, so run_battle never changes in Parts 2-3
 def default_choose_attacker(attacking_team: Team, defender: Monster) -> Monster:
     return attacking_team.first_alive()  # warning: `defender` is unused here, only in Part 3's strategy
 
@@ -208,29 +250,34 @@ def default_describe_hit(attacker: Monster, defender: Monster) -> str:
     return ""  # no multiplier tag in Part 1
 
 
+def hit(attacker: Monster, defender: Monster, describe_hit, log: list[str]) -> None:
+    """One hit: lowers the defender's HP and appends its log line."""
+    damage = attacker.calculate_damage(defender)
+    tag = describe_hit(attacker, defender)
+    defender.take_damage(damage)  # warning: apply damage before reading is_alive()/hp below
+    outcome = f"{defender.name} has {defender.hp} HP left." if defender.is_alive() else f"{defender.name} is defeated!"
+    log.append(f"{attacker.name} hits {defender.name} for {damage} damage{tag}. {outcome}")
+
+
 def run_battle(team_a: Team, team_b: Team, choose_attacker=default_choose_attacker,
                describe_hit=default_describe_hit) -> list[str]:
     """Simulates the battle and returns the event log, one string per line."""
     log = [f"Match start: {team_a.name} takes on {team_b.name}"]
-    attacking, defending = team_a, team_b
-    while not attacking.is_defeated() and not defending.is_defeated():
+    while not team_a.is_defeated() and not team_b.is_defeated():
         # first we pick the two monsters
-        defender = defending.first_alive()
-        attacker = choose_attacker(attacking, defender)
-        # then the hit
-        damage = attacker.calculate_damage(defender)
-        tag = describe_hit(attacker, defender)
-        defender.take_damage(damage)  # warning: apply damage before reading is_alive()/hp below
-        if defender.is_alive():
-            log.append(f"{attacker.name} hits {defender.name} for {damage} damage{tag}. "
-                       f"{defender.name} has {defender.hp} HP left.")
-        else:
-            log.append(f"{attacker.name} hits {defender.name} for {damage} damage{tag}. "
-                       f"{defender.name} is defeated!")
-        # then the teams swap roles after every single attack
-        attacking, defending = defending, attacking
-    winner = team_b if team_a.is_defeated() else team_a
-    log.append(f"Match over: {winner.name} wins!")
+        defender = team_b.first_alive()
+        attacker = choose_attacker(team_a, defender)
+        is_final_pair = team_a.n_alive() == 1 and team_b.n_alive() == 1  # warning: read before the strike
+        # then the strike of team A
+        hit(attacker, defender, describe_hit, log)
+        # then the counterattack, which hits the monster that struck
+        if defender.is_alive() or is_final_pair:  # warning: an eliminated defender replies only as the final pair
+            hit(defender, attacker, describe_hit, log)
+    if team_a.is_defeated() and team_b.is_defeated():
+        log.append("Match over: draw!")
+    else:
+        winner = team_b if team_a.is_defeated() else team_a
+        log.append(f"Match over: {winner.name} wins!")
     return log
 ```
 
@@ -240,7 +287,8 @@ The four elements form a single cycle of advantage, so the table only needs the 
 entries plus their four reverses; a pair that is not in `TYPE_CHART` (same element, or the two elements
 that are neither strong nor weak against each other) defaults to `1.0`. `Monster.__init__` and
 `calculate_damage` are attached to the `Monster` class of Part 1 instead of rewriting `is_alive` and
-`take_damage`.
+`take_damage`. The counterattack is the same `hit` with the roles swapped, so the table applies to the
+reply with no extra code.
 
 ```python
 from enum import Enum
@@ -304,7 +352,9 @@ Calling `run_battle(wildfire, thicket, describe_hit=type_effect_tag)` reproduces
 ### Part 3
 
 `best_attacker_against` is attached to the `Team` class of Part 1. Python's `max` returns the first
-element that reaches the maximum key when several tie, which is exactly the required tie-break.
+element that reaches the maximum key when several tie, which is exactly the required tie-break. The
+reply already goes to the `attacker` that `choose_attacker` returned, not to `first_alive()`, so
+`run_battle` stays as it is.
 
 ```python
 def best_attacker_against(self, defender: Monster) -> "Monster | None":
@@ -327,21 +377,20 @@ reproduces the Part 3 example; `run_battle` is exactly the function from Part 1,
 
 ### Follow-ups
 
-- A `speed` field that decides who acts first each round would be a third hook (which side goes next),
-  independent of the damage and targeting hooks above; the turn loop would not otherwise change.
+- A `speed` field that decides which side strikes first in a round would be a third hook (which team
+  is the striking one); the round body, a strike and then a counterattack, would not change.
 - Area attacks or status effects (poison, stun) need a phase that resolves existing effects before the
-  usual attack, the same before-then-act structure a day-by-day grid simulation uses.
+  usual strike, the same before-then-act structure a day-by-day grid simulation uses.
 - With many more elements, most pairs stay neutral, so keeping only the exceptions in a dict remains
   cheap; if the lookup ever becomes the hot loop, a small integer code per element and a 2D table is
   several times faster than the `Enum`-keyed dict, whose cost is hashing a tuple of two `Enum` members,
   not its size.
-- Greedy targeting is minimax-optimal under these rules, not just a heuristic — for the win and for the
-  winner's remaining HP: the choice of attacker changes nothing but how much HP the current defender
-  loses, and a position in which the opponent has pointwise less HP is never worse for you (induction
-  over the game tree, since the defender is forced and the attacker takes no damage). It stops being
-  optimal as soon as the attacking team may also choose its target: a lone `Tide` monster (hp 7,
-  attack 2) facing `Bramble` (hp 1, attack 6) then `Ember` (hp 2, attack 3) loses if it takes the bigger
-  2-damage hit on `Ember`, and wins if it spends a 1-damage hit on `Bramble` first.
+- Greedy targeting is a heuristic, not an optimum: the strike's damage falls on the defender, but the
+  reply falls on the striker, so a sturdy, weak monster can be the better striker. With every monster
+  `Ember`, take `Shard` (hp 2, attack 3) and `Slab` (hp 5, attack 1) against `Maul` (hp 5, attack 3)
+  and `Nib` (hp 2, attack 1): the greedy rule strikes with `Shard`, which the reply eliminates, and the
+  battle ends in a draw; striking with `Slab` until it falls lets `Shard` finish `Maul` in one hit and
+  win with 1 HP left. The best choice is a search over Team `A`'s options, as in the checks below.
 - Once a mechanic adds randomness (crits, miss chance), exact log comparison stops working; fix the seed
   so a run is reproducible, and check invariants instead — combined HP never increases, and the battle
   still terminates.
@@ -353,10 +402,10 @@ reproduces the Part 3 example; `run_battle` is exactly the function from Part 1,
 expected1 = [
     "Match start: Vanguard takes on Marsh",
     "Talonis hits Sable for 14 damage. Sable is defeated!",
-    "Thornback hits Talonis for 6 damage. Talonis has 19 HP left.",
     "Talonis hits Thornback for 14 damage. Thornback has 6 HP left.",
-    "Thornback hits Talonis for 6 damage. Talonis has 13 HP left.",
+    "Thornback hits Talonis for 6 damage. Talonis has 19 HP left.",
     "Talonis hits Thornback for 14 damage. Thornback is defeated!",
+    "Thornback hits Talonis for 6 damage. Talonis has 13 HP left.",
     "Match over: Vanguard wins!",
 ]
 same = ElementType.EMBER  # warning: Monster requires an element by this point (Part 2 patched __init__);
@@ -366,11 +415,35 @@ marsh = Team("Marsh", [Monster("Sable", hp=10, attack=5, element=same),
                        Monster("Thornback", hp=20, attack=6, element=same)])
 assert run_battle(vanguard, marsh) == expected1
 
+expected_draw = [
+    "Match start: Tidewall takes on Gale",
+    "Brine hits Zephyr for 5 damage. Zephyr is defeated!",
+    "Brine hits Squall for 5 damage. Squall has 3 HP left.",
+    "Squall hits Brine for 7 damage. Brine is defeated!",
+    "Coral hits Squall for 8 damage. Squall is defeated!",
+    "Squall hits Coral for 7 damage. Coral is defeated!",
+    "Match over: draw!",
+]
+tidewall = Team("Tidewall", [Monster("Brine", hp=6, attack=5, element=same),
+                             Monster("Coral", hp=7, attack=8, element=same)])
+gale = Team("Gale", [Monster("Zephyr", hp=5, attack=4, element=same),
+                     Monster("Squall", hp=8, attack=7, element=same)])
+assert run_battle(tidewall, gale) == expected_draw
+
+# the replying team can win too: the reply eliminates Team A's last monster, Team B's defender survives
+keep = Team("Keep", [Monster("Bastion", hp=4, attack=2, element=same)])
+siege = Team("Siege", [Monster("Ram", hp=9, attack=5, element=same)])
+assert run_battle(keep, siege) == ["Match start: Keep takes on Siege",
+                                   "Bastion hits Ram for 2 damage. Ram has 7 HP left.",
+                                   "Ram hits Bastion for 5 damage. Bastion is defeated!",
+                                   "Match over: Siege wins!"]
+
 expected2 = [
     "Match start: Wildfire takes on Thicket",
     "Cinder hits Mossken for 18 damage (2x). Mossken has 8 HP left.",
     "Mossken hits Cinder for 3 damage (0.5x). Cinder has 27 HP left.",
     "Cinder hits Mossken for 18 damage (2x). Mossken is defeated!",
+    "Mossken hits Cinder for 3 damage (0.5x). Cinder has 24 HP left.",
     "Match over: Wildfire wins!",
 ]
 wildfire = Team("Wildfire", [Monster("Cinder", hp=30, attack=9, element=ElementType.EMBER)])
@@ -380,7 +453,7 @@ assert run_battle(wildfire, thicket, describe_hit=type_effect_tag) == expected2
 expected3 = [
     "Match start: Skyfleet takes on Depths",
     "Draketh hits Coraline for 12 damage (1x). Coraline has 10 HP left.",
-    "Coraline hits Talos for 16 damage (2x). Talos has 4 HP left.",
+    "Coraline hits Draketh for 8 damage (1x). Draketh has 17 HP left.",
     "Draketh hits Coraline for 12 damage (1x). Coraline is defeated!",
     "Match over: Skyfleet wins!",
 ]
@@ -405,40 +478,47 @@ MAX_ROUNDS = 10_000  # safety cap for the random tests below; never hit since da
 def naive_battle(team_a, team_b, part):
     """Direct implementation of the rules of Part 1, 2 or 3, with no strategy abstraction."""
     log = [f"Match start: {team_a.name} takes on {team_b.name}"]
-    teams, side, rounds = (team_a, team_b), 0, 0
-    while all(any(m.hp > 0 for m in t.monsters) for t in teams):
+
+    def hit_of(m, target):                            # (damage, multiplier text) of m against target
+        if part == 1:
+            return m.attack, ""
+        text = GRID[m.element.value][COLUMNS.index(target.element.value)]
+        f = Fraction(text)
+        return max(1, m.attack * f.numerator // f.denominator), f" ({text}x)"
+
+    def apply_hit(m, target):
+        damage, tag = hit_of(m, target)
+        target.hp -= damage
+        line = f"{m.name} hits {target.name} for {damage} damage{tag}. "
+        log.append(line + (f"{target.name} has {target.hp} HP left." if target.hp > 0
+                           else f"{target.name} is defeated!"))
+
+    rounds = 0
+    while any(m.hp > 0 for m in team_a.monsters) and any(m.hp > 0 for m in team_b.monsters):
         rounds += 1
         assert rounds <= MAX_ROUNDS, "battle did not terminate"
-        defender = next(m for m in teams[1 - side].monsters if m.hp > 0)
-
-        def hit(m):                                   # (damage, multiplier text) of m against defender
-            if part == 1:
-                return m.attack, ""
-            text = GRID[m.element.value][COLUMNS.index(defender.element.value)]
-            f = Fraction(text)
-            return max(1, m.attack * f.numerator // f.denominator), f" ({text}x)"
-
-        alive = [m for m in teams[side].monsters if m.hp > 0]
-        attacker = alive[0]
+        alive_a = [m for m in team_a.monsters if m.hp > 0]
+        alive_b = [m for m in team_b.monsters if m.hp > 0]
+        defender = alive_b[0]
+        attacker = alive_a[0]
         if part == 3:
-            for m in alive[1:]:
-                if hit(m)[0] > hit(attacker)[0]:     # strict >, so a tie keeps the earlier monster
+            for m in alive_a[1:]:
+                if hit_of(m, defender)[0] > hit_of(attacker, defender)[0]:   # strict >, a tie keeps the earlier one
                     attacker = m
-        damage, tag = hit(attacker)
-        defender.hp -= damage
-        line = f"{attacker.name} hits {defender.name} for {damage} damage{tag}. "
-        log.append(line + (f"{defender.name} has {defender.hp} HP left." if defender.hp > 0
-                           else f"{defender.name} is defeated!"))
-        side = 1 - side
-    winner = team_a if any(m.hp > 0 for m in team_a.monsters) else team_b
-    log.append(f"Match over: {winner.name} wins!")
+        last_pair = len(alive_a) == 1 and len(alive_b) == 1
+        apply_hit(attacker, defender)
+        if defender.hp > 0 or last_pair:
+            apply_hit(defender, attacker)
+    a_up, b_up = any(m.hp > 0 for m in team_a.monsters), any(m.hp > 0 for m in team_b.monsters)
+    log.append("Match over: draw!" if not a_up and not b_up
+               else f"Match over: {(team_a if a_up else team_b).name} wins!")
     return log
 
 
 def random_team(rng, name, size, fixed_element):
     monsters = []
     for i in range(size):
-        hp, attack = rng.randint(1, 20), rng.randint(1, 6)   # warning: attack down to 1 exercises the clamp
+        hp, attack = rng.randint(1, 12), rng.randint(1, 6)   # warning: attack down to 1 exercises the clamp
         element = fixed_element if fixed_element is not None else rng.choice(list(ElementType))
         monsters.append(Monster(f"M{i}", hp, attack, element))
     return Team(name, monsters)
@@ -446,6 +526,7 @@ def random_team(rng, name, size, fixed_element):
 
 def cross_check(trials, seed, part, choose_attacker, describe_hit):
     rng = random.Random(seed)
+    n_draws = 0
     for _ in range(trials):
         # Part 1: one element for everyone makes every multiplier 1.0, so run_battle() at its defaults
         # follows exactly the Part 1 rules (calculate_damage still applies the chart and the clamp)
@@ -455,6 +536,9 @@ def cross_check(trials, seed, part, choose_attacker, describe_hit):
         a2, b2 = copy.deepcopy(a), copy.deepcopy(b)
         got = run_battle(a, b, choose_attacker=choose_attacker, describe_hit=describe_hit)
         assert got == naive_battle(a2, b2, part)
+        n_draws += got[-1] == "Match over: draw!"
+    assert n_draws > 0   # the random teams do reach the draw
+    return n_draws
 
 
 cross_check(300, 0, 1, default_choose_attacker, default_describe_hit)
@@ -467,12 +551,14 @@ tie_team = Team("Tied", [Monster("First", hp=30, attack=10, element=ElementType.
 tie_defender = Monster("Target", hp=100, attack=1, element=ElementType.SPARK)
 assert tie_team.best_attacker_against(tie_defender).name == "First"
 
-# is_defeated() itself, unused inside run_battle but still part of the required interface
+# n_alive() and is_defeated(), the team queries behind the final-pair test and the loop condition
 down = Monster("Down", hp=1, attack=1, element=ElementType.EMBER)
-lone_team = Team("Lone", [down])
-assert lone_team.is_defeated() is False
+lone_team = Team("Lone", [down, Monster("Up", hp=1, attack=1, element=ElementType.EMBER)])
+assert lone_team.n_alive() == 2 and lone_team.is_defeated() is False
 down.take_damage(1)
-assert lone_team.is_defeated() is True
+assert lone_team.n_alive() == 1 and lone_team.is_defeated() is False
+lone_team.monsters[1].take_damage(1)
+assert lone_team.n_alive() == 0 and lone_team.is_defeated() is True
 
 # the type chart is antisymmetric: attacker beats defender iff defender is weak to attacker
 for x in ElementType:
@@ -481,50 +567,68 @@ for x in ElementType:
         assert (mx, my) in {(1.0, 1.0), (2.0, 0.5), (0.5, 2.0)}
 
 
-# --- Part 3's greedy choice is minimax-optimal: full game-tree search over the attacker choice ---
-def game_value(team_a, team_b, searching):
-    """Signed HP left on the winning side (positive: team_a wins). The sides in `searching` try every
-    alive attacker; the others take the greedy one. The defender is always the first alive monster."""
-    rosters = (team_a.monsters, team_b.monsters)
+# --- the greedy choice of Part 3 is not optimal: game-tree search over Team A's choice of striker ---
+def search_value(team_a, team_b, free):
+    """Outcome for team_a as (sign, HP): (1, HP left) a win, (0, 0) a draw, (-1, -HP left of team_b) a loss.
+    With `free`, team_a tries every alive striker each round; otherwise it follows the Part 3 rule."""
+    mons_a, mons_b = team_a.monsters, team_b.monsters
 
     @lru_cache(maxsize=None)
-    def value(hp_a, hp_b, side):
-        if max(hp_a) <= 0:
-            return -sum(h for h in hp_b if h > 0)
-        if max(hp_b) <= 0:
-            return sum(h for h in hp_a if h > 0)
-        hp = (hp_a, hp_b)
-        d = next(i for i, h in enumerate(hp[1 - side]) if h > 0)
-        defender = rosters[1 - side][d]
-        alive = [m for m, h in zip(rosters[side], hp[side]) if h > 0]
-        options = alive if side in searching else [max(alive, key=lambda m: m.calculate_damage(defender))]
+    def value(hp_a, hp_b):
+        a_up, b_up = max(hp_a) > 0, max(hp_b) > 0
+        if not a_up and not b_up:
+            return (0, 0)
+        if not b_up:
+            return (1, sum(h for h in hp_a if h > 0))
+        if not a_up:
+            return (-1, -sum(h for h in hp_b if h > 0))
+        d = next(i for i, h in enumerate(hp_b) if h > 0)
+        alive = [i for i, h in enumerate(hp_a) if h > 0]
+        last_pair = len(alive) == 1 and sum(h > 0 for h in hp_b) == 1
+        options = alive if free else [max(alive, key=lambda i: mons_a[i].calculate_damage(mons_b[d]))]
         results = []
-        for attacker in options:
-            new = list(hp[1 - side])
-            new[d] -= attacker.calculate_damage(defender)
-            nxt = (hp_a, tuple(new)) if side == 0 else (tuple(new), hp_b)
-            results.append(value(*nxt, 1 - side))
-        return max(results) if side == 0 else min(results)   # warning: team_a maximises, team_b minimises
+        for i in options:
+            new_a, new_b = list(hp_a), list(hp_b)
+            new_b[d] -= mons_a[i].calculate_damage(mons_b[d])
+            if new_b[d] > 0 or last_pair:
+                new_a[i] -= mons_b[d].calculate_damage(mons_a[i])
+            results.append(value(tuple(new_a), tuple(new_b)))
+        return max(results)   # warning: team_a maximises, team_b has no choice
 
-    return value(tuple(m.hp for m in team_a.monsters), tuple(m.hp for m in team_b.monsters), 0)
+    return value(tuple(m.hp for m in mons_a), tuple(m.hp for m in mons_b))
+
+
+def outcome(team_a, team_b):
+    """The same (sign, HP) pair, read off two teams after run_battle."""
+    hp_a = sum(m.hp for m in team_a.monsters if m.hp > 0)
+    hp_b = sum(m.hp for m in team_b.monsters if m.hp > 0)
+    return (1, hp_a) if hp_a else (-1, -hp_b) if hp_b else (0, 0)
 
 
 rng = random.Random(3)
-for _ in range(150):
+n_better = 0
+for _ in range(300):
     a = random_team(rng, "A", rng.randint(1, 3), None)
     b = random_team(rng, "B", rng.randint(1, 3), None)
-    best = game_value(a, b, searching={0, 1})           # both sides free
-    # greedy is a best response for either side, and greedy vs greedy reaches the same value
-    assert best == game_value(a, b, {0}) == game_value(a, b, {1}) == game_value(a, b, set())
+    greedy, best = search_value(a, b, free=False), search_value(a, b, free=True)
+    a2, b2 = copy.deepcopy(a), copy.deepcopy(b)
+    run_battle(a2, b2, choose_attacker=smart_choose_attacker, describe_hit=type_effect_tag)
+    assert outcome(a2, b2) == greedy           # the search follows the same rule as run_battle
+    assert best >= greedy
+    n_better += best > greedy
+assert n_better > 0                            # ... and a free choice sometimes does strictly better
 
-# ... but not once the attacker may also pick its target: Ripple loses by taking its biggest hit
-ripple = Monster("Ripple", hp=7, attack=2, element=ElementType.TIDE)
-thistle = Monster("Thistle", hp=1, attack=6, element=ElementType.BRAMBLE)
-ashen = Monster("Ashen", hp=2, attack=3, element=ElementType.EMBER)
-assert ripple.calculate_damage(ashen) == 2 > ripple.calculate_damage(thistle) == 1   # greedy: hit Ashen
-assert thistle.calculate_damage(ripple) == 12 >= ripple.hp                           # then Thistle kills Ripple
-assert ripple.calculate_damage(thistle) >= thistle.hp and ashen.calculate_damage(ripple) < ripple.hp \
-    and ripple.calculate_damage(ashen) >= ashen.hp    # Thistle first, survive one hit, then Ashen: a win
+# the example of the follow-up: greedy draws, striking with Slab first wins
+shard, slab = Monster("Shard", 2, 3, same), Monster("Slab", 5, 1, same)
+maul, nib = Monster("Maul", 5, 3, same), Monster("Nib", 2, 1, same)
+quartz, gorge = Team("Quartz", [shard, slab]), Team("Gorge", [maul, nib])
+assert search_value(quartz, gorge, free=False) == (0, 0)
+assert search_value(quartz, gorge, free=True) == (1, 1)
+assert run_battle(copy.deepcopy(quartz), copy.deepcopy(gorge),
+                  choose_attacker=smart_choose_attacker)[-1] == "Match over: draw!"
+last_alive = lambda team, defender: [m for m in team.monsters if m.is_alive()][-1]   # Slab first, then Shard
+assert run_battle(quartz, gorge, choose_attacker=last_alive)[-1] == "Match over: Quartz wins!"
+assert shard.hp == 1
 ```
 
 </details>
