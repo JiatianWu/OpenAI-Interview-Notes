@@ -1,0 +1,14 @@
+title: New-Grad Online Assessment 2
+title_zh: 应届生在线测评（OA）2
+summary: 'Four independent auto-graded problems: pricing bouquets by how many varieties each holds, simplifying a quadratic expression string, the alphabetically smallest shortest route on a grid, and the longest strictly increasing subsequence.'
+summary_zh: 四道相互独立的自动评测题：按花束含的品种数计价、化简二次表达式字符串、网格上字母序最小的最短路线，以及最长严格递增子序列。
+category: coding
+kind: Online assessment
+kind_zh: 在线测评
+roles: [SWE]
+topics: [counting, parsing, bfs, dp]
+difficulty: medium
+frequency: low
+format: 4 independent parts
+format_zh: 4 个独立部分
+order: 53
