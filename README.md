@@ -116,20 +116,20 @@ Sorted by priority within each section. A dash under Difficulty means it has not
 
 | # | Problem | Priority | Difficulty | Roles | Topics |
 | ---: | --- | --- | --- | --- | --- |
-| 1 | [Infection Spread (Grid Cellular Automaton)](coding/infection-spread/README.md) | ★★★★★ | Medium | SWE · MLE · RE · RS · EM | bfs, simulation, grid |
+| 1 | [Infection Spread (Grid Cellular Automaton)](coding/infection-spread/README.md) | ★★★★★ | Medium | SWE · MLE · RE · RS · EM | bfs, simulation, grid, heap |
 | 2 | [Follow Graph & Recommendations (Social Network)](coding/social-network/README.md) | ★★★★★ | Medium | SWE · RE | graph, hashmap, snapshot, binary-search |
 | 3 | [Cluster Node Count & Topology (Tree Messaging)](coding/cluster-count-topology/README.md) | ★★★★☆ | Medium | SWE | tree, message-passing, distributed-systems, idempotency |
 | 4 | [GPU Credits](coding/gpu-credits/README.md) | ★★★★☆ | Medium | SWE | data-structure, simulation, heap |
 | 5 | [Prefix Matmul: Autograd, Manual Backward, Hillis–Steele Scan](coding/autograd-hillis-steele/README.md) | ★★★★☆ | Hard | RS · RE · MLE | autograd, linear-algebra, parallel-scan, pytorch |
 | 6 | [NumPy 1-NN as an Affine Layer](coding/numpy-1nn-affine/README.md) | ★★★★☆ | Medium | MLE · RE | numpy, vectorization, broadcasting, linear-algebra |
-| 7 | [Monster Battle](coding/monster-battle/README.md) | ★★★★☆ | Medium | SWE | oop-design, simulation |
-| 8 | [Transformer Bug Hunt](coding/transformer-bug-hunt/README.md) | ★★★★☆ | Medium | MLE · RS · RE | transformer, debugging, kv-cache, pytorch |
-| 9 | [Memory Allocator](coding/memory-allocator/README.md) | ★★★★☆ | Hard | SWE · MLE · RE | data-structure, intervals, balanced-bst |
-| 10 | [Noisy Annotators](coding/noisy-annotators/README.md) | ★★★★☆ | Medium | MLE · RS · RE | data-cleaning, label-noise, evaluation, numpy |
-| 11 | [Data Labeling Task Scheduler](coding/labeling-task-scheduler/README.md) | ★★★★☆ | Medium | SWE · RE · MLE | scheduling, greedy, fairness |
-| 12 | [Streaming Entropy](coding/streaming-entropy/README.md) | ★★★★☆ | Medium | RS · RE · MLE | numerical-stability, softmax, streaming |
-| 13 | [Fault-Tolerant Work Queue](coding/fault-tolerant-work-queue/README.md) | ★★★★☆ | Medium | SWE · Infra Eng | queue, state-machine, retry |
-| 14 | [Three-Card Hands and Folding](coding/poker-hands/README.md) | ★★★★☆ | Medium | SWE | simulation, sorting, rules-engine |
+| 7 | [Transformer Bug Hunt](coding/transformer-bug-hunt/README.md) | ★★★★☆ | Medium | MLE · RS · RE | transformer, debugging, kv-cache, pytorch |
+| 8 | [Memory Allocator](coding/memory-allocator/README.md) | ★★★★☆ | Hard | SWE · MLE · RE | data-structure, intervals, balanced-bst |
+| 9 | [Noisy Annotators](coding/noisy-annotators/README.md) | ★★★★☆ | Medium | MLE · RS · RE | label-noise, evaluation, f1, auroc, numpy |
+| 10 | [Data Labeling Task Scheduler](coding/labeling-task-scheduler/README.md) | ★★★★☆ | Medium | SWE · RE · MLE | scheduling, greedy, fairness |
+| 11 | [Streaming Entropy](coding/streaming-entropy/README.md) | ★★★★☆ | Medium | RS · RE · MLE | numerical-stability, softmax, streaming |
+| 12 | [Fault-Tolerant Work Queue](coding/fault-tolerant-work-queue/README.md) | ★★★★☆ | Medium | SWE · Infra Eng | queue, state-machine, retry |
+| 13 | [Three-Card Hands and Folding](coding/poker-hands/README.md) | ★★★★☆ | Medium | SWE | simulation, sorting, rules-engine |
+| 14 | [Monster Battle](coding/monster-battle/README.md) | ★★★☆☆ | Medium | SWE | oop-design, simulation |
 | 15 | [Type Inference for a Toy Language](coding/type-inference/README.md) | ★★★☆☆ | Medium | SWE · RE | recursion, unification, tree |
 | 16 | [Durable KV Store: Custom Serialization](coding/durable-kv-store/README.md) | ★★★☆☆ | Medium | SWE · Infra Eng | serialization, persistence, parsing, storage, fault-tolerance |
 | 17 | [Chat Bot Refactoring](coding/chat-bot-refactoring/README.md) | ★★★☆☆ | Medium | SWE | refactoring, oop-design, event-driven, testing |

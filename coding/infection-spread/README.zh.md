@@ -5,373 +5,523 @@
 <!-- meta:begin -->
 | 题型 | 优先级 | 难度 | 岗位 | 考点 | 形式 |
 | --- | --- | --- | --- | --- | --- |
-| 编程 | ★★★★★ | 中等 | SWE · MLE · RE · RS · EM | bfs, simulation, grid | 5 个部分 / 60 分钟 |
+| 编程 | ★★★★★ | 中等 | SWE · MLE · RE · RS · EM | bfs, simulation, grid, heap | 5 个部分 / 60 分钟 |
 <!-- meta:end -->
 
 ## 题目
 
-`grid` 是一个由 $R$ 行组成的列表，每一行是含 $C$ 个整数的列表。`grid[r][c]` 是第 $r$ 行、第 $c$ 列那个格子的状态：
-`0` 表示*健康*（healthy），`1` 表示*已感染*（infected）。一个格子的*邻居*是紧挨着它的上、下、左、右四个格子中位于网格内的那些，
-对角线方向的格子不算邻居。
+`grid` 是一个由 $R$ 行组成的列表，每一行是含 $C$ 个整数的列表。`grid[r][c]` 是第 $r$ 行、第 $c$ 列那个格子的状态，
+这个格子记作 $(r, c)$，行号和列号都从 0 开始。Part 1 里格子只有两种状态：`0` 表示*健康*（healthy），`1` 表示*已感染*
+（infected）；Part 2 和 Part 4 各再加一种状态。一个格子的*邻居*（neighbour）是与它共用一条边或一个角、并且位于网格内的格子，
+所以一个格子最多有八个邻居。
 
-时间以天为单位推进，第 0 天就是输入的网格。第 $t + 1$ 天的网格，是把规则同时作用在第 $t$ 天网格的所有格子上得到的
-（*同步更新，synchronous update*）。因此，在第 $t + 1$ 天才被感染的格子，要到从第 $t + 1$ 天到第 $t + 2$ 天的那一步才开始感染邻居。
+时间以天为单位推进，第 0 天就是输入的网格。第 $t + 1$ 天的网格只由第 $t$ 天的网格算出，所有格子同时改变
+（*同步更新*，synchronous update）。因此，在第 $t + 1$ 天才被感染的格子，从第 $t + 1$ 天起才算作已感染的邻居，
+要到从第 $t + 1$ 天到第 $t + 2$ 天的那一步才第一次参与传播。
+
+如果每个格子在第 $t$ 天的状态都与之后每一天相同，就说网格从第 $t$ 天起*稳定*（stable）。每个 Part 都要求返回
+*稳定日*（stable day），即最小的这样的 $t$。它就是最后一次有格子改变状态的那一天；如果没有任何格子改变过，就是 0。
 
 本题共五个 Part，每个 Part 在前一个的基础上增加一条规则。
 
-### Part 1 —— 扩散
+### Part 1 —— 阈值扩散
 
-如果一个健康格在第 $t$ 天至少有一个邻居是已感染的，它就在第 $t + 1$ 天变为已感染。已感染的格子保持已感染。
-返回最小的 $t$，使得第 $t$ 天没有健康格；如果不存在这样的一天，返回 `-1`。如果第 0 天就没有健康格（包括空网格），返回 `0`。
+给定满足 $1 \le T \le 8$ 的整数 $T$，称为*感染阈值*（infection threshold）。如果一个健康格在第 $t$ 天至少有 $T$ 个
+邻居已感染，它就在第 $t + 1$ 天变为已感染。已感染的格子保持已感染。返回稳定日。
 
 ```py
-def days_until_all_infected(grid: list[list[int]]) -> int:
-    """grid[r][c] is 0 (healthy) or 1 (infected); from Part 2 on also 2 (immune). Returns the day, or -1."""
+def days_until_stable(grid: list[list[int]], T: int) -> int:
+    """grid[r][c] is 0 (healthy) or 1 (infected), from Part 2 on also 2 (immune); 1 <= T <= 8.
+    Returns the stable day."""
 ```
 
-例子：第 0 天有两个格子已感染，第 2 天所有格子都已感染，答案是 `2`。
+例子：取 $T = 2$。第 0 天只有格子 $(1, 0)$ 和 $(1, 1)$ 有两个已感染的邻居 $(0, 0)$ 和 $(0, 1)$，所以第 1 天恰好新增这两个
+格子；格子 $(2, 4)$ 单独一个感染不了任何格子。最后两个格子 $(0, 4)$ 和 $(1, 4)$ 在第 4 天被感染，答案是 `4`。如果
+$T = 1$，答案是 `2`。
 
 ```text
-day 0        day 1        day 2
-1 0 0 0      1 1 0 0      1 1 1 1
-0 0 0 0      1 0 0 1      1 1 1 1
-0 0 0 1      0 0 1 1      1 1 1 1
+day 0        day 1        day 2        day 3        day 4
+1 1 0 0 0    1 1 0 0 0    1 1 1 0 0    1 1 1 1 0    1 1 1 1 1
+0 0 0 0 0    1 1 0 0 0    1 1 1 0 0    1 1 1 1 0    1 1 1 1 1
+0 0 0 0 1    0 0 0 0 1    1 1 0 0 1    1 1 1 1 1    1 1 1 1 1
 ```
 
 ### Part 2 —— 免疫格
 
-网格里还可以出现 `2`，表示*免疫*（immune）。免疫格的状态永不改变，也不算作已感染的邻居，所以感染无法穿过它。
-任务与 Part 1 相同。如果某个健康格永远不可能被感染，返回 `-1`。
+网格里还可以出现 `2`，表示*免疫*（immune）。免疫格的状态永不改变，也不算作已感染的邻居。任务与 Part 1 相同，
+允许有格子永远保持健康。
 
-左边的网格里，感染必须绕过免疫格，第 6 天才到达右上角的格子。右边的网格里，最右一列被隔开了，答案是 `-1`。
+例子：取 $T = 2$，第 3 列的免疫格把第 4 列隔开了。格子 $(1, 4)$ 最多只有一个已感染的邻居 $(2, 4)$，所以 $(0, 4)$ 和
+$(1, 4)$ 一直健康，答案是 `3`。
 
 ```text
-1 2 0                     1 2 0
-0 2 0      -> 6           2 2 0      -> -1
-0 0 0
+day 0        day 1        day 2        day 3
+1 1 0 2 0    1 1 0 2 0    1 1 1 2 0    1 1 1 2 0
+0 0 0 2 0    1 1 0 2 0    1 1 1 2 0    1 1 1 2 0
+0 0 0 2 1    0 0 0 2 1    1 1 0 2 1    1 1 1 2 1
 ```
 
 ### Part 3 —— D 天后康复
 
-给定整数 $D \ge 1$。一个格子被感染满 $D$ 天后康复：变为免疫，不再感染别人。对每个已感染格，记 $t_0$ 为它被感染的那一天；
-输入里一开始就已感染的格子取 $t_0 = 0$。从第 $t - 1$ 天到第 $t$ 天的这一步依次分为两个阶段：
-
-1. 康复：所有满足 $t - t_0 \ge D$ 的已感染格变为免疫。
-2. 传播：在第 1 阶段之后，凡是至少有一个邻居仍为已感染的健康格，都变为已感染，并记 $t_0 = t$。
-
-返回最小的 $t$，使得第 $t$ 天没有已感染格（如果第 0 天就没有已感染格，返回 `0`）。健康格可以一直留在网格里。
+给定整数 $D \ge 1$。在第 $t_0$ 天被感染的格子，在 $t_0, \dots, t_0 + D - 1$ 这 $D$ 天里是已感染的，从第 $t_0 + D$ 天起
+变为免疫；输入里一开始就已感染的格子取 $t_0 = 0$。因此在到第 $t_0 + D$ 天的那一步里，这个格子仍然算作已感染：
+它先传播、后康复，恰好参与 $D$ 步传播。返回稳定日。已感染格之后一定还会再改变一次状态，所以稳定日就是第一个
+没有已感染格的日子。允许有格子永远保持健康。
 
 ```py
-def days_until_outbreak_ends(grid: list[list[int]], D: int) -> int:
-    """grid holds 0, 1 or 2, and D >= 1. Returns the first day on which no cell is infected."""
+def days_until_recovered(grid: list[list[int]], T: int, D: int) -> int:
+    """grid holds 0, 1 or 2; 1 <= T <= 8, D >= 1. Returns the stable day."""
 ```
 
-例子：只有一行的网格 `1 0 0`，$`D = 2`$，格子从左到右编号为 0、1、2，答案是 `4`。
-如果 $D = 1$，格子 0 在第 1 天还没感染任何人就康复了，答案是 `1`。
+例子：Part 1 的网格，取 $T = 2$、$`D = 1`$。在到第 1 天的那一步，格子 $(0, 0)$ 和 $(0, 1)$ 感染了 $(1, 0)$ 和
+$(1, 1)$ 然后康复，格子 $(2, 4)$ 没有感染任何格子就康复了。在到第 2 天的那一步，格子 $(1, 0)$ 和 $(1, 1)$ 感染了
+$(2, 0)$ 和 $(2, 1)$，其他健康格都没有两个已感染的邻居。答案是 `3`，有八个格子一直健康。如果 $D = 2$，所有格子
+都会被感染，答案是 `6`。
 
 ```text
-day 0:  1 0 0
-day 1:  1 1 0    格子 0：1 - 0 < 2，不康复；它感染了格子 1（t0 = 1）
-day 2:  2 1 1    格子 0：2 - 0 >= 2，康复；格子 1 感染了格子 2（t0 = 2）
-day 3:  2 2 1    格子 1：3 - 1 >= 2，康复；格子 2 没有健康的邻居
-day 4:  2 2 2    格子 2：4 - 2 >= 2，康复；没有已感染格了
+day 0        day 1        day 2        day 3
+1 1 0 0 0    2 2 0 0 0    2 2 0 0 0    2 2 0 0 0
+0 0 0 0 0    1 1 0 0 0    2 2 0 0 0    2 2 0 0 0
+0 0 0 0 1    0 0 0 0 2    1 1 0 0 2    2 2 0 0 2
 ```
 
-### Part 4 —— 阈值与死亡
+### Part 4 —— 死亡倒计时
 
-这一问有三个版本。
+给定整数 $K \ge 1$，称为*死亡阈值*（death threshold），并新增状态 `3`，表示*死亡*（dead）。死亡格的状态永不改变，
+也不算作已感染的邻居。一个格子可以带有*死亡倒计时*（death countdown），每个格子最多开始一次：
 
-**版本 A：传播阈值。** 给定整数 $K \ge 1$。在第 2 阶段，一个健康格只有在至少 $K$ 个邻居已感染时才会被感染。$`K = 1`$ 就是 Part 3。
-返回值与 Part 3 相同。取 $K = 2$、$`D = 2`$ 的例子：疫情在第 4 天结束，有三个格子始终没有被感染，因为它们从未在同一天拥有两个已感染的邻居。
+1. 在从第 $t$ 天到第 $t + 1$ 天的这一步里，凡是第 $t$ 天为健康或已感染、还没有倒计时、并且第 $t$ 天至少有 $K$ 个
+   已感染邻居的格子，都在第 $t + 1$ 天开始倒计时。和感染一样，这只读取第 $t$ 天，所以一个格子可以在同一步里既被感染
+   又开始倒计时。
+2. 倒计时在第 $s$ 天开始的格子，从第 $s + D$ 天起是死亡的，这里的 $D$ 就是 Part 3 的 $D$。这条规则优先于其他一切，
+   包括当天应发生的感染。
+3. 在那之前，倒计时不改变任何可见的状态，但它永远不会撤销。带倒计时的健康格仍然可以被感染。带倒计时的已感染格
+   不会康复：它一直保持已感染、一直传播，直到死亡。即使它的倒计时恰好在它本该康复的那天开始，也是如此。
 
-```text
-day 0      day 1      day 2      day 3      day 4
-1 0 1      1 1 1      2 1 2      2 2 2      2 2 2
-0 0 0      1 0 0      1 1 0      2 1 0      2 2 0
-1 0 0      1 0 0      2 0 0      2 0 0      2 0 0
-```
-
-**版本 B：死亡。** 新增状态 `3`，表示*死亡*（dead）。死亡格的状态永不改变，也不感染别人。健康格按 Part 3 的规则被感染；
-如果它在被感染的那一刻至少有 $K$ 个已感染的邻居，那么它在 $D$ 天期满时死亡，而不是变为免疫。
-这里的 $K$ 是独立的阈值，不必与版本 A 的那个一致。这个计数只在被感染的那一天做一次：已感染格不会被重新检查，
-之后新增的已感染邻居既不会让它转为死亡，也不会重置它的 $D$ 天倒计时。返回疫情结束的那一天和死亡格的数量。
-
-**版本 C。** 免疫格、康复、传播阈值和死亡合并在同一个模拟里。
+输入只包含 `0`、`1` 和 `2`。返回稳定日，以及那一天死亡格的个数。稳定日就是第一个既没有已感染格、也没有进行中的
+倒计时的日子。
 
 ```py
-def simulate(grid: list[list[int]], recover_after: int, spread_threshold: int = 1,
-             death_threshold: int | None = None) -> tuple[int, int]:
-    """recover_after is D. spread_threshold is the K of version A. death_threshold is the K of
-    version B, or None when nobody dies. Returns (day on which the outbreak ends, number of dead cells)."""
+def simulate(grid: list[list[int]], T: int, D: int, K: int | None = None) -> tuple[int, int]:
+    """grid holds 0, 1 or 2; 1 <= T <= 8, D >= 1, and K >= 1, or None for no countdowns (Part 3).
+    Returns (stable day, number of dead cells)."""
 ```
 
-### Part 5 —— 干预
-
-第 0 天在第一步开始之前，你可以烧掉一整行、一整列，或者什么都不烧。被烧的那条线上的每个格子都变为死亡，
-无论它原来是什么状态：它不会再被感染，也不会感染别人，并且计入死亡数。之后按 Part 4 版本 C 的规则一直模拟到结束。
-返回所能达到的最小死亡总数。
-
-```py
-def min_deaths(grid: list[list[int]], recover_after: int, death_threshold: int,
-               spread_threshold: int = 1) -> int:
-    """Returns the smallest number of dead cells over the R + C + 1 choices."""
-```
-
-取 $D = 2$、两个阈值都为 1 的例子，列从左到右编号为 0 到 3：什么都不烧要死 9 个格子，烧掉第 3 列要死 11 个，
-烧掉第 2 列要死 4 个，答案是 `4`。
+例子：取 $T = 3$、$`D = 2`$、$`K = 2`$，答案是 `(5, 8)`。
 
 ```text
-0 0 0 1
-0 0 0 1
-0 0 1 0
+day 0    day 1    day 2    day 3    day 4    day 5
+1 1 0    1 1 0    1 1 0    1 1 1    3 3 3    3 3 3
+0 0 0    0 1 0    1 1 1    3 3 3    3 3 3    3 3 3
+0 0 1    0 0 1    0 0 2    0 1 2    0 3 2    3 3 2
 ```
 
-其余的规则由你自行设定并说明：烧的时机是否可以推迟到后面某一天、是否允许烧不止一条线、是否允许只烧一条线的一部分。
+- 到第 1 天的那一步：格子 $(1, 1)$ 有三个已感染的邻居，被感染。格子 $(1, 0)$、$`(1, 1)`$ 和 $(1, 2)$ 至少有两个，开始
+  倒计时，所以它们在第 3 天死亡。
+- 到第 2 天的那一步：格子 $(1, 0)$ 和 $(1, 2)$ 有三个已感染的邻居，被感染，尽管它们的倒计时已在进行。格子
+  $(0, 0)$、$`(0, 1)`$、$`(0, 2)`$ 和 $(2, 1)$ 有两个，开始倒计时，所以它们在第 4 天死亡。格子 $(0, 0)$ 和 $(0, 1)$
+  本该在第 2 天康复，但它们的倒计时恰好在这一天开始，所以仍然是已感染。格子 $(2, 2)$ 康复。
+- 到第 3 天的那一步：格子 $(0, 2)$ 和 $(2, 1)$ 被感染，格子 $(2, 0)$ 有两个已感染的邻居，开始倒计时。中间一行死亡。
+- 第 4 天：倒计时在第 2 天开始的四个格子死亡。第 5 天：格子 $(2, 0)$ 死亡，它从未被感染过。
+
+### Part 5 —— 稀疏网格
+
+现在格子以列表 `cells` 给出，每个存在的格子对应一个三元组 `(r, c, state)`，`state` 为 `0`、`1` 或 `2`。坐标是互不相同的
+整数对，取值在有符号 32 位整数范围内，即 $-2^{31} \le r, c < 2^{31}$。没有列出的位置上没有格子：它永远不会被感染，
+也从不算作邻居。格子最多 $10^5$ 个，$`D`$ 最大为 $10^9$。规则和返回值与 Part 4 相同。
+
+```py
+def simulate_sparse(cells: list[tuple[int, int, int]], T: int, D: int, K: int | None = None) -> tuple[int, int]:
+    """cells holds (r, c, state) for every cell that exists, state 0, 1 or 2; at most 10**5 cells,
+    coordinates in [-2**31, 2**31), 1 <= T <= 8, 1 <= D <= 10**9, K as in simulate().
+    Returns (stable day, number of dead cells)."""
+```
+
+例子：记 $M = 2^{31} - 1$，取 $T = 1$、$`D = 10^9`$：
+
+```text
+cells = [(M - 2, -M - 1, 1), (M - 1, -M, 0), (M, -M, 0), (0, 0, 0)]
+```
+
+第二个格子是第一个格子的对角邻居，在第 1 天被感染。第三个格子在第二个格子正下方，在第 2 天被感染。最后一个格子没有
+邻居。三个被感染的格子分别在第 $10^9$、$`10^9 + 1`$ 和 $10^9 + 2$ 天康复，所以答案是 `(1000000002, 0)`。如果
+$K = 2$，第二个格子在第 2 天有两个已感染的邻居，在第 3 天开始倒计时，于第 $10^9 + 3$ 天死亡而不是康复，答案是
+`(1000000003, 1)`。
 
 ## 参考解答
 
 <details>
 <summary>展开参考解答</summary>
 
-动手之前先向面试官确认：四邻域还是八邻域；格子如何编码（整数还是字符，免疫是 `2` 还是 `-1`）；Part 3 里同一天内康复是否先于传播，
-比较用 $\ge$ 还是 $`>`$；Part 4 里的 $K$ 是感染的阈值、死亡的阈值，还是两者都是。
-五个 Part 共 60 分钟，Part 1 和 Part 2 要写得快、写得简单。
+动手之前先和面试官确认：邻居是八个还是四个；阈值是“至少 $T$ 个”还是“多于 $T$ 个”；Part 3 里一个格子在康复的那一步
+是否还会传播（这里会，所以它传播 $D$ 步；如果先康复，就只传播 $D - 1$ 步）；Part 4 里健康格能否开始倒计时，
+以及在康复当天开始的倒计时是否阻止康复（这里两者都成立）。60 分钟要做五个 Part，Part 1 和 Part 2 应该几分钟写完。
 
-### Part 1–2：多源 BFS
+### Part 1–2：带邻居计数的扩散前沿
 
-从所有已感染格同时开始做广度优先搜索，也就是把它们全部以距离 0 放进队列。这样一个格子的 BFS 距离就是它到最近的已感染格的距离，
-恰好等于它被感染的那一天。BFS 的一层就是一天，答案是最后一层的层号。同时维护尚未到达的健康格数量：减到 0 就停止；
-如果队列先空了，返回 `-1`。免疫格永远不会被进入，这就是 Part 2 的全部改动。每个格子最多进队一次，所以时间和空间都是 $O(R \cdot C)$。
-每天把整张网格重算一遍更容易写，但最坏情况是 $O((R \cdot C)^2)$，因为免疫格围成的走廊可以让感染持续 $R \cdot C$ 量级的天数。
+每天把所有计数重算一遍，每天要 $O(R \cdot C)$，而一条由免疫格围成的蜿蜒走廊可以让稳定日达到 $R \cdot C$ 的量级。
+更好的做法是给每个格子记下它已感染邻居的个数。这里计数只增不减，并且只在有邻居被感染的那天增加，所以过了第
+$t$ 天，只有第 $t$ 天新感染的格子（称为*扩散前沿*，frontier）的邻居才可能达到 $T$。每个格子最多进入前沿一次，
+进入时更新它的八个邻居，所以时间和空间都是 $O(R \cdot C)$。$`T = 1`$ 时这就是多源 BFS（multi-source BFS），
+每天一层。计数每次只加一，至多有一次等于 $T$，所以用等号判断就能让每个格子至多进入前沿一次，既不用复制网格，
+也不用做标记。免疫格永远不是健康格，不会进入前沿，所以 Part 2 不用改。
 
 ```python
-from collections import Counter, deque
-
 HEALTHY, INFECTED, IMMUNE, DEAD = 0, 1, 2, 3
-directions = [(-1, 0), (1, 0), (0, -1), (0, 1)]  # warning: add the four diagonals for the 8-neighbour variant
+directions = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)]  # warning: diagonals too
 
 
-def days_until_all_infected(grid: list[list[int]]) -> int:
-    """grid[r][c] is 0 (healthy) or 1 (infected); from Part 2 on also 2 (immune). Returns the day, or -1."""
+def days_until_stable(grid: list[list[int]], T: int) -> int:
+    """grid[r][c] is 0 (healthy) or 1 (infected), from Part 2 on also 2 (immune); 1 <= T <= 8.
+    Returns the stable day."""
     if not grid or not grid[0]:
         return 0
-
+    # we keep, for every cell, the number of its infected neighbours
+    # a count goes up only on the day a neighbour is infected and never goes down here,
+    # so after day t only the neighbours of the cells infected on day t (the frontier) can reach T
     rows, cols = len(grid), len(grid[0])
-    explored = set()  # warning: the input grid is not modified
-    queue = deque((r, c) for c in range(cols) for r in range(rows) if grid[r][c] == INFECTED)
-    # n_healthy helps to avoid off-by-one and to know whether all can be infected
-    n_healthy = sum(grid[r][c] == HEALTHY for c in range(cols) for r in range(rows))
-
+    n_infected_nb = [[0] * cols for _ in range(rows)]
+    frontier = [(r, c) for r in range(rows) for c in range(cols) if grid[r][c] == INFECTED]
     day = 0
-    while queue and n_healthy > 0:
-        day += 1
-        for _ in range(len(queue)):  # warning: exactly one BFS level per day
-            r, c = queue.popleft()
+    while True:
+        next_frontier = []  # the cells infected on day + 1
+        for r, c in frontier:
             for dr, dc in directions:
-                # immune cells are not HEALTHY, so they are never entered
-                if 0 <= r+dr < rows and 0 <= c+dc < cols and grid[r+dr][c+dc] == HEALTHY and (r+dr, c+dc) not in explored:
-                    explored.add((r+dr, c+dc))
-                    n_healthy -= 1
-                    queue.append((r+dr, c+dc))
-
-    if n_healthy == 0:
-        return day
-    return -1  # healthy cells left over are walled off
+                if 0 <= r+dr < rows and 0 <= c+dc < cols:
+                    n_infected_nb[r+dr][c+dc] += 1
+                    # warning: == T and not >= T, the count equals T only once, so the cell joins only once
+                    if n_infected_nb[r+dr][c+dc] == T and grid[r+dr][c+dc] == HEALTHY:
+                        next_frontier.append((r+dr, c+dc))
+        if not next_frontier:
+            return day
+        frontier = next_frontier  # warning: they count for their neighbours only in the next round
+        day += 1
 ```
 
 ### Part 3–4：逐天模拟
 
-有了计时器之后，BFS 的层就不够用了。给每个已感染格保存 $t_0$，按题目里的两个阶段逐天模拟。每个格子最多感染 $D$ 天，
-每天只需要常数的工作量，所以模拟的代价是 $O(R \cdot C \cdot D)$。Part 4 用的是同一个循环，只是多了两个阈值参数。
+有了康复和死亡，计数也会减少，计时也变得重要，所以我们按题面逐天模拟。对每个已感染格记下它的感染日 $t_0$，
+对每个进行中的倒计时记下它的开始日 $s$。每一天先数出所有格子的已感染邻居，只根据当天决定哪些格子在下一天被感染、
+哪些开始倒计时，再按以下顺序执行：新的倒计时、死亡（$`s + D`$ 就是今天）、康复（$`t_0 + D`$ 就是今天且没有倒计时）、
+感染。这个顺序就是 Part 4 的规则 2 和规则 3。已感染格和进行中的倒计时都意味着之后还有变化，两者都没有时就不会再有
+任何变化，所以循环恰好在稳定日停下。
 
-单看 Part 3 有一个闭式解。当阈值为 1 且 $D \ge 2$ 时，一个格子在被感染的第二天就会感染它所有健康的邻居，所以感染的推进方式与 Part 2 完全相同。
-设 $d_{\max}$ 是被感染到的格子中最大的 BFS 距离，那么最后一个格子在第 $d_{\max}$ 天被感染，在第 $d_{\max} + D$ 天康复，这就是答案。
-$D = 1$ 时答案是 1，因为初始的已感染格还没传播就康复了。阈值 $K > 1$ 时闭式解不成立，因为一个格子可能要分几天才凑齐 $K$ 个已感染的邻居。
+每一天要 $O(R \cdot C)$。新感染发生在连续的日子里（原因见 Part 5），最多 $R \cdot C$ 天，最后一次康复或死亡最多再晚
+$D + 1$ 天，所以总共是 $O(R \cdot C \cdot (R \cdot C + D))$。Part 3 在 $T = 1$ 时有闭式解：一个格子在被感染后的下一步
+就感染它所有健康的邻居，与 $D$ 无关，所以答案是 Part 2 的答案加上 $D$（没有已感染格时为 0）。$`T \ge 2`$ 时，
+过早的康复可能让感染停下来，例子里就是这样。
 
 ```python
-def simulate(grid: list[list[int]], recover_after: int, spread_threshold: int = 1,
-             death_threshold: int | None = None) -> tuple[int, int]:
-    """recover_after is D. spread_threshold is the K of version A. death_threshold is the K of
-    version B, or None when nobody dies. Returns (day on which the outbreak ends, number of dead cells)."""
+def simulate(grid: list[list[int]], T: int, D: int, K: int | None = None) -> tuple[int, int]:
+    """grid holds 0, 1 or 2; 1 <= T <= 8, D >= 1, and K >= 1, or None for no countdowns (Part 3).
+    Returns (stable day, number of dead cells)."""
     if not grid or not grid[0]:
         return 0, 0
-
+    # we keep the infection day of every infected cell and the start day of every running countdown;
+    # either one is a change still to come, and without both nothing can change any more,
+    # so the stable day is the first day with no infected cell and no running countdown
     rows, cols = len(grid), len(grid[0])
-    state = [row[:] for row in grid]  # we copy the grid for the state update
-    # warning: the cells infected in the input carry a timer too, with t0 = 0; they recover on day D
+    state = [row[:] for row in grid]  # we copy the grid
+    # warning: the cells infected in the input have infection day 0, so they recover on day D
     infected_day = {(r, c): 0 for r in range(rows) for c in range(cols) if grid[r][c] == INFECTED}
-    dead = set()  # cells that will die
-    day = deaths = 0
-
-    while infected_day:  # we only stop when all infected cells are dead or immune
-        day += 1
-        # first some cells recover or die, warning: before the spread of the same day, and the test is >=
-        for cell in [cell for cell, infected_since in infected_day.items() if day - infected_since >= recover_after]:
-            r, c = cell
-            if cell in dead:
-                state[r][c] = DEAD
-                deaths += 1
-            else:
-                state[r][c] = IMMUNE
-            del infected_day[cell]
-
-        # then some cells are infected
-        # warning: count first, apply afterwards, else a cell infected today would infect its neighbours today
-        pressure = Counter()  # healthy cell -> number of infected neighbours
-        for cell, infected_since in infected_day.items():
-            r, c = cell
+    countdown_day = {}
+    day = n_dead = 0
+    while infected_day or countdown_day:
+        # first we count the infected neighbours of every cell on this day
+        n_infected_nb = [[0] * cols for _ in range(rows)]
+        for r, c in infected_day:
             for dr, dc in directions:
-                if 0 <= r+dr < rows and 0 <= c+dc < cols and state[r+dr][c+dc] == HEALTHY:
-                    pressure[(r+dr, c+dc)] += 1  # warning: Counter is a dict
-        for (r, c), p in pressure.items():
-            if p >= spread_threshold:
+                if 0 <= r+dr < rows and 0 <= c+dc < cols:
+                    n_infected_nb[r+dr][c+dc] += 1
+        # then we decide from this day alone, warning: before any state below is changed
+        to_infect = [(r, c) for r in range(rows) for c in range(cols)
+                     if state[r][c] == HEALTHY and n_infected_nb[r][c] >= T]
+        to_doom = [] if K is None else [(r, c) for r in range(rows) for c in range(cols)
+                                        if state[r][c] in (HEALTHY, INFECTED) and (r, c) not in countdown_day
+                                        and n_infected_nb[r][c] >= K]
+        day += 1
+        for cell in to_doom:
+            countdown_day[cell] = day  # warning: before the recoveries, a countdown blocks a recovery due today
+        # then some cells die
+        for cell in [cell for cell, start in countdown_day.items() if start + D == day]:
+            state[cell[0]][cell[1]] = DEAD
+            n_dead += 1
+            del countdown_day[cell]
+            infected_day.pop(cell, None)  # an infected cell with a countdown stays infected until it dies
+        # then some cells recover
+        for cell in [cell for cell, start in infected_day.items() if start + D == day and cell not in countdown_day]:
+            state[cell[0]][cell[1]] = IMMUNE
+            del infected_day[cell]
+        # then some cells are infected
+        for r, c in to_infect:
+            if state[r][c] == HEALTHY:  # warning: a cell whose countdown ended today is dead, not infected
                 state[r][c] = INFECTED
                 infected_day[(r, c)] = day
-                if death_threshold is not None and p >= death_threshold:
-                    dead.add((r, c))  # this cell will die when its D days are over
-    return day, deaths
+    return day, n_dead
 
 
-def days_until_outbreak_ends(grid: list[list[int]], D: int) -> int:
-    return simulate(grid, D)[0]  # Part 3 is the engine with threshold 1 and no deaths
+def days_until_recovered(grid: list[list[int]], T: int, D: int) -> int:
+    """grid holds 0, 1 or 2; 1 <= T <= 8, D >= 1. Returns the stable day."""
+    return simulate(grid, T, D)[0]  # Part 3 is Part 4 without countdowns
 ```
 
-### Part 5
+### Part 5：事件驱动的模拟
 
-干预只做一次，所以整个决策空间就是 $R + C + 1$ 种选择：什么都不烧，或者烧掉 $R$ 行、$`C`$ 列中的某一条。
-每一种选择就是把网格复制一份、把那条线整条置为 `3`，再跑一遍 Part 4 的模拟；模拟本身不用改，
-因为死亡格既不是健康格也不是已感染格，本来就不参与任何事。因此在这些选择里取最小值是精确的，代价为
-$O((R + C) \cdot R \cdot C \cdot D)$。烧一条线在烧下去的那一刻就要付出它整条的长度，
-所以只有当它能把感染封在网格的一小块里时才划算。按“已感染格最多的那条线”去烧是错的规则：
-它把这点长度花在感染已经所在的地方，而不是感染将要去的地方；在题面的那个网格上这条线是第 3 列，
-结果比什么都不烧还差。如果烧的时机可以推迟、或者可以烧多次，选择数每天再乘一次 $R + C + 1$，
-穷举就要缩减成每天只考虑少数几条候选线。
+覆盖包围盒的网格最多有 $2^{64}$ 个位置，稳定日可以超过 $10^9$，所以网格和逐天循环都不可行。状态改存进以 $(r, c)$
+为键的字典，字典里没有的位置，行为和免疫格完全一样。下面两个事实让工作量只与变化的次数成正比：
+
+1. 第 $t - 1$ 天至少有 $T$ 个已感染邻居的健康格会在第 $t$ 天被感染。所以第 $t$ 天仍然健康、并且第 $t$ 天至少有 $T$ 个
+   已感染邻居的格子，一定在第 $t$ 天多了一个已感染邻居：有一个邻居在第 $t$ 天被感染。倒计时同理，因为第 $t$ 天为健康
+   或已感染的格子，第 $t - 1$ 天也是如此。所以第 $t$ 天之后那一步的新感染和新倒计时，全都出现在第 $t$ 天新感染的格子
+   的邻居之中。
+2. 其余的变化都能提前知道：在第 $t_0 + D$ 天康复（除非这个格子有倒计时），在第 $s + D$ 天死亡。
+
+我们把之后的变化作为事件（event）`(day, kind, r, c)` 放进最小堆（min-heap），直接跳到下一个有事件的日子，执行这些
+事件，然后只检查那一天新感染的格子的邻居。有倒计时的格子的康复会被跳过，不再健康的格子的感染也会被跳过：这包括
+被压入两次的格子，以及倒计时当天结束的格子，因为死亡排在前面。每个格子最多压入一次康复、一次死亡和八次感染，
+所以对 $n$ 个格子运行时间为 $O(n \log n)$、空间为 $O(n)$，与 $D$ 和坐标无关。稳定日就是最后一个真正改变了格子的
+事件所在的那一天。
 
 ```python
-def min_deaths(grid: list[list[int]], recover_after: int, death_threshold: int,
-               spread_threshold: int = 1) -> int:
-    """Returns the smallest number of dead cells over the R + C + 1 choices."""
-    if not grid or not grid[0]:
-        return 0
-    rows, cols = len(grid), len(grid[0])
-    ans = simulate(grid, recover_after, spread_threshold, death_threshold)[1]  # burn nothing
-    for i in range(rows):  # burn the whole row
-        grid_copy = [row[:] for row in grid]
-        for j in range(cols):
-            grid_copy[i][j] = DEAD  # warning: a burnt cell counts as a death whatever it was
-        ans = min(ans, simulate(grid_copy, recover_after, spread_threshold, death_threshold)[1] + cols)
-    for j in range(cols):  # burn the whole column
-        grid_copy = [row[:] for row in grid]
-        for i in range(rows):
-            grid_copy[i][j] = DEAD
-        ans = min(ans, simulate(grid_copy, recover_after, spread_threshold, death_threshold)[1] + rows)
-    return ans
+import heapq
+
+DIE, RECOVER, INFECT = 0, 1, 2  # event kinds, warning: in this order, a death comes first on its day
+
+
+def simulate_sparse(cells: list[tuple[int, int, int]], T: int, D: int, K: int | None = None) -> tuple[int, int]:
+    """cells holds (r, c, state) for every cell that exists, state 0, 1 or 2; at most 10**5 cells,
+    coordinates in [-2**31, 2**31), 1 <= T <= 8, 1 <= D <= 10**9, K as in simulate().
+    Returns (stable day, number of dead cells)."""
+    # we keep the changes still to come in a heap keyed by day and jump from one such day to the next
+    # a threshold can only be reached by a neighbour of a cell infected that day,
+    # so after the events of a day we look at those neighbours and at nothing else
+    state = {(r, c): s for r, c, s in cells}  # warning: in Java or C++ use 64-bit keys, r+dr can overflow
+    n_infected_nb = dict.fromkeys(state, 0)
+    doomed = set()  # the cells with a countdown
+    events = []
+    newly_infected = [cell for cell, s in state.items() if s == INFECTED]  # infected on day 0
+    day = stable_day = n_dead = 0
+    while True:
+        # first the cells infected today count for their neighbours and are due to recover D days later
+        for r, c in newly_infected:
+            heapq.heappush(events, (day + D, RECOVER, r, c))
+            for dr, dc in directions:
+                if (r+dr, c+dc) in state:  # warning: an unlisted position holds no cell
+                    n_infected_nb[(r+dr, c+dc)] += 1
+        # then their neighbours, the only cells whose count went up, may change tomorrow
+        for r, c in newly_infected:
+            for dr, dc in directions:
+                cell = (r+dr, c+dc)
+                if cell not in state:
+                    continue
+                if state[cell] == HEALTHY and n_infected_nb[cell] >= T:
+                    heapq.heappush(events, (day + 1, INFECT, r+dr, c+dc))  # a duplicate is skipped later
+                if (K is not None and state[cell] in (HEALTHY, INFECTED) and cell not in doomed
+                        and n_infected_nb[cell] >= K):
+                    doomed.add(cell)  # its countdown starts tomorrow
+                    heapq.heappush(events, (day + 1 + D, DIE, r+dr, c+dc))
+        if not events:
+            return stable_day, n_dead
+        # then we jump to the next day that has events and apply all of them
+        day = events[0][0]
+        newly_infected = []
+        while events and events[0][0] == day:
+            _, kind, r, c = heapq.heappop(events)
+            was_infected = state[(r, c)] == INFECTED
+            if kind == DIE:
+                state[(r, c)] = DEAD
+                n_dead += 1
+            elif kind == RECOVER and (r, c) not in doomed:  # warning: a countdown cancels the recovery
+                state[(r, c)] = IMMUNE
+            elif kind == INFECT and state[(r, c)] == HEALTHY:  # not if its countdown ended today
+                state[(r, c)] = INFECTED
+                newly_infected.append((r, c))
+            else:
+                continue  # a cancelled or duplicate event changes nothing
+            stable_day = day
+            if was_infected:  # it stops counting for its neighbours
+                for dr, dc in directions:
+                    if (r+dr, c+dc) in state:
+                        n_infected_nb[(r+dr, c+dc)] -= 1
 ```
 
 ### 追问
 
-- 版本 B 的两个阈值互相独立。死亡阈值不超过传播阈值时，第 0 天之后被感染的格子全部死亡；
-  死亡阈值大于 4 时没有格子会死，因为一个格子最多只有四个邻居。
-- 用字符而不是整数（`.`、`X`、`I`）：在输入处转换，核心逻辑保持数值化。
-- 超大或稀疏的网格：只保存已感染格的集合和前沿；或者把网格切成块，每天结束后交换各块的边界。
-- 同时为所有格子统计已感染邻居数，等价于用十字形卷积核做一次二维卷积。
+- 四个邻居、阈值为 1、不康复，答案是第一个没有健康格的日子，如果有健康格永远不会被感染则返回 −1：就是 Part 1–2 的
+  多源 BFS 换成四个方向，再数一下健康格，找出被免疫格隔开的那些（见下面的 `days_until_all_infected`）。
+- 在第 0 天之前，烧掉一整行、一整列，或者什么都不烧：被烧的格子变为死亡并计入死亡数，然后按 Part 4 运行。
+  使死亡数最少。共有 $R + C + 1$ 种方案，每种方案运行一次 `simulate`（见下面的 `min_deaths`）。烧掉已感染格最多的
+  那条线是错的，因为它把这条线花在感染已经在的地方，而不是感染将要去的地方。在
+  `[[0, 0, 0, 0, 1], [0, 0, 1, 0, 0], [0, 0, 0, 0, 1]]` 上取 $T = D = K = 1$，什么都不烧死 12 个，烧第 4 列死 14 个，
+  而烧第 2 列去掉了中间的感染源，又把第 0、1 列隔开，只死 7 个。
+- 用字符代替整数（`.`、`X`、`I`）：读入时转换，核心逻辑保持用数字。
+- 一天的邻居计数就是已感染掩码与一个中心为 0、其余为 1 的 $3 \times 3$ 卷积核做二维卷积，可以把 Part 3–4 的逐天循环
+  向量化。
+- 网格大到一台机器放不下：切成若干块，每天结束后相邻块交换边界。
+
+```python
+directions4 = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+
+
+def days_until_all_infected(grid: list[list[int]]) -> int:
+    """Four neighbours, threshold 1, no recovery. Returns the first day with no healthy cell, or -1."""
+    if not grid or not grid[0]:
+        return 0
+    rows, cols = len(grid), len(grid[0])
+    state = [row[:] for row in grid]  # we copy the grid
+    frontier = [(r, c) for r in range(rows) for c in range(cols) if grid[r][c] == INFECTED]
+    n_healthy = sum(row.count(HEALTHY) for row in grid)
+    day = 0
+    while frontier and n_healthy > 0:
+        day += 1
+        next_frontier = []
+        for r, c in frontier:  # one BFS level is one day
+            for dr, dc in directions4:
+                if 0 <= r+dr < rows and 0 <= c+dc < cols and state[r+dr][c+dc] == HEALTHY:
+                    state[r+dr][c+dc] = INFECTED
+                    n_healthy -= 1
+                    next_frontier.append((r+dr, c+dc))
+        frontier = next_frontier
+    return day if n_healthy == 0 else -1  # warning: healthy cells walled off by immune cells give -1
+
+
+def min_deaths(grid: list[list[int]], T: int, D: int, K: int) -> int:
+    """Burn nothing, one row or one column before day 0, then run Part 4. Returns the fewest deaths."""
+    if not grid or not grid[0]:
+        return 0
+    rows, cols = len(grid), len(grid[0])
+    lines = [[(r, c) for c in range(cols)] for r in range(rows)] + [[(r, c) for r in range(rows)] for c in range(cols)]
+    ans = simulate(grid, T, D, K)[1]  # burn nothing
+    for line in lines:
+        burnt = [row[:] for row in grid]
+        for r, c in line:
+            burnt[r][c] = DEAD  # warning: a burnt cell counts as a death whatever it was
+        ans = min(ans, len(line) + simulate(burnt, T, D, K)[1])
+    return ans
+```
 
 <details>
 <summary>验证代码（可运行）</summary>
 
 ```python
-a = [[1, 0, 0, 0],
-     [0, 0, 0, 0],
-     [0, 0, 0, 1]]
-b = [[1, 2, 0],
-     [0, 2, 0],
-     [0, 0, 0]]
-d = [[1, 0, 1],
+import random
+
+
+def naive(grid, T, D=None, K=None, nbrs=None):
+    """Straight from the statement: the state of a cell on day t follows from its infection day and its
+    countdown day; we run well past the last possible change and take the last day the grid changed."""
+    rows, cols = len(grid), len(grid[0])
+    nbrs = nbrs or [(dr, dc) for dr in (-1, 0, 1) for dc in (-1, 0, 1) if (dr, dc) != (0, 0)]
+    length = float("inf") if D is None else D  # Parts 1-2: nobody recovers
+    infected_on = {(r, c): 0 for r in range(rows) for c in range(cols) if grid[r][c] == INFECTED}
+    doomed_on = {}
+
+    def state_on(cell, t):
+        if cell in doomed_on and t >= doomed_on[cell] + length:
+            return DEAD
+        if cell in infected_on and (cell in doomed_on or t < infected_on[cell] + length):
+            return INFECTED
+        if cell in infected_on:
+            return IMMUNE
+        return grid[cell[0]][cell[1]]
+
+    history = []
+    for t in range(2 * (rows * cols + (0 if D is None else D)) + 5):
+        today = [[state_on((r, c), t) for c in range(cols)] for r in range(rows)]
+        history.append(today)
+        for r in range(rows):
+            for c in range(cols):
+                n = sum(today[r + dr][c + dc] == INFECTED for dr, dc in nbrs
+                        if 0 <= r + dr < rows and 0 <= c + dc < cols)
+                if today[r][c] == HEALTHY and n >= T:
+                    infected_on[(r, c)] = t + 1
+                if K is not None and today[r][c] in (HEALTHY, INFECTED) and (r, c) not in doomed_on and n >= K:
+                    doomed_on[(r, c)] = t + 1
+    stable = max((t for t in range(1, len(history)) if history[t] != history[t - 1]), default=0)
+    assert stable < len(history) // 2  # the horizon was long enough
+    return stable, sum(row.count(DEAD) for row in history[-1]), history[-1]
+
+
+A = [[1, 1, 0, 0, 0],
+     [0, 0, 0, 0, 0],
+     [0, 0, 0, 0, 1]]
+B = [[1, 1, 0, 2, 0],
+     [0, 0, 0, 2, 0],
+     [0, 0, 0, 2, 1]]
+F = [[1, 1, 0],
      [0, 0, 0],
-     [1, 0, 0]]
-e = [[0, 0, 0, 1],
-     [0, 0, 0, 1],
-     [0, 0, 1, 0]]
+     [0, 0, 1]]
+M = 2**31 - 1
+S = [(M - 2, -M - 1, 1), (M - 1, -M, 0), (M, -M, 0), (0, 0, 0)]
 
 # Parts 1-2: the examples of the statement and the edge cases
-assert days_until_all_infected(a) == 2
-assert days_until_all_infected(b) == 6
+assert days_until_stable(A, 2) == 4 and days_until_stable(A, 1) == 2
+assert days_until_stable(B, 2) == 3 and naive(B, 2)[2][1][4] == HEALTHY
+assert days_until_stable([[1, 0], [0, 0]], 2) == 0    # one infected cell never reaches a threshold of two
+assert days_until_stable([[0, 2]], 1) == 0 and days_until_stable([], 1) == 0
+
+# Part 3: the example, and T = 1 is Part 2 plus D because a cell infects on the step after its infection
+assert days_until_recovered(A, 2, 1) == 3 and days_until_recovered(A, 2, 2) == 6
+assert sum(row.count(HEALTHY) for row in naive(A, 2, 1)[2]) == 8
+assert all(days_until_recovered(B, 1, D) == days_until_stable(B, 1) + D for D in range(1, 6))
+assert days_until_recovered([[0, 2]], 1, 3) == 0
+
+# Part 4: the traced example; then a healthy cell that dies uninfected next to two that never recover
+assert simulate(F, 3, 2, 2) == (5, 8)
+assert simulate([[1, 1, 0, 0]], 2, 2, 1) == (3, 3)
+assert simulate(F, 3, 2) == (days_until_recovered(F, 3, 2), 0)
+
+# Part 5: the example, an empty list, and a long diagonal chain near the corner of the 32-bit range
+assert simulate_sparse(S, 1, 10**9) == (10**9 + 2, 0)
+assert simulate_sparse(S, 1, 10**9, 2) == (10**9 + 3, 1)
+assert simulate_sparse([], 1, 5) == (0, 0)
+n = 10**5
+chain = [(M - i, -M - 1 + i, INFECTED if i == 0 else HEALTHY) for i in range(n)]
+assert simulate_sparse(chain, 1, 10**9) == (n - 1 + 10**9, 0)    # cell i is infected on day i
+assert simulate_sparse(chain, 1, 10**9, 1) == (n - 1 + 10**9, n)  # every cell, the first one included, dies
+
+# random grids against the naive version; None marks a position without a cell, an immune cell in a grid
+rng = random.Random(0)
+for _ in range(1000):
+    rows, cols = rng.randint(1, 5), rng.randint(1, 5)
+    g = [[rng.choice([HEALTHY] * 5 + [INFECTED] * 2 + [IMMUNE, None]) for _ in range(cols)] for _ in range(rows)]
+    dense = [[IMMUNE if v is None else v for v in row] for row in g]
+    cells = [(r - 2**31, c + 2**31 - cols, v) for r, row in enumerate(g) for c, v in enumerate(row) if v is not None]
+    T, D, K = rng.choice([1, 1, 2, 2, 3, 4, 8]), rng.randint(1, 4), rng.choice([None, 1, 2, 3, 4, 8])
+    assert days_until_stable(dense, T) == naive(dense, T)[0]
+    expected = naive(dense, T, D, K)[:2]
+    assert simulate(dense, T, D, K) == expected
+    assert simulate_sparse(cells, T, D, K) == expected
+    # a huge D only moves the end: with D above the number of cells nothing ends before the infection stops
+    d_big = rows * cols + 1
+    day, n_dead = naive(dense, T, d_big, K)[:2]
+    assert simulate_sparse(cells, T, 10**9, K) == (day - d_big + 10**9 if day else 0, n_dead)
+
+# follow-ups: four neighbours, and burning a line
+assert days_until_all_infected([[1, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 1]]) == 2
+assert days_until_all_infected([[1, 2, 0], [0, 2, 0], [0, 0, 0]]) == 6
 assert days_until_all_infected([[1, 2, 0], [2, 2, 0]]) == -1
-assert days_until_all_infected([[1]]) == 0 and days_until_all_infected([[0]]) == -1
 assert days_until_all_infected([]) == 0 and days_until_all_infected([[2, 2]]) == 0
+E = [[0, 0, 0, 0, 1],
+     [0, 0, 1, 0, 0],
+     [0, 0, 0, 0, 1]]
+assert simulate(E, 1, 1, 1)[1] == 12
+assert 3 + simulate([row[:4] + [DEAD] for row in E], 1, 1, 1)[1] == 14              # column 4
+assert 3 + simulate([row[:2] + [DEAD] + row[3:] for row in E], 1, 1, 1)[1] == 7     # column 2
+assert min_deaths(E, 1, 1, 1) == 7
 
-# Part 3
-assert days_until_outbreak_ends([[1, 0, 0]], 2) == 4
-assert days_until_outbreak_ends([[1, 0, 0]], 1) == 1
-assert days_until_outbreak_ends([[0, 0, 0]], 2) == 0
-assert days_until_outbreak_ends(a, 3) == 2 + 3          # d_max + D
-
-# Part 4: variant A (the traced example) and variant B
-assert simulate(d, 2, spread_threshold=2) == (4, 0)
-assert simulate(d, 2, death_threshold=2) == (4, 4)
-# a death threshold at or below the spread threshold, then one that no cell can ever reach
-assert simulate(d, 2, spread_threshold=2, death_threshold=1)[1] == 3    # all three cells infected later die
-assert simulate(d, 2, death_threshold=5)[1] == 0                        # nobody has five neighbours
-
-
-def burn(grid, line, index):
-    return [[DEAD if (r if line == "row" else c) == index else v for c, v in enumerate(row)]
-            for r, row in enumerate(grid)]
-
-
-# Part 5: the example of the statement, and why "burn the most infected line" is the wrong rule
-assert simulate(e, 2, death_threshold=1)[1] == 9                        # burning nothing
-assert 3 + simulate(burn(e, "col", 3), 2, death_threshold=1)[1] == 11   # the column with two infected cells
-assert 3 + simulate(burn(e, "col", 2), 2, death_threshold=1)[1] == 4    # the column that seals the rest off
-assert min_deaths(e, 2, 1) == 4
-assert min_deaths([[0, 0], [0, 0]], 2, 1) == 0 and min_deaths([], 2, 1) == 0
-
-
-def naive_min_deaths(grid, D, k_death, k_spread=1):
-    """Straight from the statement: a whole-grid rewrite per day, sharing nothing with simulate()."""
-    rows, cols = len(grid), len(grid[0])
-    options = [[]] + [[(r, c) for c in range(cols)] for r in range(rows)] \
-                   + [[(r, c) for r in range(rows)] for c in range(cols)]
-    totals = []
-    for line in options:
-        state = [row[:] for row in grid]
-        for r, c in line:
-            state[r][c] = DEAD
-        age = {(r, c): 0 for r in range(rows) for c in range(cols) if state[r][c] == INFECTED}
-        fatal, deaths = set(), len(line)
-        while age:
-            for cell in list(age):
-                age[cell] += 1
-                if age[cell] >= D:
-                    del age[cell]
-                    state[cell[0]][cell[1]] = DEAD if cell in fatal else IMMUNE
-                    deaths += cell in fatal
-            before = [row[:] for row in state]
-            for r in range(rows):
-                for c in range(cols):
-                    if before[r][c] != HEALTHY:
-                        continue
-                    n = sum(before[r + dr][c + dc] == INFECTED for dr, dc in directions
-                            if 0 <= r + dr < rows and 0 <= c + dc < cols)
-                    if n >= k_spread:
-                        state[r][c], age[(r, c)] = INFECTED, 0
-                        if n >= k_death:
-                            fatal.add((r, c))
-        totals.append(deaths)
-    return min(totals)
-
-
-# every 3x4 grid with two infected cells, against the naive version
-cases = 0
-for i in range(12):
-    for j in range(i + 1, 12):
-        g = [[HEALTHY] * 4 for _ in range(3)]
-        g[i // 4][i % 4] = g[j // 4][j % 4] = INFECTED
-        for days in (1, 2, 3):
-            for threshold in (1, 2):
-                assert min_deaths(g, days, threshold) == naive_min_deaths(g, days, threshold)
-                cases += 1
-assert cases == 396
+for _ in range(300):
+    rows, cols = rng.randint(1, 4), rng.randint(1, 4)
+    g = [[rng.choice([HEALTHY] * 4 + [INFECTED] * 2 + [IMMUNE]) for _ in range(cols)] for _ in range(rows)]
+    day, _, final = naive(g, 1, nbrs=directions4)
+    assert days_until_all_infected(g) == (day if all(HEALTHY not in row for row in final) else -1)
+    T, D, K = rng.choice([1, 2]), rng.randint(1, 3), rng.choice([1, 2, 3])
+    burns = [[(r, c) for c in range(cols)] for r in range(rows)] + [[(r, c) for r in range(rows)] for c in range(cols)]
+    options = [naive(g, T, D, K)[1]]
+    for line in burns:
+        burnt = [[DEAD if (r, c) in line else v for c, v in enumerate(row)] for r, row in enumerate(g)]
+        options.append(naive(burnt, T, D, K)[1])  # the naive count of dead cells includes the burnt ones
+    assert min_deaths(g, T, D, K) == min(options)
 ```
 
 </details>
