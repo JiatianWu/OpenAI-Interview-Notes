@@ -17,7 +17,7 @@
 | # | 题目 | 优先级 | 难度 | 一句话 |
 | ---: | --- | --- | --- | --- |
 | 1 | [Transformer 找 bug](coding/transformer-bug-hunt/README.zh.md) | ★★★★☆ | 中等 | 给你一个差一点就能跑通的小 Transformer 和训练脚本，找出埋好的几个 bug 让 loss 收敛，再做扩展：分类头或 KV cache。 |
-| 2 | [NumPy 1-NN 写成一层 Wx+b](coding/numpy-1nn-affine/README.zh.md) | ★★★★☆ | 中等 | 不用 for 循环写出 NumPy 版 1-NN 分类，然后说明同样的计算就是一层 Wx+b 接 argmax 或 softmax。 |
+| 2 | [NumPy 1-NN 写成一层 Wx+b](coding/numpy-1nn-affine/README.zh.md) | ★★★★☆ | 中等 | 不用 for 循环写出 NumPy 版 1-NN 分类，分别用平方欧氏距离和 L1 距离，然后说明欧氏版本就是一层 Wx+b 接 argmax 或 softmax。 |
 | 3 | [前缀矩阵连乘：Autograd、手写反向、Hillis–Steele 扫描](coding/autograd-hillis-steele/README.zh.md) | ★★★★☆ | 困难 | 一组方阵的前缀连乘：解释原地写法为什么会让 autograd 报错，写出非原地前向，手推反向，再用对数深度的并行扫描把前向和反向各实现一遍。 |
 
 ### 2 · 频率最高的通用编程题
@@ -35,7 +35,7 @@
 | ---: | --- | --- | --- | --- |
 | 1 | [含噪标注者](coding/noisy-annotators/README.zh.md) | ★★★★☆ | 中等 | 训练标签来自多个标注者，其中有人不靠谱。找出这些人，剔除或降低他们标签的权重，再验证分类器是否真的变好。 |
 | 2 | [数据标注任务调度](coding/labeling-task-scheduler/README.zh.md) | ★★★★☆ | 中等 | 生成一串（任务, 模型, 标注员）分配：每个标注员至少 k 个任务、不重复做同一任务，并且在列表的任意前缀上每个任务的模型使用次数都保持均衡。 |
-| 3 | [玩具语言的类型推断](coding/type-inference/README.zh.md) | ★★★★☆ | 中等 | 类型由基本类型、泛型和嵌套元组组成。先实现打印，再把函数的泛型参数和实参做合一，推出返回类型，并报告冲突。 |
+| 3 | [玩具语言的类型推断](coding/type-inference/README.zh.md) | ★★★☆☆ | 中等 | 类型由基本类型、泛型和嵌套元组组成。先实现打印，再把函数的泛型参数和实参做合一，推出返回类型，并报告冲突。 |
 | 4 | [内存分配器](coding/memory-allocator/README.zh.md) | ★★★★☆ | 困难 | 在固定地址空间上实现 malloc / free：首次适配、释放时合并相邻空闲块。线性扫描只是起点，接下来要把两个操作都降到对数时间。 |
 
 ### 4 · 中频
@@ -44,7 +44,7 @@
 
 | # | 题目 | 优先级 | 难度 | 一句话 |
 | ---: | --- | --- | --- | --- |
-| 1 | [流式熵计算](coding/streaming-entropy/README.zh.md) | ★★★☆☆ | 中等 | 计算 softmax(logits) 的熵：先直接算，再做数值稳定版，然后分块、只用常数额外内存，最后是单遍在线版本——running max 变化时要重新缩放累加量。 |
+| 1 | [流式熵计算](coding/streaming-entropy/README.zh.md) | ★★★★☆ | 中等 | 计算 softmax(logits) 的熵：先直接算，再做数值稳定版，然后分块、只用常数额外内存，最后是单遍在线版本——running max 变化时要重新缩放累加量。 |
 | 2 | [只知道均值时的重启策略（Las Vegas）](coding/restart-strategy-math/README.zh.md) | ★★★☆☆ | 困难 | 只知道一次请求的平均耗时。给出尾概率的界，分析在时间预算内重启能保证多少成功率，求等长超时下的最优尝试次数，说明什么分布下重启毫无帮助，再用不等长的超时做得更好。 |
 | 3 | [版本依赖](coding/version-dependency/README.zh.md) | ★★★☆☆ | 中等 | 包管理器背景下的四问：用尽量少的慢速 API 调用找出最早支持某特性的版本（单调、有回退、分层二分），再用回溯加拓扑排序解析依赖约束并给出安装顺序。 |
 
@@ -78,17 +78,17 @@
 | 2 | [用人经理轮：Why OpenAI、安全、AGI](behavioral/hiring-manager-why-openai/README.zh.md) | ★★★★★ | — | 和用人经理聊：为什么来这家公司、这个团队，对 AGI 和安全的看法，一道安全与期限的两难题，主动推动项目、冲突、失败这类常规故事，以及与非工程伙伴的跨职能合作。 |
 | 3 | [技术深挖（带幻灯片）](behavioral/technical-deep-dive/README.zh.md) | ★★★★★ | — | 用幻灯片讲一个做过的项目，并为每个决定辩护：架构、取舍、可量化的影响、重来会改什么，以及“为什么不用 X”。 |
 | 4 | [前缀矩阵连乘：Autograd、手写反向、Hillis–Steele 扫描](coding/autograd-hillis-steele/README.zh.md) | ★★★★☆ | 困难 | 一组方阵的前缀连乘：解释原地写法为什么会让 autograd 报错，写出非原地前向，手推反向，再用对数深度的并行扫描把前向和反向各实现一遍。 |
-| 5 | [NumPy 1-NN 写成一层 Wx+b](coding/numpy-1nn-affine/README.zh.md) | ★★★★☆ | 中等 | 不用 for 循环写出 NumPy 版 1-NN 分类，然后说明同样的计算就是一层 Wx+b 接 argmax 或 softmax。 |
+| 5 | [NumPy 1-NN 写成一层 Wx+b](coding/numpy-1nn-affine/README.zh.md) | ★★★★☆ | 中等 | 不用 for 循环写出 NumPy 版 1-NN 分类，分别用平方欧氏距离和 L1 距离，然后说明欧氏版本就是一层 Wx+b 接 argmax 或 softmax。 |
 | 6 | [Transformer 找 bug](coding/transformer-bug-hunt/README.zh.md) | ★★★★☆ | 中等 | 给你一个差一点就能跑通的小 Transformer 和训练脚本，找出埋好的几个 bug 让 loss 收敛，再做扩展：分类头或 KV cache。 |
 | 7 | [内存分配器](coding/memory-allocator/README.zh.md) | ★★★★☆ | 困难 | 在固定地址空间上实现 malloc / free：首次适配、释放时合并相邻空闲块。线性扫描只是起点，接下来要把两个操作都降到对数时间。 |
 | 8 | [含噪标注者](coding/noisy-annotators/README.zh.md) | ★★★★☆ | 中等 | 训练标签来自多个标注者，其中有人不靠谱。找出这些人，剔除或降低他们标签的权重，再验证分类器是否真的变好。 |
 | 9 | [数据标注任务调度](coding/labeling-task-scheduler/README.zh.md) | ★★★★☆ | 中等 | 生成一串（任务, 模型, 标注员）分配：每个标注员至少 k 个任务、不重复做同一任务，并且在列表的任意前缀上每个任务的模型使用次数都保持均衡。 |
-| 10 | [大模型推理服务](system-design/llm-inference-serving/README.zh.md) | ★★★★☆ | — | 面向终端用户的大模型对话服务后端：连续批处理与分块 prefill 的取舍、长上下文下的分页 KV cache 显存管理与抢占换出，以及在过载时仍保住付费档首 token 延迟目标的分档限流。 |
-| 11 | [Recruiter / HR 初筛](behavioral/recruiter-screen/README.zh.md) | ★★★★☆ | — | 过一遍背景、动机和方向偏好，讲一个带人、一个冲突的故事，再聊流程性问题：薪资期望、入职时间、其他在面的流程、工作地点与签证、推荐人。 |
-| 12 | [流式熵计算](coding/streaming-entropy/README.zh.md) | ★★★☆☆ | 中等 | 计算 softmax(logits) 的熵：先直接算，再做数值稳定版，然后分块、只用常数额外内存，最后是单遍在线版本——running max 变化时要重新缩放累加量。 |
-| 13 | [搜索与 RAG 的 ML 设计（口述）](system-design/rag-search-ml-design/README.zh.md) | ★★☆☆☆ | — | 纯口述的 ML 设计轮，偏搜索方向：怎么用对比学习训练文本向量模型（损失函数、正负样本、batch size）、稠密检索与关键词检索如何结合、如何重排，以及离线与线上怎么评测。 |
-| 14 | [从零实现交叉熵损失](coding/cross-entropy-loss/README.zh.md) | ★☆☆☆☆ | 中等 | 在 NumPy 起始代码上实现交叉熵，再加 mask 和 label smoothing，边写边聊背后的 ML 概念以及它和 KL 散度的关系。 |
-| 15 | [ModalLock 与 FairModalLock](coding/modal-lock/README.zh.md) | ★☆☆☆☆ | 困难 | 一把“模式锁”：请求同一模式的线程可以同时持有，不同模式互斥；再实现公平版本，按到达顺序服务等待中的模式，避免饿死。 |
+| 10 | [流式熵计算](coding/streaming-entropy/README.zh.md) | ★★★★☆ | 中等 | 计算 softmax(logits) 的熵：先直接算，再做数值稳定版，然后分块、只用常数额外内存，最后是单遍在线版本——running max 变化时要重新缩放累加量。 |
+| 11 | [大模型推理服务](system-design/llm-inference-serving/README.zh.md) | ★★★★☆ | — | 面向终端用户的大模型对话服务后端：连续批处理与分块 prefill 的取舍、长上下文下的分页 KV cache 显存管理与抢占换出，以及在过载时仍保住付费档首 token 延迟目标的分档限流。 |
+| 12 | [Recruiter / HR 初筛](behavioral/recruiter-screen/README.zh.md) | ★★★★☆ | — | 过一遍背景、动机和方向偏好，讲一个带人、一个冲突的故事，再聊流程性问题：薪资期望、入职时间、其他在面的流程、工作地点与签证、推荐人。 |
+| 13 | [ModalLock 与 FairModalLock](coding/modal-lock/README.zh.md) | ★★☆☆☆ | 困难 | 一把“模式锁”：请求同一模式的线程可以同时持有，不同模式互斥；再实现公平版本，按到达顺序服务等待中的模式，避免饿死。 |
+| 14 | [搜索与 RAG 的 ML 设计（口述）](system-design/rag-search-ml-design/README.zh.md) | ★★☆☆☆ | — | 纯口述的 ML 设计轮，偏搜索方向：怎么用对比学习训练文本向量模型（损失函数、正负样本、batch size）、稠密检索与关键词检索如何结合、如何重排，以及离线与线上怎么评测。 |
+| 15 | [从零实现交叉熵损失](coding/cross-entropy-loss/README.zh.md) | ★☆☆☆☆ | 中等 | 在 NumPy 起始代码上实现交叉熵，再加 mask 和 label smoothing，边写边聊背后的 ML 概念以及它和 KL 散度的关系。 |
 | 16 | [分片矩阵乘法：前向、反向与找 bug](coding/sharded-matmul-backprop/README.zh.md) | ★☆☆☆☆ | 困难 | 对操作数被切到多个设备上的矩阵乘法，推导并实现前向和反向，然后靠追踪张量形状找出几个埋好的 bug。 |
 | 17 | [PyTorch 读代码与扩展](coding/pytorch-code-reading/README.zh.md) | ★☆☆☆☆ | — | 一份又长又乱的 PyTorch 训练脚本（含噪标注者的分类器）：回答现有代码的时间与内存复杂度问题，在它的基础上扩展功能，再把最慢的函数向量化。 |
 | 18 | [强化学习训练循环找 bug](coding/rl-training-debug/README.zh.md) | ★☆☆☆☆ | 困难 | 一个小网格世界上的策略梯度训练循环跑完不报错，回报却一动不动。找出四个强化学习特有的 bug，说明每个对梯度做了什么，修好它们让回报涨起来。 |
@@ -113,41 +113,41 @@
 | 9 | [GPU 额度账本](coding/gpu-credits/README.zh.md) | ★★★★☆ | 中等 | 带过期时间的额度账本：消费时先扣最早过期的那笔，事件可能乱序到达，余额查询可以针对任意时间点。 |
 | 10 | [怪兽对战](coding/monster-battle/README.zh.md) | ★★★★☆ | 中等 | 两队怪兽回合制对战，分三步：普通攻击、属性克制倍率、自动选伤害最高的攻击者；每一步都不改写战斗主循环。 |
 | 11 | [内存分配器](coding/memory-allocator/README.zh.md) | ★★★★☆ | 困难 | 在固定地址空间上实现 malloc / free：首次适配、释放时合并相邻空闲块。线性扫描只是起点，接下来要把两个操作都降到对数时间。 |
-| 12 | [玩具语言的类型推断](coding/type-inference/README.zh.md) | ★★★★☆ | 中等 | 类型由基本类型、泛型和嵌套元组组成。先实现打印，再把函数的泛型参数和实参做合一，推出返回类型，并报告冲突。 |
-| 13 | [数据标注任务调度](coding/labeling-task-scheduler/README.zh.md) | ★★★★☆ | 中等 | 生成一串（任务, 模型, 标注员）分配：每个标注员至少 k 个任务、不重复做同一任务，并且在列表的任意前缀上每个任务的模型使用次数都保持均衡。 |
-| 14 | [容错工作队列](coding/fault-tolerant-work-queue/README.zh.md) | ★★★★☆ | 中等 | 一个工作队列：reserve / complete / fail 凭每次预约签发的 token 校验，再加上按手动时钟计时的租约超时、重试上限与死信队列，以及任务依赖；重新入队的任务保留原来的位置。 |
-| 15 | [三张牌的牌型与弃牌](coding/poker-hands/README.zh.md) | ★★★★☆ | 中等 | 多名玩家的三张牌按固定的牌型与并列比较顺序判定胜负，先加入同花，再加入发到第二张牌后各自的弃牌规则，弃牌可能在摆牌比较之前就直接分出胜负或导致流局。 |
-| 16 | [云端 IDE](system-design/cloud-ide/README.zh.md) | ★★★★☆ | 困难 | 类似 Replit / Codespaces 的浏览器 IDE：每个用户独立沙箱、工作区生命周期、文件存储、终端输出流式传输；难点是隔离和断线重连。 |
-| 17 | [大模型推理服务](system-design/llm-inference-serving/README.zh.md) | ★★★★☆ | — | 面向终端用户的大模型对话服务后端：连续批处理与分块 prefill 的取舍、长上下文下的分页 KV cache 显存管理与抢占换出，以及在过载时仍保住付费档首 token 延迟目标的分档限流。 |
-| 18 | [大规模设备监控与指令下发](system-design/device-fleet-monitoring/README.zh.md) | ★★★★☆ | — | 需求响应平台通过不可靠的公网向百万级联网设备下发限电指令并跟踪每台设备的送达/接受/拒绝/执行状态，设备所有者可以拒绝或撤销指令，迟到的遥测还要能修正已经发布的报表。 |
-| 19 | [Recruiter / HR 初筛](behavioral/recruiter-screen/README.zh.md) | ★★★★☆ | — | 过一遍背景、动机和方向偏好，讲一个带人、一个冲突的故事，再聊流程性问题：薪资期望、入职时间、其他在面的流程、工作地点与签证、推荐人。 |
+| 12 | [数据标注任务调度](coding/labeling-task-scheduler/README.zh.md) | ★★★★☆ | 中等 | 生成一串（任务, 模型, 标注员）分配：每个标注员至少 k 个任务、不重复做同一任务，并且在列表的任意前缀上每个任务的模型使用次数都保持均衡。 |
+| 13 | [容错工作队列](coding/fault-tolerant-work-queue/README.zh.md) | ★★★★☆ | 中等 | 一个工作队列：reserve / complete / fail 凭每次预约签发的 token 校验，再加上按手动时钟计时的租约超时、重试上限与死信队列，以及任务依赖；重新入队的任务保留原来的位置。 |
+| 14 | [三张牌的牌型与弃牌](coding/poker-hands/README.zh.md) | ★★★★☆ | 中等 | 多名玩家的三张牌按固定的牌型与并列比较顺序判定胜负，先加入同花，再加入发到第二张牌后各自的弃牌规则，弃牌可能在摆牌比较之前就直接分出胜负或导致流局。 |
+| 15 | [云端 IDE](system-design/cloud-ide/README.zh.md) | ★★★★☆ | 困难 | 类似 Replit / Codespaces 的浏览器 IDE：每个用户独立沙箱、工作区生命周期、文件存储、终端输出流式传输；难点是隔离和断线重连。 |
+| 16 | [大模型推理服务](system-design/llm-inference-serving/README.zh.md) | ★★★★☆ | — | 面向终端用户的大模型对话服务后端：连续批处理与分块 prefill 的取舍、长上下文下的分页 KV cache 显存管理与抢占换出，以及在过载时仍保住付费档首 token 延迟目标的分档限流。 |
+| 17 | [大规模设备监控与指令下发](system-design/device-fleet-monitoring/README.zh.md) | ★★★★☆ | — | 需求响应平台通过不可靠的公网向百万级联网设备下发限电指令并跟踪每台设备的送达/接受/拒绝/执行状态，设备所有者可以拒绝或撤销指令，迟到的遥测还要能修正已经发布的报表。 |
+| 18 | [Recruiter / HR 初筛](behavioral/recruiter-screen/README.zh.md) | ★★★★☆ | — | 过一遍背景、动机和方向偏好，讲一个带人、一个冲突的故事，再聊流程性问题：薪资期望、入职时间、其他在面的流程、工作地点与签证、推荐人。 |
+| 19 | [玩具语言的类型推断](coding/type-inference/README.zh.md) | ★★★☆☆ | 中等 | 类型由基本类型、泛型和嵌套元组组成。先实现打印，再把函数的泛型参数和实参做合一，推出返回类型，并报告冲突。 |
 | 20 | [可持久化 KV 存储：自定义序列化](coding/durable-kv-store/README.zh.md) | ★★★☆☆ | 中等 | 不用 JSON / pickle 把字符串 KV 落盘，键值里可以有任意字符；再切分到有大小上限的多个文件，保存中途崩溃也不能留下半成品；最后改成只追加日志，从写坏的尾巴中恢复，带墓碑删除和压缩。 |
 | 21 | [聊天机器人重构](coding/chat-bot-refactoring/README.zh.md) | ★★★☆☆ | 中等 | 读一份能运行但很乱、三个斜杠命令机器人共用全局状态的聊天服务代码，把它重构成同一接口下的机器人类且日志一行不变，再通过事件总线加一条机器人之间的联动规则，并写出测试。 |
-| 22 | [IPv4 / CIDR 迭代器](coding/ipv4-cidr-iterator/README.zh.md) | ★★★☆☆ | 中等 | IP 地址迭代器的六问：正向、反向、限定在 CIDR 块内、加步长、批量读取，最后扩展到 IPv6 并输出规范格式，非法输入一律抛出 ValueError。 |
+| 22 | [IPv4 / CIDR 迭代器](coding/ipv4-cidr-iterator/README.zh.md) | ★★★☆☆ | 中等 | IP 地址迭代器的六问：正向、反向、从网络地址起遍历整个 CIDR 块、加步长、批量读取，最后扩展到 IPv6 并输出规范格式，非法输入一律抛出 ValueError；可选第七问：用最少的 CIDR 块覆盖一段地址区间。 |
 | 23 | [带重叠上限的分片再平衡](coding/shard-rebalance/README.zh.md) | ★★★☆☆ | 中等 | 分片的两问：先让重叠区间的起点后移、丢弃被挤空的分片、延长终点补上空洞，使每个键最多被 limit 个分片覆盖；再用一致性哈希把键路由到分片上，使增删一个分片时只迁移必须迁移的键。 |
 | 24 | [版本依赖](coding/version-dependency/README.zh.md) | ★★★☆☆ | 中等 | 包管理器背景下的四问：用尽量少的慢速 API 调用找出最早支持某特性的版本（单调、有回退、分层二分），再用回溯加拓扑排序解析依赖约束并给出安装顺序。 |
-| 25 | [滑动窗口事件聚合](coding/event-window-aggregation/README.zh.md) | ★★★☆☆ | 中等 | 聊天产品的事件流，核心约束是内部状态只能随窗口内仍活跃的 key 增长，不能随历史见过的 key 数增长；由每个会话的近期事件计数，递进到每个用户的活跃会话数，先假设事件按时间到达，再放开这个假设。 |
+| 25 | [滑动窗口事件聚合](coding/event-window-aggregation/README.zh.md) | ★★★☆☆ | 中等 | 聊天产品的事件流，核心约束是内部状态只能随窗口内仍活跃的 key 增长，不能随历史见过的 key 数增长；由每个会话的近期事件计数，递进到每个用户的活跃会话数和消息数，先假设事件按时间到达，再放开这个假设。 |
 | 26 | [文本编辑器：缓冲区、撤销、补全](coding/text-editor/README.zh.md) | ★★★☆☆ | 中等 | 分四步搭建一个文本缓冲区：按字符偏移的插入/删除/读取，以单次调用为粒度的撤销/重做历史，基于缓冲区自身词表的前缀树自动补全，以及一个在乱序、重复投递下都能让各副本收敛的最小 CRDT。 |
 | 27 | [AI 聊天机器人前端](system-design/ai-chatbot-frontend/README.zh.md) | ★★★☆☆ | — | 类 ChatGPT 的聊天网站，重点在前端：流式渲染、对话状态只保存在浏览器内存里、登录与凭证处理，以及错误处理与重试。 |
-| 28 | [带撤销的矩形画板](coding/rectangle-board/README.zh.md) | ★★☆☆☆ | 中等 | 分五步搭建一个放置轴对齐矩形的网格画板：添加、删除、撤销、删除某个格子处最上层的矩形，以及撤销时作为一步整体回滚的原子批量删除，全部建立在同一套变更日志设计之上。 |
-| 29 | [带去重的图片分享](system-design/image-dedup-sharing/README.zh.md) | ★★☆☆☆ | 中等 | 图片上传、查看、删除，内容相同的只按哈希存一份；看点是并发上传、blob 与元数据的一致性，以及安全删除。 |
-| 30 | [分布式填字游戏求解器](system-design/crossword-solver/README.zh.md) | ★★☆☆☆ | — | 用百万词词典填满一个大号填字盘的服务。单机搜不完，所以要把深度优先搜索拆给多个工作节点，配合剪枝和提前终止。 |
-| 31 | [多租户 CI/CD](system-design/multi-tenant-ci-cd/README.zh.md) | ★★☆☆☆ | — | 为多个租户在每次 git push 时运行工作流 DAG：job 至少执行一次、结果恰好提交一次，租户隔离且公平调度，界面实时显示状态。 |
-| 32 | [类 Slack 即时通讯](system-design/slack/README.zh.md) | ★★☆☆☆ | — | 私信和频道消息送达每个用户的每台已连接设备，包括通知、删除、频道内顺序与重连补洞、工作区隔离，以及超大频道的另一种投递方式。 |
-| 33 | [日历（类 Google Calendar）](system-design/google-calendar/README.zh.md) | ★★☆☆☆ | — | 日历服务：单次与重复日程及其单次例外、邀请与回复、时区与全天日程、快速的日 / 周 / 月 / 年视图，改动要在几秒内同步到用户的其他设备，包括离线过的设备。 |
-| 34 | [短链接服务](system-design/url-shortener/README.zh.md) | ★★☆☆☆ | — | 把长网址变成短码并完成重定向：短码长度与随机生成、自定义别名、按所有者去重、带缓存的多区域重定向路径、近似点击计数。 |
-| 35 | [Webhook 投递](system-design/webhook-delivery/README.zh.md) | ★★☆☆☆ | — | 租户注册回调地址，每个匹配的事件至少投递一次，每天约 6.5 亿次投递：退避重试、隔离慢或挂掉的端点、请求签名与 SSRF 防护。 |
-| 36 | [附近地点（POI / 类 Yelp）](system-design/nearby-poi/README.zh.md) | ★★☆☆☆ | — | 在数亿个地点里查“附近的店”，读流量大：geohash 与四叉树怎么选，跨格子边界的精确半径与最近 K 个搜索，内存索引整份复制到每个节点、主存储分片。 |
-| 37 | [最多跳过 K 行的网格最优路径](coding/grid-path-limited-jumps/README.zh.md) | ★☆☆☆☆ | 困难 | 从顶行走到底行，每步走到下一行相邻的三个格子之一，或最多 K 次越过一行、直接落到两行之下的同一列。求最大得分、还原字典序最小的最优路径、统计最优路径数，最后加入依赖最近几格的奖励分。 |
-| 38 | [cd 命令 / 路径解析](coding/cd-command/README.zh.md) | ★☆☆☆☆ | 中等 | 算出执行 cd 之后所在的目录：先规范化相对路径，再支持绝对路径和 ~，然后解析符号链接并检测环，最后讨论 cd 为什么必须是 shell 内建命令。 |
-| 39 | [带单元格依赖的电子表格（OpenSheet）](coding/spreadsheet-dependencies/README.zh.md) | ★☆☆☆☆ | 中等 | 单元格里是数字或引用其他单元格的公式。先做按需求值加环检测，再用依赖图在写入时级联更新，让读取变成常数时间。 |
-| 40 | [ModalLock 与 FairModalLock](coding/modal-lock/README.zh.md) | ★☆☆☆☆ | 困难 | 一把“模式锁”：请求同一模式的线程可以同时持有，不同模式互斥；再实现公平版本，按到达顺序服务等待中的模式，避免饿死。 |
-| 41 | [可恢复迭代器（一维、二维到任意深度）](coding/resumable-iterator/README.zh.md) | ★☆☆☆☆ | 中等 | 可以导出当前位置、之后再恢复的迭代器：先定义抽象接口，再做一维列表、含空行的二维列表，最后是任意深度的嵌套。 |
-| 42 | [类 SQL 的内存数据库](coding/in-memory-database/README.zh.md) | ★☆☆☆☆ | 中等 | 用方法调用操作的内存表格数据库：建表、插入与列投影，AND 组合的 WHERE，多列各自指定升降序的 ORDER BY，最后加上哈希索引和有序索引，且结果必须与全表扫描完全一致。 |
-| 43 | [按时间点查询的 KV 存储](coding/time-based-kv-store/README.zh.md) | ★☆☆☆☆ | 中等 | 每个键保存多个带时间戳的值，用二分回答“t 时刻的值是什么”；再通过注入时钟让它可测试，保证每个键的时间戳严格递增，并做到线程安全。 |
-| 44 | [限流器找 bug](coding/rate-limiter-debug/README.zh.md) | ★☆☆☆☆ | 中等 | 一个按分钟/小时/天设了三档规则的限流器，看起来能跑、也过了唯一那个只测 happy path 的测试，但其实藏着四个真实的 bug；逐个定位、用测试钉住、修复，不重写这个类。 |
-| 45 | [带依赖的工具调用调度](coding/agent-tool-scheduler/README.zh.md) | ★☆☆☆☆ | 中等 | 用离散事件模拟在并发上限下调度各个 agent 里有依赖关系的工具调用：由单个 agent 自己的并发上限，到多个 agent 各自独立的上限，再到所有 agent 共享同一个全局上限；确定性的字典序并列规则，用事件驱动模拟取代逐时间步扫描。 |
-| 46 | [反馈延迟一轮的二分查找](coding/guess-number-delayed/README.zh.md) | ★☆☆☆☆ | 中等 | 猜数接口的回答总是延迟一轮才送达：先用单个猜测、再用能把区间砍到三分之一的两点一批，尽量少调用几次找到一个秘密数字；再把多个互相独立的秘密数字通过同一条延迟一轮的通道流水线化，让总轮数几乎不随游戏数量增长。 |
+| 28 | [ModalLock 与 FairModalLock](coding/modal-lock/README.zh.md) | ★★☆☆☆ | 困难 | 一把“模式锁”：请求同一模式的线程可以同时持有，不同模式互斥；再实现公平版本，按到达顺序服务等待中的模式，避免饿死。 |
+| 29 | [带依赖的工具调用调度](coding/agent-tool-scheduler/README.zh.md) | ★★☆☆☆ | 中等 | 用离散事件模拟在并发上限下调度各个 agent 里有依赖关系的工具调用：由单个 agent 自己的并发上限，到多个 agent 各自独立的上限，再到所有 agent 共享同一个全局上限，最后让依赖可以跨 agent；确定性的字典序并列规则，用事件驱动模拟取代逐时间步扫描。 |
+| 30 | [反馈延迟一轮的二分查找](coding/guess-number-delayed/README.zh.md) | ★★☆☆☆ | 中等 | 猜数接口的回答总是延迟一轮才送达：先用单个猜测、再用能把区间砍到三分之一的两点一批，尽量少调用几次找到一个秘密数字；再把多个互相独立的秘密数字通过同一条延迟一轮的通道流水线化，让总轮数几乎不随游戏数量增长。 |
+| 31 | [带撤销的矩形画板](coding/rectangle-board/README.zh.md) | ★★☆☆☆ | 中等 | 分五步搭建一个放置轴对齐矩形的网格画板：添加、删除、撤销、删除某个格子处最上层的矩形，以及撤销时作为一步整体回滚的原子批量删除，全部建立在同一套变更日志设计之上。 |
+| 32 | [带去重的图片分享](system-design/image-dedup-sharing/README.zh.md) | ★★☆☆☆ | 中等 | 图片上传、查看、删除，内容相同的只按哈希存一份；看点是并发上传、blob 与元数据的一致性，以及安全删除。 |
+| 33 | [分布式填字游戏求解器](system-design/crossword-solver/README.zh.md) | ★★☆☆☆ | — | 用百万词词典填满一个大号填字盘的服务。单机搜不完，所以要把深度优先搜索拆给多个工作节点，配合剪枝和提前终止。 |
+| 34 | [多租户 CI/CD](system-design/multi-tenant-ci-cd/README.zh.md) | ★★☆☆☆ | — | 为多个租户在每次 git push 时运行工作流 DAG：job 至少执行一次、结果恰好提交一次，租户隔离且公平调度，界面实时显示状态。 |
+| 35 | [类 Slack 即时通讯](system-design/slack/README.zh.md) | ★★☆☆☆ | — | 私信和频道消息送达每个用户的每台已连接设备，包括通知、删除、频道内顺序与重连补洞、工作区隔离，以及超大频道的另一种投递方式。 |
+| 36 | [日历（类 Google Calendar）](system-design/google-calendar/README.zh.md) | ★★☆☆☆ | — | 日历服务：单次与重复日程及其单次例外、邀请与回复、时区与全天日程、快速的日 / 周 / 月 / 年视图，改动要在几秒内同步到用户的其他设备，包括离线过的设备。 |
+| 37 | [短链接服务](system-design/url-shortener/README.zh.md) | ★★☆☆☆ | — | 把长网址变成短码并完成重定向：短码长度与随机生成、自定义别名、按所有者去重、带缓存的多区域重定向路径、近似点击计数。 |
+| 38 | [Webhook 投递](system-design/webhook-delivery/README.zh.md) | ★★☆☆☆ | — | 租户注册回调地址，每个匹配的事件至少投递一次，每天约 6.5 亿次投递：退避重试、隔离慢或挂掉的端点、请求签名与 SSRF 防护。 |
+| 39 | [附近地点（POI / 类 Yelp）](system-design/nearby-poi/README.zh.md) | ★★☆☆☆ | — | 在数亿个地点里查“附近的店”，读流量大：geohash 与四叉树怎么选，跨格子边界的精确半径与最近 K 个搜索，内存索引整份复制到每个节点、主存储分片。 |
+| 40 | [最多跳过 K 行的网格最优路径](coding/grid-path-limited-jumps/README.zh.md) | ★☆☆☆☆ | 困难 | 从顶行走到底行，每步走到下一行相邻的三个格子之一，或最多 K 次越过一行、直接落到两行之下的同一列。求最大得分、还原字典序最小的最优路径、统计最优路径数，最后加入依赖最近几格的奖励分。 |
+| 41 | [cd 命令 / 路径解析](coding/cd-command/README.zh.md) | ★☆☆☆☆ | 中等 | 算出执行 cd 之后所在的目录：先规范化相对路径，再支持绝对路径和 ~，然后解析符号链接并检测环，最后讨论 cd 为什么必须是 shell 内建命令。 |
+| 42 | [带单元格依赖的电子表格（OpenSheet）](coding/spreadsheet-dependencies/README.zh.md) | ★☆☆☆☆ | 中等 | 单元格里是数字或引用其他单元格的公式。先做按需求值加环检测，再用依赖图在写入时级联更新，让读取变成常数时间。 |
+| 43 | [可恢复迭代器（一维、二维到任意深度）](coding/resumable-iterator/README.zh.md) | ★☆☆☆☆ | 中等 | 可以导出当前位置、之后再恢复的迭代器：先定义抽象接口，再做一维列表、含空行的二维列表，最后是任意深度的嵌套。 |
+| 44 | [类 SQL 的内存数据库](coding/in-memory-database/README.zh.md) | ★☆☆☆☆ | 中等 | 用方法调用操作的内存表格数据库：建表、插入与列投影，AND 组合的 WHERE，多列各自指定升降序的 ORDER BY，最后加上哈希索引和有序索引，且结果必须与全表扫描完全一致。 |
+| 45 | [按时间点查询的 KV 存储](coding/time-based-kv-store/README.zh.md) | ★☆☆☆☆ | 中等 | 每个键保存多个带时间戳的值，用二分回答“t 时刻的值是什么”；再通过注入时钟让它可测试，保证每个键的时间戳严格递增，并做到线程安全。 |
+| 46 | [限流器找 bug](coding/rate-limiter-debug/README.zh.md) | ★☆☆☆☆ | 中等 | 一个按分钟/小时/天设了三档规则的限流器，看起来能跑、也过了唯一那个只测 happy path 的测试，但其实藏着四个真实的 bug；逐个定位、用测试钉住、修复，不重写这个类。 |
 | 47 | [任务调度器找 bug](coding/job-scheduler-debug/README.zh.md) | ★☆☆☆☆ | 中等 | 一个线程版和一个 asyncio 版任务调度器，各藏着三个 bug，用户只报告了其中一个（抛异常的任务永远停在 PENDING；提交的协程从不运行）；逐个定位、用测试钉住、最小修复，不重写这个类。 |
 | 48 | [应届生在线测评（OA）](coding/new-grad-online-assessment/README.zh.md) | ★☆☆☆☆ | 简单 | 四道相互独立的自动评测题：函数图上游走的终点、统计覆盖四种节点类型的四点路径、模拟直线上的邻居吞食，以及三选一且不能连续重复的成本 DP 并还原方案。 |
 | 49 | [带检查点的链表](coding/checkpointed-linked-list/README.zh.md) | ★☆☆☆☆ | 中等 | 用单向链表实现字符串向量：先是普通的插入和查找，再加上必须在每次插入后保持精确的等间距检查点，最后让向量自己选择间距。 |
