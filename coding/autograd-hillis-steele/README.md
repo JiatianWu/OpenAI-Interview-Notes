@@ -78,6 +78,9 @@ def prefix_products_backward(W: torch.Tensor, P: torch.Tensor, G: torch.Tensor) 
     Returns dW of shape (N, D, D) with dW[i] = dL/dW[i]."""
 ```
 
+Besides `W`, `P`, `G` and the returned tensor, the function may hold only a constant number of
+$D \times D$ matrices at any time: its working memory is $O(D^2)$ for every $N$.
+
 Verify the result against the `W.grad` that autograd computes for the function of Part 2, or against
 central finite differences $\bigl(L(W + \varepsilon E) - L(W - \varepsilon E)\bigr) / 2\varepsilon$, where
 $E$ is 1 in a single entry and 0 elsewhere.
@@ -177,6 +180,8 @@ $W_i$ is used once, as the right factor of $P_i = P_{i-1} W_i$, hence
 $$\frac{\partial L}{\partial W_i} = P\_{i-1}^\top A_i \quad (i \ge 1), \qquad \frac{\partial L}{\partial W_0} = A_0 .$$
 
 One loop from $i = N - 1$ down to $0$ computes everything in $O(N D^3)$, the cost of the forward pass.
+Each $A_i$ is needed only to form $A_{i-1}$ and $\partial L / \partial W_i$, so a single $D \times D$ matrix
+`carry` is kept besides the output, which meets the memory limit.
 
 ```python
 def prefix_products_backward(W: torch.Tensor, P: torch.Tensor, G: torch.Tensor) -> torch.Tensor:
@@ -252,6 +257,12 @@ faster only when the products of a round really run in parallel.
 - Where this is used: a linear recurrence $h_t = A_t h_{t-1} + b_t$ is a prefix scan over an associative
   operation on the pairs $(A_t, b_t)$, which is how linear recurrent networks and state-space models
   are trained in parallel along the sequence.
+- Backward through a sort and a median. Let $f(x) = \mathrm{sort}(x) / \mathrm{median}(x)$ for $x \in \mathbb{R}^n$ with
+  $n$ odd and distinct entries, let $\pi$ be the permutation with $`\mathrm{sort}(x)_k = x_{\pi(k)}`$, and let
+  $m = x_{\pi((n-1)/2)}$ be the median. Locally $f$ is a permutation divided by one of the entries, so for an
+  upstream gradient $v$ the output $k$ sends $v_k / m$ back to $x_{\pi(k)}$, and the median entry also receives
+  $`-\sum_k v_k \, \mathrm{sort}(x)_k / m^2`$. This costs $O(n \log n)$ for the sort; at ties $\pi$ is not unique and
+  $f$ is not differentiable there (code in the checks).
 - Setting $D = 1$ turns Parts 3–4 into a 1D variant — prefix products of scalars $x_1, \dots, x_n$ with
   $n \le 2 \times 10^5$, and $dx$ from an upstream gradient $g$ — and the same carry recurrence of Part 3
   already computes it using only multiplication, so no division is needed and $dx$ stays correct even
@@ -326,6 +337,24 @@ p_vec = prefix_products(x_vec)
 (dx_autograd,) = torch.autograd.grad((p_vec * g_vec).sum(), x_vec)
 dx_hand = prefix_products_backward(x_vec.detach(), p_vec.detach(), g_vec)
 assert torch.allclose(dx_hand, dx_autograd)
+
+
+# Follow-up: f(x) = sort(x) / median(x), by hand
+def sort_median_backward(x, v):
+    """x: (n,) with n odd and distinct entries, v: (n,) upstream gradient. Returns dL/dx, shape (n,)."""
+    order = torch.argsort(x)  # (n,), sort(x)[k] = x[order[k]]
+    sorted_x = x[order]  # (n,)
+    mid = len(x) // 2
+    dx = torch.zeros_like(x)  # (n,)
+    dx[order] = v / sorted_x[mid]  # (n,), the permutation sends v_k / m back to the entry that produced output k
+    dx[order[mid]] -= (v * sorted_x).sum() / sorted_x[mid] ** 2  # warning: only the middle entry gets the term of m
+    return dx
+
+
+x_med = torch.tensor([3., -1., 2., 5., 4.], dtype=torch.float64, requires_grad=True)  # median 3
+v_med = torch.randn(5, dtype=torch.float64)
+(dx_autograd,) = torch.autograd.grad(x_med.sort().values / x_med.median(), x_med, v_med)
+assert torch.allclose(sort_median_backward(x_med.detach(), v_med), dx_autograd)
 ```
 
 </details>

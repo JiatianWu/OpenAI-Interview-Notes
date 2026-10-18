@@ -5,7 +5,7 @@
 <!-- meta:begin -->
 | 题型 | 优先级 | 难度 | 岗位 | 考点 | 形式 |
 | --- | --- | --- | --- | --- | --- |
-| 编程 · 并发，Python | ★☆☆☆☆ | 困难 | SWE · MLE | concurrency, threading, fairness | 2 个部分 |
+| 编程 · 并发，Python | ★★☆☆☆ | 困难 | SWE · MLE | concurrency, threading, fairness | 2 个部分 |
 <!-- meta:end -->
 
 ## 题目

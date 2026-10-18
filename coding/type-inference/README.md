@@ -5,7 +5,7 @@
 <!-- meta:begin -->
 | Type | Priority | Difficulty | Roles | Topics | Format |
 | --- | --- | --- | --- | --- | --- |
-| Coding | ★★★★☆ | Medium | SWE · RE | recursion, unification, tree | 2 parts |
+| Coding | ★★★☆☆ | Medium | SWE · RE | recursion, unification, tree | 2 parts |
 <!-- meta:end -->
 
 ## Problem
@@ -56,6 +56,13 @@ Example: the function taking the tuple `[T1, bool]`, then `T2`, then `char`, and
 ([T1,bool],T2,char) -> [T2,[T1,int]]
 ```
 
+Examples are also written in a *bracket notation*, which one of the examples of Part 2 uses. A tuple puts a space
+after every comma, as in `[int, T1]`. A function writes its parameter list like a tuple, in square
+brackets, with either `,` or `;` between the parameters, and then ` -> ` and the return type:
+`[int; [int, T1]; T2] -> [char, T2]` is the function with parameters `int`, `[int,T1]` and `T2` and return
+type `[char,T2]`. It is another way of writing the same objects; the printed form is fixed by `__str__`
+above.
+
 ### Part 2 — Return-type inference
 
 The five primitives above are fixed, and every other atomic name is a *generic*: what counts is whether
@@ -93,6 +100,10 @@ call: char, [char,bool], int
 function: (T1,bool) -> [T1,T1]
 call: [int,float], bool
 -> [[int,float],[int,float]]
+
+function: [T1; [T1, T2]; T2] -> [T2, [T1, int]]      # bracket notation
+call: [char, [char, bool], bool]
+-> [bool, [char, int]]
 
 function: (T1,int,bool) -> T1
 call: char, int
@@ -291,6 +302,44 @@ examples = [
 ]
 for function, parameters, expected in examples:
     assert str(get_return_type(parameters, function)) == expected
+
+# The bracket notation: a small parser for the text of an example, outside the solution.
+import re
+
+
+def parse_bracket_notation(text):
+    """A type as a Node, or, when the text has ' -> ', a Function whose parameters are the outer bracket list."""
+    tokens = re.findall(r"->|[\[\],;]|\w+", text)
+    pos = 0
+
+    def parse_type():
+        nonlocal pos
+        token = tokens[pos]
+        pos += 1
+        if token != "[":
+            return Node(token)
+        elements = []
+        while tokens[pos] != "]":
+            elements.append(parse_type())
+            if tokens[pos] in (",", ";"):
+                pos += 1
+        pos += 1
+        return Node(elements)
+
+    first = parse_type()
+    if pos == len(tokens):
+        return first
+    assert tokens[pos] == "->"
+    pos += 1
+    return Function(first.children, parse_type())
+
+
+assert str(parse_bracket_notation("[int; [int, T1]; T2] -> [char, T2]")) == "(int,[int,T1],T2) -> [char,T2]"
+assert str(parse_bracket_notation("[int, [int, T1], T2] -> [char, T2]")) == "(int,[int,T1],T2) -> [char,T2]"
+signature = parse_bracket_notation("[T1; [T1, T2]; T2] -> [T2, [T1, int]]")
+call = parse_bracket_notation("[char, [char, bool], bool]").children
+assert str(signature) == "(T1,[T1,T2],T2) -> [T2,[T1,int]]"
+assert str(get_return_type(call, signature)) == "[bool,[char,int]]"
 
 fn_arity = Function([Node("T1"), Node("int"), Node("bool")], Node("T1"))
 try:

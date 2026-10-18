@@ -5,7 +5,7 @@
 <!-- meta:begin -->
 | Type | Priority | Difficulty | Roles | Topics | Format | Round |
 | --- | --- | --- | --- | --- | --- | --- |
-| Coding | ★☆☆☆☆ | Medium | SWE · RE | binary-search, interaction, algorithm-design | 3 parts | Phone screen |
+| Coding | ★★☆☆☆ | Medium | SWE · RE | binary-search, interaction, algorithm-design | 3 parts | Phone screen |
 <!-- meta:end -->
 
 ## Problem

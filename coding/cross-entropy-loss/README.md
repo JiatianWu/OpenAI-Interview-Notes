@@ -139,11 +139,18 @@ Verify the result against central finite differences and against automatic diffe
 <details>
 <summary>Show the reference solution</summary>
 
-Two points worth confirming before coding: returning `0.0` when every position is masked is a choice —
+Three points worth confirming before coding: returning `0.0` when every position is masked is a choice —
 `torch.nn.functional.cross_entropy(..., reduction='mean')` returns `nan` (`0 / 0`) in that same situation;
-and label smoothing here
+label smoothing here
 spreads $\varepsilon$ over all $V$ classes, including the target class itself, rather than only over the
-other $V - 1$ classes — both are choices, and PyTorch's `label_smoothing` argument follows the first one.
+other $V - 1$ classes — both are choices, and PyTorch's `label_smoothing` argument follows the first one;
+and whether the input is logits, as assumed, or already probabilities.
+
+If it is a probability array `probs` of shape `(B, T, V)`, there is no maximum to shift: the loss is
+$-\log$ of the entry at the target class, computed as `-np.log(np.clip(chosen, eps, 1.0))` with a small
+`eps` such as `1e-12`: a probability that already rounded to `0` makes `log` return `-inf`, and the clip
+turns that into the finite floor $-\log \varepsilon$ instead of recovering the true value. Log-softmax of
+logits (Part 1) never forms a probability, so it stays exact where `probs` would underflow (see the checks).
 
 ### Part 1
 
@@ -383,6 +390,27 @@ assert cross_entropy(big, np.array([[0]])) == 0.0
 with np.errstate(over="ignore", invalid="ignore"):
     bad = np.exp(big[0, 0]) / np.exp(big[0, 0]).sum()
     assert np.isnan(-np.log(bad[0]))
+
+# probabilities instead of logits: clipping floors the loss at -log(eps), log-softmax of the logits stays exact
+def cross_entropy_from_probs(probs, targets, eps=1e-12):
+    chosen = np.take_along_axis(probs, targets[..., None], axis=-1)  # (B, T, 1)
+    return -np.mean(np.log(np.clip(chosen, eps, 1.0)))
+
+
+def softmax_probs(logits):
+    exp_logits = np.exp(logits - logits.max(axis=-1, keepdims=True))  # (B, T, V)
+    return exp_logits / exp_logits.sum(axis=-1, keepdims=True)
+
+
+mild, mild_targets = rng.normal(size=(2, 3, 4)), rng.integers(0, 4, (2, 3))
+assert np.allclose(cross_entropy_from_probs(softmax_probs(mild), mild_targets), cross_entropy(mild, mild_targets))
+far = np.array([[[0.0, -800.0]]])                   # the target has probability e^-800, below the smallest float64
+far_targets = np.array([[1]])
+assert softmax_probs(far)[0, 0, 1] == 0.0
+assert cross_entropy(far, far_targets) == 800.0
+assert np.isclose(cross_entropy_from_probs(softmax_probs(far), far_targets), -np.log(1e-12))
+with np.errstate(divide="ignore"):
+    assert np.isinf(-np.log(softmax_probs(far)[0, 0, 1]))     # without the clip: log(0)
 
 # all-masked returns 0.0; torch returns nan for the same situation
 zeros_mask = np.zeros((2, 3), dtype=int)

@@ -27,12 +27,13 @@
 \mathrm{nn}(q) = \text{满足 } \lVert q - x_i \rVert^2 = \min_k \lVert q - x_k \rVert^2 \text{ 的最小下标 } i .
 ```
 
-$q$ 的预测标签是 `y_train[nn(q)]`。全程取 $1 \le n, m \le 2000$、$`1 \le d \le 50`$。
+$q$ 的预测标签是 `y_train[nn(q)]`。Part 1(b) 用另一种距离代替平方欧氏距离，并列时的取法和预测标签的定义不变。
+全程取 $1 \le n, m \le 2000$、$`1 \le d \le 50`$。
 只用 NumPy 完成下面两个部分，不得调用 `scipy.spatial`、`sklearn` 或其他外部的距离/机器学习库。
 
 ### Part 1 —— 不用 Python 循环的 1-NN
 
-返回全部 $m$ 个查询点的预测标签。代码不得在 Python 层面对训练点、查询点或坐标做迭代：不能用 `for`、`while`、推导式、`map`、
+**(a)** 返回全部 $m$ 个查询点的预测标签。代码不得在 Python 层面对训练点、查询点或坐标做迭代：不能用 `for`、`while`、推导式、`map`、
 `np.vectorize`，每一步都是对整个数组的运算。说明每个中间数组的形状。
 
 ```py
@@ -57,6 +58,32 @@ X_train = [[0, 0],        y_train = [2, 0, 0, 1]        X_query = [[1, 0],
 | $q_2 = (2, 3)$ | 13 | 9 | 5 | 1 | 3 | `y_train[3]` = 1 |
 
 函数返回 `[2, 0, 1]`。
+
+**(b)** 用 *L1 距离*（L1 distance，也叫曼哈顿距离 Manhattan distance 或出租车距离 taxicab distance）代替平方欧氏距离：
+
+```math
+\lVert q - x_i \rVert_1 = \sum_{k=0}^{d-1} \lvert q_k - x_{ik} \rvert .
+```
+
+循环的限制同 (a)，只有一处例外：允许用一个 `for` 遍历连续的、每块 `block` 个查询点的分块，并且任何数组的元素个数都不得超过 `block * n * d`。
+说明为什么 (a) 的方法在这里不适用。
+
+```py
+def predict_1nn_l1(X_train: np.ndarray, y_train: np.ndarray, X_query: np.ndarray,
+                   block: int = 64) -> np.ndarray:
+    """Shapes: X_train (n, d) float, y_train (n,) int, X_query (m, d) float.
+    Returns the predicted labels, shape (m,). The queries are processed `block` rows at a time."""
+```
+
+例子，`X_train` 和 `y_train` 同 (a)，换三个查询点：
+
+| 查询点 | 到 $x_0$ 的 L1 距离 | 到 $x_1$ | 到 $x_2$ | 到 $x_3$ | 最近的下标 | 预测标签 |
+| --- | --- | --- | --- | --- | --- | --- |
+| $q_0 = (2, 2)$ | 4 | 2 | 2 | 2 | 1（下标 1、2、3 并列） | `y_train[1]` = 0 |
+| $q_1 = (0, 1)$ | 1 | 3 | 1 | 5 | 0（下标 0 与 2 并列） | `y_train[0]` = 2 |
+| $q_2 = (4, 2)$ | 6 | 4 | 4 | 2 | 3 | `y_train[3]` = 1 |
+
+函数返回 `[0, 2, 1]`。若用平方欧氏距离，$`q_0`$ 会选到下标为 3 的训练点，得到标签 1。
 
 ### Part 2 —— 同样的预测写成一层仿射变换加激活函数
 
@@ -106,7 +133,7 @@ def predict_1nn_affine(X_train: np.ndarray, y_train: np.ndarray,
 
 ### Part 1
 
-最直接的无循环写法是用广播（broadcasting）相减：`X_query[:, None, :] - X_train[None, :, :]`，再平方、沿最后一个轴求和。
+**(a)** 最直接的无循环写法是用广播（broadcasting）相减：`X_query[:, None, :] - X_train[None, :, :]`，再平方、沿最后一个轴求和。
 结果正确，但要分配一个 `(m, n, d)` 的数组。把平方展开，就可以去掉第三个轴：
 
 $$\lVert q - x \rVert^2 = (q - x)^\top (q - x) = \lVert q \rVert^2 - 2 q^\top x + \lVert x \rVert^2 .$$
@@ -136,6 +163,29 @@ def predict_1nn(X_train: np.ndarray, y_train: np.ndarray, X_query: np.ndarray) -
 
     nearest_idx = np.argmin(dist_sq, axis=1)  # (m,), argmin returns the first minimum, which is the tie rule
 
+    return y_train[nearest_idx]  # (m,), warning: we need the label, not the index
+```
+
+**(b)** L1 距离不能像平方距离那样展开。平方距离的每个坐标有 $(q_k - x_k)^2 = q_k^2 - 2 q_k x_k + x_k^2$：只含 $q$ 的一项、
+只含 $x$ 的一项和一个乘积项，而各坐标的乘积项加起来正好是内积 $q^\top x$，所有点对只需一次矩阵乘法。$`\lvert q_k - x_k \rvert`$
+没有这样的拆分，没有矩阵乘法可以代劳，每个点对的 $d$ 个差值都得算出来。用广播 `X_query[:, None, :] - X_train[None, :, :]` 得到形状为 `(m, n, d)` 的数组，
+再取 `np.abs` 并沿最后一个轴求和，就得到 `(m, n)` 的距离。时间仍是 $O(mnd)$，但做的是逐元素运算而不是矩阵乘法，同样规模下比 (a) 慢得多。
+真正的限制是内存：float64 需要 $8mnd$ 字节，$`m = n = 2000`$、$`d = 50`$ 时是 1.6 GB。`X_query` 的各行互不相关，所以每次只送入 `block` 行，
+峰值降到 $8 \cdot \text{block} \cdot nd$ 字节，`block = 64` 时是 51 MB。另一种写法是对 $d$ 个坐标循环，每次把
+`np.abs(X_query[:, k, None] - X_train[None, :, k])` 加到一个 `(m, n)` 的数组上，只需 $O(mn)$ 内存，但这是对坐标的 Python 循环，题目排除了它。
+
+```python
+def predict_1nn_l1(X_train: np.ndarray, y_train: np.ndarray, X_query: np.ndarray,
+                   block: int = 64) -> np.ndarray:
+    """Shapes: X_train (n, d) float, y_train (n,) int, X_query (m, d) float.
+    Returns the predicted labels, shape (m,). The queries are processed `block` rows at a time."""
+    # dist_l1 = sum_k |q_k - x_k|, and |q_k - x_k| has no q_k * x_k term to move into a matrix product
+    # so we form the differences themselves, but only for `block` queries at a time to cap the memory
+    nearest_idx = np.empty(len(X_query), dtype=np.intp)  # (m,)
+    for start in range(0, len(X_query), block):  # a loop over blocks of queries, not over points
+        diff = X_query[start:start + block, None, :] - X_train[None, :, :]  # (B, 1, d) - (1, n, d) => (B, n, d)
+        dist_l1 = np.sum(np.abs(diff), axis=2)  # (B, n, d) => (B, n), warning: abs before the sum, |sum| is not sum of |.|
+        nearest_idx[start:start + block] = np.argmin(dist_l1, axis=1)  # (B,), the first minimum is the tie rule
     return y_train[nearest_idx]  # (m,), warning: we need the label, not the index
 ```
 
@@ -208,7 +258,7 @@ def predict_1nn_affine(X_train: np.ndarray, y_train: np.ndarray,
 - **输出每个类别的得分。** 设 `Y` 是形状为 `(n, c)` 的 one-hot 标签矩阵，则 `probs @ Y` 的形状是 `(m, c)`，相当于第二个线性层。
   它是全体训练点按上面的核权重做的加权投票，结果可能与 1-NN 不同（例子见验证代码）；要得到 1-NN 的标签，
   必须先对训练点取 argmax，再到 `y_train` 里取标签。
-- **L1 距离。** 一层仿射加 argmax 无法表示它：使单元 $i$ 取胜的 $q$ 的集合是若干半空间的交集，必为凸集，而 L1 距离下的最近邻区域可以不是凸的。
+- **把 L1 距离写成网络。** Part 1(b) 的方法没有仿射形式：一层仿射加 argmax 无法表示它：使单元 $i$ 取胜的 $q$ 的集合是若干半空间的交集，必为凸集，而 L1 距离下的最近邻区域可以不是凸的。
   两层就够了：$`nd`$ 个隐藏单元计算 $q_k - x_{ik}$，激活函数取 $\lvert t \rvert$，第二层把每组 $d$ 个单元求和并取负（反例和实现都在验证代码里）。
 - **余弦相似度。** 把每个训练点除以它自己的范数，取 $W = \hat{X}^\top$、$`b = 0`$。查询点的范数是它那一行 logits 共有的正因子，不影响 argmax。
 - **$`m \times n`$ 放不进内存。** `W` 和 `b` 只算一次，把 `X_query` 按每块 $B$ 行分块送入。各行互不相关，所以结果完全相同，额外空间是 $O(Bn)$。
@@ -219,12 +269,15 @@ def predict_1nn_affine(X_train: np.ndarray, y_train: np.ndarray,
 <summary>验证代码与追问的代码（可运行）</summary>
 
 ```python
-def nearest_indices_loops(X_train, X_query):                # the definition, with two explicit loops
+import tracemalloc
+
+
+def nearest_indices_loops(X_train, X_query, p=2):           # the definition, with two explicit loops; p=1 is L1
     nearest = []
     for q in X_query:
         best, best_dist = 0, np.inf
         for i, x in enumerate(X_train):
-            dist = np.sum((q - x) ** 2)
+            dist = np.sum(np.abs(q - x) ** p)
             if dist < best_dist:                            # warning: strict <, so the first minimum is kept
                 best, best_dist = i, dist
         nearest.append(best)
@@ -266,9 +319,15 @@ assert z.tolist() == [0, 4, 0, 0] and (5 - z).tolist() == [5, 1, 5, 5]
 probs, labels = predict_1nn_affine(X_train, y_train, X_query)
 assert labels.tolist() == [2, 0, 1] and probs[0, 0] == probs[0, 1] == probs[0].max()
 
+# The example of Part 1(b): the L1 distance, and the answer differs from the squared Euclidean one
+X_query_l1 = np.array([[2., 2.], [0., 1.], [4., 2.]])
+assert predict_1nn_l1(X_train, np.arange(4), X_query_l1).tolist() == [1, 0, 3]  # ties at q_0 (1, 2, 3) and q_1 (0, 2)
+assert predict_1nn_l1(X_train, y_train, X_query_l1).tolist() == [0, 2, 1]
+assert predict_1nn(X_train, np.arange(4), X_query_l1).tolist() == [3, 0, 3]
+
 # Random tests against the double loop
 rng = np.random.default_rng(0)
-ties = 0
+ties = ties_l1 = 0
 for trial in range(300):
     n, d, m = rng.integers(1, 9), rng.integers(1, 5), rng.integers(1, 8)
     if trial % 2:                   # warning: small integer coordinates produce exact ties and duplicate points
@@ -291,9 +350,21 @@ for trial in range(300):
     kernel = np.exp(-dist)
     assert np.allclose(probs, kernel / kernel.sum(axis=1, keepdims=True))   # Gaussian kernel weights, rows sum to 1
     assert np.array_equal(predict_1nn_blocks(X_train, y_train, X_query, block=3), labels)
-    l1 = nearest_indices_broadcast(X_train, X_query, p=1)
+    l1 = nearest_indices_loops(X_train, X_query, p=1)
+    assert np.array_equal(nearest_indices_broadcast(X_train, X_query, p=1), l1)
     assert np.array_equal(predict_1nn_l1_network(X_train, y_train, X_query), y_train[l1])
-assert ties > 100                   # the tie rule was really exercised
+    for block in (1, 3, 64):        # the block size must not change the answer
+        assert np.array_equal(predict_1nn_l1(X_train, y_train, X_query, block=block), y_train[l1])
+    dist_l1 = np.sum(np.abs(X_query[:, None, :] - X_train[None, :, :]), axis=2)
+    ties_l1 += np.sum(np.sum(dist_l1 == dist_l1.min(axis=1, keepdims=True), axis=1) > 1)
+assert ties > 100 and ties_l1 > 100  # the tie rule was really exercised
+
+# The block size caps the memory: the full (m, n, d) array would take 40 MB here, the blocks well under 4 MB
+tracemalloc.start()
+big_train, big_query = rng.normal(size=(500, 20)), rng.normal(size=(500, 20))
+predict_1nn_l1(big_train, np.arange(500), big_query, block=8)
+assert tracemalloc.get_traced_memory()[1] < 4e6
+tracemalloc.stop()
 
 # Softmax: large logits stay finite; two distinct logits can become a tie
 assert np.allclose(softmax(np.array([[1872., 1873.]])), [[0.26894142, 0.73105858]])

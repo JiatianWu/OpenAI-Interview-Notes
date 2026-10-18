@@ -8,6 +8,6 @@ kind_zh: 编程（含数学推导）· NumPy
 roles: [RS, RE, MLE]
 topics: [numerical-stability, softmax, streaming]
 difficulty: medium
-frequency: medium
+frequency: high
 format: 4 parts / 60 min
 order: 14

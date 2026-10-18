@@ -377,7 +377,10 @@ def generate(model, prompt, n_new, use_cache=False):
 
 The check of the statement passes on a two-layer model, and `generate` returns the same tokens with and
 without the cache. Attention in one decoding step costs $O(T)$ instead of $O(T^2)$, and the cache holds
-`2 * n_layer * B * T * d_model` numbers.
+`2 * n_layer * B * T * d_model` numbers. The check also catches a cache that stores the wrong tensor in its
+value slot, such as the keys or the attention output `y`: the first chunk can still be right, because the
+call attends to its own `v`, but from the second chunk on the cached values are wrong and the logits differ.
+This is why every chunk is compared, one-token chunks included.
 
 ### Follow-ups
 
@@ -388,6 +391,10 @@ without the cache. Attention in one decoding step costs $O(T)$ instead of $O(T^2
   hand-written softmax that exponentiates the scores without subtracting each row's maximum first, a
   one-character typo in a variable name. With `softmax(dim=-2)` this file still reaches a loss of 0.0014, yet test 1
   fails and `generate` gets 2% of the prompts right.
+- A bug may sit in the loss computation instead of the model. Scoring `logits[:, -N_DIGITS:]` against
+  `seq[:, -N_DIGITS - 1:-1]`, each position against its own input token, still reaches a loss of 0.0004
+  (the model copies its input) and passes tests 1 and 2, but `generate` completes 0% of the prompts.
+  Applying `softmax` before `F.cross_entropy`, which takes logits, leaves the loss near 1.5.
 - `torch.cat` copies the whole cache at every step. Production code allocates
   `(B, n_head, max_len, d_head)` once and writes into the slice `[:, :, past:past + T]`.
 - Numbers of different lengths need padding. Padded positions are then masked as keys and left out of
@@ -566,12 +573,36 @@ with torch.no_grad():
 # Part 3: chunks of lengths 3, 1, 5, 2, 2 against one full forward pass (two layers)
 deep = TinyGPT(n_layer=2)
 seq = make_batch(8, rng)
+chunks = [(0, 3), (3, 4), (4, 9), (9, 11), (11, 13)]
 with torch.no_grad():
     cache, out = KVCache(n_layer=2), []
-    for a, b in [(0, 3), (3, 4), (4, 9), (9, 11), (11, 13)]:
+    for a, b in chunks:
         out.append(deep(seq[:, a:b], cache))
         assert cache.length == b                    # warning: a call adds its own positions and no others
-    assert torch.allclose(torch.cat(out, dim=1), deep(seq), atol=1e-5)
+    full = deep(seq)
+    assert torch.allclose(torch.cat(out, dim=1), full, atol=1e-5)
+
+    # the value slot holds the value projections of layer 0, recomputed here from the embeddings, and not the keys
+    layer0 = deep.blocks[0]
+    x0 = deep.tok_emb(seq) + deep.pos_emb[:, :13]   # (B, 13, d_model), the input of layer 0
+    assert torch.allclose(cache.v[0], layer0.attn.split_heads(layer0.attn.w_v(layer0.ln1(x0))), atol=1e-5)
+    assert not torch.allclose(cache.v[0], cache.k[0], atol=1e-5)
+
+
+class ValueSlotHoldsKeys(KVCache):                  # a wrong cache: the value slot is filled with k instead of v
+    def update(self, layer, k, v):
+        past_v = self.v[layer]
+        k_all, _ = super().update(layer, k, k)
+        return k_all, v if past_v is None else torch.cat([past_v, v], dim=2)   # the call itself still sees its own v
+
+
+with torch.no_grad():
+    wrong_cache, wrong = ValueSlotHoldsKeys(n_layer=2), []
+    for a, b in chunks:
+        wrong.append(deep(seq[:, a:b], wrong_cache))
+    assert torch.allclose(wrong[0], full[:, :3], atol=1e-5)         # the first chunk is still right
+    assert not torch.allclose(wrong[1], full[:, 3:4], atol=1e-5)    # a one-token chunk already shows the bug
+    assert not torch.allclose(torch.cat(wrong, dim=1), full, atol=1e-5)
 
 row = torch.tensor([[0.0, 120.0, float("-inf")]])   # a softmax that skips the row maximum: exp(120) overflows
 naive = row.exp() / row.exp().sum(dim=-1, keepdim=True)

@@ -309,6 +309,13 @@ shard's pools from the `waiting` queue entries.
   relay above, which is sized and ordered for exactly two recipients.
 - A daily (multi-day) time control should not keep a game resident in memory for days: load it per
   move, and put its deadline in the durable table a scheduler polls.
+- A submitted move is a claim, so the game service validates it against the rules and never trusts the
+  client. It generates the legal moves of the side to move: how each piece moves and is blocked, no move
+  that leaves the mover's own king in check, castling (king and rook unmoved, squares between them empty,
+  king not in check and not crossing or landing on an attacked square), en passant (only on the move right
+  after a two-square pawn advance), and the promotion piece. A move is accepted only if `(from, to,
+  promotion)` is in that list, and an empty list is exactly checkmate (in check) or stalemate (not in check).
+  A maintained rules library does this, since hand-written validators fail on castling and en passant.
 
 <details>
 <summary>Estimate check (runnable)</summary>

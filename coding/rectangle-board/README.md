@@ -148,7 +148,8 @@ b.undo()                  # True -- reverts the add of id 3, not an empty operat
 
 Worth confirming up front: that an id is never reused (so it can name a rectangle for as long as the
 program runs), and what an undone operation does to the id counter. Both are fixed by the statement
-above; the design below does not depend on any more detail than that.
+above; the design below does not depend on any more detail than that. Also what a "batch removal" takes:
+a list of ids, as here, or every rectangle that covers a given cell, which Part 5 also handles.
 
 ### Design
 
@@ -336,6 +337,29 @@ def remove_many(self, rect_ids: list[int]) -> None:
 Board.remove_many = remove_many
 ```
 
+The other reading of "batch removal" removes every rectangle that covers a given cell instead of a list
+of ids. It is the same change with another way of finding the ids: collect the covering ids, bottom to
+top, and hand them to `remove_many`, which makes the whole removal one operation and one `undo`.
+
+```python
+def remove_all_at(self, x: int, y: int) -> list[int]:
+    """Removes every rectangle covering cell (x, y) as one operation and returns their ids, bottom to
+    top; returns [] (board unchanged, not an operation) if none covers the cell. Raises ValueError if
+    (x, y) is not a cell of the board."""
+    if not (0 <= x < self.width and 0 <= y < self.height):
+        raise ValueError(f"cell {(x, y)} is outside the board")
+    ans = []
+    for rect_id in self.ids():
+        x1, y1, x2, y2 = self._rects[rect_id]
+        if x1 <= x < x2 and y1 <= y < y2:
+            ans.append(rect_id)
+    self.remove_many(ans)  # warning: one change for all of them, so one undo; an empty list is not an operation
+    return ans
+
+
+Board.remove_all_at = remove_all_at
+```
+
 ### Follow-ups
 
 - Add `redo`: a second stack that `undo` pushes onto and every new operation clears; the `Change` already carries everything needed.
@@ -394,6 +418,14 @@ assert attempt(b.remove_many, [1, 9]) == ("err", KeyError) and b.ids() == [1, 2,
 assert attempt(b.remove_many, [2, 2]) == ("err", ValueError) and b.ids() == [1, 2, 3]
 b.remove_many([])
 assert b.undo() and b.ids() == [1, 2]                 # the empty batch left no history entry
+
+# the other reading of a batch: every rectangle covering a cell, one operation
+b = fresh()
+assert b.remove_all_at(5, 4) == [2] and b.ids() == [1, 3]
+assert b.remove_all_at(2, 1) == [1, 3] and b.ids() == []
+assert b.remove_all_at(7, 5) == [] and attempt(b.remove_all_at, 8, 0) == ("err", ValueError)
+assert b.undo() and b.ids() == [1, 3]                 # one undo brings back both, and the empty call left no entry
+assert b.undo() and b.ids() == [1, 2, 3]
 ```
 
 ```python
@@ -435,6 +467,14 @@ class Model:
                 return i
         return None
 
+    def remove_all_at(self, x, y):
+        if not (0 <= x < self.w and 0 <= y < self.h):
+            raise ValueError
+        ids = [i for i, (x1, y1, x2, y2) in self.items
+               if (x, y) in {(cx, cy) for cx in range(x1, x2) for cy in range(y1, y2)}]
+        self.remove_ids(ids)
+        return ids
+
     def undo(self):
         if not self.snaps:
             return False
@@ -446,9 +486,9 @@ def one_trial(seed, steps=80):
     rng = random.Random(seed)
     w, h = rng.randint(2, 7), rng.randint(2, 6)
     real, model = Board(w, h), Model(w, h)
-    seen = dict(undo=0, undo_empty=0, batch=0, batch_err=0, at_hit=0, at_miss=0, deep=0)
+    seen = dict(undo=0, undo_empty=0, batch=0, batch_err=0, at_hit=0, at_miss=0, all_many=0, deep=0)
     for _ in range(steps):
-        op = rng.choice(["add", "add", "add", "remove", "undo", "at", "at", "many", "many"])
+        op = rng.choice(["add", "add", "add", "remove", "undo", "at", "at", "many", "many", "all"])
         top = model.counter + 2
         if op == "add":
             if rng.random() < 0.8:
@@ -471,6 +511,10 @@ def one_trial(seed, steps=80):
             r1, r2 = attempt(real.remove_at, x, y), attempt(model.remove_at, x, y)
             seen["at_hit"] += r1[0] == "ok" and r1[1] is not None
             seen["at_miss"] += r1[0] == "ok" and r1[1] is None
+        elif op == "all":
+            x, y = rng.randint(-1, w), rng.randint(-1, h)
+            r1, r2 = attempt(real.remove_all_at, x, y), attempt(model.remove_all_at, x, y)
+            seen["all_many"] += r1[0] == "ok" and len(r1[1]) > 1
         else:
             have = [i for i, _ in model.items]
             ids = [rng.randint(1, top) for _ in range(rng.randint(0, 4))] if rng.random() < 0.5 \
@@ -495,6 +539,7 @@ for seed in range(500):
 print("500 random runs agree with the snapshot model:", totals)
 assert totals["undo_empty"] > 100 and totals["batch"] > 300 and totals["batch_err"] > 300
 assert totals["at_hit"] > 500 and totals["at_miss"] > 300 and totals["deep"] > 5000
+assert totals["all_many"] > 100
 ```
 
 </details>

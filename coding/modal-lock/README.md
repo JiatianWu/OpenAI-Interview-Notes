@@ -5,7 +5,7 @@
 <!-- meta:begin -->
 | Type | Priority | Difficulty | Roles | Topics | Format |
 | --- | --- | --- | --- | --- | --- |
-| Coding · concurrency, Python | ★☆☆☆☆ | Hard | SWE · MLE | concurrency, threading, fairness | 2 parts |
+| Coding · concurrency, Python | ★★☆☆☆ | Hard | SWE · MLE | concurrency, threading, fairness | 2 parts |
 <!-- meta:end -->
 
 ## Problem

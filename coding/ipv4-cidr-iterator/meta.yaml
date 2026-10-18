@@ -1,7 +1,7 @@
 title: IPv4 / CIDR Iterator
 title_zh: IPv4 / CIDR 迭代器
-summary: 'An iterator over IP addresses in six parts: forward, reverse, confined to a CIDR block, with a step size, with batch reads, and finally IPv6 with canonical formatting, rejecting malformed input with ValueError.'
-summary_zh: IP 地址迭代器的六问：正向、反向、限定在 CIDR 块内、加步长、批量读取，最后扩展到 IPv6 并输出规范格式，非法输入一律抛出 ValueError。
+summary: 'An iterator over IP addresses in six parts: forward, reverse, over a whole CIDR block from its network address, with a step size, with batch reads, and finally IPv6 with canonical formatting, rejecting malformed input with ValueError; an optional seventh part covers an address range with the fewest CIDR blocks.'
+summary_zh: IP 地址迭代器的六问：正向、反向、从网络地址起遍历整个 CIDR 块、加步长、批量读取，最后扩展到 IPv6 并输出规范格式，非法输入一律抛出 ValueError；可选第七问：用最少的 CIDR 块覆盖一段地址区间。
 category: coding
 kind: Coding
 kind_zh: 编程
@@ -9,5 +9,5 @@ roles: [SWE]
 topics: [bit-manipulation, iterator, string]
 difficulty: medium
 frequency: medium
-format: 6 parts
+format: 6 parts + bonus
 order: 16

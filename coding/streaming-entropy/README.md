@@ -5,7 +5,7 @@
 <!-- meta:begin -->
 | Type | Priority | Difficulty | Roles | Topics | Format |
 | --- | --- | --- | --- | --- | --- |
-| Coding with derivation · NumPy | ★★★☆☆ | Medium | RS · RE · MLE | numerical-stability, softmax, streaming | 4 parts / 60 min |
+| Coding with derivation · NumPy | ★★★★☆ | Medium | RS · RE · MLE | numerical-stability, softmax, streaming | 4 parts / 60 min |
 <!-- meta:end -->
 
 ## Problem

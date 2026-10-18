@@ -11,7 +11,7 @@ kind_zh: 编程
 roles: [SWE, RE]
 topics: [binary-search, interaction, algorithm-design]
 difficulty: medium
-frequency: rare
+frequency: low
 stage: [phone-screen]
 format: 3 parts
 order: 38

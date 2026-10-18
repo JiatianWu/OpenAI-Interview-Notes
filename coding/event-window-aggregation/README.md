@@ -54,85 +54,103 @@ recent_count('alice', 'a2')  -> 0   # a2's only event, at 3, is also outside [4,
 
 ### Part 2 — Active chat count
 
-Events now carry a fourth field, `event_type`, one of `"ping"` (the user is actively interacting with
-the chat) or `"close"` (the user explicitly ended the chat — possibly much later, possibly never). A
-chat is *active* if the window contains a `"ping"` for it and, among the events recorded so far for
-that chat, no `"close"` has been recorded after that `"ping"` — "after" meaning later in the call
-sequence; when a `"ping"` and a `"close"` for the same chat share a `timestamp`, whichever one is
-recorded later in the call sequence wins (timestamps are still non-decreasing across calls, as in
-Part 1).
+Events now carry a fourth field, `event_type`, one of `"react"` (the user is actively interacting with
+the chat), `"end_chat"` (the user explicitly ended the chat — possibly much later, possibly never) or
+`"message"` (the user sent a message in the chat). A chat is *active* if the window contains a `"react"`
+for it and, among the events recorded so far for that chat, no `"end_chat"` has been recorded after that
+`"react"` — "after" meaning later in the call sequence; when a `"react"` and an `"end_chat"` for the same
+chat share a `timestamp`, whichever one is recorded later in the call sequence wins (timestamps are still
+non-decreasing across calls, as in Part 1). A `"message"` event never changes whether a chat is active.
 
 ```py
 class SessionActivityTracker:
     def __init__(self, window: int): ...
     def record(self, user_id: str, chat_id: str, event_type: str, timestamp: int) -> None: ...
     def active_sessions(self, user_id: str) -> int: ...
+    def message_count(self, user_id: str) -> int: ...
 ```
 
-`active_sessions(user_id)` returns the number of that user's chats that are currently active. Part 1's
-memory rule still applies, now to whatever state decides activeness; in addition, no state the tracker
-keys by `user_id` alone may survive for a user whose `active_sessions` is currently `0`.
+`active_sessions(user_id)` returns the number of that user's chats that are currently active.
+`message_count(user_id)` returns the number of `"message"` events of that user, over every one of the
+user's chats, whose `timestamp` is inside `[T - window, T]`, with `T` as in Part 1. Part 1's memory rule
+still applies, now to whatever state decides activeness and to the message counts; in addition, no state
+the tracker keys by `user_id` alone may survive for a user whose `active_sessions` and `message_count`
+are both currently `0`.
 
 Example, with `window = 6`:
 
 ```text
-record('alice', 'a1', 'ping', 0)
+record('alice', 'a1', 'react', 0)
 active_sessions('alice')  -> 1
-record('alice', 'a2', 'ping', 2)
+record('alice', 'a2', 'react', 2)
 active_sessions('alice')  -> 2
-record('alice', 'a1', 'close', 3)
+record('alice', 'a2', 'message', 3)       # counted, but a message never changes whether a chat is active
+active_sessions('alice')  -> 2
+record('alice', 'a1', 'end_chat', 3)
 active_sessions('alice')  -> 1
-record('alice', 'a2', 'ping', 5)         # refreshes a2
+record('alice', 'a1', 'message', 4)       # counted too, and it does not reactivate the ended chat a1
+message_count('alice')    -> 2
 active_sessions('alice')  -> 1
-record('bruno', 'b1', 'ping', 9)         # T becomes 9; a2's ping at 5 is still inside [3, 9]
+record('alice', 'a2', 'react', 5)         # refreshes a2
+record('bruno', 'b1', 'react', 9)         # T becomes 9; a2's react at 5 and both messages are inside [3, 9]
 active_sessions('alice')  -> 1
-record('bruno', 'b2', 'ping', 12)        # T becomes 12; a2's ping at 5 has now fallen out of [6, 12]
+message_count('alice')    -> 2
+record('bruno', 'b2', 'react', 12)        # T becomes 12; all of alice's events have fallen out of [6, 12]
 active_sessions('alice')  -> 0
+message_count('alice')    -> 0
 ```
 
 ### Part 3 — Out-of-order arrival
 
 Drop the non-decreasing assumption: `record` may now be called in any order, independent of
-`timestamp`. To compensate, `active_sessions` takes an explicit second argument, `now`.
+`timestamp`. To compensate, `active_sessions` and `message_count` take an explicit second argument,
+`now`.
 
 ```py
 class OutOfOrderSessionTracker:
     def __init__(self, window: int): ...
     def record(self, user_id: str, chat_id: str, event_type: str, timestamp: int) -> None: ...
     def active_sessions(self, user_id: str, now: int) -> int: ...
+    def message_count(self, user_id: str, now: int) -> int: ...
 ```
 
-Three rules pin down the semantics:
+`message_count(user_id, now)` returns the number of that user's `"message"` events, over every chat, with
+`timestamp` in `[now - window, now]`. Three rules pin down the semantics:
 
 1. `now` is never smaller than any `timestamp` already passed to `record` by that point, and, across
-   successive calls to `active_sessions`, `now` never decreases either — it is a forward-moving wall
-   clock, not a value chosen after the fact.
+   successive calls to `active_sessions` and `message_count`, `now` never decreases either — it is a
+   forward-moving wall clock, not a value chosen after the fact.
 2. Activeness is decided by the *timestamps* the events carry, not by the order they arrived in: track,
-   per chat, `last_ping` and `last_close`, each the largest `timestamp` seen so far for that
+   per chat, `last_react` and `last_end`, each the largest `timestamp` seen so far for that
    `event_type` (`-∞` if none has arrived yet). The chat is active as of `now` iff
-   `last_ping >= now - window` and `last_close <= last_ping` (a tie again goes to `ping`).
-3. Write $C$ for the largest value seen so far among every `now` passed to `active_sessions` and every
-   `timestamp` passed to `record`; by rule 1 the clock has already reached $C$, and $C$ only ever grows.
+   `last_react >= now - window` and `last_end <= last_react` (a tie again goes to `react`).
+3. Write $C$ for the largest value seen so far among every `now` passed to `active_sessions` or
+   `message_count` and every `timestamp` passed to `record`; by rule 1 the clock has already reached $C$, and $C$ only ever grows.
    A `record` call with `timestamp < C - window` can therefore no longer change the answer to any future
    query, and changes nothing. The same memory rule as Parts 1–2 still holds, with $C$ in the role
-   Part 1 gave `T`: a chat is remembered only while its most recent known timestamp, ping or close, is
-   still within `window` of $C$.
+   Part 1 gave `T`: a chat is remembered only while its most recent known timestamp, react or end_chat, is
+   still within `window` of $C$, and a message only while its own timestamp is.
 
 Example, with `window = 4`:
 
 ```text
-record('alice', 'a1', 'ping', 10)
+record('alice', 'a1', 'react', 10)
 active_sessions('alice', 10)  -> 1
-record('alice', 'a1', 'close', 8)        # a close, but earlier than the ping -> no effect
+record('alice', 'a1', 'end_chat', 8)       # an end_chat, but earlier than the react -> no effect
 active_sessions('alice', 11)  -> 1
-record('alice', 'a1', 'close', 12)       # a close later than the ping
+record('alice', 'a1', 'end_chat', 12)      # an end_chat later than the react
 active_sessions('alice', 12)  -> 0
-record('alice', 'a1', 'ping', 11)        # a late ping, but still earlier than that close -> still closed
+record('alice', 'a1', 'react', 11)         # a late react, but still earlier than that end_chat -> still ended
 active_sessions('alice', 13)  -> 0
-record('alice', 'a1', 'ping', 14)        # a ping later than the close -> active again
+record('alice', 'a1', 'react', 14)         # a react later than the end_chat -> active again
 active_sessions('alice', 14)  -> 1
-record('alice', 'a2', 'ping', 5)         # C = 14, so C - window = 10; 5 < 10 -> already stale, dropped
-active_sessions('alice', 14)  -> 1       # unchanged: a2 never entered the state
+record('alice', 'a2', 'react', 5)          # C = 14, so C - window = 10; 5 < 10 -> already stale, dropped
+active_sessions('alice', 14)  -> 1         # unchanged: a2 never entered the state
+record('alice', 'a1', 'message', 12)       # arrives late, but 12 >= C - window = 10, so it counts
+message_count('alice', 14)    -> 1         # window [10, 14]
+record('alice', 'a1', 'message', 9)        # 9 < 10 -> stale, dropped
+message_count('alice', 14)    -> 1
+message_count('alice', 17)    -> 0         # window [13, 17]: the message at 12 has aged out
 ```
 
 ### Part 4 — Scaling up (discussed, not coded)
@@ -156,8 +174,10 @@ whole state.
 <summary>Show the reference solution</summary>
 
 Worth confirming before coding: whether `chat_id` is globally unique or only within a user (the latter
-here, so every key is `(user_id, chat_id)`), and how a same-`timestamp` `ping`/`close` tie is ordered
-(call order in Parts 1–2; Part 3 shows it stops mattering once arrival order does).
+here, so every key is `(user_id, chat_id)`), how a same-`timestamp` `react`/`end_chat` tie is ordered
+(call order in Parts 1–2; Part 3 shows it stops mattering once arrival order does), whether the window
+includes its left edge `T - window` (yes here), and whether a `message` also counts as activity (no here:
+only a `react` does).
 
 ### Part 1
 
@@ -201,70 +221,88 @@ Every event enters `_order` once and leaves at most once, so `record_event` is a
 
 ### Part 2
 
-Reuse the same FIFO-plus-lazy-staleness idea, but only `ping` events need scheduling: a `close` takes
+Reuse the same FIFO-plus-lazy-staleness idea, but only `react` events need scheduling: an `end_chat` takes
 effect immediately. A coarser per-`user_id` counter, `_active_count`, moves by exactly one whenever a
-chat's own active/inactive status flips.
+chat's own active/inactive status flips. A `message` never touches the chat state; it only joins a second
+FIFO, `_message_queue`, with its own per-user counter, `_message_count`, and leaves it at the same moment
+as any other event of that age.
 
 ```python
+def bump(counts: dict, user_id: str, delta: int) -> None:
+    counts[user_id] = counts.get(user_id, 0) + delta
+    if counts[user_id] == 0:
+        del counts[user_id]  # warning: the invariant Part 2 asks for, no per-user entry at 0
+
+
 class SessionActivityTracker:
-    # we schedule only pings for eviction, a close takes effect at once
-    # a chat is active iff its key is in _last_ping, and _active_count moves by one whenever that flips
+    # we schedule only reacts for eviction, an end_chat takes effect at once
+    # a chat is active iff its key is in _last_react, and _active_count moves by one whenever that flips
+    # a message only moves _message_count, and leaves _message_queue when its timestamp leaves the window
     def __init__(self, window: int):
         self.window = window
         self._max_ts = float('-inf')
-        self._last_ping = {}  # (user_id, chat_id) -> timestamp, present iff currently active
-        self._ping_queue = deque()  # (timestamp, user_id, chat_id), in arrival order
+        self._last_react = {}  # (user_id, chat_id) -> timestamp, present iff currently active
+        self._react_queue = deque()  # (timestamp, user_id, chat_id), in arrival order
         self._active_count = {}  # user_id -> number of active chats, absent means 0
-
-    def _deactivate(self, user_id):
-        self._active_count[user_id] -= 1
-        if self._active_count[user_id] == 0:
-            del self._active_count[user_id]  # warning: the invariant Part 2 asks for
+        self._message_queue = deque()  # (timestamp, user_id), in arrival order
+        self._message_count = {}  # user_id -> number of messages in the window, absent means 0
 
     def record(self, user_id: str, chat_id: str, event_type: str, timestamp: int) -> None:
         self._max_ts = max(self._max_ts, timestamp)
         key = (user_id, chat_id)
         # first we apply the event itself
-        if event_type == 'ping':
-            if key not in self._last_ping:  # warning: only a *new* activation bumps the count
-                self._active_count[user_id] = self._active_count.get(user_id, 0) + 1
-            self._last_ping[key] = timestamp
-            self._ping_queue.append((timestamp, user_id, chat_id))
-        else:  # 'close'
-            # warning: in order, a close always supersedes a ping already recorded for this key
-            if self._last_ping.pop(key, None) is not None:
-                self._deactivate(user_id)
-        # then the pings left of the window expire
+        if event_type == 'message':
+            self._message_queue.append((timestamp, user_id))
+            bump(self._message_count, user_id, 1)
+        elif event_type == 'react':
+            if key not in self._last_react:  # warning: only a *new* activation bumps the count
+                bump(self._active_count, user_id, 1)
+            self._last_react[key] = timestamp
+            self._react_queue.append((timestamp, user_id, chat_id))
+        else:  # 'end_chat'
+            # warning: in order, an end_chat always supersedes a react already recorded for this key
+            if self._last_react.pop(key, None) is not None:
+                bump(self._active_count, user_id, -1)
+        # then the events left of the window expire
         threshold = self._max_ts - self.window
-        while self._ping_queue and self._ping_queue[0][0] < threshold:
-            ts, old_user, old_chat = self._ping_queue.popleft()
+        while self._react_queue and self._react_queue[0][0] < threshold:
+            ts, old_user, old_chat = self._react_queue.popleft()
             old_key = (old_user, old_chat)
-            if self._last_ping.get(old_key) == ts:  # warning: else stale, a later ping or close replaced it
-                del self._last_ping[old_key]
-                self._deactivate(old_user)
+            if self._last_react.get(old_key) == ts:  # warning: else stale, a later react or end_chat replaced it
+                del self._last_react[old_key]
+                bump(self._active_count, old_user, -1)
+        while self._message_queue and self._message_queue[0][0] < threshold:
+            _, old_user = self._message_queue.popleft()
+            bump(self._message_count, old_user, -1)
 
     def active_sessions(self, user_id: str) -> int:
         return self._active_count.get(user_id, 0)
+
+    def message_count(self, user_id: str) -> int:
+        return self._message_count.get(user_id, 0)
 ```
 
 ### Part 3
 
-"The last event this method happened to process" is no longer a safe summary: in call order a `close`
-can be followed by a late `ping` whose own `timestamp` is *earlier*. Track two running maxima per chat
-instead, `last_ping` and `last_close`; each only ever grows, so both are independent of arrival order by
-construction, and the chat is active iff `last_ping` is inside the window and `last_close <= last_ping`.
+"The last event this method happened to process" is no longer a safe summary: in call order an `end_chat`
+can be followed by a late `react` whose own `timestamp` is *earlier*. Track two running maxima per chat
+instead, `last_react` and `last_end`; each only ever grows, so both are independent of arrival order by
+construction, and the chat is active iff `last_react` is inside the window and `last_end <= last_react`.
 
 `_clock` carries rule 3's bound $C$. Rule 1 makes every recorded `timestamp` a lower bound on the real
 clock, so ingesting alone moves `_clock` forward — which is what bounds the state through a long run of
 `record` calls with no query in between. A chat can be forgotten once
-`max(last_ping, last_close) + window < _clock`: every call accepted from then on carries a `timestamp`
+`max(last_react, last_end) + window < _clock`: every call accepted from then on carries a `timestamp`
 of at least `_clock - window`, above both maxima, so the next accepted event becomes the new maximum on
 its own, and dropping the entry loses nothing.
 
-One min-heap keyed by that "forget-at" time does double duty: while ping-dominant (counted active) the
-key is `last_ping + window` and popping it deactivates the chat; while close-dominant it is
-`last_close + window` and popping it only drops the entry. Each push carries the
-`(last_ping, last_close)` behind it, so a pop can tell a current entry from a superseded one.
+One min-heap keyed by that "forget-at" time does double duty: while react-dominant (counted active) the
+key is `last_react + window` and popping it deactivates the chat; while end_chat-dominant it is
+`last_end + window` and popping it only drops the entry. Each push carries the
+`(last_react, last_end)` behind it, so a pop can tell a current entry from a superseded one.
+
+A `message` needs no chat state at all: it is counted for its user and forgotten once its own timestamp is
+below `_clock - window`, which a second min-heap of `(timestamp, user_id)` finds.
 
 ```python
 import heapq
@@ -273,62 +311,72 @@ NEG_INF = float('-inf')
 
 
 class OutOfOrderSessionTracker:
-    # we keep two running maxima per chat, last_ping and last_close, so the arrival order does not matter
-    # active iff last_ping >= now - window and last_close <= last_ping
-    # a chat can be forgotten once max(last_ping, last_close) + window < C
+    # we keep two running maxima per chat, last_react and last_end, so the arrival order does not matter
+    # active iff last_react >= now - window and last_end <= last_react
+    # a chat can be forgotten once max(last_react, last_end) + window < C
     # one min-heap keyed by that forget_at time evicts both: a counted chat is deactivated, any chat is dropped
+    # a message is only counted, and a second min-heap forgets it once its timestamp is below C - window
     def __init__(self, window: int):
         self.window = window
         self._clock = NEG_INF  # C: the largest `now` or `timestamp` seen so far
-        self._chat = {}  # (user_id, chat_id) -> (last_ping, last_close, counted)
+        self._chat = {}  # (user_id, chat_id) -> (last_react, last_end, counted)
         self._active_count = {}  # user_id -> number of active chats, absent means 0
-        self._heap = []  # (forget_at, user_id, chat_id, last_ping, last_close), may go stale
-
-    def _add_count(self, user_id, delta):
-        self._active_count[user_id] = self._active_count.get(user_id, 0) + delta
-        if self._active_count[user_id] == 0:
-            del self._active_count[user_id]
+        self._heap = []  # (forget_at, user_id, chat_id, last_react, last_end), may go stale
+        self._messages = []  # min-heap of (timestamp, user_id), one entry per message in the window
+        self._message_count = {}  # user_id -> number of messages in the window, absent means 0
 
     def record(self, user_id: str, chat_id: str, event_type: str, timestamp: int) -> None:
         if timestamp < self._clock - self.window:
             return  # warning: rule 3, drop it before it costs a heap push
+        if event_type == 'message':
+            heapq.heappush(self._messages, (timestamp, user_id))
+            bump(self._message_count, user_id, 1)
+            self._advance(timestamp)
+            return
         key = (user_id, chat_id)
-        last_ping, last_close, counted = self._chat.get(key, (NEG_INF, NEG_INF, False))
+        last_react, last_end, counted = self._chat.get(key, (NEG_INF, NEG_INF, False))
         # first we update the running maxima
-        if event_type == 'ping':
-            last_ping = max(last_ping, timestamp)
-        else:
-            last_close = max(last_close, timestamp)
-        # warning: ties go to ping, and unlike Part 2 on the two timestamps alone, never on the order they arrived in
-        ping_dominant = last_close <= last_ping
-        if ping_dominant != counted:
-            counted = ping_dominant
-            self._add_count(user_id, 1 if counted else -1)
-        self._chat[key] = (last_ping, last_close, counted)
+        if event_type == 'react':
+            last_react = max(last_react, timestamp)
+        else:  # 'end_chat'
+            last_end = max(last_end, timestamp)
+        # warning: ties go to react, and unlike Part 2 on the two timestamps alone, never on the order they arrived in
+        react_dominant = last_end <= last_react
+        if react_dominant != counted:
+            counted = react_dominant
+            bump(self._active_count, user_id, 1 if counted else -1)
+        self._chat[key] = (last_react, last_end, counted)
         # then we schedule when the chat can be forgotten
-        forget_at = (last_ping if ping_dominant else last_close) + self.window
-        heapq.heappush(self._heap, (forget_at, user_id, chat_id, last_ping, last_close))
+        forget_at = (last_react if react_dominant else last_end) + self.window
+        heapq.heappush(self._heap, (forget_at, user_id, chat_id, last_react, last_end))
         self._advance(timestamp)  # warning: ingest evicts too, without this a query-free stream leaks
 
     def _advance(self, t):
         self._clock = max(self._clock, t)
         while self._heap and self._heap[0][0] < self._clock:
-            _, user_id, chat_id, last_ping, last_close = heapq.heappop(self._heap)
+            _, user_id, chat_id, last_react, last_end = heapq.heappop(self._heap)
             key = (user_id, chat_id)
             current = self._chat.get(key)
-            if current is None or current[:2] != (last_ping, last_close):
+            if current is None or current[:2] != (last_react, last_end):
                 continue  # stale: a later record() already replaced this
-            if current[2]:  # was still counted, its ping just aged out
-                self._add_count(user_id, -1)
+            if current[2]:  # was still counted, its react just aged out
+                bump(self._active_count, user_id, -1)
             del self._chat[key]  # safe either way, per the derivation above
+        while self._messages and self._messages[0][0] < self._clock - self.window:
+            _, user_id = heapq.heappop(self._messages)
+            bump(self._message_count, user_id, -1)
 
     def active_sessions(self, user_id: str, now: int) -> int:
         self._advance(now)
         return self._active_count.get(user_id, 0)
+
+    def message_count(self, user_id: str, now: int) -> int:
+        self._advance(now)
+        return self._message_count.get(user_id, 0)
 ```
 
 Every `record` pushes one heap entry and every entry is popped at most once, stale or not, so both
-`record` and eviction are amortized $O(\log n)$; `active_sessions` adds one dict lookup.
+`record` and eviction are amortized $O(\log n)$; `active_sessions` and `message_count` add one dict lookup.
 
 ### Part 4
 
@@ -366,35 +414,41 @@ c.record_event('alice', 'a1', 9)
 assert (c.recent_count('alice', 'a1'), c.recent_count('alice', 'a2')) == (1, 0)
 
 s = SessionActivityTracker(window=6)
-s.record('alice', 'a1', 'ping', 0); assert s.active_sessions('alice') == 1
-s.record('alice', 'a2', 'ping', 2); assert s.active_sessions('alice') == 2
-s.record('alice', 'a1', 'close', 3); assert s.active_sessions('alice') == 1
-s.record('alice', 'a2', 'ping', 5); assert s.active_sessions('alice') == 1
-s.record('bruno', 'b1', 'ping', 9); assert s.active_sessions('alice') == 1
-s.record('bruno', 'b2', 'ping', 12)
-assert s.active_sessions('alice') == 0 and 'alice' not in s._active_count
+s.record('alice', 'a1', 'react', 0); assert s.active_sessions('alice') == 1
+s.record('alice', 'a2', 'react', 2); assert s.active_sessions('alice') == 2
+s.record('alice', 'a2', 'message', 3); assert s.active_sessions('alice') == 2
+s.record('alice', 'a1', 'end_chat', 3); assert s.active_sessions('alice') == 1
+s.record('alice', 'a1', 'message', 4); assert (s.message_count('alice'), s.active_sessions('alice')) == (2, 1)
+s.record('alice', 'a2', 'react', 5)
+s.record('bruno', 'b1', 'react', 9); assert (s.active_sessions('alice'), s.message_count('alice')) == (1, 2)
+s.record('bruno', 'b2', 'react', 12)
+assert s.active_sessions('alice') == 0 and s.message_count('alice') == 0
+assert 'alice' not in s._active_count and 'alice' not in s._message_count
 
 o = OutOfOrderSessionTracker(window=4)
-o.record('alice', 'a1', 'ping', 10); assert o.active_sessions('alice', 10) == 1
-o.record('alice', 'a1', 'close', 8); assert o.active_sessions('alice', 11) == 1
-o.record('alice', 'a1', 'close', 12)
+o.record('alice', 'a1', 'react', 10); assert o.active_sessions('alice', 10) == 1
+o.record('alice', 'a1', 'end_chat', 8); assert o.active_sessions('alice', 11) == 1
+o.record('alice', 'a1', 'end_chat', 12)
 assert o.active_sessions('alice', 12) == 0 and 'alice' not in o._active_count
-o.record('alice', 'a1', 'ping', 11); assert o.active_sessions('alice', 13) == 0
-o.record('alice', 'a1', 'ping', 14); assert o.active_sessions('alice', 14) == 1
-o.record('alice', 'a2', 'ping', 5); assert o.active_sessions('alice', 14) == 1
-assert o.active_sessions('alice', 99) == 0 and not o._active_count and not o._chat
+o.record('alice', 'a1', 'react', 11); assert o.active_sessions('alice', 13) == 0
+o.record('alice', 'a1', 'react', 14); assert o.active_sessions('alice', 14) == 1
+o.record('alice', 'a2', 'react', 5); assert o.active_sessions('alice', 14) == 1
+o.record('alice', 'a1', 'message', 12); assert o.message_count('alice', 14) == 1
+o.record('alice', 'a1', 'message', 9); assert o.message_count('alice', 14) == 1
+assert o.message_count('alice', 17) == 0 and 'alice' not in o._message_count
+assert o.active_sessions('alice', 99) == 0 and not o._active_count and not o._chat and not o._messages
 
 # --- the tie rule, both ways, for Part 2 (order-dependent) and Part 3 (order-independent) ---
 t = SessionActivityTracker(window=100)
-t.record('alice', 'a1', 'ping', 5); t.record('alice', 'a1', 'close', 5)
+t.record('alice', 'a1', 'react', 5); t.record('alice', 'a1', 'end_chat', 5)
 assert t.active_sessions('alice') == 0 and not t._active_count   # later call at the same ts wins
 t = SessionActivityTracker(window=100)
-t.record('alice', 'a1', 'close', 5); t.record('alice', 'a1', 'ping', 5)
+t.record('alice', 'a1', 'end_chat', 5); t.record('alice', 'a1', 'react', 5)
 assert t.active_sessions('alice') == 1                          # ... either way round
 
 tr_a, tr_b = OutOfOrderSessionTracker(window=100), OutOfOrderSessionTracker(window=100)
-tr_a.record('alice', 'a1', 'close', 5); tr_a.record('alice', 'a1', 'ping', 5)
-tr_b.record('alice', 'a1', 'ping', 5); tr_b.record('alice', 'a1', 'close', 5)
+tr_a.record('alice', 'a1', 'end_chat', 5); tr_a.record('alice', 'a1', 'react', 5)
+tr_b.record('alice', 'a1', 'react', 5); tr_b.record('alice', 'a1', 'end_chat', 5)
 assert tr_a.active_sessions('alice', 5) == tr_b.active_sessions('alice', 5) == 1   # order no longer matters
 
 
@@ -412,11 +466,18 @@ def brute_active_sessions_inorder(events, user_id, window):
         return 0
     T = max(ts for _, _, _, ts in events)
     threshold = T - window
-    last_event = {}                      # chat_id -> (event_type, ts) of THIS user's chronologically last event
+    last_event = {}                      # chat_id -> (event_type, ts) of THIS user's chronologically last react/end_chat
     for uid, cid, et, ts in events:
-        if uid == user_id:
+        if uid == user_id and et != 'message':
             last_event[cid] = (et, ts)   # overwritten in call order, so it ends up as the true last one
-    return sum(1 for et, ts in last_event.values() if et == 'ping' and ts >= threshold)
+    return sum(1 for et, ts in last_event.values() if et == 'react' and ts >= threshold)
+
+
+def brute_message_count_inorder(events, user_id, window):
+    if not events:
+        return 0
+    T = max(ts for _, _, _, ts in events)
+    return sum(1 for uid, _, et, ts in events if uid == user_id and et == 'message' and T - window <= ts <= T)
 
 
 def brute_active_sessions_asof(events, user_id, window, now):
@@ -424,15 +485,19 @@ def brute_active_sessions_asof(events, user_id, window, now):
     threshold = now - window
     chats = {}
     for uid, cid, et, ts in events:
-        if uid != user_id:
+        if uid != user_id or et == 'message':
             continue
         lp, lc = chats.get(cid, (None, None))
-        if et == 'ping':
+        if et == 'react':
             lp = ts if lp is None else max(lp, ts)
         else:
             lc = ts if lc is None else max(lc, ts)
         chats[cid] = (lp, lc)
     return sum(1 for lp, lc in chats.values() if lp is not None and lp >= threshold and (lc is None or lc <= lp))
+
+
+def brute_message_count_asof(events, user_id, window, now):
+    return sum(1 for uid, _, et, ts in events if uid == user_id and et == 'message' and now - window <= ts <= now)
 
 
 # --- Part 1: random cross-check, in-order arrival ---
@@ -456,7 +521,7 @@ for seed in range(400):
 assert nonzero1 > 5000 and aged_out1 > 1000, (nonzero1, aged_out1)   # full and fully-aged windows both seen
 
 # --- Part 2: random cross-check, in-order arrival ---
-seen2 = 0
+seen2 = seen2_messages = 0
 for seed in range(400):
     rng = random.Random(1000 + seed)
     window = rng.choice([1, 2, 4, 8])
@@ -464,17 +529,20 @@ for seed in range(400):
     tracker, fed, ts = SessionActivityTracker(window), [], 0
     for _ in range(rng.randint(1, 30)):
         ts += rng.randint(0, 3)
-        uid, cid, et = rng.choice(users), rng.choice(chats), rng.choice(['ping', 'ping', 'close'])
+        uid, cid, et = rng.choice(users), rng.choice(chats), rng.choice(['react', 'react', 'end_chat', 'message'])
         tracker.record(uid, cid, et, ts)
         fed.append((uid, cid, et, ts))
         for u in users:
             got, exp = tracker.active_sessions(u), brute_active_sessions_inorder(fed, u, window)
             assert got == exp, (seed, u, got, exp, fed)
             seen2 += got > 0
-assert seen2 > 500, seen2   # coverage: many queries really saw an active chat, not all zeros
+            got, exp = tracker.message_count(u), brute_message_count_inorder(fed, u, window)
+            assert got == exp, (seed, u, got, exp, fed)
+            seen2_messages += got > 0
+assert seen2 > 500 and seen2_messages > 500, (seen2, seen2_messages)   # coverage: not all zeros
 
 # --- Part 3: random cross-check, arbitrary arrival order, against a query-time full replay ---
-late_events, expired_to_zero = 0, 0
+late_events, expired_to_zero, message_hits = 0, 0, 0
 for seed in range(600):
     rng = random.Random(2000 + seed)
     window = rng.choice([1, 2, 4, 8])
@@ -485,7 +553,7 @@ for seed in range(600):
             ts = max(0, now_high - rng.randint(0, window + 3))     # behind now_high: out of order
             if ts < now_high - window:
                 late_events += 1
-            uid, cid, et = rng.choice(users), rng.choice(chats), rng.choice(['ping', 'close'])
+            uid, cid, et = rng.choice(users), rng.choice(chats), rng.choice(['react', 'end_chat', 'message'])
             tracker.record(uid, cid, et, ts)
             fed.append((uid, cid, et, ts))
         else:
@@ -495,13 +563,18 @@ for seed in range(600):
                 exp = brute_active_sessions_asof(fed, u, window, now_high)
                 assert got == exp, (seed, u, now_high, got, exp, fed)
                 expired_to_zero += got == 0
+                got = tracker.message_count(u, now_high)
+                exp = brute_message_count_asof(fed, u, window, now_high)
+                assert got == exp, ('messages', seed, u, now_high, got, exp, fed)
+                message_hits += got > 0
     now_high += window + 2
     for u in users:
         got = tracker.active_sessions(u, now_high)
         exp = brute_active_sessions_asof(fed, u, window, now_high)
         assert got == exp, ('final', seed, u, now_high, got, exp, fed)
         expired_to_zero += got == 0
-assert late_events > 300 and expired_to_zero > 300, (late_events, expired_to_zero)
+        assert tracker.message_count(u, now_high) == brute_message_count_asof(fed, u, window, now_high), ('final', seed, u)
+assert late_events > 300 and expired_to_zero > 300 and message_hits > 300, (late_events, expired_to_zero, message_hits)
 
 # Order independence and the arrival-driven clock at once: the same record() calls in five permutations,
 # each fed with no query in between, must agree with each other and with the replay.
@@ -510,18 +583,19 @@ for seed in range(300):
     rng = random.Random(9000 + seed)
     window = rng.choice([1, 2, 4, 8])
     users = ['kx', 'ky']
-    records = [(rng.choice(users), rng.choice(['s0', 's1']), rng.choice(['ping', 'close']), rng.randint(0, 25))
+    records = [(rng.choice(users), rng.choice(['s0', 's1']), rng.choice(['react', 'end_chat', 'message']), rng.randint(0, 25))
                for _ in range(rng.randint(2, 12))]
     now = max(r[3] for r in records)
     spans += now - min(r[3] for r in records) > window
-    expected = tuple(brute_active_sessions_asof(records, u, window, now) for u in users)
+    expected = tuple((brute_active_sessions_asof(records, u, window, now), brute_message_count_asof(records, u, window, now))
+                     for u in users)
     for _ in range(5):
         perm = records[:]
         rng.shuffle(perm)
         tr = OutOfOrderSessionTracker(window)
         for r in perm:
             tr.record(*r)
-        assert tuple(tr.active_sessions(u, now) for u in users) == expected, (seed, records, perm)
+        assert tuple((tr.active_sessions(u, now), tr.message_count(u, now)) for u in users) == expected, (seed, records, perm)
 assert spans > 150, spans   # coverage: the span often exceeds the window, so stale drops happen
 
 # --- memory: 100,000 keys seen once and never again, under four arrival patterns ---
@@ -533,28 +607,38 @@ assert len(counter._per_key) <= window + 1 and len(counter._order) <= window + 1
 
 tracker = SessionActivityTracker(window)
 for i in range(n):
-    tracker.record(f'k{i}', 'only', 'ping', i)
-assert max(len(tracker._last_ping), len(tracker._active_count), len(tracker._ping_queue)) <= window + 1
+    tracker.record(f'k{i}', 'only', 'react', i)
+assert max(len(tracker._last_react), len(tracker._active_count), len(tracker._react_queue)) <= window + 1
+
+# the same for messages, which have queues and counters of their own
+tracker = SessionActivityTracker(window)
+for i in range(n):
+    tracker.record(f'k{i}', 'only', 'message', i)
+assert max(len(tracker._message_count), len(tracker._message_queue)) <= window + 1
 
 # shuffled arrival and not one query: ingest alone has to keep the state bounded
 tracker = OutOfOrderSessionTracker(window)
 order = list(range(n))
 random.Random(42).shuffle(order)
 for ts in order:
-    tracker.record(f'k{ts}', 'only', 'ping', ts)
+    tracker.record(f'k{ts}', 'only', 'react', ts)
 assert len(tracker._chat) <= window + 1 and len(tracker._heap) <= window + 1, len(tracker._heap)
+tracker = OutOfOrderSessionTracker(window)
+for ts in order:
+    tracker.record(f'k{ts}', 'only', 'message', ts)
+assert max(len(tracker._message_count), len(tracker._messages)) <= window + 1
 
-# one key pinged 100,000 times: no live heap entry per event either
+# one key reacted to 100,000 times: no live heap entry per event either
 tracker = OutOfOrderSessionTracker(window)
 for ts in range(n):
-    tracker.record('hot', 'only', 'ping', ts)
+    tracker.record('hot', 'only', 'react', ts)
 assert len(tracker._chat) == 1 and len(tracker._heap) <= window + 1, len(tracker._heap)
 
 # identical timestamps: all 100,000 keys really are inside the window, so holding them is correct,
 # and one step of the clock past the window has to drop every one
 tracker = OutOfOrderSessionTracker(window)
 for i in range(n):
-    tracker.record(f'k{i}', 'only', 'ping', 7)
+    tracker.record(f'k{i}', 'only', 'react', 7)
 assert len(tracker._chat) == n
 assert tracker.active_sessions('k0', 7 + window + 1) == 0 and tracker._chat == {}
 
