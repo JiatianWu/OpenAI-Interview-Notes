@@ -5,7 +5,7 @@
 <!-- meta:begin -->
 | 题型 | 优先级 | 难度 | 岗位 | 考点 | 形式 |
 | --- | --- | --- | --- | --- | --- |
-| 编程 | ★★★★☆ | 中等 | SWE · RE | recursion, unification, tree | 2 个部分 |
+| 编程 | ★★★☆☆ | 中等 | SWE · RE | recursion, unification, tree | 2 个部分 |
 <!-- meta:end -->
 
 ## 题目
@@ -53,6 +53,11 @@ def __str__(self) -> str: ...        # Function
 ([T1,bool],T2,char) -> [T2,[T1,int]]
 ```
 
+例子也常用*方括号记法*（bracket notation）来写，Part 2 的例子里有一个就用了它。元组在每个逗号后面加一个空格，如
+`[int, T1]`。函数把参数列表像元组一样写在方括号里，参数之间用 `,` 或 `;` 隔开，后面接 ` -> ` 和返回类型：
+`[int; [int, T1]; T2] -> [char, T2]` 是参数为 `int`、`[int,T1]`、`T2`，返回类型为 `[char,T2]` 的函数。这只是同样那些对象的另一种
+写法；打印出来的形式由上面的 `__str__` 规定。
+
 ### Part 2 —— 返回类型推断
 
 上面的五个基本类型是固定的，其余的原子名字都是*泛型*：判断依据是名字是不是基本类型，而不是 `T` 加数字这种拼写。一次调用给每个声明的参数一个具体类型，放在列表 `parameters` 里；具体类型里不会出现泛型。实现：
@@ -84,6 +89,10 @@ call: char, [char,bool], int
 function: (T1,bool) -> [T1,T1]
 call: [int,float], bool
 -> [[int,float],[int,float]]
+
+function: [T1; [T1, T2]; T2] -> [T2, [T1, int]]      # 方括号记法
+call: [char, [char, bool], bool]
+-> [bool, [char, int]]
 
 function: (T1,int,bool) -> T1
 call: char, int
@@ -271,6 +280,44 @@ examples = [
 ]
 for function, parameters, expected in examples:
     assert str(get_return_type(parameters, function)) == expected
+
+# The bracket notation: a small parser for the text of an example, outside the solution.
+import re
+
+
+def parse_bracket_notation(text):
+    """A type as a Node, or, when the text has ' -> ', a Function whose parameters are the outer bracket list."""
+    tokens = re.findall(r"->|[\[\],;]|\w+", text)
+    pos = 0
+
+    def parse_type():
+        nonlocal pos
+        token = tokens[pos]
+        pos += 1
+        if token != "[":
+            return Node(token)
+        elements = []
+        while tokens[pos] != "]":
+            elements.append(parse_type())
+            if tokens[pos] in (",", ";"):
+                pos += 1
+        pos += 1
+        return Node(elements)
+
+    first = parse_type()
+    if pos == len(tokens):
+        return first
+    assert tokens[pos] == "->"
+    pos += 1
+    return Function(first.children, parse_type())
+
+
+assert str(parse_bracket_notation("[int; [int, T1]; T2] -> [char, T2]")) == "(int,[int,T1],T2) -> [char,T2]"
+assert str(parse_bracket_notation("[int, [int, T1], T2] -> [char, T2]")) == "(int,[int,T1],T2) -> [char,T2]"
+signature = parse_bracket_notation("[T1; [T1, T2]; T2] -> [T2, [T1, int]]")
+call = parse_bracket_notation("[char, [char, bool], bool]").children
+assert str(signature) == "(T1,[T1,T2],T2) -> [T2,[T1,int]]"
+assert str(get_return_type(call, signature)) == "[bool,[char,int]]"
 
 fn_arity = Function([Node("T1"), Node("int"), Node("bool")], Node("T1"))
 try:

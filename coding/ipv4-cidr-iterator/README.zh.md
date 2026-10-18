@@ -5,7 +5,7 @@
 <!-- meta:begin -->
 | 题型 | 优先级 | 难度 | 岗位 | 考点 | 形式 |
 | --- | --- | --- | --- | --- | --- |
-| 编程 | ★★★☆☆ | 中等 | SWE | bit-manipulation, iterator, string | 6 个部分 |
+| 编程 | ★★★☆☆ | 中等 | SWE | bit-manipulation, iterator, string | 6 个部分 + 附加题 |
 <!-- meta:end -->
 
 ## 题目
@@ -14,8 +14,9 @@ IPv4 地址写成用点分隔的四个十进制段，`"a.b.c.d"`。每一段在 
 `0`——所以 `"1.2.3.4"`、`"0.0.0.0"` 合法，`"1.2.03.4"`、`"1.2.00.4"` 不合法。这样一个地址对应 32 位整数
 $a \cdot 2^{24} + b \cdot 2^{16} + c \cdot 2^{8} + d$，地址的大小顺序、以及迭代的顺序，都按这个整数来：
 `0.0.0.0` 是最小的地址，`255.255.255.255` 是最大的地址。用一个类 `IPV4Iterator` 实现 Part 1 到 Part 5，
-每一部分都在前一部分的构造函数和迭代行为上做扩展；Part 6 要求在 IPv6 地址上提供同样的接口，用第二个类 `IPV6Iterator` 实现。如果构造函数的参数 `ip_or_cidr` 不能正好拆成四段这样的记法，
-或者某一段不是上述形式，或者某一段的数值超过 `255`，构造函数就抛出 `ValueError`。六个部分里的非法参数一律抛出
+每一部分都在前一部分的构造函数和迭代行为上做扩展；Part 6 要求在 IPv6 地址上提供同样的接口，用第二个类
+`IPV6Iterator` 实现；Part 7 是一个独立的函数。如果构造函数的参数 `ip_or_cidr` 不能正好拆成四段这样的记法，
+或者某一段不是上述形式，或者某一段的数值超过 `255`，构造函数就抛出 `ValueError`。每个部分里的非法参数一律抛出
 `ValueError`，所以一个输入同时违反几条规则时，由哪一项检查先发现都可以。
 
 ### Part 1 —— 正向迭代
@@ -72,28 +73,28 @@ call 4: 192.0.1.254
 
 `ip_or_cidr` 现在可以写成 `"a.b.c.d/prefix"`，即一个 *CIDR 块*：`prefix` 是 `0` 到 `32` 之间的整数，写法上遵循与地址段
 相同的无前导零规则；如果它不是这种写法，或者数值不在 `0`-`32` 之间，构造函数就抛出 `ValueError`。
-把地址的 32 位整数的低 `32 - prefix` 位清零，得到这个块的*网络地址*（network address）；
-把这些低位全部置一，得到*广播地址*（broadcast address）；这个块就是从网络地址到广播地址（两端都含）的全部地址。
-网络地址不必等于 `ip_or_cidr` 本身——因为网络地址正是由 `ip_or_cidr` 掩码得到的，所以给定的地址必然落在算出的块内。
-迭代被限制在这个块里：正向在广播地址处停止（含广播地址），反向在网络地址处停止（含网络地址），迭代仍然从 `ip_or_cidr`
-本身开始，它不必是块的任何一端。`/32` 块只有一个地址（`ip_or_cidr` 自己，此时它同时是块的两端）。`/0` 块是整个地址空间，
-`0.0.0.0` 到 `255.255.255.255`，但迭代仍然从 `ip_or_cidr` 开始。
+把地址的 32 位整数的低 `32 - prefix` 位清零，得到这个块的*网络地址*（network address）（等价地说，网络地址就是地址与
+前 `prefix` 位为一的*掩码*（mask）按位与的结果）；把这些低位全部置一，得到*广播地址*（broadcast address）；这个块就是
+从网络地址到广播地址（两端都含）的全部地址。给定的地址必然落在块内，但不必是块的网络地址：`203.0.113.100/28` 是块
+`203.0.113.96`–`203.0.113.111`。带前缀时，迭代覆盖整个块，不论给定的是块内哪个地址：正向从网络地址开始，在广播地址处
+停止（含广播地址）；反向从广播地址开始，在网络地址处停止（含网络地址）。像 Part 1、Part 2 那样的裸地址仍然从它自己开始。
+`/32` 块只有一个地址，就是 `ip_or_cidr` 自己。`/0` 块是整个地址空间：正向从 `0.0.0.0` 走到 `255.255.255.255`，反向相反。
 
-例如，块 `203.0.113.96`–`203.0.113.111`（即 `203.0.113.96/28`），从 `203.0.113.100` 开始：
+例如，`203.0.113.100/28`，即块 `203.0.113.96`–`203.0.113.111`：
 
 ```text
-forward: 203.0.113.100, 203.0.113.101, ..., 203.0.113.111   （12 个地址，止于广播地址）
-reverse: 203.0.113.100, 203.0.113.99, ..., 203.0.113.96      （5 个地址，止于网络地址）
+forward: 203.0.113.96, 203.0.113.97, ..., 203.0.113.111     （16 个地址，从网络地址到广播地址）
+reverse: 203.0.113.111, 203.0.113.110, ..., 203.0.113.96     （16 个地址，从广播地址到网络地址）
 ```
 
 特殊的前缀长度：`IPV4Iterator("198.51.100.77/32")` 只产生 `"198.51.100.77"`。
-`IPV4Iterator("198.51.100.16/31")` 依次产生 `"198.51.100.16"`、`"198.51.100.17"`。
-`IPV4Iterator("10.20.30.40/0")` 从 `"10.20.30.40"` 开始，正向要一直到 `"255.255.255.255"` 才停止。
+`IPV4Iterator("198.51.100.17/31")` 依次产生 `"198.51.100.16"`、`"198.51.100.17"`。
+`IPV4Iterator("10.20.30.40/0")` 从 `"0.0.0.0"` 开始，正向要一直到 `"255.255.255.255"` 才停止。
 
 ### Part 4 —— 步长
 
 新增 `step: int = 1`。`step` 必须是正整数；`step <= 0` 抛出 `ValueError`。
-每次调用 `__next__`，当前位置沿 `reverse` 指定的方向前进 `step` 个地址；第一个产生的地址仍然是 `ip_or_cidr` 本身，
+每次调用 `__next__`，当前位置沿 `reverse` 指定的方向前进 `step` 个地址；第一个产生的地址仍然是遍历的起点（见 Part 3），
 不受 `step` 影响。一旦下一个待产生的地址会落到允许范围之外（`0.0.0.0`–`255.255.255.255`，或 Part 3 的 CIDR 块），
 迭代就停止——`step` 大于 `1` 时，这次跳跃可能直接越过边界而不会正好落在边界上，越过之后的地址永远不会被产生。
 
@@ -111,11 +112,11 @@ class IPV4Iterator:
 # 下一个候选地址会是 203.0.113.34，已经超过广播地址 -> StopIteration
 ```
 
-同一个块，从 `203.0.113.30` 开始，`reverse=True, step=4`：
+同一个块，写成 `203.0.113.30/28`，`reverse=True, step=4`：
 
 ```text
-203.0.113.30, 203.0.113.26, 203.0.113.22, 203.0.113.18
-# 下一个候选地址会是 203.0.113.14，已经低于网络地址 203.0.113.16 -> StopIteration
+203.0.113.31, 203.0.113.27, 203.0.113.23, 203.0.113.19
+# 下一个候选地址会是 203.0.113.15，已经低于网络地址 203.0.113.16 -> StopIteration
 ```
 
 `IPV4Iterator("203.0.113.16/28", step=0)` 抛出 `ValueError`。
@@ -169,8 +170,8 @@ IPv6 地址是一个 128 位整数，写成用冒号分隔的八个 16 位*组*�
 
 `IPV6Iterator` 的接口和行为与 Part 1 到 Part 5 相同，只是把 32 换成 128：`ip_or_cidr` 是一个地址或 `"地址/prefix"`，
 `prefix` 是 `0` 到 `128` 之间不带前导零的整数；网络地址和广播地址分别由把低 `128 - prefix` 位清零、置一得到；
-`reverse`、`step` 和 `next_batch(size)` 同前，没有给出块时终点是 `ffff:...:ffff` 或 `::`。第一个产生的地址是 `ip_or_cidr`
-本身，无论输入怎么写，都输出规范形式。参数不是这种形式时抛出 `ValueError`，`step <= 0` 或 `size < 0` 同样如此。
+`reverse`、`step` 和 `next_batch(size)` 同前，没有给出块时终点是 `ffff:...:ffff` 或 `::`。第一个产生的地址是遍历的起点，规则同 Part 3——对裸地址就是
+`ip_or_cidr` 本身——无论输入怎么写，都输出规范形式。参数不是这种形式时抛出 `ValueError`，`step <= 0` 或 `size < 0` 同样如此。
 
 ```py
 class IPV6Iterator:
@@ -197,14 +198,37 @@ call 3: 2001:db8::1:0     # 最后一组溢出，向前一组进位；零组连�
 call 4: 2001:db8::1:1
 ```
 
+### Part 7 —— 用 CIDR 块覆盖一段区间（可选）
+
+给定一个起始地址和一个个数 `n`，用 CIDR 块恰好覆盖 `n` 个连续的地址 `start`、`start + 1`、……、`start + n - 1`：所有块
+的并集恰好就是这 `n` 个地址，不多也不少。每个块写成 `"网络地址/prefix"`，其中的地址是这个块自己的网络地址（低
+`32 - prefix` 位为 `0`）。返回用块数最少的方案，块按地址从小到大排列。`n` 必须至少为 `1`，且最后一个地址不能超过
+`255.255.255.255`；否则，或者 `ip` 不是合法地址，函数抛出 `ValueError`。
+
+```py
+def cidr_cover(ip: str, n: int) -> list[str]:
+    """Returns the fewest CIDR blocks whose union is exactly the n addresses ip, ip + 1, ...,
+    ip + n - 1, in increasing address order, each as "network_address/prefix". Raises ValueError
+    if ip is invalid, n < 1, or the last address would exceed 255.255.255.255."""
+```
+
+例如，从 `10.0.0.3` 到 `10.0.0.9` 的 7 个地址，以及从 `192.168.0.0` 开始的 1000 个地址：
+
+```text
+cidr_cover("10.0.0.3", 7)  -> ["10.0.0.3/32", "10.0.0.4/30", "10.0.0.8/31"]       # 1 + 4 + 2 个地址
+cidr_cover("192.168.0.0", 1000) -> ["192.168.0.0/23", "192.168.2.0/24", "192.168.3.0/25",
+                                    "192.168.3.128/26", "192.168.3.192/27", "192.168.3.224/29"]   # 512 + 256 + 128 + 64 + 32 + 8
+```
+
 ## 参考解答
 
 <details>
 <summary>展开参考解答</summary>
 
-有两点值得向面试官确认：非法输入是应该在构造函数里立刻报错（这里采用这种做法），还是等到第一次调用 `__next__` 时才报错；
-CIDR 的种子地址是否必须已经是网络地址，还是像这里一样可以是块内任意地址——标准库的
-`ipaddress.IPv4Network(s, strict=False)` 采用的正是同样“宽松”的做法。对 IPv6，还要确认是否接受点分的 IPv4 尾部和区域标识（这里一律拒绝）。
+值得向面试官确认的几点：非法输入是应该在构造函数里立刻报错（这里采用这种做法），还是等到第一次调用 `__next__` 时才报错；
+CIDR 种子的地址是否必须已经是网络地址（`ipaddress.IPv4Network(s)` 就这样要求），还是像这里一样可以是块内任意地址
+（`strict=False`）；遍历一个块时，是像这里一样覆盖整个块、从网络地址开始，还是从给定的地址开始——后一种变体里 `_cursor`
+保持为 `start` 即可。对 IPv6，还要确认是否接受点分的 IPv4 尾部和区域标识（这里一律拒绝）。
 
 ### Part 1
 
@@ -301,7 +325,8 @@ IPV4Iterator.__next__ = __next__
 `prefix == 0` 意味着移位整整 32 位。这在 Python 里没有问题：`0xFFFFFFFF << 32` 只是一个更宽的整数，低 32 位全是 `0`，
 所以 `start & mask` 本来就是 `0`，末尾的 `& 0xFFFFFFFF` 只是让掩码本身保持 32 位宽。在 C 或 Java 里，
 把 32 位整数移位 32 位是未定义行为或者等于不移位，`/0` 块会因此算错。`__next__` 完全不需要改动：它本来就只看
-`self._lo`/`self._hi`，现在这两个值来自这个块，而不是整个地址空间。
+`self._lo`/`self._hi`，现在这两个值来自这个块，而不是整个地址空间。变的只有构造函数：带前缀时，光标从块里
+该方向出发的那一端开始，而不是从给定的地址开始。
 
 ```python
 PREFIX_RE = re.compile(r"\A(0|[1-9][0-9]?)\Z")
@@ -340,12 +365,14 @@ def network_and_broadcast(start: int, prefix: int) -> tuple[int, int]:
 
 def __init__(self, ip_or_cidr: str, reverse: bool = False) -> None:
     start, prefix = parse_ip_or_cidr(ip_or_cidr)
-    self._cursor = start
     self._reverse = reverse
     if prefix is None:
         self._lo, self._hi = 0, MAX_IP
+        self._cursor = start  # a bare address walks from itself
     else:
         self._lo, self._hi = network_and_broadcast(start, prefix)
+        # warning: a block is walked whole, so the cursor starts at the block's own end, not at start
+        self._cursor = self._hi if reverse else self._lo
 
 
 IPV4Iterator.__init__ = __init__  # attach to the class of Part 1; Part 2's __next__ needs no change
@@ -363,13 +390,14 @@ def __init__(self, ip_or_cidr: str, reverse: bool = False, step: int = 1) -> Non
     if step <= 0:
         raise ValueError(f"step must be a positive integer, got {step}")
     start, prefix = parse_ip_or_cidr(ip_or_cidr)
-    self._cursor = start
     self._reverse = reverse
     self._step = step
     if prefix is None:
         self._lo, self._hi = 0, MAX_IP
+        self._cursor = start
     else:
         self._lo, self._hi = network_and_broadcast(start, prefix)
+        self._cursor = self._hi if reverse else self._lo
 
 
 def __next__(self) -> str:
@@ -521,11 +549,13 @@ class IPV6Iterator:
         if ip_or_cidr.count("/") > 1:
             raise ValueError(f"bad CIDR notation: {ip_or_cidr!r}")
         ip, slash, prefix = ip_or_cidr.partition("/")
-        self._cursor = parse_ip6(ip)
+        start = parse_ip6(ip)
         if slash:
-            self._lo, self._hi = block_bounds6(self._cursor, parse_prefix6(prefix))
+            self._lo, self._hi = block_bounds6(start, parse_prefix6(prefix))
+            self._cursor = self._hi if reverse else self._lo  # the whole block, as for IPv4
         else:
             self._lo, self._hi = 0, MAX_IP6
+            self._cursor = start
         self._reverse = reverse
         self._step = step
 
@@ -550,9 +580,45 @@ IPV6Iterator.next_batch = IPV4Iterator.next_batch  # next_batch only calls next(
 解析和格式化只看八个组，所以都是 $O(1)$，`__next__` 与 IPv4 一样是 $O(1)$ 时间和内存。但是完整遍历一个 IPv6 块是另一回事：
 一个 `/64` 有 $2^{64}$ 个地址，调用方必须用 `next_batch` 或 `islice` 给遍历设上限。
 
+### Part 7
+
+从区间的左端开始覆盖。包含 `start` 的那个块不可能从 `start` 之前开始，所以它正好从 `start` 开始，而它的大小 $2^k$ 受两条限制：
+必须对齐，即 $2^k$ 整除这个地址；必须放得下，即不超过还没覆盖的地址个数。设 $S$ 是同时满足两条限制的最大大小。
+取 $S$ 永远是对的。假如某个最优方案的第一块比 $S$ 小，那么起点落在从 `start` 起的这 $S$ 个地址里的所有块都整个落在
+这 $S$ 个地址里面（两个对齐的块要么嵌套要么不相交，而比 $S$ 更大的块会违反上面两条限制中的一条），于是至少有两个块铺满
+这 $S$ 个地址，换成一个块就更少。从这个块的末尾开始重复同样的选择，就得到下面的贪心循环。同一个论证还说明块数最少的方案是唯一的。
+
+```python
+def cidr_cover(ip: str, n: int) -> list[str]:
+    """Returns the fewest CIDR blocks whose union is exactly the n addresses ip, ip + 1, ...,
+    ip + n - 1, in increasing address order, each as "network_address/prefix". Raises ValueError
+    if ip is invalid, n < 1, or the last address would exceed 255.255.255.255."""
+    cur = ip_to_int(ip)
+    if n < 1 or cur + n - 1 > MAX_IP:
+        raise ValueError(f"cannot cover {n} addresses starting at {ip!r}")
+    # we cover the range from its left end, so the next block starts exactly at cur
+    # it is aligned when its size divides cur, so its size is at most the lowest set bit of cur
+    # it fits when its size is at most n_left, the number of addresses still uncovered
+    # and the largest block that is aligned and fits is always the right choice
+    ans, n_left = [], n
+    while n_left > 0:
+        lowest_bit = cur & -cur or 1 << 32  # warning: cur == 0 has no set bit, and 0.0.0.0 is aligned for every size
+        fit = 1 << (n_left.bit_length() - 1)  # the largest power of two not above n_left
+        size = min(lowest_bit, fit)
+        ans.append(f"{int_to_ip(cur)}/{33 - size.bit_length()}")  # size = 2^k gives prefix 32 - k
+        cur += size
+        n_left -= size
+    return ans
+```
+
+块的大小在对齐是限制时严格增大（放下一个最低位大小的块之后，下一个地址的最低为一的位更高），在剩余个数是限制时严格减小
+（比剩余个数一半更大的块放下后，剩下的不到一半）。所以至多有 $2 \cdot 32$ 个块，每一步 $O(1)$。
+
 ### 追问
 
 - 如果要接受内嵌的 IPv4 尾部，如 `::ffff:192.0.2.1`，就要用上面的 IPv4 规则解析最后 32 位；这个尾部算作八组中的两组。
+- 同样的贪心也能覆盖 IPv6 区间，把 32 换成 128 即可（至多 $2 \cdot 127$ 个块）。如果区间是用首尾两个地址给出的，
+  取 `n = last - first + 1`。
 - 一个类同时支持两种地址族，可以根据地址部分是否含有 `:` 来分派，把位宽和解析/格式化这一对函数存在实例上。
 - 如果要在遍历一个 CIDR 块时跳过其中某些子块，做法是直接跳到被跳过子块的广播地址之后（或网络地址之前），
   而不是一个地址一个地址地走过去。
@@ -589,19 +655,23 @@ for _ in range(3):                                    # StopIteration stays rais
 assert network_and_broadcast(ip_to_int("203.0.113.100"), 28) == \
     (ip_to_int("203.0.113.96"), ip_to_int("203.0.113.111"))
 fwd = list(IPV4Iterator("203.0.113.100/28"))
-assert fwd[0] == "203.0.113.100" and fwd[-1] == "203.0.113.111" and len(fwd) == 12
+assert fwd[0] == "203.0.113.96" and fwd[-1] == "203.0.113.111" and len(fwd) == 16     # from the network address
 rev = list(IPV4Iterator("203.0.113.100/28", reverse=True))
-assert rev[0] == "203.0.113.100" and rev[-1] == "203.0.113.96" and len(rev) == 5
+assert rev[0] == "203.0.113.111" and rev[-1] == "203.0.113.96" and len(rev) == 16     # from the broadcast address
+assert fwd == list(IPV4Iterator("203.0.113.96/28")) == list(IPV4Iterator("203.0.113.111/28"))   # any address of the block
+assert next(IPV4Iterator("203.0.113.100")) == "203.0.113.100"                        # a bare address starts at itself
 assert list(IPV4Iterator("198.51.100.77/32")) == ["198.51.100.77"]
-assert list(IPV4Iterator("198.51.100.16/31")) == ["198.51.100.16", "198.51.100.17"]
+assert list(IPV4Iterator("198.51.100.17/31")) == ["198.51.100.16", "198.51.100.17"]
 zero_it = IPV4Iterator("10.20.30.40/0")
-assert [next(zero_it) for _ in range(3)] == ["10.20.30.40", "10.20.30.41", "10.20.30.42"]
+assert [next(zero_it) for _ in range(3)] == ["0.0.0.0", "0.0.0.1", "0.0.0.2"]
+zero_rev = IPV4Iterator("10.20.30.40/0", reverse=True)
+assert [next(zero_rev) for _ in range(2)] == ["255.255.255.255", "255.255.255.254"]
 
 # --- Part 4: step, both examples, and an invalid step ---
 assert list(IPV4Iterator("203.0.113.16/28", step=3)) == \
     ["203.0.113.16", "203.0.113.19", "203.0.113.22", "203.0.113.25", "203.0.113.28", "203.0.113.31"]
 assert list(IPV4Iterator("203.0.113.30/28", reverse=True, step=4)) == \
-    ["203.0.113.30", "203.0.113.26", "203.0.113.22", "203.0.113.18"]
+    ["203.0.113.31", "203.0.113.27", "203.0.113.23", "203.0.113.19"]
 for bad_step in (0, -1, -100):
     try:
         IPV4Iterator("1.2.3.4", step=bad_step)
@@ -654,7 +724,7 @@ MAX_ADDR = 2 ** 32 - 1
 
 
 def oracle_bounds(s):
-    """(start, lo, hi) for a valid input, ValueError otherwise."""
+    """(start, lo, hi) for a valid input, ValueError otherwise; start is the given address."""
     ip_part, slash, prefix_part = s.partition("/")
     start = int(ipaddress.IPv4Address(ip_part))
     if not slash:
@@ -668,6 +738,8 @@ def oracle_bounds(s):
 def oracle_sequence(s, reverse, step, count):
     start, lo, hi = oracle_bounds(s)
     out, cur = [], start
+    if "/" in s:                                      # a block is walked whole, from its own end
+        cur = hi if reverse else lo
     while len(out) < count and lo <= cur <= hi:
         out.append(str(ipaddress.IPv4Address(cur)))
         cur += -step if reverse else step
@@ -696,17 +768,24 @@ for _ in range(1500):
     assert list(IPV4Iterator(seed, reverse=reverse, step=step)) == \
         oracle_sequence(seed, reverse, step, 10 ** 6), (seed, reverse, step)
 
-# any prefix, or none: a seed within a few steps of the end it walks toward is drained fully, so the
-# last address and the stop are checked even for /0 and bare addresses; a random seed checks the start
+# any prefix: a step that is a fraction of the block drains it in at most ~40 calls, so the start at the
+# block's own end and the stop past the other end are checked even for /0
 for _ in range(1500):
-    suffix = rng.choice(["", f"/{rng.randint(0, 32)}"])
-    reverse, step = rng.random() < 0.5, rng.choice([1, 1, 2, 3, 7, 256])
-    _, lo, hi = oracle_bounds(rand_addr() + suffix)
-    gap = rng.randint(0, min(20 * step, hi - lo))
-    seed = str(ipaddress.IPv4Address(lo + gap if reverse else hi - gap)) + suffix
+    seed = f"{rand_addr()}/{rng.randint(0, 32)}"
+    reverse, size = rng.random() < 0.5, 2 ** (32 - int(seed.partition("/")[2]))
+    step = rng.randint(max(1, size // 40), size)
     assert list(IPV4Iterator(seed, reverse=reverse, step=step)) == \
         oracle_sequence(seed, reverse, step, 10 ** 6), (seed, reverse, step)
-    seed = rand_addr() + suffix
+
+# a bare address: a seed within a few steps of the end it walks toward is drained fully, so the last
+# address and the stop are checked; a random seed checks the start
+for _ in range(1500):
+    reverse, step = rng.random() < 0.5, rng.choice([1, 1, 2, 3, 7, 256])
+    gap = rng.randint(0, 20 * step)
+    seed = str(ipaddress.IPv4Address(gap if reverse else MAX_ADDR - gap))
+    assert list(IPV4Iterator(seed, reverse=reverse, step=step)) == \
+        oracle_sequence(seed, reverse, step, 10 ** 6), (seed, reverse, step)
+    seed = rand_addr() + rng.choice(["", f"/{rng.randint(0, 32)}"])
     assert list(itertools.islice(IPV4Iterator(seed, reverse=reverse, step=step), 5)) == \
         oracle_sequence(seed, reverse, step, 5), (seed, reverse, step)
 
@@ -776,8 +855,12 @@ assert list(IPV6Iterator("ffff:ffff:ffff:ffff:ffff:ffff:ffff:fffe")) == \
     ["ffff:ffff:ffff:ffff:ffff:ffff:ffff:fffe", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"]
 assert list(IPV6Iterator("::1", reverse=True)) == ["::1", "::"]
 assert list(IPV6Iterator("2001:db8::7/128")) == ["2001:db8::7"]
-assert list(IPV6Iterator("2001:db8::5/126")) == ["2001:db8::5", "2001:db8::6", "2001:db8::7"]
-assert list(IPV6Iterator("2001:db8::5/126", reverse=True)) == ["2001:db8::5", "2001:db8::4"]
+assert list(IPV6Iterator("2001:db8::5/126")) == ["2001:db8::4", "2001:db8::5", "2001:db8::6", "2001:db8::7"]
+assert list(IPV6Iterator("2001:db8::5/126", reverse=True)) == \
+    ["2001:db8::7", "2001:db8::6", "2001:db8::5", "2001:db8::4"]
+assert next(IPV6Iterator("2001:db8::5/0")) == "::"
+assert next(IPV6Iterator("2001:db8::5/0", reverse=True)) == "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"
+assert next(IPV6Iterator("2001:db8::5")) == "2001:db8::5"                             # a bare address starts at itself
 assert list(IPV6Iterator("2001:db8::ffff:fff0/124", step=5)) == \
     ["2001:db8::ffff:fff0", "2001:db8::ffff:fff5", "2001:db8::ffff:fffa", "2001:db8::ffff:ffff"]
 assert list(IPV6Iterator("2001:db8::ffff:fff0/124", step=6)) == \
@@ -814,6 +897,8 @@ def oracle6_bounds(s):
 def oracle6_sequence(s, reverse, step, count):
     start, lo, hi = oracle6_bounds(s)
     out, cur = [], start
+    if "/" in s:                                      # a block is walked whole, from its own end
+        cur = hi if reverse else lo
     while len(out) < count and lo <= cur <= hi:
         out.append(oracle6_text(cur))
         cur += -step if reverse else step
@@ -874,17 +959,24 @@ for _ in range(1500):
     assert list(IPV6Iterator(seed, reverse=reverse, step=step)) == \
         oracle6_sequence(seed, reverse, step, 10 ** 6), (seed, reverse, step)
 
-# any prefix, or none: a seed within a few steps of the end it walks toward is drained fully (so the stop
-# after ffff:...:ffff and after :: is checked, with steps beyond 64 bits too); a random seed checks the start
+# any prefix: a step that is a fraction of the block drains it in at most ~40 calls (so the start at the
+# block's own end and the stop past the other end are checked, with steps beyond 64 bits too)
 for _ in range(1500):
-    suffix = rng.choice(["", f"/{rng.randint(0, 128)}"])
-    reverse, step = rng.random() < 0.5, rng.choice([1, 1, 2, 3, 7, 2 ** 16, 2 ** 64 + 1])
-    _, lo, hi = oracle6_bounds(rand6() + suffix)
-    gap = rng.randint(0, min(20 * step, hi - lo))
-    seed = oracle6_text(lo + gap if reverse else hi - gap) + suffix
+    seed = f"{rand6()}/{rng.randint(0, 128)}"
+    reverse, size = rng.random() < 0.5, 2 ** (128 - int(seed.partition("/")[2]))
+    step = rng.randint(max(1, size // 40), size)
     assert list(IPV6Iterator(seed, reverse=reverse, step=step)) == \
         oracle6_sequence(seed, reverse, step, 10 ** 6), (seed, reverse, step)
-    seed = rand6() + suffix
+
+# a bare address: a seed within a few steps of the end it walks toward is drained fully; a random seed
+# checks the start
+for _ in range(1500):
+    reverse, step = rng.random() < 0.5, rng.choice([1, 1, 2, 3, 7, 2 ** 16, 2 ** 64 + 1])
+    gap = rng.randint(0, 20 * step)
+    seed = oracle6_text(gap if reverse else MAX6 - gap)
+    assert list(IPV6Iterator(seed, reverse=reverse, step=step)) == \
+        oracle6_sequence(seed, reverse, step, 10 ** 6), (seed, reverse, step)
+    seed = rand6() + rng.choice(["", f"/{rng.randint(0, 128)}"])
     assert list(itertools.islice(IPV6Iterator(seed, reverse=reverse, step=step), 5)) == \
         oracle6_sequence(seed, reverse, step, 5), (seed, reverse, step)
 
@@ -928,6 +1020,51 @@ for _ in range(500):
                 break
     assert got == oracle6_sequence(seed, reverse, step, 10 ** 6), (seed, reverse, step)
     assert it.next_batch(0) == [] and it.next_batch(3) == []
+
+# --- Part 7: the examples, the limits, a dynamic-programming minimum, and ipaddress ---
+assert cidr_cover("10.0.0.3", 7) == ["10.0.0.3/32", "10.0.0.4/30", "10.0.0.8/31"]
+assert cidr_cover("192.168.0.0", 1000) == ["192.168.0.0/23", "192.168.2.0/24", "192.168.3.0/25",
+                                           "192.168.3.128/26", "192.168.3.192/27", "192.168.3.224/29"]
+assert cidr_cover("0.0.0.0", 2 ** 32) == ["0.0.0.0/0"]
+assert cidr_cover("255.255.255.255", 1) == ["255.255.255.255/32"]
+assert cidr_cover("128.0.0.0", 2 ** 31) == ["128.0.0.0/1"]
+assert len(cidr_cover("0.0.0.1", 2 ** 32 - 2)) == 62                  # sizes 1 .. 2^30 growing, then 2^30 .. 1 shrinking
+for bad_ip, bad_n in [("1.2.3", 5), ("1.2.3.4", 0), ("1.2.3.4", -3), ("255.255.255.255", 2), ("0.0.0.1", 2 ** 32)]:
+    assert rejects(lambda: cidr_cover(bad_ip, bad_n)), (bad_ip, bad_n)
+
+
+def cover_by_search(first, n):
+    """Fewest aligned blocks that tile first .. first + n - 1, and how many tilings use that many."""
+    best = [(0, 1)] + [None] * n                      # best[i] = (fewest blocks, ways) to tile the first i addresses
+    for i in range(1, n + 1):
+        options = []
+        for k in range(33):                           # the block that ends the tiling of i addresses has size 2^k
+            begin = first + i - 2 ** k                # its first address
+            if i >= 2 ** k and begin % 2 ** k == 0:
+                options.append((best[i - 2 ** k][0] + 1, best[i - 2 ** k][1]))
+        fewest = min(count for count, _ in options)
+        best[i] = (fewest, sum(ways for count, ways in options if count == fewest))
+    return best[n]
+
+
+for _ in range(1500):
+    shift = rng.randint(0, 8)                         # starts near multiples of 2^shift, where block sizes change
+    first = min(MAX_ADDR - 300, max(0, (rng.getrandbits(32 - shift) << shift) + rng.randint(-5, 5)))
+    n = rng.randint(1, 300)
+    blocks = cidr_cover(str(ipaddress.IPv4Address(first)), n)
+    covered = []
+    for text in blocks:
+        net = ipaddress.IPv4Network(text)             # strict: raises if the address has host bits set
+        covered += range(int(net.network_address), int(net.broadcast_address) + 1)
+    assert covered == list(range(first, first + n)), (first, n, blocks)        # exactly the range, in order, no overlap
+    assert (len(blocks), 1) == cover_by_search(first, n), (first, n, blocks)   # fewest blocks, and the only cover that few
+
+for _ in range(1500):
+    first = rng.getrandbits(rng.randint(1, 32))
+    n = rng.randint(1, MAX_ADDR + 1 - first)
+    first_addr, last_addr = ipaddress.IPv4Address(first), ipaddress.IPv4Address(first + n - 1)
+    expected = [str(net) for net in ipaddress.summarize_address_range(first_addr, last_addr)]
+    assert cidr_cover(str(first_addr), n) == expected, (first, n)
 
 print("all checks passed")
 ```

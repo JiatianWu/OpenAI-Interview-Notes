@@ -5,7 +5,7 @@
 <!-- meta:begin -->
 | Type | Priority | Difficulty | Roles | Topics | Format | Round |
 | --- | --- | --- | --- | --- | --- | --- |
-| Coding | ★☆☆☆☆ | Medium | SWE · RE · Infra Eng | scheduling, dag, simulation, concurrency | 3 parts | Phone screen |
+| Coding | ★★☆☆☆ | Medium | SWE · RE · Infra Eng | scheduling, dag, simulation, concurrency | 4 parts | Phone screen |
 <!-- meta:end -->
 
 ## Problem
@@ -14,7 +14,7 @@ An agent framework runs $A$ agents at once, agent $a$ numbered $0, \dots, A - 1$
 fixed batch of *tool calls* — writing code, running the test suite, running a linter, and so on —
 numbered $0, \dots, T_a - 1$ within that agent. Every tool call has an integer *duration* between 1 and
 $10^9$ and a (possibly empty) list of *dependencies*: other tool calls' ids, always belonging to that
-same agent, that must run to completion first. Those dependencies may contain a cycle: if any tool call
+same agent (Part 4 lifts this), that must run to completion first. Those dependencies may contain a cycle: if any tool call
 can never run because it depends, directly or transitively, on one, every function below raises
 `CycleError` instead of returning a schedule.
 
@@ -150,14 +150,49 @@ Note that $(2,0)$ became ready at time 0 but is outranked by lower `agent_id`s a
 until time 5: the tie-break decides who gets a slot when several calls compete for it, not only how
 simultaneous starts get printed.
 
+### Part 4 — Dependencies across agents
+
+The setting of Part 3, one global `capacity`, with one change: a dependency may now name a call of any
+agent, not only of its own. A call's `deps` therefore holds `(agent_id, tool_id)` pairs, and the call's
+own agent may appear among them. Every other rule is unchanged: the start and finish timing, the
+work-conserving rule, the tie-break by ascending `(agent_id, tool_id)`, and `CycleError` when some call
+can never run, which now includes a cycle that passes through several agents. Implement
+`schedule_agents_cross`; the bounds on $A$, $N$ and $E$ are those of Part 3.
+
+```py
+class CrossToolCall(NamedTuple):
+    tool_id: int
+    duration: int                          # 1 .. 10**9
+    deps: Sequence[Tuple[int, int]] = ()   # (agent_id, tool_id) pairs, of any agent
+
+def schedule_agents_cross(
+    agents: List[List[CrossToolCall]], capacity: int
+) -> Tuple[List[Tuple[int, int, int]], int]:
+    """Same output as schedule_agents_global. Raises CycleError if some call can never run."""
+```
+
+Example, with `capacity = 2`:
+
+- Agent 0: `CrossToolCall(0, 2)`, `CrossToolCall(1, 1, deps=((1, 0),))`
+- Agent 1: `CrossToolCall(0, 3)`, `CrossToolCall(1, 1, deps=((0, 0),))`
+
+Both calls without dependencies start at time 0. $(0,0)$ finishes at 2 and unlocks agent 1's call 1,
+which takes the free slot at once and finishes at 3. $(1,0)$ finishes at 3 and unlocks agent 0's call 1,
+which starts then and finishes at 4.
+
+```text
+schedule_agents_cross(agents, 2) == ([(0, 0, 0), (0, 1, 0), (2, 1, 1), (3, 0, 1)], 4)
+```
+
 ## Reference solution
 
 <details>
 <summary>Show the reference solution</summary>
 
-One point worth confirming before coding: the same `(agent_id, tool_id)` order that wins a contested
+Two points worth confirming before coding. The same `(agent_id, tool_id)` order that wins a contested
 slot also governs how simultaneous starts are printed — the code below, and the Part 3 example above,
-treat these as one rule rather than two independent ones.
+treat these as one rule rather than two independent ones. And whether a dependency may name a call of
+another agent: not until Part 4, and the engine of Parts 1–3 never looks across agents.
 
 ### Part 1
 
@@ -297,6 +332,44 @@ def schedule_agents_global(
     return _event_driven_schedule(tasks, capacity)
 ```
 
+### Part 4
+
+Only the way a dependency is named has changed, so the engine stays as it is and the input is relabelled.
+Number every call globally, `offset[agent_id] + tool_id`, in `(agent_id, tool_id)` order, and give all of
+them to the engine as the calls of one pseudo-agent: a dependency across agents is then an ordinary
+dependency between two numbers. Ascending global number is exactly ascending `(agent_id, tool_id)`, so the
+engine's tie-break and its output order are the required ones, and a cycle through several agents is a
+cycle in the relabelled graph, which the engine already reports. Translating the global numbers in the
+result back to pairs finishes the job.
+
+```python
+class CrossToolCall(NamedTuple):
+    tool_id: int
+    duration: int                          # 1 .. 10**9
+    deps: Sequence[Tuple[int, int]] = ()   # (agent_id, tool_id) pairs, of any agent
+
+
+def schedule_agents_cross(
+    agents: List[List[CrossToolCall]], capacity: int
+) -> Tuple[List[Tuple[int, int, int]], int]:
+    """Same output as schedule_agents_global. Raises CycleError if some call can never run."""
+    # we number every call globally, so a dependency across agents becomes an ordinary one
+    # the numbers follow (agent_id, tool_id) order, so the engine's tie-break is the required one
+    offset = [0]
+    for calls in agents:
+        offset.append(offset[-1] + len(calls))
+    owner = [(agent_id, tool_id) for agent_id, calls in enumerate(agents) for tool_id in range(len(calls))]
+    tasks = []
+    for agent_id, calls in enumerate(agents):
+        for call in calls:
+            global_deps = tuple(offset[dep_agent] + dep_tool for dep_agent, dep_tool in call.deps)
+            # warning: every call goes to pseudo-agent 0, so the engine reads its deps as ids of agent 0
+            tasks.append((0, ToolCall(offset[agent_id] + call.tool_id, call.duration, global_deps)))
+    starts, makespan = _event_driven_schedule(tasks, capacity)
+    # then we translate the global numbers back to (agent_id, tool_id)
+    return [(start, *owner[global_id]) for start, _, global_id in starts], makespan
+```
+
 ### Follow-ups
 
 - A real executor keeps the same indegree counters: a call is submitted to the pool only once its
@@ -311,6 +384,10 @@ def schedule_agents_global(
 - Layering a per-agent cap on top of the global one breaks the single `ready` heap: its smallest entry
   may belong to an agent already at its own cap, so keep one ready heap per agent and take the smallest
   entry among the agents still below theirs.
+- Dependencies across agents under Part 2's independent caps: the agents are no longer independent, since
+  one agent's start times now depend on another's finish times, so scheduling each alone and merging is
+  wrong. The same relabelling works with one ready heap per agent and a free-slot count per agent, as in
+  the previous follow-up.
 
 <details>
 <summary>Checks (runnable)</summary>
@@ -338,12 +415,13 @@ assert schedule_agents_global([], 1) == ([], 0)
 assert schedule_agents_global([[]], 1) == ([], 0)
 
 
-def brute_force_schedule(agents, capacity, max_ticks=5000):
+def brute_force_schedule(agents, capacity, cross=False, max_ticks=5000):
     """Independent of _event_driven_schedule: scans one time unit at a time and rebuilds its own
-    dependency bookkeeping from scratch, instead of jumping to event times."""
+    dependency bookkeeping from scratch, instead of jumping to event times. With cross=True a
+    dependency is an (agent_id, tool_id) pair, otherwise a tool_id of the call's own agent."""
     flat = [(a, c) for a, calls in enumerate(agents) for c in calls]
     n = len(flat)
-    finished_ids = {a: set() for a, _ in flat}
+    finished = set()                      # (agent_id, tool_id) of every call that has finished
     started = [False] * n
     running_until = {}
     starts = []
@@ -356,10 +434,10 @@ def brute_force_schedule(agents, capacity, max_ticks=5000):
             del running_until[i]
             free += 1
             a, c = flat[i]
-            finished_ids[a].add(c.tool_id)
+            finished.add((a, c.tool_id))
         ready_now = sorted(
             (i for i in range(n)
-             if not started[i] and all(d in finished_ids[flat[i][0]] for d in flat[i][1].deps)),
+             if not started[i] and all((d if cross else (flat[i][0], d)) in finished for d in flat[i][1].deps)),
             key=lambda i: (flat[i][0], flat[i][1].tool_id),   # warning: by id, never by list position
         )
         for i in ready_now:
@@ -397,12 +475,12 @@ def random_instance(rng, max_agents=4, max_tasks=6, max_dur=4):
     return agents, capacity
 
 
-def assert_work_conserving(agents, capacity, starts, makespan):
+def assert_work_conserving(agents, capacity, starts, makespan, cross=False):
     """Replays `starts` alone: at no instant may a slot sit free while a call whose dependencies are
     all finished has not started. Returns True if the cap ever held a ready call back."""
     flat = [(a, c) for a, calls in enumerate(agents) for c in calls]
     dur = {(a, c.tool_id): c.duration for a, c in flat}
-    deps = {(a, c.tool_id): c.deps for a, c in flat}
+    deps = {(a, c.tool_id): [d if cross else (a, d) for d in c.deps] for a, c in flat}
     start_of = {(a, tid): st for st, a, tid in starts}
     finish_of = {k: st + dur[k] for k, st in start_of.items()}
     contested = False
@@ -411,7 +489,7 @@ def assert_work_conserving(agents, capacity, starts, makespan):
         free_now = capacity - running          # warning: `running` already counts whatever started at tt
         eligible_waiting = sum(
             1 for k in start_of
-            if start_of[k] > tt and all(finish_of[(k[0], d)] <= tt for d in deps[k])
+            if start_of[k] > tt and all(finish_of[d] <= tt for d in deps[k])
         )
         # warning: "some call started at tt" is far too weak -- with two free slots and three ready calls,
         # starting exactly one of them would pass that and still idle a slot.
@@ -455,6 +533,56 @@ for _ in range(trials):
     merged.sort()
     assert schedule_agents_independently(agents, caps) == (merged, span), (agents, caps)
 print(f"{trials} random instances agree for Part 1 and Part 2 as well")
+
+# Part 4: the worked example, then random instances whose dependencies cross agents, against the same
+# per-tick brute force and the work-conserving replay, and against Part 3 when no dependency crosses.
+agents4 = [[CrossToolCall(0, 2), CrossToolCall(1, 1, ((1, 0),))],
+           [CrossToolCall(0, 3), CrossToolCall(1, 1, ((0, 0),))]]
+assert schedule_agents_cross(agents4, 2) == ([(0, 0, 0), (0, 1, 0), (2, 1, 1), (3, 0, 1)], 4)
+assert schedule_agents_cross([], 1) == ([], 0) and schedule_agents_cross([[]], 3) == ([], 0)
+
+
+def random_cross_instance(rng, max_agents=4, max_tasks=5, max_dur=4):
+    sizes = [rng.randint(1, max_tasks) for _ in range(rng.randint(1, max_agents))]
+    rank = {(a, t): r for r, (a, t) in enumerate(rng.sample([(a, t) for a, s in enumerate(sizes) for t in range(s)],
+                                                            sum(sizes)))}
+    agents = []
+    for a, size in enumerate(sizes):
+        calls = []
+        for t in range(size):
+            earlier = [k for k in rank if rank[k] < rank[(a, t)]]       # a random topological order: no cycle
+            deps = tuple(sorted(rng.sample(earlier, rng.randint(0, min(2, len(earlier))))))
+            calls.append(CrossToolCall(t, rng.randint(1, max_dur), deps))
+        rng.shuffle(calls)
+        agents.append(calls)
+    return agents, rng.randint(1, sum(sizes))
+
+
+rng4 = random.Random(2024)
+crossing = 0
+for _ in range(trials):
+    agents, capacity = random_cross_instance(rng4)
+    starts, makespan = schedule_agents_cross(agents, capacity)
+    assert (starts, makespan) == brute_force_schedule(agents, capacity, cross=True), (agents, capacity)
+    assert_work_conserving(agents, capacity, starts, makespan, cross=True)
+    crossing += any(d[0] != a for a, calls in enumerate(agents) for c in calls for d in c.deps)
+assert crossing > trials // 2, crossing   # most instances really have a dependency across agents
+
+for _ in range(trials):
+    agents, capacity = random_instance(rng4)
+    as_pairs = [[CrossToolCall(c.tool_id, c.duration, tuple((a, d) for d in c.deps)) for c in calls]
+                for a, calls in enumerate(agents)]
+    assert schedule_agents_cross(as_pairs, capacity) == schedule_agents_global(agents, capacity)
+
+for cycle in ([[CrossToolCall(0, 1, ((1, 0),))], [CrossToolCall(0, 1, ((0, 0),))]],        # through two agents
+              [[CrossToolCall(0, 1, ((0, 0),))]],                                          # a self-loop
+              [[CrossToolCall(0, 1), CrossToolCall(1, 1, ((1, 0),))], [CrossToolCall(0, 1, ((0, 1),))]]):
+    try:
+        schedule_agents_cross(cycle, 2)
+        assert False, "expected CycleError"
+    except CycleError:
+        pass
+print(f"Part 4: {trials} random instances agree, {crossing} with a dependency across agents")
 
 # Cycle detection, swept rather than spot-checked: random dependency relations on four calls of one
 # agent, self-loops included, against an independent DFS colouring. A false alarm on an acyclic

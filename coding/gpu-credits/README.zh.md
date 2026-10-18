@@ -20,27 +20,28 @@
 授予中扣减，先扣 `timestamp + expiration` 最小的那一笔——也就是最快过期的那一笔——扣完之后再扣下一笔，
 所以一次调用可能跨越多笔授予。一笔授予被这样扣掉的额度不会再恢复。
 
-如果 `amount` 超过 `timestamp` 时刻所有有效授予的总量，`subtract` 仍然不会报错：超出的部分记为一笔未偿还的
-*欠额*（debt）。欠额不附着在任何一笔具体的授予上，而是由 `timestamp` 更晚的授予偿还：一笔授予生效时，它的
+如果 `amount` 超过 `timestamp` 时刻所有有效授予的剩余额度之和，`subtract` 仍然不会报错，也不会拒绝执行：它
+扣空所有有效授予，差额——`amount` 减去这个总和——计入一笔未偿还的*欠额*（debt）。欠额不附着在任何一笔具体的授予上，而是由 `timestamp` 更晚的授予偿还：一笔授予生效时，它的
 `amount` 首先用于偿还尚未清偿的欠额，偿还之后还有剩余，剩余部分才成为这笔授予的额度，供之后的 `subtract`
 扣减。用于偿还的部分和被 `subtract` 扣掉的额度一样，花掉就不再恢复：这笔授予过期时，它还掉的欠额不会重新
 出现。因此账本可能长时间处于欠额状态，直到后续生效的授予累计足以补上为止。
 
 `get_balance(timestamp)` 报告账本在 `timestamp` 时刻的状态。这个状态的定义是：把迄今为止的所有
 `add_credit` 和 `subtract` 调用按各自 `timestamp` 从小到大的顺序（而不是调用实际发生的顺序）重放一遍，
-其中只重放 `timestamp` 不超过被查询时刻的那些调用。设 $v$ 为该时刻所有有效授予的剩余额度之和，减去该时刻
+其中只重放 `timestamp` 不超过被查询时刻的那些调用。`timestamp` 相同的调用按如下顺序重放：先重放全部
+`add_credit`，再重放全部 `subtract`，两类各自内部按调用的先后顺序。所以一笔授予对它自己 `timestamp` 上的
+`subtract` 已经有效；存在欠额时，先被调用的授予先偿还欠额。设 $v$ 为该时刻所有有效授予的剩余额度之和，减去该时刻
 尚未偿还的欠额。`get_balance` 在 $v$ 为负时返回 `None`，否则返回 $v$ 本身。特别地，当没有任何有效授予、
 也没有欠额时——第一笔授予生效之前，或者最后一笔授予过期之后——$`v = 0`$，返回值是整数 `0`，而不是 `None`。
 
-数量、时间戳和时长都是非负整数。`add_credit` 与 `subtract` 合在一起，任何两次调用的 `timestamp` 都不相同；
-不过两笔不同的授予可以在同一时刻过期。整个调用序列中，$`U`$（`add_credit`/`subtract` 调用次数）和 $Q$
+数量、时间戳和时长都是非负整数。整个调用序列中，$`U`$（`add_credit`/`subtract` 调用次数）和 $Q$
 （`get_balance` 调用次数）各自最多 $2 \times 10^4$；`timestamp`、`expiration` 都不超过 $10^9$，`amount`
 在 $1$ 到 $10^9$ 之间，累计总额可能超出 32 位整数的范围。
 
 ### Part 1 —— 按时间顺序到达
 
-在这一部分中，`add_credit`、`subtract` 和 `get_balance` 总是按 `timestamp` 非降序被调用：调用的先后顺序
-与事件实际发生的先后顺序一致。
+在这一部分中，`add_credit`、`subtract` 和 `get_balance` 总是按 `timestamp` 非降序被调用，并且在 `timestamp`
+相同的调用中，所有 `add_credit` 都排在所有 `subtract` 之前：调用序列恰好就是重放顺序。
 
 ```py
 class GPUCreditLedger:
@@ -95,6 +96,11 @@ get_balance(52) -> None         # v = 0 - 3 = -3
 add_credit('s3', 3, 57, 10)     # 在 [57, 67] 内有效；正好还清剩下的欠额
 get_balance(57) -> 0            # v = 0 - 0，返回整数 0，而不是 None
 get_balance(70) -> 0            # s2 和 s3 都已过期；它们还掉的欠额不会重新出现
+add_credit('s4', 6, 75, 20)     # 在 [75, 95] 内有效
+subtract(5, 80)                 # 先于下面那个 timestamp 相同的 add_credit 被调用
+add_credit('s5', 4, 80, 5)      # 在 [80, 85] 内有效；80 时刻重放时，授予排在 subtract 之前
+get_balance(80) -> 5            # 有效额度 10，花掉 5：先扣 s5（4），再从 s4 扣 1
+get_balance(86) -> 5            # s5 已过期；s4 还剩 5（如果 subtract 先重放，s4 只会剩 1）
 ```
 
 ### Part 3 —— 快速回答大量查询
@@ -117,9 +123,20 @@ class GPUCreditLedgerFast:
 <details>
 <summary>展开参考解答</summary>
 
-动手之前值得确认两条规则，因为合理的账本在这两处做法不一：没有任何有效授予时 `get_balance` 返回什么
-（这里返回 `0`，`None` 只留给 $v$ 为负的情形）；超支之后怎么办（这里记为欠额，由之后的授予偿还，还掉就
-不再恢复）。还要问清调用能否保证按时间戳顺序到达：能的话，Part 1 就已经是最终答案。
+动手之前值得确认三条规则，因为合理的账本在这几处做法不一。还要问清调用能否保证按时间戳顺序到达：能的话，
+Part 1 就已经是最终答案。
+
+- 没有任何有效授予时 `get_balance` 返回什么：这里返回 `0`，`None` 只留给 $v$ 为负的情形。
+- 超支怎么处理。这里差额记为欠额，由之后的授予偿还，还掉就不再恢复。另外两种规则也常见：
+  - 整笔拒绝。`amount` 超过有效额度时，这次调用什么都不改变，不产生欠额，`get_balance` 也永远不会返回
+    `None`。在 `_LedgerState.apply` 里只是丢弃过期授予之后加一个判断（`if amount > self.total: return`）。
+    一次 `subtract` 是否被接受取决于它之前重放过的授予，所以迟到的 `add_credit` 可能让先前被拒绝的
+    `subtract` 变成被接受，并改变之后所有的状态；Part 2 的重放本来就会把这些全部重算一遍。
+  - 永久失败状态。第一次超出有效额度的 `subtract` 让账本从它的时间戳起失效：此后任何不早于该时间戳的
+    `get_balance` 都返回 `None`，之后无论来多少授予都不会恢复；早于它的查询不受影响。`_LedgerState` 用一个
+    `failed` 标志代替 `debt`，置位之后 `balance` 返回 `None`。
+- 同一时间戳上的多个事件谁先谁后。这里授予先于 `subtract`，同类调用保持调用顺序。先 `subtract` 也自洽，
+  但这样同一时间戳的授予无法为这次 `subtract` 提供额度，被扣的就成了另一笔授予。
 
 ### Part 1
 
@@ -202,23 +219,31 @@ class GPUCreditLedger:  # Part 1 is a thin wrapper around the state
 一旦调用可以乱序到达，堆就不能再实时更新了：如果 `timestamp = 42` 的 `subtract` 已经处理完，
 `timestamp = 35` 的 `add_credit` 才被调用，它就得插进一个已经越过这个时刻的堆里。`GPUCreditLedgerAnyOrder`
 转而把每次调用按调用顺序追加到一份日志里，每次查询都从头重建状态：把日志按 `timestamp`（而不是调用顺序）
-排序，只保留不晚于查询时刻的事件，依次交给一个全新的 `_LedgerState`。
+排序，只保留不晚于查询时刻的事件，依次交给一个全新的 `_LedgerState`。`timestamp` 相同的调用按题面规定的顺序重放，所以每条日志是一个元组
+`(timestamp, is_subtract, seq, event)`，`seq` 是调用的编号：元组的自然顺序恰好就是重放顺序，并且 `seq` 唯一，
+两个事件本身永远不会被拿来比较。
 
 ```python
+def _log_entry(seq: int, timestamp: int, event: tuple) -> tuple:
+    """A log entry that sorts in replay order: by timestamp, then grants before subtracts, then call order."""
+    return (timestamp, event[0] == "sub", seq, event)  # seq is unique, so sorting never has to compare events
+
+
 class GPUCreditLedgerAnyOrder:
     def __init__(self):
         self._events = []  # append-only, call order, warning: NOT necessarily sorted by timestamp
 
     def add_credit(self, credit_id: str, amount: int, timestamp: int, expiration: int) -> None:
-        self._events.append((timestamp, ("add", credit_id, amount, timestamp + expiration)))
+        event = ("add", credit_id, amount, timestamp + expiration)
+        self._events.append(_log_entry(len(self._events), timestamp, event))
 
     def subtract(self, amount: int, timestamp: int) -> None:
-        self._events.append((timestamp, ("sub", amount)))
+        self._events.append(_log_entry(len(self._events), timestamp, ("sub", amount)))
 
     def get_balance(self, timestamp: int) -> int | None:
         # we rebuild the state from scratch: replay every event at or before the query
         state = _LedgerState()
-        for ts, event in sorted(e for e in self._events if e[0] <= timestamp):  # warning: by timestamp, not call order
+        for ts, _, _, event in sorted(e for e in self._events if e[0] <= timestamp):  # warning: by timestamp, not call order
             state.apply(ts, event)
         return state.balance(timestamp)
 ```
@@ -231,7 +256,7 @@ class GPUCreditLedgerAnyOrder:
 面对大量查询时，Part 2 慢在两处：每次调用都要重新排序日志；即便这一次查询的时间戳与上一次几乎相同，也要
 从头重放一遍。`GPUCreditLedgerFast` 把这两处都解决掉，但只在题目指定的那种到达方式下才快：
 
-- 用 `bisect.insort` 让日志始终按时间戳有序，而不是每次查询都重新排序。
+- 用 `bisect.insort` 让日志始终按重放顺序有序，条目沿用 Part 2 的格式，而不是每次查询都重新排序。
 - 维护一个*游标*（cursor）：把不晚于“迄今查询过的最大时间戳”的全部事件都应用之后得到的 `_LedgerState`。
   不早于游标的查询只需应用两者之间的事件。
 - 早于游标的查询是在问过去。游标处的状态已经包含了更晚的事件，无法倒退，所以这种查询退回到和 Part 2
@@ -247,14 +272,14 @@ import bisect
 
 class GPUCreditLedgerFast:
     def __init__(self):
-        self._log = []  # (timestamp, event), kept sorted by timestamp
+        self._log = []  # entries of _log_entry, kept in replay order
         self._cursor_ts = float("-inf")  # highest timestamp queried since the last late event
         self._cursor_idx = 0  # index into self._log of the next event to apply
         self._state = _LedgerState()  # every event at or before self._cursor_ts, applied
         self._cache = {}  # every key is <= self._cursor_ts
 
     def _insert_event(self, timestamp: int, event: tuple) -> None:
-        bisect.insort(self._log, (timestamp, event))
+        bisect.insort(self._log, _log_entry(len(self._log), timestamp, event))
         if timestamp <= self._cursor_ts:  # warning: a late event, we drop the cursor and every cached answer
             self._cursor_ts, self._cursor_idx = float("-inf"), 0
             self._state = _LedgerState()
@@ -272,13 +297,14 @@ class GPUCreditLedgerFast:
         if timestamp >= self._cursor_ts:
             # we advance the cursor: only the events between the two timestamps are applied
             while self._cursor_idx < len(self._log) and self._log[self._cursor_idx][0] <= timestamp:
-                self._state.apply(*self._log[self._cursor_idx])
+                ts, _, _, event = self._log[self._cursor_idx]
+                self._state.apply(ts, event)
                 self._cursor_idx += 1
             self._cursor_ts = timestamp
             state = self._state
         else:  # warning: a query behind the cursor, one full replay, O(n log n)
             state = _LedgerState()
-            for ts, event in self._log:
+            for ts, _, _, event in self._log:
                 if ts > timestamp:
                     break
                 state.apply(ts, event)
@@ -301,8 +327,6 @@ $O(U \log U + Q)$。`bisect.insort` 每次调用仍要花 $O(n)$ 移动列表；
   日志持久化之后，同一批快照也就是恢复用的检查点。
 - 撤销一次 `subtract`：正确的退款要记住这次扣减动用了哪些授予、各扣了多少，才能原样补回；改为补发一笔新的
   授予，额度的过期时间就变了。
-- 同一个 `timestamp` 上有多个事件：一旦允许，就要约定次序作为排序的第二关键字，例如先授予、后消耗，再按
-  调用先后。
 - 拒绝迟到的 `add_credit`，而不是照单全收：记住 `get_balance` 已经回答过的最大时间戳，任何落在它之前或
   之上的 `add_credit`/`subtract` 都直接报错。
 
@@ -325,13 +349,18 @@ def when(op):
     return op[3] if op[0] == 'add' else op[2]
 
 
+def replay_key(op):
+    return (when(op), op[0] == 'sub')   # by timestamp, grants before subtracts; sorted() is stable, so call order breaks other ties
+
+
 # --- the two examples of the statement, on every class that accepts their call order ---
 part1_calls = [('add', 'r1', 6, 10, 20), ('ask', 10, 6), ('add', 'r2', 5, 14, 6), ('sub', 3, 16),
                ('add', 'r3', 4, 18, 8), ('sub', 9, 19), ('ask', 19, 3), ('ask', 20, 3),
                ('add', 'r4', 2, 24, 4), ('ask', 28, 5), ('ask', 29, 3), ('ask', 31, 0)]
 part2_calls = [('sub', 5, 42), ('ask', 8, 0), ('add', 's1', 7, 35, 25), ('ask', 35, 7), ('ask', 42, 2),
                ('sub', 10, 48), ('ask', 48, None), ('add', 's2', 5, 52, 10), ('ask', 52, None),
-               ('add', 's3', 3, 57, 10), ('ask', 57, 0), ('ask', 70, 0)]
+               ('add', 's3', 3, 57, 10), ('ask', 57, 0), ('ask', 70, 0),
+               ('add', 's4', 6, 75, 20), ('sub', 5, 80), ('add', 's5', 4, 80, 5), ('ask', 80, 5), ('ask', 86, 5)]
 for calls, classes in [(part1_calls, [GPUCreditLedger, GPUCreditLedgerAnyOrder, GPUCreditLedgerFast]),
                        (part2_calls, [GPUCreditLedgerAnyOrder, GPUCreditLedgerFast])]:
     for cls in classes:
@@ -348,7 +377,7 @@ for calls, classes in [(part1_calls, [GPUCreditLedger, GPUCreditLedgerAnyOrder, 
 # --- an independent reading of the statement: no heap, no shared helper, one linear scan per subtract ---
 def reference_balance(ops, t):
     grants, debt = {}, 0                     # credit_id -> [first valid instant, last valid instant, remaining]
-    for op in sorted((op for op in ops if when(op) <= t), key=when):
+    for op in sorted((op for op in ops if when(op) <= t), key=replay_key):
         if op[0] == 'add':
             _, credit_id, amount, ts, expiration = op
             repaid = min(debt, amount)
@@ -373,6 +402,21 @@ assert [reference_balance(ops, t) for t in (14, 15, 19, 20, 25, 26)] == [0, None
 ops = [('add', 'z', 5, 7, 0)]                           # expiration 0: valid at exactly one instant
 assert [reference_balance(ops, t) for t in (6, 7, 8)] == [0, 5, 0]
 
+# several calls with the same timestamp: grants before subtracts, and call order between two grants
+tie_cases = [
+    ([('add', 'old', 3, 70, 30), ('sub', 5, 80), ('add', 'new', 4, 80, 5)], [79, 80, 86], [3, 2, 2]),
+    ([('sub', 6, 5), ('add', 'p', 4, 10, 50), ('add', 'q', 4, 10, 5)], [9, 10, 16], [None, 2, 0]),  # p repays first
+    ([('sub', 6, 5), ('add', 'q', 4, 10, 5), ('add', 'p', 4, 10, 50)], [9, 10, 16], [None, 2, 2]),  # q repays first
+    ([('sub', 2, 10), ('sub', 3, 10), ('add', 'u', 4, 10, 0)], [9, 10, 11], [0, None, None]),
+]
+for ops, queries, expected in tie_cases:
+    assert [reference_balance(ops, t) for t in queries] == expected, ops
+    for cls in (GPUCreditLedgerAnyOrder, GPUCreditLedgerFast):
+        ledger = cls()
+        for op in ops:
+            feed(ledger, op)
+        assert [ledger.get_balance(t) for t in queries] == expected, (cls.__name__, ops)
+
 # amounts beyond a 32-bit range: five grants of 10**9 each, none expired by the time they are all queried
 big_ops = [('add', f'big{i}', 10 ** 9, i, 100) for i in range(5)]
 for cls in (GPUCreditLedger, GPUCreditLedgerAnyOrder, GPUCreditLedgerFast):
@@ -385,7 +429,8 @@ for cls in (GPUCreditLedger, GPUCreditLedgerAnyOrder, GPUCreditLedgerFast):
 
 def random_ops(rng, n, ts_max):
     ops = []
-    for i, ts in enumerate(rng.sample(range(ts_max + 1), n)):       # distinct timestamps
+    for i in range(n):
+        ts = rng.randint(0, ts_max)                                 # timestamps may repeat
         if rng.random() < 0.55:
             ops.append(('add', f'g{i}', rng.randint(1, 20), ts, rng.choice([0, 1, 4, 4, rng.randint(0, 15)])))
         else:
@@ -409,7 +454,7 @@ for seed in range(600):
 
     # calls in timestamp order, queries in between: all three classes
     ledgers, fed, now = [GPUCreditLedger(), GPUCreditLedgerAnyOrder(), GPUCreditLedgerFast()], [], 0
-    for op in sorted(ops, key=when):
+    for op in sorted(ops, key=replay_key):
         now = rng.randint(now, when(op))
         agree(ledgers, fed, now, ('in order', seed))
         for ledger in ledgers:
