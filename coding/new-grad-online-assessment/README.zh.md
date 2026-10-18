@@ -5,7 +5,7 @@
 <!-- meta:begin -->
 | 题型 | 优先级 | 难度 | 岗位 | 考点 | 形式 |
 | --- | --- | --- | --- | --- | --- |
-| 在线测评 | ★☆☆☆☆ | 简单 | SWE | graph, counting, simulation, dp | 4 independent parts |
+| 在线测评 | ★★★☆☆ | 简单 | SWE | graph, counting, simulation, dp | 4 个独立部分 |
 <!-- meta:end -->
 
 ## 题目
@@ -14,7 +14,7 @@
 
 ### Part 1 —— 函数图上游走的终点
 
-一个*有向图*（directed graph）的节点用整数标识（不一定连续，可以为负），*边*（edge）`u -> v` 连接两个不同的节点。
+一个*有向图*（directed graph）的节点用整数标识（不一定连续，可以为负），*边*（edge）`u -> v` 是有向的，允许 `u = v`（*自环*，self-loop）。
 图中每个节点至多有一条出边，所以边用两个等长列表给出：第 `i` 条边从 `from_ids[i]` 指向 `to_ids[i]`，
 `from_ids` 中的值两两不同。只出现在 `to_ids` 中、或两个列表都没出现的节点没有出边。
 
@@ -24,18 +24,19 @@
 - `w_t` 没有出边；
 - 离开 `w_t` 的边的终点 `w` 已经出现在 `w_0, ..., w_t` 中。
 
-返回这个最后的节点 `w_t`。第二种情形下，它是游走即将闭合成环之前的那个节点，而不是环的入口。
+返回这个最后的节点 `w_t`。第二种情形下，它是游走即将闭合成环之前的那个节点，而不是环的入口。自环算作长度为 1 的环：游走走到唯一的出边是自环的节点时，就停在该节点。
 
 ```py
 def walk_end(from_ids: list[int], to_ids: list[int], start: int) -> int:
-    """len(from_ids) == len(to_ids) <= 2 * 10**5; from_ids are distinct; from_ids[i] != to_ids[i]."""
+    """len(from_ids) == len(to_ids) <= 2 * 10**5; from_ids are distinct."""
 ```
 
-例子：边为 `7 -> 12`、`12 -> 40`、`40 -> 3`、`3 -> 12`、`90 -> 7`。
+例子：边为 `7 -> 12`、`12 -> 40`、`40 -> 3`、`3 -> 12`、`90 -> 7`、`8 -> 8`。
 
 ```text
 walk_end(..., 90) -> 3    游走：90, 7, 12, 40, 3；3 的出边指回已访问过的 12
 walk_end(..., 3)  -> 40   游走：3, 12, 40；40 的出边指回 3
+walk_end(..., 8)  -> 8    8 的唯一出边是自环
 walk_end(..., 55) -> 55   节点 55 没有出边
 ```
 
@@ -105,29 +106,32 @@ Round 3   no event; stop.
 last_standing("ABABBCA", [4, 2, 5, 3, 1, 6, 2]) == "A 15"
 ```
 
-### Part 4 —— 最便宜的咖啡豆计划
+### Part 4 —— 最便宜的配色计划
 
-一家咖啡馆计划 `n` 天。每天恰好供应三种咖啡豆之一，编号 `0, 1, 2`；第 `d` 天供应豆 `b` 的成本是 `costs[d][b]`。
-连续两天不能供应同一种豆。一个计划的*总成本*是各天成本之和。返回总成本最小的计划，用每天所选豆的编号列表表示。
-输入保证总成本最小的计划唯一。
+一家店连续 `n` 天每天挂出一条横幅。横幅的颜色是青（cyan，`C`）、品红（magenta，`M`）或黄（yellow，`Y`）之一，
+三个价格列表 `cyan`、`magenta`、`yellow` 分别给出该颜色的横幅在每一天的价格：第 `d` 天挂青色横幅的价格是 `cyan[d]`，
+品红是 `magenta[d]`，黄色是 `yellow[d]`。连续两天不能挂同一种颜色。一个*计划*（plan）为每一天选定一种颜色，
+它的*总价*是各天价格之和。返回总价最小的计划，用长为 `n` 的字符串表示，第 `d` 个字符是第 `d` 天的颜色。
+若有多个计划总价同为最小，返回字典序（lexicographic order）最小的那个字符串（从第一天起逐天比较，`C < M < Y`）。
 
 ```py
-def cheapest_blends(costs: list[list[int]]) -> list[int]:
-    """1 <= len(costs) <= 10**5, costs[d] has 3 entries, 1 <= costs[d][b] <= 10**9. Returns the blend
-    chosen on each day in a plan of minimum total cost; that plan is unique."""
+def cheapest_colours(cyan: list[int], magenta: list[int], yellow: list[int]) -> str:
+    """len(cyan) == len(magenta) == len(yellow) == n, 1 <= n <= 10**5, 1 <= each price <= 10**9. Returns the plan
+    of minimum total price as a string over C, M, Y; among equal prices, the alphabetically smallest string."""
 ```
 
-例子：`costs = [[4, 7, 3], [6, 2, 5], [3, 8, 1], [5, 4, 9]]` 的答案是 `[2, 1, 2, 1]`，总成本
-`3 + 2 + 1 + 4 = 10`；次优计划 `[2, 1, 2, 0]` 的成本是 11。
+例子：`cyan = [1, 5, 6, 9]`，`magenta = [5, 8, 5, 5]`，`yellow = [6, 3, 1, 8]` 的答案是 `"CMYM"`，总价
+`1 + 8 + 1 + 5 = 15`；计划 `"CYCM"` 的总价也是 `1 + 3 + 6 + 5 = 15`，没有更便宜的计划，而 `"CMYM"` 的字典序更小。
 
 ## 参考解答
 
 <details>
 <summary>展开参考解答</summary>
 
-编码前分部分值得确认的点：Part 1 中游走遇到已访问节点时返回哪个节点（返回当前节点，而不是重复出现的那个），
-以及 `start` 本身可能没有出边；Part 2 中一条路径与它的反向序列分别计数；Part 3 中大小在每轮开始时比较、
-左邻居优先；Part 4 中最小计划唯一，因此无需额外的并列规则。
+编码前分部分值得确认的点：Part 1 中游走遇到已访问节点时返回哪个节点（返回当前节点，而不是重复出现的那个）、
+`start` 本身可能没有出边，以及自环会让游走停在它自己的节点上；Part 2 中一条路径与它的反向序列分别计数；
+Part 3 中大小在每轮开始时比较、左邻居优先（被吞食的生物是立即移除还是在一轮结束时移除，结果相同，因为吞食过或被吞食过的
+生物在这一轮里不再参与）；Part 4 中几个最便宜的计划并列时，从第一天起按字典序决定。
 
 ### Part 1
 
@@ -135,7 +139,7 @@ def cheapest_blends(costs: list[list[int]]) -> list[int]:
 
 ```python
 def walk_end(from_ids: list[int], to_ids: list[int], start: int) -> int:
-    """len(from_ids) == len(to_ids) <= 2 * 10**5; from_ids are distinct; from_ids[i] != to_ids[i]."""
+    """len(from_ids) == len(to_ids) <= 2 * 10**5; from_ids are distinct."""
     next_of = dict(zip(from_ids, to_ids))  # warning: ids are arbitrary integers, so a dict, not a list indexed by id
     visited = {start}
     current = start
@@ -236,43 +240,44 @@ def last_standing(families: str, sizes: list[int]) -> str:
 
 ### Part 4
 
-设 `best[d][b]` 是前 `d + 1` 天（第 `0..d` 天）在第 `d` 天供应豆 `b` 时的最小成本。则
-`best[0][b] = costs[0][b]`，当 `d >= 1` 时
+给颜色编号 `C = 0, M = 1, Y = 2`，设 `tail[d][c]` 是第 `d..n-1` 天的最小总价，条件是第 `d` 天挂颜色 `c`。
+最后一天之后无需再付钱，所以 `tail` 的第 `n` 行全为 0，对 `d < n`
 
 ```text
-best[d][b] = costs[d][b] + min(best[d-1][q] for q != b)
+tail[d][c] = price(c, d) + min(tail[d+1][q] for q != c)
 ```
 
-答案的成本是最后一行的最小值。还原计划时，为每个状态保存取得最小值的前驱豆，从最优的最后一天出发向前回溯。
-时间与空间都是 O(n)（每天三个值）。
+其中 `price(c, d)` 是颜色 `c` 的价格列表在第 `d` 天的值。计划的最小总价就是 `tail[0][c]` 中最小的那个。
+要在最便宜的计划中取字典序最小的，就从前往后走。假设前 `d` 天已经确定为某个最便宜计划的开头。与前一天不同的颜色 `q`
+能让计划保持最便宜，当且仅当 `tail[d][q]` 在允许的颜色中最小；其中字典序最小的颜色给出最小的字符串，
+因为所有计划等长，字符串在第一个不同的位置比较。时间与空间都是 O(n)。
 
 ```python
-def cheapest_blends(costs: list[list[int]]) -> list[int]:
-    """1 <= len(costs) <= 10**5, costs[d] has 3 entries, 1 <= costs[d][b] <= 10**9. Returns the blend
-    chosen on each day in a plan of minimum total cost; that plan is unique."""
-    # best[d][b] = costs[d][b] + min(best[d-1][q] for q != b)
-    # we store the predecessor of each state and walk back from the best final blend
-    n_days = len(costs)
-    best = [list(costs[0])]  # (n_days, 3), best[d][b]: cheapest cost of days 0..d if day d uses blend b
-    came_from = [[-1, -1, -1]]  # (n_days, 3)
-    for d in range(1, n_days):
-        best_row, back_row = [], []
-        for b in range(3):
-            prev = min((q for q in range(3) if q != b), key=lambda q: best[d - 1][q])
-            best_row.append(costs[d][b] + best[d - 1][prev])
-            # warning: store the predecessor; recomputing it later would need the whole table anyway
-            back_row.append(prev)
-        best.append(best_row)
-        came_from.append(back_row)
+COLOURS = "CMY"
 
-    b = min(range(3), key=lambda q: best[-1][q])
-    plan = [b]
-    # warning: iterative walk back; n = 10**5 would overflow Python's recursion limit
-    for d in range(n_days - 1, 0, -1):
-        b = came_from[d][b]
-        plan.append(b)
-    plan.reverse()
-    return plan
+
+def cheapest_colours(cyan: list[int], magenta: list[int], yellow: list[int]) -> str:
+    """len(cyan) == len(magenta) == len(yellow) == n, 1 <= n <= 10**5, 1 <= each price <= 10**9. Returns the plan
+    of minimum total price as a string over C, M, Y; among equal prices, the alphabetically smallest string."""
+    # tail[d][c] = prices[c][d] + min(tail[d+1][q] for q != c), with an all-zero row after the last day
+    # we walk forward and, on each day, take the alphabetically first colour that keeps the plan optimal
+    prices = [cyan, magenta, yellow]  # (3, n_days), prices[c][d]: price of colour c on day d
+    n_days = len(cyan)
+    # first the table, from the last day backwards
+    # warning: the table runs from the back so that ties can be broken from the first day on
+    tail = [[0] * 3 for _ in range(n_days + 1)]  # (n_days + 1, 3), cheapest price of days d.. if day d shows c
+    for d in range(n_days - 1, -1, -1):
+        for c in range(3):
+            tail[d][c] = prices[c][d] + min(tail[d + 1][q] for q in range(3) if q != c)
+    # then the plan, from the first day forwards
+    plan = []
+    yesterday = -1
+    for d in range(n_days):
+        # warning: min keeps the first of equal values, and the colours are tried in alphabetical order
+        c = min((q for q in range(3) if q != yesterday), key=lambda q: tail[d][q])
+        plan.append(COLOURS[c])
+        yesterday = c
+    return "".join(plan)
 ```
 
 ### 追问
@@ -280,7 +285,7 @@ def cheapest_blends(costs: list[list[int]]) -> list[int]:
 - Part 1 在同一张图上有很多个起点：沿游走路径做记忆化，每个节点的答案只算一次。
 - Part 2 推广到 `k` 种类型、`k` 个节点的路径：对（节点，已用类型集合）做动态规划。
 - Part 3 把吞食顺序改成右邻居优先：哪些输入的结果会改变？
-- Part 4 有 `m` 种豆，仍是 O(nm)：保留前一天最小的两个值。
+- Part 4 有 `m` 种颜色，仍是 O(nm)：保留后一天最小的两个值。
 
 <details>
 <summary>检查（可运行）</summary>
@@ -290,13 +295,16 @@ import random
 from itertools import permutations, product
 
 # Examples from the statement
-assert walk_end([7, 12, 40, 3, 90], [12, 40, 3, 12, 7], 90) == 3
-assert walk_end([7, 12, 40, 3, 90], [12, 40, 3, 12, 7], 7) == 3
-assert walk_end([7, 12, 40, 3, 90], [12, 40, 3, 12, 7], 12) == 3
-assert walk_end([7, 12, 40, 3, 90], [12, 40, 3, 12, 7], 3) == 40
-assert walk_end([7, 12, 40, 3, 90], [12, 40, 3, 12, 7], 55) == 55
+assert walk_end([7, 12, 40, 3, 90, 8], [12, 40, 3, 12, 7, 8], 90) == 3
+assert walk_end([7, 12, 40, 3, 90, 8], [12, 40, 3, 12, 7, 8], 7) == 3
+assert walk_end([7, 12, 40, 3, 90, 8], [12, 40, 3, 12, 7, 8], 12) == 3
+assert walk_end([7, 12, 40, 3, 90, 8], [12, 40, 3, 12, 7, 8], 3) == 40
+assert walk_end([7, 12, 40, 3, 90, 8], [12, 40, 3, 12, 7, 8], 8) == 8
+assert walk_end([7, 12, 40, 3, 90, 8], [12, 40, 3, 12, 7, 8], 55) == 55
 assert walk_end([], [], 0) == 0
 assert walk_end([5, 8], [8, -2], 5) == -2
+assert walk_end([5, 8], [5, 8], 5) == 5
+assert walk_end([5, 8], [8, 8], 5) == 8
 
 ex_types = [0, 1, 2, 3, 0, 3]
 ex_edges = [(0, 1), (1, 2), (2, 3), (3, 4), (2, 5), (4, 1)]
@@ -308,8 +316,9 @@ assert last_standing("XYXY", [3, 3, 3, 3]) == "X 3"
 assert last_standing("PQP", [5, 2, 4]) == "P 7"
 assert last_standing("Q", [9]) == "Q 9"
 
-ex_costs = [[4, 7, 3], [6, 2, 5], [3, 8, 1], [5, 4, 9]]
-assert cheapest_blends(ex_costs) == [2, 1, 2, 1]
+assert cheapest_colours([1, 5, 6, 9], [5, 8, 5, 5], [6, 3, 1, 8]) == "CMYM"
+assert cheapest_colours([4], [2], [3]) == "M"
+assert cheapest_colours([1, 1], [1, 1], [1, 1]) == "CM"
 
 random.seed(0)
 
@@ -328,7 +337,7 @@ for _ in range(2000):
     k = random.randint(1, 8)
     ids = random.sample(range(-20, 20), k + 1)
     sources = ids[:k]
-    targets = [random.choice([x for x in ids if x != s]) for s in sources]
+    targets = [random.choice(ids) for _ in sources]  # a target may equal its source: self-loops
     start = random.choice(ids + [100])
     assert walk_end(sources, targets, start) == walk_brute(sources, targets, start)
 # a long chain: 2 * 10**5 nodes
@@ -389,33 +398,55 @@ def eat_brute(families, sizes):
     return f"{first[0]} {first[1]}"
 
 
+# Part 3, second reading: an eaten organism is removed at once and the line closes up
+def eat_live_brute(families, sizes):
+    line = [[f, s, False] for f, s in zip(families, sizes)]  # family, size, has taken part this round
+    while True:
+        for org in line:
+            org[2] = False
+        any_event = False
+        for org in list(line):
+            if org[2]:
+                continue
+            i = next(k for k, other in enumerate(line) if other is org)
+            for j in (i - 1, i + 1):
+                if 0 <= j < len(line) and not line[j][2] and line[j][0] != org[0] and line[j][1] < org[1]:
+                    org[1] += line[j][1]
+                    org[2] = line[j][2] = True
+                    del line[j]
+                    any_event = True
+                    break
+        if not any_event:
+            break
+    top = max(org[1] for org in line)
+    first = next(org for org in line if org[1] == top)
+    return f"{first[0]} {first[1]}"
+
+
 for _ in range(3000):
     m = random.randint(1, 12)
     fams = "".join(random.choice("ABC") for _ in range(m))
     szs = [random.randint(1, 9) for _ in range(m)]
-    assert last_standing(fams, szs) == eat_brute(fams, szs)
+    assert last_standing(fams, szs) == eat_brute(fams, szs) == eat_live_brute(fams, szs)
 
 
-# Part 4: try every blend sequence without equal neighbours
-def plans_brute(costs):
-    n = len(costs)
+# Part 4: try every colour string without equal neighbours and keep the smallest (price, string)
+def plan_brute(prices):
+    n = len(prices[0])
     scored = []
     for seq in product(range(3), repeat=n):
         if all(seq[d] != seq[d + 1] for d in range(n - 1)):
-            scored.append((sum(costs[d][seq[d]] for d in range(n)), list(seq)))
-    return sorted(scored)
+            scored.append((sum(prices[seq[d]][d] for d in range(n)), "".join("CMY"[c] for c in seq)))
+    return min(scored)[1]
 
 
 for _ in range(1500):
     n = random.randint(1, 8)
-    costs = [[random.randint(1, 10 ** random.choice([1, 3, 9])) for _ in range(3)] for _ in range(n)]
-    ranked = plans_brute(costs)
-    plan = cheapest_blends(costs)
-    assert all(plan[d] != plan[d + 1] for d in range(n - 1))
-    assert sum(costs[d][plan[d]] for d in range(n)) == ranked[0][0]
-    if len(ranked) == 1 or ranked[0][0] < ranked[1][0]:
-        assert plan == ranked[0][1]
-assert len(cheapest_blends([[random.randint(1, 10 ** 9) for _ in range(3)] for _ in range(10 ** 5)])) == 10 ** 5
+    top = 10 ** random.choice([0, 1, 3, 9])  # top = 1 makes every plan tie
+    prices = [[random.randint(1, top) for _ in range(n)] for _ in range(3)]
+    assert cheapest_colours(*prices) == plan_brute(prices)
+big_plan = cheapest_colours(*[[random.randint(1, 10 ** 9) for _ in range(10 ** 5)] for _ in range(3)])
+assert len(big_plan) == 10 ** 5 and all(a != b for a, b in zip(big_plan, big_plan[1:]))
 ```
 
 </details>
