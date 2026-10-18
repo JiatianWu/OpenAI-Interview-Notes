@@ -14,8 +14,15 @@ Most accounts start one of four ways, in rough order of how often they come up: 
 on LinkedIn); a referral from someone inside, including people met at events rather than old colleagues; an
 outside recruiting agency; or an ordinary application through the careers site. For experienced hires an online
 assessment is rarely mentioned — the recruiter conversation usually leads straight to the technical rounds.
-New-grad software roles are the exception: they start with an automatically graded online assessment of four
-short, independent problems ([an example set](coding/new-grad-online-assessment/README.md)).
+
+New-grad full-time software roles are the exception, and some accounts describe interns taking a similar assessment
+in the spring. It is four independent, automatically graded problems at LeetCode easy-to-medium level; a typical set
+has one plain implementation problem, one string or grid simulation, one graph or BFS problem and one dynamic
+programming problem. Recent accounts name CoderPad as the platform. No account gives a time limit, so go by the
+invitation email. The same problem turns up next to different ones from candidate to candidate, which looks like
+drawing from a pool, so prepare the four patterns rather than one particular set; a few of these problems have also
+been reported in phone screens. Practice sets: [one](coding/new-grad-online-assessment/README.md),
+[two](coding/new-grad-online-assessment-2/README.md), [three](coding/new-grad-online-assessment-3/README.md).
 
 Two practical notes. Candidates who rescheduled several times report the process being dropped, so treat the
 first slot you accept as the one you will take. The schedule can also move from the company's side: some loops
