@@ -103,7 +103,7 @@ python scripts/run_snippets.py --all                # 全部页面
 
 | # | 题目 | 优先级 | 难度 | 岗位 | 考点 |
 | ---: | --- | --- | --- | --- | --- |
-| 1 | [感染扩散（网格元胞自动机）](coding/infection-spread/README.zh.md) | ★★★★★ | 中等 | SWE · MLE · RE · RS · EM | bfs, simulation, grid, heap |
+| 1 | [感染扩散（网格元胞自动机）](coding/infection-spread/README.zh.md) | ★★★★★ | 中等 | SWE · MLE · RE · RS · EM | bfs, simulation, grid, brute-force, heap |
 | 2 | [关注图与两跳推荐（社交网络）](coding/social-network/README.zh.md) | ★★★★★ | 中等 | SWE · RE | graph, hashmap, snapshot, binary-search |
 | 3 | [集群节点计数与拓扑（树上消息传递）](coding/cluster-count-topology/README.zh.md) | ★★★★☆ | 中等 | SWE | tree, message-passing, distributed-systems, idempotency |
 | 4 | [GPU 额度账本](coding/gpu-credits/README.zh.md) | ★★★★☆ | 中等 | SWE | data-structure, simulation, heap |
@@ -111,7 +111,7 @@ python scripts/run_snippets.py --all                # 全部页面
 | 6 | [NumPy 1-NN 写成一层 Wx+b](coding/numpy-1nn-affine/README.zh.md) | ★★★★☆ | 中等 | MLE · RE | numpy, vectorization, broadcasting, linear-algebra |
 | 7 | [Transformer 找 bug](coding/transformer-bug-hunt/README.zh.md) | ★★★★☆ | 中等 | MLE · RS · RE | transformer, debugging, kv-cache, pytorch |
 | 8 | [内存分配器](coding/memory-allocator/README.zh.md) | ★★★★☆ | 困难 | SWE · MLE · RE | data-structure, intervals, balanced-bst |
-| 9 | [含噪标注者](coding/noisy-annotators/README.zh.md) | ★★★★☆ | 中等 | MLE · RS · RE | label-noise, evaluation, f1, auroc, numpy |
+| 9 | [含噪标注者](coding/noisy-annotators/README.zh.md) | ★★★★☆ | 中等 | MLE · RS · RE | label-noise, pandas, groupby, dawid-skene, f1, auroc |
 | 10 | [数据标注任务调度](coding/labeling-task-scheduler/README.zh.md) | ★★★★☆ | 中等 | SWE · RE · MLE | scheduling, greedy, fairness |
 | 11 | [可持久化 KV 存储：自定义序列化](coding/durable-kv-store/README.zh.md) | ★★★★☆ | 中等 | SWE · Infra Eng | serialization, persistence, parsing, storage, fault-tolerance, concurrency |
 | 12 | [流式熵计算](coding/streaming-entropy/README.zh.md) | ★★★★☆ | 中等 | RS · RE · MLE | numerical-stability, softmax, streaming |
@@ -119,7 +119,7 @@ python scripts/run_snippets.py --all                # 全部页面
 | 14 | [三张牌的牌型与弃牌](coding/poker-hands/README.zh.md) | ★★★★☆ | 中等 | SWE | simulation, sorting, rules-engine |
 | 15 | [怪兽对战](coding/monster-battle/README.zh.md) | ★★★☆☆ | 中等 | SWE | oop-design, simulation |
 | 16 | [玩具语言的类型推断](coding/type-inference/README.zh.md) | ★★★☆☆ | 中等 | SWE · RE | recursion, unification, tree |
-| 17 | [聊天机器人重构](coding/chat-bot-refactoring/README.zh.md) | ★★★☆☆ | 中等 | SWE | refactoring, oop-design, event-driven, testing |
+| 17 | [聊天机器人重构](coding/chat-bot-refactoring/README.zh.md) | ★★★☆☆ | 中等 | SWE | refactoring, oop-design, dependency-injection, testing |
 | 18 | [IPv4 / CIDR 迭代器](coding/ipv4-cidr-iterator/README.zh.md) | ★★★☆☆ | 中等 | SWE | bit-manipulation, iterator, string |
 | 19 | [带重叠上限的分片再平衡](coding/shard-rebalance/README.zh.md) | ★★★☆☆ | 中等 | SWE | intervals, greedy, heap, consistent-hashing |
 | 20 | [只知道均值时的重启策略（Las Vegas）](coding/restart-strategy-math/README.zh.md) | ★★★☆☆ | 困难 | RS · RE | probability, inequalities, algorithm-design |
@@ -129,7 +129,7 @@ python scripts/run_snippets.py --all                # 全部页面
 | 24 | [应届生在线测评（OA）](coding/new-grad-online-assessment/README.zh.md) | ★★★☆☆ | 简单 | SWE | graph, counting, simulation, dp |
 | 25 | [ModalLock 与 FairModalLock](coding/modal-lock/README.zh.md) | ★★☆☆☆ | 困难 | SWE · MLE | concurrency, threading, fairness |
 | 26 | [可恢复迭代器（一维、二维到任意深度）](coding/resumable-iterator/README.zh.md) | ★★☆☆☆ | 中等 | SWE | iterator, oop-design, state |
-| 27 | [带依赖的工具调用调度](coding/agent-tool-scheduler/README.zh.md) | ★★☆☆☆ | 中等 | SWE · RE · Infra Eng | scheduling, dag, simulation, concurrency |
+| 27 | [agent 工具调用的并发调度器](coding/agent-tool-scheduler/README.zh.md) | ★★☆☆☆ | 中等 | SWE · RE · Infra Eng | concurrency, threading, futures, dag |
 | 28 | [反馈延迟一轮的二分查找](coding/guess-number-delayed/README.zh.md) | ★★☆☆☆ | 中等 | SWE · RE | binary-search, interaction, algorithm-design |
 | 29 | [带撤销的矩形画板](coding/rectangle-board/README.zh.md) | ★★☆☆☆ | 中等 | SWE | data-structure, state-management, undo, spatial-index |
 | 30 | [应届生在线测评（OA）2](coding/new-grad-online-assessment-2/README.zh.md) | ★★☆☆☆ | 中等 | SWE | counting, parsing, bfs, dp |

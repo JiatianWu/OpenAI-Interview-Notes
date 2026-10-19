@@ -5,7 +5,8 @@
 > [!NOTE]
 > This page collects the patterns that recur across publicly shared interview accounts. It is not an official
 > description of any hiring process, nothing here is guaranteed, and teams differ from one another. Treat it as
-> a map of what to expect, and let your recruiter's own instructions override anything written here.
+> a map of what to expect, and let your recruiter's own instructions override anything written here. Where
+> OpenAI's own prep material states something, the page says so.
 > Last reviewed against community reports from October 2026.
 
 ## Getting an interview
@@ -36,35 +37,36 @@ reason a loop ends late rather than early.
 | Stage | Typical shape |
 | --- | --- |
 | Recruiter screen | About half an hour. Background, why this company, which kind of work you want, compensation expectations, timeline, location. A few people report being turned down at this stage. |
-| Phone screens | Two rounds of about an hour, one coding and one system design, most often back to back on the same day. Some loops split them across two days; a few report a single 75-minute coding round instead. Research loops can have four screening rounds, two general coding and two ML coding, and some research orgs swap one general coding round for a 75-minute maths and reasoning round. |
-| Virtual onsite | Four to five rounds: coding, system design, behavioral, a technical deep dive presented from your own slides, and a hiring-manager conversation. ML-leaning roles add a 60–75 minute ML coding round, sometimes in a notebook. |
-| Team match | Where the loop was not run by one specific team, a hiring-manager conversation decides the team afterwards. Loops opened by a single team usually skip this. |
-| References | Commonly one peer and one manager, and they may be former colleagues. Usually requested after the technical rounds, not before. |
-| Offer | Level is decided at the end, and several accounts describe it being set by the behavioral and deep-dive rounds rather than by the coding ones. |
+| Phone screens | Two rounds of about an hour, one coding and one system design, most often back to back on the same day. Some loops split them across two days; a few report a single 75-minute coding round instead. Research loops vary the most: general coding and ML coding back to back, two rounds of each, or a single 75-minute coding round, sometimes with an ML debugging or ML system design round added. Some research orgs swap a general coding round for a 75-minute maths and reasoning round. |
+| Hiring-manager screen | In many loops, a 15–30 minute call soon after the phone screens: the team, your projects, one or two behavioral questions. The tone is relaxed, but it is a gate, and some loops end there. |
+| Virtual onsite | Four to six rounds: coding, system design, behavioral, a technical deep dive presented from your own slides, and a hiring-manager conversation. Many loops add a separate cross-functional round, and some a deep dive on the team's own domain (infrastructure, say) with a team member, occasionally held before the onsite. ML-leaning roles add a 60–75 minute ML coding round in a notebook. The rounds may be spread over two or more days, and at least one research org ran the onsite in person. |
+| Team match | Where the loop was not run by one specific team, a hiring-manager conversation decides the team afterwards. Loops opened by a single team usually skip this. Even after a pass, a full team can mean a new match that takes weeks, and some research candidates waited months. |
+| References | Usually two, one of them a manager; former colleagues are fine. Requested after the onsite, typically once positive feedback arrives one to three working days later. |
+| Offer | After the hiring committee come two or three further approvals, and the last can still fail after references (a weak deep dive was the reason given once). When it goes through, the offer has followed the references within a day to about a week. Level is decided at the end, and several accounts describe it being set by the behavioral and deep-dive rounds rather than by the coding ones. |
 
 Waiting times vary widely. Results after a phone screen are often back within one to four working days — a few
 people heard the same evening — but two-week gaps also happen. The step most likely to stall is the one between
-passing the phone screens and being scheduled for the onsite, where headcount decisions can add weeks.
+passing the phone screens and being scheduled for the onsite, where headcount decisions can add weeks. A
+company-wide break of about a week in early summer has also added delay.
 
-Two variations show up often enough to plan for. Since around August 2026, a number of candidates were asked for
-**one extra round after the onsite**, described only as an additional coding or architecture interview. And some
-loops insert the **hiring-manager behavioral round before the onsite**, as a gate rather than as a closing
-conversation.
-
-Two more appear now and then. When a deadline is close, the phone screens and the onsite can be **merged into
-one block** (two coding rounds, design, a project presentation and the hiring manager) and decided together.
-And a phone screen whose design round gave too little signal can be followed by **a second design round**
-before any decision.
+**Extra rounds** are common enough to plan for. After the phone screens, a weak coding round next to a strong
+design round has led to one more coding round, and a design round with too little signal to a second design
+round. Since around August 2026, a number of candidates were also asked for one extra round after the onsite,
+described only as an additional coding or architecture interview, and its topic was not always one they had been
+told to prepare. Now and then, when a deadline is close, the phone screens and the onsite are instead **merged
+into one block** (two coding rounds, design, a project presentation and the hiring manager) and decided together.
 
 ## What each round asks for
 
 | Round | Usual length | What it is looking for | Where to practise here |
 | --- | --- | --- | --- |
-| Coding | 60 min, sometimes 75 | Working code, quickly, on a problem with several parts that build on each other. Speed and correctness count for more than polish. | The [coding problems](README.md#problems) |
-| ML coding | 60–75 min | Implementing or debugging practical ML code, plus the reasoning behind it: shapes, gradients, numerical stability, data quality. | The ML-flavoured coding problems |
+| Coding | 60 min, sometimes 75 | Working code, quickly, on a practical problem with several parts that build on each other. Speed and correctness count for more than polish. OpenAI's own prep material says it does not test memorised classical algorithms, design patterns or OOP theory, nor building complex data structures from scratch; it does expect unit tests you write unprompted, debugging by printing and reading your code, and a simple correct version before any optimisation. | The [coding problems](README.md#problems) |
+| ML coding | 60–75 min | Per OpenAI's own prep material: implementing and debugging ML code, mathematical coding with vectors and matrices, and dataset analysis, in Python with NumPy and PyTorch. Topics include transformers and MLPs, backpropagation and autograd, basic probability and statistics, data quality (judging and cleaning labels) and evaluation strategy. Expect to reason aloud about shapes, gradients and numerical stability. | The ML-flavoured coding problems |
+| Maths and reasoning | 60–75 min | Probability puzzles (building and analysing distributions, basic inequalities), whiteboard-style reasoning and light coding in NumPy, including plots. Diagrams go on paper held up to the camera or on a shared whiteboard. OpenAI's own prep material says no ML preparation is needed, but basic data structures and algorithms are fair game. | [Restart strategies](coding/restart-strategy-math/README.md), [lighthouse beams](coding/cauchy-lighthouse/README.md) |
 | System design | 60 min | Requirements, estimates, data model and API, an architecture, then two or three deep dives. Recent loops lean towards AI infrastructure and towards device or job scheduling. | The [system design problems](README.md#problems) |
-| Technical deep dive | Usually 60 min, 45 in some research orgs | One past project of yours, presented from slides, with the interviewer pushing on decisions, trade-offs and measured impact. | [Technical deep dive](behavioral/technical-deep-dive/README.md) |
-| Behavioral / hiring manager | 30–60 min | Ownership, conflict, cross-functional work, why this company, and your views on AGI and safety. Questions are often drawn at random from a shared bank, so five or six well-prepared stories cover most of them. | [Hiring manager round](behavioral/hiring-manager-why-openai/README.md) |
+| Technical deep dive | 45–60 min | One past project of yours, presented from slides, with a senior interviewer pushing on decisions, trade-offs and measured impact. Technical depth is what is judged; feature work without hard engineering has been called shallow. Recruiters ask for up to 10–12 slides, yet interruptions mean three or four often get covered, so put the depth first. Research orgs ask for a research talk instead. | [Technical deep dive](behavioral/technical-deep-dive/README.md) |
+| Cross-functional | About 30 min | Working with product managers and other non-engineers, usually with one of them as interviewer: a project that slipped, a disagreement with a PM, something you pushed through across teams. | [Cross-functional collaboration](behavioral/hiring-manager-why-openai/README.md#cross-functional-collaboration) |
+| Behavioral / hiring manager | 15–30 min as a gate, often 45 on the onsite | Ownership, conflict, cross-functional work, why this company, and your views on AGI and safety. Questions are often drawn at random from a shared bank, so five or six well-prepared stories cover most of them. | [Hiring manager round](behavioral/hiring-manager-why-openai/README.md) |
 
 ## How problems are handed out
 
@@ -86,7 +88,9 @@ whiteboard tool such as Excalidraw for design rounds. Output and logs land at th
 which is easy to miss while debugging. Any language is usually allowed, and Python is the common choice; people
 who used more verbose languages report running out of time. AI coding assistants are not allowed, and at least
 one loop asked for editor autocomplete to be turned off; looking up documentation with a web search (a pandas
-call, a big-integer API) is usually fine.
+call, a big-integer API) is usually fine. OpenAI's own prep material adds two points: CoderPad offers the standard
+library only, so practise general coding without third-party packages; and ML rounds use a shared notebook that
+needs a Google account. Log in to both and test screen sharing beforehand.
 
 **The prompt you get in advance varies.** Some recruiters send a detailed note (one named the Python threading
 primitives worth reviewing, and said the standard library documentation would be available during the
@@ -96,6 +100,11 @@ match the problem they were given. Prepare for the round type, not for the promp
 ## What gets you through
 
 Across accounts, the same few things separate the people who pass from the people who do not.
+
+Passing every round is not always enough. Several recruiters have explained that the hiring committee wants one
+or two rounds rated a strong hire, and a loop that is solid everywhere but strong nowhere often ends as a
+close-call rejection. Aim to stand out somewhere, for example by finishing every part of a coding problem or with
+a deep dive that holds up under pressure.
 
 Finish the early parts fast and correctly; a small bug in part one costs the follow-ups. State the ambiguities
 you see before coding, and pick a rule rather than waiting to be told. Watch for constraints stated once and

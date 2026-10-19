@@ -5,7 +5,7 @@
 <!-- meta:begin -->
 | 题型 | 优先级 | 难度 | 岗位 | 考点 | 形式 |
 | --- | --- | --- | --- | --- | --- |
-| 编程 | ★★★★★ | 中等 | SWE · MLE · RE · RS · EM | bfs, simulation, grid, heap | 5 个部分 / 60 分钟 |
+| 编程 | ★★★★★ | 中等 | SWE · MLE · RE · RS · EM | bfs, simulation, grid, brute-force, heap | 5 个部分 / 60 分钟 |
 <!-- meta:end -->
 
 ## 题目
@@ -85,6 +85,10 @@ day 0        day 1        day 2        day 3
 0 0 0 0 1    0 0 0 0 2    1 1 0 0 2    2 2 0 0 2
 ```
 
+*变体*（variant）：另一种版本里，在到第 $t_0 + D$ 天的那一步，格子先康复、后传播，所以它只参与 $D - 1$ 步传播。
+对 `[[1, 0]]` 取 $T = 1$、$`D = 1`$，这个格子在第 1 天康复，没有感染任何格子，答案是 `1`，最终网格是 `[[2, 0]]`。
+按上面的规则，$`(0, 1)`$ 在第 1 天被感染、第 2 天康复，答案是 `2`。
+
 ### Part 4 —— 死亡倒计时
 
 给定整数 $K \ge 1$，称为*死亡阈值*（death threshold），并新增状态 `3`，表示*死亡*（dead）。死亡格的状态永不改变，
@@ -124,38 +128,49 @@ day 0    day 1    day 2    day 3    day 4    day 5
 - 到第 3 天的那一步：格子 $(0, 2)$ 和 $(2, 1)$ 被感染，格子 $(2, 0)$ 有两个已感染的邻居，开始倒计时。中间一行死亡。
 - 第 4 天：倒计时在第 2 天开始的四个格子死亡。第 5 天：格子 $(2, 0)$ 死亡，它从未被感染过。
 
-### Part 5 —— 稀疏网格
+*变体*：另一种理解是，死亡阈值只在已感染格被感染的那一刻检查一次：一个格子被感染的那一步里如果至少有 $K$ 个
+已感染邻居，它就在第 $t_0 + D$ 天、也就是本该康复的那天死亡，而不是康复；健康格永远不会开始倒计时。这种理解
+通常假设 $K \ge T$。
 
-现在格子以列表 `cells` 给出，每个存在的格子对应一个三元组 `(r, c, state)`，`state` 为 `0`、`1` 或 `2`。坐标是互不相同的
-整数对，取值在有符号 32 位整数范围内，即 $-2^{31} \le r, c < 2^{31}$。没有列出的位置上没有格子：它永远不会被感染，
-也从不算作邻居。格子最多 $10^5$ 个，$`D`$ 最大为 $10^9$。规则和返回值与 Part 4 相同。
+### Part 5 —— 烧掉一整行或一整列
+
+在第 0 天、第一步之前，可以*烧掉*（burn）网格的一整行或一整列，也可以什么都不烧；这个选择只做一次。被烧的那条线上
+的每个格子，不论输入里是什么状态，从第 0 天起都是死亡的，既不是已感染格也不会被感染，并且算作死亡格。之后按 Part 4
+的规则逐天推进。在这 $R + C + 1$ 种选择里，返回稳定日死亡格个数的最小值，被烧的格子也计入。
 
 ```py
-def simulate_sparse(cells: list[tuple[int, int, int]], T: int, D: int, K: int | None = None) -> tuple[int, int]:
-    """cells holds (r, c, state) for every cell that exists, state 0, 1 or 2; at most 10**5 cells,
-    coordinates in [-2**31, 2**31), 1 <= T <= 8, 1 <= D <= 10**9, K as in simulate().
-    Returns (stable day, number of dead cells)."""
+def min_deaths(grid: list[list[int]], T: int, D: int, K: int) -> int:
+    """grid holds 0, 1 or 2; 1 <= T <= 8, D >= 1, K >= 1.
+    Returns the fewest dead cells over burning nothing, one row or one column on day 0."""
 ```
 
-例子：记 $M = 2^{31} - 1$，取 $T = 1$、$`D = 10^9`$：
+例子：取 $T = D = K = 1$：
 
 ```text
-cells = [(M - 2, -M - 1, 1), (M - 1, -M, 0), (M, -M, 0), (0, 0, 0)]
+0 0 0 0 1
+0 0 1 0 0
+0 0 0 0 1
 ```
 
-第二个格子是第一个格子的对角邻居，在第 1 天被感染。第三个格子在第二个格子正下方，在第 2 天被感染。最后一个格子没有
-邻居。三个被感染的格子分别在第 $10^9$、$`10^9 + 1`$ 和 $10^9 + 2$ 天康复，所以答案是 `(1000000002, 0)`。如果
-$K = 2$，第二个格子在第 2 天有两个已感染的邻居，在第 3 天开始倒计时，于第 $10^9 + 3$ 天死亡而不是康复，答案是
-`(1000000003, 1)`。
+什么都不烧，最后有 12 个死亡格。第 4 列有三个已感染格中的两个，但烧掉它要花 3 个格子，之后又死 11 个，一共 14 个。
+烧掉第 2 列要花 3 个格子，同时去掉了感染源 $(1, 2)$。在到第 1 天的那一步，感染源 $(0, 4)$ 和 $(2, 4)$ 感染了
+$(0, 3)$、$`(1, 3)`$、$`(2, 3)`$ 和 $(1, 4)$，这四个格子在第 0 天都有一个已感染邻居，因此开始倒计时，两个感染源康复。
+这四个格子在第 2 天死亡，被烧的那一列让感染到不了第 0、1 列。答案是 `7`：3 个被烧的格子加 4 个死亡。
 
 ## 参考解答
 
 <details>
 <summary>展开参考解答</summary>
 
-动手之前先和面试官确认：邻居是八个还是四个；阈值是“至少 $T$ 个”还是“多于 $T$ 个”；Part 3 里一个格子在康复的那一步
-是否还会传播（这里会，所以它传播 $D$ 步；如果先康复，就只传播 $D - 1$ 步）；Part 4 里健康格能否开始倒计时，
-以及在康复当天开始的倒计时是否阻止康复（这里两者都成立）。60 分钟要做五个 Part，Part 1 和 Part 2 应该几分钟写完。
+动手之前先和面试官确认：邻居是八个还是四个，阈值是“至少 $T$ 个”还是“多于 $T$ 个”。有两条规则存在两种版本，
+预期输出也不同：
+
+1. Part 3 一步之内的顺序：格子在康复的那一步是否还会传播（这里会，所以它传播 $D$ 步），还是先康复、只传播
+   $D - 1$ 步？`[[1, 0]]` 取 $T = D = 1$，这里得到 `2`，先康复则得到 `1`。
+2. Part 4 什么时候检查死亡阈值：每一天对健康格和已感染格都检查，倒计时从那天起算 $D$ 天，并且会阻止在倒计时第一天
+   应发生的康复（这里的做法）；还是只在被感染的那一刻检查，用死亡代替第 $t_0 + D$ 天的康复。还要问清是否 $K \ge T$。
+
+对每个 Part 来说，对整个网格逐天循环都足够快；Part 1–2 的扩散前沿是优化，不是必需的。
 
 ### Part 1–2：带邻居计数的扩散前沿
 
@@ -206,7 +221,7 @@ def days_until_stable(grid: list[list[int]], T: int) -> int:
 感染。这个顺序就是 Part 4 的规则 2 和规则 3。已感染格和进行中的倒计时都意味着之后还有变化，两者都没有时就不会再有
 任何变化，所以循环恰好在稳定日停下。
 
-每一天要 $O(R \cdot C)$。新感染发生在连续的日子里（原因见 Part 5），最多 $R \cdot C$ 天，最后一次康复或死亡最多再晚
+每一天要 $O(R \cdot C)$。新感染发生在连续的日子里（原因见下面的稀疏网格变体），最多 $R \cdot C$ 天，最后一次康复或死亡最多再晚
 $D + 1$ 天，所以总共是 $O(R \cdot C \cdot (R \cdot C + D))$。Part 3 在 $T = 1$ 时有闭式解：一个格子在被感染后的下一步
 就感染它所有健康的邻居，与 $D$ 无关，所以答案是 Part 2 的答案加上 $D$（没有已感染格时为 0）。$`T \ge 2`$ 时，
 过早的康复可能让感染停下来，例子里就是这样。
@@ -265,7 +280,56 @@ def days_until_recovered(grid: list[list[int]], T: int, D: int) -> int:
     return simulate(grid, T, D)[0]  # Part 3 is Part 4 without countdowns
 ```
 
-### Part 5：事件驱动的模拟
+### Part 5：尝试每一种烧法
+
+烧掉一条线会改变之后哪些格子被感染、何时被感染，在第 0 天给一条线算出的任何分数都预测不了这一点。烧掉已感染格
+最多的那条线是最直接的贪心（greedy），而它在例子上就失败了：第 4 列有两个感染源，但留下的感染源 $(1, 2)$ 仍然能
+传到每一列；烧掉第 2 列则去掉了这个感染源，还把左半边隔开。所以我们尝试全部 $R + C + 1$ 种选择，每种选择在把这条线
+设为死亡的副本上运行一次 `simulate`。代价是 Part 4 的 $R + C + 1$ 倍，在小网格上就是几十次运行。
+
+```python
+def min_deaths(grid: list[list[int]], T: int, D: int, K: int) -> int:
+    """grid holds 0, 1 or 2; 1 <= T <= 8, D >= 1, K >= 1.
+    Returns the fewest dead cells over burning nothing, one row or one column on day 0."""
+    if not grid or not grid[0]:
+        return 0
+    # a burn changes everything that follows, so we try all R + C + 1 choices and simulate each one
+    # simulate() never counts or changes a dead input cell, so a burnt line is just DEAD in a copy
+    rows, cols = len(grid), len(grid[0])
+    lines = [[(r, c) for c in range(cols)] for r in range(rows)] + [[(r, c) for r in range(rows)] for c in range(cols)]
+    ans = simulate(grid, T, D, K)[1]  # burn nothing
+    for line in lines:
+        burnt = [row[:] for row in grid]  # we copy the grid
+        for r, c in line:
+            burnt[r][c] = DEAD  # warning: a burnt cell counts as a death whatever it was, immune included
+        # warning: simulate() counts only the cells that die during the run, so we add the burnt ones
+        ans = min(ans, len(line) + simulate(burnt, T, D, K)[1])
+    return ans
+```
+
+### 变体：稀疏网格
+
+不再给出网格，而是把格子以列表 `cells` 给出，每个存在的格子对应一个三元组 `(r, c, state)`，`state` 为 `0`、`1` 或 `2`。坐标是互不相同的
+整数对，取值在有符号 32 位整数范围内，即 $-2^{31} \le r, c < 2^{31}$。没有列出的位置上没有格子：它永远不会被感染，
+也从不算作邻居。格子最多 $10^5$ 个，$`D`$ 最大为 $10^9$。规则和返回值与 Part 4 相同。
+
+```py
+def simulate_sparse(cells: list[tuple[int, int, int]], T: int, D: int, K: int | None = None) -> tuple[int, int]:
+    """cells holds (r, c, state) for every cell that exists, state 0, 1 or 2; at most 10**5 cells,
+    coordinates in [-2**31, 2**31), 1 <= T <= 8, 1 <= D <= 10**9, K as in simulate().
+    Returns (stable day, number of dead cells)."""
+```
+
+例子：记 $M = 2^{31} - 1$，取 $T = 1$、$`D = 10^9`$：
+
+```text
+cells = [(M - 2, -M - 1, 1), (M - 1, -M, 0), (M, -M, 0), (0, 0, 0)]
+```
+
+第二个格子是第一个格子的对角邻居，在第 1 天被感染。第三个格子在第二个格子正下方，在第 2 天被感染。最后一个格子没有
+邻居。三个被感染的格子分别在第 $10^9$、$`10^9 + 1`$ 和 $10^9 + 2$ 天康复，所以答案是 `(1000000002, 0)`。如果
+$K = 2$，第二个格子在第 2 天有两个已感染的邻居，在第 3 天开始倒计时，于第 $10^9 + 3$ 天死亡而不是康复，答案是
+`(1000000003, 1)`。
 
 覆盖包围盒的网格最多有 $2^{64}$ 个位置，稳定日可以超过 $10^9$，所以网格和逐天循环都不可行。状态改存进以 $(r, c)$
 为键的字典，字典里没有的位置，行为和免疫格完全一样。下面两个事实让工作量只与变化的次数成正比：
@@ -349,11 +413,7 @@ def simulate_sparse(cells: list[tuple[int, int, int]], T: int, D: int, K: int | 
 
 - 四个邻居、阈值为 1、不康复，答案是第一个没有健康格的日子，如果有健康格永远不会被感染则返回 −1：就是 Part 1–2 的
   多源 BFS 换成四个方向，再数一下健康格，找出被免疫格隔开的那些（见下面的 `days_until_all_infected`）。
-- 在第 0 天之前，烧掉一整行、一整列，或者什么都不烧：被烧的格子变为死亡并计入死亡数，然后按 Part 4 运行。
-  使死亡数最少。共有 $R + C + 1$ 种方案，每种方案运行一次 `simulate`（见下面的 `min_deaths`）。烧掉已感染格最多的
-  那条线是错的，因为它把这条线花在感染已经在的地方，而不是感染将要去的地方。在
-  `[[0, 0, 0, 0, 1], [0, 0, 1, 0, 0], [0, 0, 0, 0, 1]]` 上取 $T = D = K = 1$，什么都不烧死 12 个，烧第 4 列死 14 个，
-  而烧第 2 列去掉了中间的感染源，又把第 0、1 列隔开，只死 7 个。
+- Part 5 允许候选人自选第 $b$ 天再烧：先不烧模拟一遍，保存每一天的网格和计时，再从每一天出发尝试 $R + C$ 条线。
 - 用字符代替整数（`.`、`X`、`I`）：读入时转换，核心逻辑保持用数字。
 - 一天的邻居计数就是已感染掩码与一个中心为 0、其余为 1 的 $3 \times 3$ 卷积核做二维卷积，可以把 Part 3–4 的逐天循环
   向量化。
@@ -383,21 +443,6 @@ def days_until_all_infected(grid: list[list[int]]) -> int:
                     next_frontier.append((r+dr, c+dc))
         frontier = next_frontier
     return day if n_healthy == 0 else -1  # warning: healthy cells walled off by immune cells give -1
-
-
-def min_deaths(grid: list[list[int]], T: int, D: int, K: int) -> int:
-    """Burn nothing, one row or one column before day 0, then run Part 4. Returns the fewest deaths."""
-    if not grid or not grid[0]:
-        return 0
-    rows, cols = len(grid), len(grid[0])
-    lines = [[(r, c) for c in range(cols)] for r in range(rows)] + [[(r, c) for r in range(rows)] for c in range(cols)]
-    ans = simulate(grid, T, D, K)[1]  # burn nothing
-    for line in lines:
-        burnt = [row[:] for row in grid]
-        for r, c in line:
-            burnt[r][c] = DEAD  # warning: a burnt cell counts as a death whatever it was
-        ans = min(ans, len(line) + simulate(burnt, T, D, K)[1])
-    return ans
 ```
 
 <details>
@@ -471,7 +516,7 @@ assert simulate(F, 3, 2, 2) == (5, 8)
 assert simulate([[1, 1, 0, 0]], 2, 2, 1) == (3, 3)
 assert simulate(F, 3, 2) == (days_until_recovered(F, 3, 2), 0)
 
-# Part 5: the example, an empty list, and a long diagonal chain near the corner of the 32-bit range
+# sparse variant: the example, an empty list, and a long diagonal chain near the corner of the 32-bit range
 assert simulate_sparse(S, 1, 10**9) == (10**9 + 2, 0)
 assert simulate_sparse(S, 1, 10**9, 2) == (10**9 + 3, 1)
 assert simulate_sparse([], 1, 5) == (0, 0)
@@ -497,11 +542,13 @@ for _ in range(1000):
     day, n_dead = naive(dense, T, d_big, K)[:2]
     assert simulate_sparse(cells, T, 10**9, K) == (day - d_big + 10**9 if day else 0, n_dead)
 
-# follow-ups: four neighbours, and burning a line
+# follow-up: four neighbours
 assert days_until_all_infected([[1, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 1]]) == 2
 assert days_until_all_infected([[1, 2, 0], [0, 2, 0], [0, 0, 0]]) == 6
 assert days_until_all_infected([[1, 2, 0], [2, 2, 0]]) == -1
 assert days_until_all_infected([]) == 0 and days_until_all_infected([[2, 2]]) == 0
+
+# Part 5: the example, where the greedy line (column 4, most infected) is worse than burning nothing
 E = [[0, 0, 0, 0, 1],
      [0, 0, 1, 0, 0],
      [0, 0, 0, 0, 1]]
@@ -509,6 +556,12 @@ assert simulate(E, 1, 1, 1)[1] == 12
 assert 3 + simulate([row[:4] + [DEAD] for row in E], 1, 1, 1)[1] == 14              # column 4
 assert 3 + simulate([row[:2] + [DEAD] + row[3:] for row in E], 1, 1, 1)[1] == 7     # column 2
 assert min_deaths(E, 1, 1, 1) == 7
+assert min_deaths([[1]], 1, 1, 1) == 0 and min_deaths([[0, 0], [0, 0]], 1, 2, 1) == 0  # burning nothing is best
+assert min_deaths([[2, 2, 2]], 1, 1, 1) == 0    # a burnt immune cell would still count
+# Part 3 order: the rule used here on the small case that tells the two orders apart
+assert days_until_recovered([[1, 0]], 1, 1) == 2 and naive([[1, 0]], 1, 1)[2] == [[2, 2]]
+
+# random grids: four neighbours, and min_deaths against every burn run through the naive version
 
 for _ in range(300):
     rows, cols = rng.randint(1, 4), rng.randint(1, 4)

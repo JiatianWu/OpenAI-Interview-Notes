@@ -1,13 +1,14 @@
 title: Noisy Annotators
 title_zh: 含噪标注者
-summary: Six annotators score the items with a confidence in [0, 1] and a small subset has gold labels; evaluate each annotator with F1 and AUROC, re-threshold or drop it, aggregate the votes and check whether the retrained classifier improves.
-summary_zh: 六个标注者用 [0, 1] 之间的置信分给样本打分，另有一小部分样本带金标准标签；用 F1 和 AUROC 评估每个标注者，重新设阈值或剔除，聚合投票，再验证重新训练的分类器是否真的变好。
+summary: Crowd annotators give binary labels in a long pandas table and no item has a gold label; score every annotator by its agreement with its peers, clean the training set and show that a given black-box classifier improves on the test set, then estimate each annotator's confusion matrix with Dawid–Skene EM.
+summary_zh: 众包标注者以长表形式在 pandas DataFrame 中给出二元标签，没有任何样本带金标准标签；用与同伴的一致率给每个标注者打分，清洗训练集并证明给定的黑盒分类器在测试集上变好，再用 Dawid–Skene EM 估计每个标注者的混淆矩阵。
 category: coding
-kind: ML coding · Python
-kind_zh: ML 编程 · Python
+kind: ML data analysis · pandas
+kind_zh: ML 数据分析 · pandas
 roles: [MLE, RS, RE]
-topics: [label-noise, evaluation, f1, auroc, numpy]
+topics: [label-noise, pandas, groupby, dawid-skene, f1, auroc]
 difficulty: medium
 frequency: high
-format: 4 parts
+stage: [phone-screen, onsite]
+format: 3 parts / 60 min
 order: 10

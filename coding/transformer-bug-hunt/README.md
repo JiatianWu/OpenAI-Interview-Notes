@@ -33,9 +33,10 @@ things:
 
 ### Part 1 — Find and fix four bugs
 
-The file contains four bugs: one in the set-up of the positional embedding, two in `SelfAttention`, and
-one in the training loop. Three of them are a wrong line and one is a missing line. For each bug, give
-its location, explain what it does to training or to the output and why, and fix it. With all four fixed,
+The file contains four bugs: one in the set-up of the positional embedding, two in
+`SelfAttention.forward`, and one in the training loop. Each is a single wrong line, and one of them is a
+one-character typo. For each bug, give its location, explain what it does to training or to the output
+and why, and fix it. With all four fixed,
 `python tiny_gpt.py` reaches a loss below 0.05 within its 400 steps (a few seconds on a CPU) and prints
 `all tests passed`. The data, the tests and the hyperparameters are correct and need no change.
 
@@ -55,7 +56,7 @@ class SelfAttention(nn.Module):
         self.w_q = nn.Linear(d_model, d_model)
         self.w_k = nn.Linear(d_model, d_model)
         self.w_v = nn.Linear(d_model, d_model)
-        self.w_o = nn.Linear(self.d_head, d_model)
+        self.w_o = nn.Linear(d_model, d_model)
         # visible[i, j] is True when the query at position i may attend to the key at position j
         self.register_buffer("visible", torch.ones(max_len, max_len).tril().bool())
 
@@ -68,7 +69,7 @@ class SelfAttention(nn.Module):
         scores = q @ k.transpose(-1, -2) / self.d_head ** 0.5           # (B, n_head, T, T)
         scores = scores.masked_fill(~self.visible[:T, :T], -1e-9)
         y = scores.softmax(dim=-1) @ v                                  # (B, n_head, T, d_head)
-        return self.w_o(y.transpose(1, 2).flatten(-2))
+        return self.w_o(v.transpose(1, 2).flatten(-2))
 
 
 class Block(nn.Module):
@@ -87,7 +88,7 @@ class TinyGPT(nn.Module):
     def __init__(self, vocab=VOCAB, d_model=64, n_head=4, n_layer=1, max_len=MAX_LEN):
         super().__init__()
         self.tok_emb = nn.Embedding(vocab, d_model)
-        self.pos_emb = nn.Parameter(torch.randn(1, 1, d_model) * 0.02)
+        self.pos_emb = nn.Parameter(torch.empty(1, max_len, d_model))
         self.blocks = nn.ModuleList([Block(d_model, n_head, max_len) for _ in range(n_layer)])
         self.ln_f = nn.LayerNorm(d_model)
         self.head = nn.Linear(d_model, vocab)
@@ -111,10 +112,11 @@ def train(model, steps=400, batch_size=64, lr=3e-3):
     opt = torch.optim.Adam(model.parameters(), lr=lr)
     for step in range(steps):
         seq = make_batch(batch_size, rng)
-        logits = model(seq[:, :-1])                                     # logits[:, t] predicts seq[:, t + 1]
+        logits = model(seq)                                             # logits[:, t] predicts seq[:, t + 1]
         answer_logits, answer = logits[:, -N_DIGITS:], seq[:, -N_DIGITS:]   # only the reversed digits are scored
         loss = F.cross_entropy(answer_logits.reshape(-1, VOCAB), answer.reshape(-1))
         opt.zero_grad()
+        loss.backward()
         opt.step()
         if step % 100 == 0 or step == steps - 1:
             print(f"step {step:3d}  loss {loss.item():.4f}")
@@ -222,59 +224,64 @@ symptom.
 
 | Bugs fixed so far | Output of `python tiny_gpt.py` | Points to |
 | --- | --- | --- |
-| none | `RuntimeError: mat1 and mat2 shapes cannot be multiplied (768x64 and 16x64)` | bug 1, `w_o` |
-| 1 | the loss stays near 2.55 for all 400 steps; test 1 fails | bug 2, `backward()` |
-| 1, 2 | the loss falls to about 1.0 and stalls; test 1 fails | bug 3, mask value |
-| 1, 2, 3 | test 1 passes; the loss stalls near 1.4; test 2 fails | bug 4, `pos_emb` |
+| none | `loss nan` from step 0 on; test 1 fails | bug 1, `pos_emb` |
+| 1 | the loss reaches 0.0004, faster than the real task allows; tests 1 and 2 pass; test 3: 0.0% right | bug 2, targets not shifted |
+| 1, 2 | the loss stays near 2.3 for all 400 steps; test 1 passes; test 2 fails | bug 3, `v` for `y` |
+| 1, 2, 3 | the loss falls to about 0.15; test 1 fails | bug 4, mask value |
 | all | the loss reaches 0.0004; `all tests passed` | |
 
-**Bug 1: `w_o` in `SelfAttention.__init__`.** The traceback ends in the last line of
-`SelfAttention.forward`, where the heads have already been merged: `y.transpose(1, 2).flatten(-2)` has
-shape `(B, T, n_head * d_head) = (64, 12, 64)`, the `768x64` of the message, while `16x64` is the
-transposed weight of a layer that expects `d_head = 16` features. The output projection mixes the
-heads, so it acts on their concatenation and takes `d_model` inputs.
+Bugs 2 and 3 raise nothing and, while other bugs are present, even make a test pass; bug 3, a single
+letter, is the one most easily read past.
+
+**Bug 1: `torch.empty` for `pos_emb` in `TinyGPT.__init__`.** `torch.empty` allocates the tensor without
+writing to it, so the parameter starts as whatever bytes the allocator hands back. In one run here its
+largest entry was about $3 \cdot 10^{35}$. That value passes through the embedding sum unchanged, and the
+first `LayerNorm` squares it to compute a variance: $(3 \cdot 10^{35})^2$ is far above the float32 maximum of
+about $3.4 \cdot 10^{38}$, so the variance is `inf`, the normalised activations are `inf / inf = nan`, and
+so is the loss. The first `backward()` then gives `nan` gradients, and Adam writes `nan` into every
+parameter, so training never recovers. The symptom depends on the machine: memory that happens to be zero is
+a valid start and trains normally. Every parameter needs an explicit initialisation.
 
 ```py
-self.w_o = nn.Linear(d_model, d_model)      # was nn.Linear(self.d_head, d_model)
+self.pos_emb = nn.Parameter(torch.randn(1, max_len, d_model) * 0.02)    # was torch.empty(1, max_len, d_model)
 ```
 
-**Bug 2: no `loss.backward()` in `train`.** `opt.step()` changes every parameter according to its
-`.grad`, and only `loss.backward()` fills `.grad`. Without it
-`all(p.grad is None for p in model.parameters())` stays `True`, Adam skips such parameters without any
-message, and no parameter ever changes. The loss only fluctuates from batch to batch around its initial
-value; a uniform guess over 11 tokens would give $\ln 11 \approx 2.40$.
+**Bug 2: the targets are not shifted in `train`.** The comment states the contract, `logits[:, t]`
+predicts `seq[:, t + 1]`, but the model is fed the whole sequence, so `logits[:, -6:]` belongs to
+positions 7 to 12 and is scored against `seq[:, -6:]`, the tokens at those same positions. Each position
+is asked for its own input token, which it always sees, even under a correct causal mask: copying it is
+trivial and the loss drops to 0.0004 sooner than the real task could. Test 1 passes, and so does test 2,
+since only the loss is checked. `generate`, though, needs each position to predict the next token, which no
+position was trained to do: here the separator position emits a 7 and every later position copies its own
+input, so the answers read `7 7 7 7 7 7` and not one is right. A loss far below what the task allows is the symptom. Feeding all tokens but
+the last one makes logits position `t` and target position `t + 1` line up.
 
 ```py
-opt.zero_grad()                             # warning: before backward(); after it, it would erase the gradients
-loss.backward()
-opt.step()
+logits = model(seq[:, :-1])                 # (B, 12, VOCAB); was model(seq), which scores every position against itself
 ```
 
-**Bug 3: the fill value `-1e-9` in `SelfAttention.forward`.** Softmax gives a position with score $s$ a
+**Bug 3: `v` instead of `y` in the last line of `SelfAttention.forward`.** One letter: the line projects
+the values `v` of shape `(B, n_head, T, d_head)` instead of the attention output `y`, which has the same
+shape, so nothing fails. The attention weights are computed and thrown away, and the output at position
+$t$ is a function of the token at $t$ alone: no information moves between positions. The model can then
+only learn how often each digit occurs, uniformly, which is a loss of $\ln 10 \approx 2.30$, and it stays
+there. Test 1 passes for the wrong reason: no position reads any other, earlier or later.
+
+```py
+return self.w_o(y.transpose(1, 2).flatten(-2))    # was v.transpose(1, 2): the values, not the attention output
+```
+
+**Bug 4: the fill value `-1e-9` in `SelfAttention.forward`.** Softmax gives a position with score $s$ a
 weight proportional to $e^{s}$. `-1e-9` is a tiny number, not a large negative one:
 $e^{-10^{-9}} \approx 1$, the weight of a visible position with score 0, and only $-\infty$ gives
 $e^{-\infty} = 0$. In the untrained model, where all scores are near 0, the query at position 0 puts 0.92
 of its weight, about 11/12, on the 11 positions it must not see. During training the input at position
 $t + 1$ is exactly the target of position $t$, so the model reads the answer instead of computing it.
 With this bug alone the loss still falls (0.15 after 400 steps), but test 1 fails, and `generate`, where
-no later tokens exist, completes 0 of 500 prompts.
+no later tokens exist, completes 0 of 500 prompts. A fill value of `0` does exactly the same.
 
 ```py
 scores = scores.masked_fill(~self.visible[:T, :T], float("-inf"))      # was -1e-9
-```
-
-**Bug 4: the shape `(1, 1, d_model)` of `pos_emb` in `TinyGPT.__init__`.** Slicing a dimension of size 1
-with `[:, :T]` returns size 1 again, and broadcasting adds this one vector to every position, so nothing
-fails. The same vector everywhere carries no position information: attention then weights the keys by
-content alone, and the output of the single layer at the separator depends on which digits precede it,
-not on their order. The prompts `7 0 2 2 5 8 10` and `8 5 2 2 0 7 10` give the same logits there
-(difference $2 \cdot 10^{-7}$), although the correct next tokens are 8 and 7. The model can only guess
-among the digits still missing, and the loss stalls near 1.4. With `n_layer=2` the symptom is weaker,
-0.39 after 400 steps against 0.0005 when fixed, because the causal mask itself leaks some position
-information: position $t$ averages over exactly $t + 1$ tokens.
-
-```py
-self.pos_emb = nn.Parameter(torch.randn(1, max_len, d_model) * 0.02)    # one row per position; was (1, 1, d_model)
 ```
 
 ### Part 2
@@ -387,14 +394,18 @@ This is why every chunk is compared, one-token chunks included.
 - `float("-inf")` rather than `-1e9`: in float16, `scores.masked_fill(mask, -1e9)` raises
   `RuntimeError: value cannot be converted to type c10::Half without overflow`. In exchange, a fully
   masked row, which padding masks can produce, becomes NaN under softmax.
+- Two more planted bugs of the same kind. An output projection built as `nn.Linear(self.d_head, d_model)`
+  fails at once with `RuntimeError: mat1 and mat2 shapes cannot be multiplied (768x64 and 16x64)`: after
+  the heads are merged it receives `n_head * d_head = d_model` features. A missing `loss.backward()` raises
+  nothing: `opt.step()` reads `.grad`, which stays `None`, Adam skips such parameters silently, and the
+  loss only fluctuates around its initial 2.6 for all 400 steps. A `pos_emb` of shape `(1, 1, d_model)`
+  broadcasts one vector to every position, so the model sees no order and the loss stalls near 1.4.
 - Other bugs of the same kind: a reduction over the wrong axis, a missing scale factor `d_head ** 0.5`, a
-  hand-written softmax that exponentiates the scores without subtracting each row's maximum first, a
-  one-character typo in a variable name. With `softmax(dim=-2)` this file still reaches a loss of 0.0014, yet test 1
+  hand-written softmax that exponentiates the scores without subtracting each row's maximum first. With
+  `softmax(dim=-2)` this file still reaches a loss of 0.0014, yet test 1
   fails and `generate` gets 2% of the prompts right.
-- A bug may sit in the loss computation instead of the model. Scoring `logits[:, -N_DIGITS:]` against
-  `seq[:, -N_DIGITS - 1:-1]`, each position against its own input token, still reaches a loss of 0.0004
-  (the model copies its input) and passes tests 1 and 2, but `generate` completes 0% of the prompts.
-  Applying `softmax` before `F.cross_entropy`, which takes logits, leaves the loss near 1.5.
+- Another loss bug: applying `softmax` before `F.cross_entropy`, which takes logits, leaves the loss
+  near 1.5.
 - `torch.cat` copies the whole cache at every step. Production code allocates
   `(B, n_head, max_len, d_head)` once and writes into the slice `[:, :, past:past + T]`.
 - Numbers of different lengths need padding. Padded positions are then masked as keys and left out of
@@ -440,8 +451,7 @@ class SelfAttention(nn.Module):
         self.w_q = nn.Linear(d_model, d_model)
         self.w_k = nn.Linear(d_model, d_model)
         self.w_v = nn.Linear(d_model, d_model)
-        # bug 1: was nn.Linear(self.d_head, d_model), warning: w_o mixes the concatenated heads, d_model inputs
-        self.w_o = nn.Linear(d_model, d_model)
+        self.w_o = nn.Linear(d_model, d_model)  # warning: w_o mixes the concatenated heads, d_model inputs
         # visible[i, j] is True when the query at position i may attend to the key at position j
         self.register_buffer("visible", torch.ones(max_len, max_len).tril().bool())  # (max_len, max_len)
 
@@ -457,9 +467,10 @@ class SelfAttention(nn.Module):
         past = k.shape[2] - T
         scores = q @ k.transpose(-1, -2) / self.d_head ** 0.5  # (B, n_head, T, d_head) @ (B, n_head, d_head, past + T)
         # warning: new query i sits at absolute position past + i, so we take rows past.. of the mask, not rows 0..
-        # bug 3: was -1e-9, warning: only -inf gets a weight of exp(-inf) = 0 in the softmax
+        # bug 4: was -1e-9, warning: only -inf gets a weight of exp(-inf) = 0 in the softmax
         scores = scores.masked_fill(~self.visible[past:past + T, :past + T], float("-inf"))  # (B, n_head, T, past + T)
         y = scores.softmax(dim=-1) @ v  # (B, n_head, T, past + T) @ (..., past + T, d_head) => (B, n_head, T, d_head)
+        # bug 3: was v.transpose(1, 2), warning: y and v have the same shape, so the typo raises nothing
         return self.w_o(y.transpose(1, 2).flatten(-2))  # (B, T, n_head * d_head) => (B, T, d_model)
 
 
@@ -479,7 +490,7 @@ class TinyGPT(nn.Module):
     def __init__(self, vocab=VOCAB, d_model=64, n_head=4, n_layer=1, max_len=MAX_LEN):
         super().__init__()
         self.tok_emb = nn.Embedding(vocab, d_model)
-        # bug 4: was randn(1, 1, d_model), one vector for all positions carries no position information, now one row each
+        # bug 1: was torch.empty(1, max_len, d_model), warning: empty leaves memory as it was, possibly 1e35 or nan
         self.pos_emb = nn.Parameter(torch.randn(1, max_len, d_model) * 0.02)  # (1, max_len, d_model)
         self.blocks = nn.ModuleList([Block(d_model, n_head, max_len) for _ in range(n_layer)])
         self.ln_f = nn.LayerNorm(d_model)
@@ -505,12 +516,13 @@ def train(model, steps=400, batch_size=64, lr=3e-3):
     opt = torch.optim.Adam(model.parameters(), lr=lr)
     for step in range(steps):
         seq = make_batch(batch_size, rng)  # (B, 13)
+        # bug 2: was model(seq), warning: without the shift every position is scored against its own input
         logits = model(seq[:, :-1])  # (B, 12, VOCAB), logits[:, t] predicts seq[:, t + 1]
         # only the reversed digits are scored
         answer_logits, answer = logits[:, -N_DIGITS:], seq[:, -N_DIGITS:]  # (B, N_DIGITS, VOCAB), (B, N_DIGITS)
         loss = F.cross_entropy(answer_logits.reshape(-1, VOCAB), answer.reshape(-1))
         opt.zero_grad()  # warning: before backward(), after it would erase the gradients
-        loss.backward()  # bug 2: this line was missing, without it no parameter gets a gradient
+        loss.backward()
         opt.step()
         if step % 100 == 0 or step == steps - 1:
             print(f"step {step:3d}  loss {loss.item():.4f}")
@@ -610,6 +622,63 @@ assert naive.isnan().any() and torch.equal(row.softmax(dim=-1), torch.tensor([[0
 prompts = seq[:, :N_DIGITS + 1]
 assert torch.equal(generate(model, prompts, N_DIGITS, use_cache=True), generate(model, prompts, N_DIGITS))
 assert torch.equal(generate(model, prompts, N_DIGITS, use_cache=True), seq)
+
+# Part 1: the symptoms of the table, reproduced by putting the planted bugs back into the fixed model
+import types
+
+
+def planted_attention(self, x, cache=None, layer=0):
+    # SelfAttention.forward as given, with bug 3 (v for y) and bug 4 (the fill value) switchable
+    T = x.shape[1]
+    q, k, v = self.split_heads(self.w_q(x)), self.split_heads(self.w_k(x)), self.split_heads(self.w_v(x))
+    scores = q @ k.transpose(-1, -2) / self.d_head ** 0.5  # (B, n_head, T, T)
+    scores = scores.masked_fill(~self.visible[:T, :T], self.fill)
+    y = scores.softmax(dim=-1) @ v  # (B, n_head, T, d_head)
+    return self.w_o((v if self.v_typo else y).transpose(1, 2).flatten(-2))
+
+
+def symptoms(garbage_pos, no_shift, v_typo, fill, steps=200, backward=True):
+    torch.manual_seed(0)
+    net = TinyGPT()
+    if garbage_pos:
+        with torch.no_grad():
+            net.pos_emb.fill_(3e35)  # the order of magnitude torch.empty returned in one run
+    for block in net.blocks:
+        block.attn.v_typo, block.attn.fill = v_typo, fill
+        block.attn.forward = types.MethodType(planted_attention, block.attn)
+    opt = torch.optim.Adam(net.parameters(), lr=3e-3)
+    rng = torch.Generator().manual_seed(0)
+    losses = []
+    for _ in range(steps):
+        seq = make_batch(64, rng)
+        logits = net(seq) if no_shift else net(seq[:, :-1])  # bug 2 feeds the whole sequence
+        loss = F.cross_entropy(logits[:, -N_DIGITS:].reshape(-1, VOCAB), seq[:, -N_DIGITS:].reshape(-1))
+        opt.zero_grad()
+        if backward:
+            loss.backward()
+        opt.step()
+        losses.append(loss.item())
+    with torch.no_grad():
+        seq = make_batch(500, torch.Generator().manual_seed(1))
+        a, b = seq[:, :-1].clone(), seq[:, :-1].clone()
+        b[:, -1] = (b[:, -1] + 1) % 10
+        test1 = torch.allclose(net(a)[:, :-1], net(b)[:, :-1], atol=1e-5)
+        accuracy = (generate(net, seq[:, :N_DIGITS + 1], N_DIGITS) == seq).all(dim=1).float().mean().item()
+    return losses, test1, accuracy
+
+
+NEG_INF = float("-inf")
+losses, test1, _ = symptoms(True, True, True, -1e-9, steps=3)  # none fixed
+assert all(l != l for l in losses) and not test1  # nan from the first step on
+losses, test1, accuracy = symptoms(False, True, True, -1e-9)  # bug 1 fixed
+assert losses[-1] < 0.05 and test1 and accuracy == 0.0  # too good a loss, and no right answer
+losses, test1, _ = symptoms(False, False, True, -1e-9)  # bugs 1, 2 fixed
+assert min(losses) > 2.2 and test1  # stuck near ln 10, test 1 passes for the wrong reason
+losses, test1, _ = symptoms(False, False, False, -1e-9)  # bugs 1, 2, 3 fixed
+assert losses[-1] < 1.0 and not test1
+assert symptoms(False, False, False, 0.0, steps=0)[1] is False  # a fill value of 0 leaks just the same
+losses, _, _ = symptoms(False, False, False, NEG_INF, steps=20, backward=False)  # no backward(): nothing moves
+assert min(losses) > 2.4
 ```
 
 </details>
