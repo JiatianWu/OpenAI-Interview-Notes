@@ -3,589 +3,562 @@
 [English](README.md) · [中文](README.zh.md)
 
 <!-- meta:begin -->
-| 题型 | 优先级 | 难度 | 岗位 | 考点 | 形式 |
-| --- | --- | --- | --- | --- | --- |
-| ML 编程 · Python | ★★★★☆ | 中等 | MLE · RS · RE | label-noise, evaluation, f1, auroc, numpy | 4 个部分 |
+| 题型 | 优先级 | 难度 | 岗位 | 考点 | 形式 | 轮次 |
+| --- | --- | --- | --- | --- | --- | --- |
+| ML 数据分析 · pandas | ★★★★☆ | 中等 | MLE · RS · RE | label-noise, pandas, groupby, dawid-skene, f1, auroc | 3 个部分 / 60 分钟 | 电话面 · 现场面 |
 <!-- meta:end -->
 
 ## 题目
 
-这是一个二分类问题，每个样本的真实类别取值于 `{0, 1}`。`X_train` 是形状为 `(2000, 30)` 的浮点数组，
-每一行是一个训练样本，它们的真实类别没有给出。取而代之的是 $A = 6$ 个标注者给它们打的分：`scores` 是形状为
-`(2000, 6)` 的浮点数组，`scores[i, j]` 是标注者 `j` 认为样本 `i` 属于类别 1 的置信度（confidence），取值于
-$[0, 1]$ 并以 0.1 为步长记录；如果标注者 `j` 没有给样本 `i` 打分，则为 `nan`。每个样本至少有一个分数。
-训练样本中有一个子集带有可信的标签，称为*金标准样本*（gold items）：形状为 `(300,)` 的 `gold_idx` 是它们的
-行下标，`y_gold` 是它们的真实类别，而且每个标注者都给每个金标准样本打了分。`X_test` 和 `y_test`，形状分别为
-`(1000, 30)` 和 `(1000,)`，是一个留出的测试集及其真实类别。标注者中有少数不可靠：有的打分接近随机，
-有的系统性地偏向某一个类别。
+这是一个二分类任务：$`n = 2000`$ 个训练样本，真实类别取值于 `{0, 1}`，其中约 16% 为 1。训练样本的真实类别
+没有给出，也没有任何样本带专家标签。取而代之的是 $A = 20$ 个众包标注者（crowd annotators）给出的标签，每个
+样本由 3 到 5 个不同的标注者标注。数据是三个 pandas DataFrame：
+
+- `features`：每个训练样本一行，列为 `item_id`（0 到 1999）和 `x0` 到 `x9`；
+- `labels`：每个标签一行，即*长表*（long form），列为 `item_id`、`annotator_id`（如 `"a07"`）和取值于
+  `{0, 1}` 的 `label`；共 $L$ 行，约 8000 行，同一个（样本，标注者）对不会出现两次；
+- `test`：2000 个留出样本，列为 `x0` 到 `x9` 及其真实类别 `label`。
+
+标注者分为若干质量档次，但档次没有给出：大多数标得好或比较好，有的随机乱标，有的几乎总是回答 0。模型是给定的，
+当作黑盒使用：`train_and_eval(train, features, test)` 接收一个训练集，每个训练样例一行，列为 `item_id`、
+`label`，以及可选的 `weight`（同一个样本可以出现在多行中）；它拼接特征、拟合逻辑回归，并返回在测试集上以
+0.5 为切点的准确率（accuracy）、精确率（precision）、召回率（recall）和 F1 分数（F1 score），以及 AUROC。
+任务是只通过改变训练集来提升这些返回的指标。
 
 ```python
 import numpy as np
-from sklearn.datasets import make_classification
+import pandas as pd
 from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score, roc_auc_score
 
-N_TRAIN, N_TEST, N_FEATURES, N_ANNOTATORS, N_GOLD = 2000, 1000, 30, 6, 300
+N_TRAIN, N_TEST, N_FEATURES, N_ANNOTATORS = 2000, 2000, 10, 20
+FEATURE_COLS = [f"x{k}" for k in range(N_FEATURES)]
 
 
 def make_dataset(seed):
-    """Returns (X_train, scores, gold_idx, y_gold, X_test, y_test, y_train_true), built deterministically
-    from seed. scores: (2000, 6) in [0, 1], nan where an annotator did not score an item. gold_idx and
-    y_gold: (300,). y_train_true: (2000,), the true class of every training item; use it only to check
-    an answer, never to build a label."""
+    """Returns (features, labels, test, truth), built deterministically from seed.
+    features: one row per training item, columns item_id, x0..x9. labels: one row per (item, annotator)
+    label, columns item_id, annotator_id, label. test: columns x0..x9, label. truth: the hidden true
+    class of every training item and the hidden tier of every annotator; use it only to check an
+    answer, never to build a label."""
     rng = np.random.default_rng(seed)
-    X, y = make_classification(n_samples=N_TRAIN + N_TEST, n_features=N_FEATURES, n_informative=20,
-                               n_redundant=5, n_clusters_per_class=2, class_sep=1.6, flip_y=0.01,
-                               random_state=seed)
-    X_train, X_test = X[:N_TRAIN], X[N_TRAIN:]
-    y_train, y_test = y[:N_TRAIN], y[N_TRAIN:]
+    X = rng.normal(size=(N_TRAIN + N_TEST, N_FEATURES))
+    direction = rng.normal(size=N_FEATURES)
+    direction /= np.linalg.norm(direction)
+    y = (rng.random(N_TRAIN + N_TEST) < 1 / (1 + np.exp(-6 * (X @ direction - 1.05)))).astype(int)  # (n_total,), about 16% are 1
+    features = pd.DataFrame(X[:N_TRAIN], columns=FEATURE_COLS)
+    features.insert(0, "item_id", np.arange(N_TRAIN))
+    test = pd.DataFrame(X[N_TRAIN:], columns=FEATURE_COLS).assign(label=y[N_TRAIN:])
+    y_train = y[:N_TRAIN]
 
-    # annotator j sees the class through gaussian noise, and its confidence is the sigmoid of what it sees
-    strength = np.array([2.0, 1.7, 1.4, 1.2, 1.7, 1.7])  # (A,)
-    offset = np.array([0.0, 0.0, 0.0, 0.0, 0.0, -2.5])  # (A,), warning: annotator 5 is shifted towards 0
-    latent = (2 * y_train[:, None] - 1) * strength + offset + rng.normal(size=(N_TRAIN, N_ANNOTATORS))  # (n, A)
-    scores = np.round(1 / (1 + np.exp(-latent)), 1)  # (n, A), in steps of 0.1
-    spam = rng.random(N_TRAIN) < 0.8  # (n,), warning: annotator 4 answers at random on 80% of the items
-    scores[spam, 4] = rng.integers(0, 11, size=spam.sum()) / 10
-
-    # every item is scored by 1 to 3 annotators, every gold item by all of them
-    gold_idx = rng.choice(N_TRAIN, size=N_GOLD, replace=False)  # (g,)
-    scored = np.zeros((N_TRAIN, N_ANNOTATORS), dtype=bool)  # (n, A)
+    # four tiers of annotators; the bad ones label twice as many items
+    tier = rng.permutation(["good"] * 8 + ["mid"] * 7 + ["random"] * 3 + ["lazy"] * 2)
+    annotator_ids = np.array([f"a{j:02d}" for j in range(N_ANNOTATORS)])
+    volume = np.where(np.isin(tier, ["random", "lazy"]), 2.0, 1.0)
+    item, ann = [], []
     for i in range(N_TRAIN):
-        scored[i, rng.choice(N_ANNOTATORS, size=rng.integers(1, 4), replace=False)] = True
-    scored[gold_idx] = True
-    scores[~scored] = np.nan
-    return X_train, scores, gold_idx, y_train[gold_idx], X_test, y_test, y_train
+        chosen = rng.choice(N_ANNOTATORS, size=rng.integers(3, 6), replace=False, p=volume / volume.sum())
+        item += [i] * len(chosen)
+        ann += list(chosen)
+    item, ann = np.array(item), np.array(ann)
+    true_class, t, u = y_train[item], tier[ann], rng.random(len(item))
+    flip = np.select([t == "good", t == "mid"], [0.08, np.where(true_class == 1, 0.35, 0.12)], 0.0)
+    label = np.where(u < flip, 1 - true_class, true_class)  # good: 8% wrong, mid: 35% of the 1s and 12% of the 0s wrong
+    label = np.where(t == "random", (u < 0.5).astype(int), label)  # random: a coin
+    label = np.where(t == "lazy", (u < 0.03).astype(int), label)  # lazy: almost always 0
+    labels = pd.DataFrame({"item_id": item, "annotator_id": annotator_ids[ann], "label": label})
+    truth = {"y_train": pd.Series(y_train, name="label"), "tier": pd.Series(tier, index=annotator_ids)}
+    return features, labels, test, truth
+
+
+def train_and_eval(train: pd.DataFrame, features: pd.DataFrame, test: pd.DataFrame) -> dict[str, float]:
+    """Given. train: one row per training example, columns item_id, label and optionally weight
+    (an item may appear in several rows). Fits a logistic regression on the features of the items and
+    returns its metrics on the test set, at the cut 0.5 except for auroc."""
+    data = train.merge(features, on="item_id", how="left", validate="many_to_one")
+    weight = data["weight"].to_numpy() if "weight" in data else None
+    clf = LogisticRegression(max_iter=1000).fit(data[FEATURE_COLS].to_numpy(), data["label"].to_numpy(),
+                                                sample_weight=weight)
+    prob = clf.predict_proba(test[FEATURE_COLS].to_numpy())[:, 1]
+    pred = (prob >= 0.5).astype(int)
+    y = test["label"].to_numpy()
+    return {"accuracy": accuracy_score(y, pred), "precision": precision_score(y, pred, zero_division=0.0),
+            "recall": recall_score(y, pred), "f1": f1_score(y, pred), "auroc": roc_auc_score(y, prob)}
 ```
 
-分数 $s$ 在*阈值*（threshold）$`t`$ 下的*硬标签*（hard label）定义为：$`s \ge t`$ 时为 1，否则为 0；
-除非某个 Part 另有说明，阈值都取 0.5。把 $n$ 个样本的硬标签与真实类别对比，得到*真正例*（true positive，
-TP：类别 1，标签 1）、*假正例*（false positive，FP：类别 0，标签 1）和*假负例*（false negative，FN：
-类别 1，标签 0）。*精确率*（precision）是 TP / (TP + FP)，*召回率*（recall）是 TP / (TP + FN)，
-*F1 分数*（F1 score）是二者的调和平均：
+把硬预测与真实类别对比，得到*真正例*（true positive，TP：类别 1，预测 1）、*假正例*（false positive，FP：
+类别 0，预测 1）和*假负例*（false negative，FN：类别 1，预测 0）。*精确率*是 TP / (TP + FP)，*召回率*是
+TP / (TP + FN)，*F1 分数*是二者的调和平均，即 2 TP / (2 TP + FP + FN)。*AUROC*（ROC 曲线下面积）是随机
+抽一个类别 1 的样本和一个类别 0 的样本时，前者预测概率更高的概率，平局算一半。
 
-```math
-F_1 = \frac{2 \cdot \mathrm{precision} \cdot \mathrm{recall}}{\mathrm{precision} + \mathrm{recall}} = \frac{2\,\mathrm{TP}}{2\,\mathrm{TP} + \mathrm{FP} + \mathrm{FN}} .
-```
-
-使用右边的形式。它只在 TP = FP = FN = 0（没有类别 1 的样本，也没有标签 1）时没有定义，此时返回 `nan`。
-
-*AUROC*（area under the receiver operating characteristic curve，ROC 曲线下面积）的定义如下：给定分数
-$s_0, \dots, s_{n-1}$ 和真实类别 $y_0, \dots, y_{n-1}$，其中有 $P$ 个类别 1 的样本（*正例*，positives）和
-$N$ 个类别 0 的样本（*负例*，negatives），AUROC 是所有（正例，负例）对中正例分数更高的比例，平局算一半：
-
-```math
-\mathrm{AUROC} = \frac{1}{P N} \sum_{i \,:\, y_i = 1} \; \sum_{k \,:\, y_k = 0} \Bigl( \mathbb{1}[s_i > s_k] + \tfrac{1}{2} \, \mathbb{1}[s_i = s_k] \Bigr) .
-```
-
-它等于真正例率 TP / $P$ 对假正例率 FP / $N$ 这条曲线下的面积，曲线由阈值从高于最大分数一直降到最小分数的
-过程描出。当 $P = 0$ 或 $N = 0$ 时它没有定义，此时返回 `nan`。
-
-下面的例子都用这个 12 个样本、4 个标注者的矩阵，其中 `-` 表示 `nan`；样本 0 到 7 是金标准样本，最后一列是
-它们的真实类别。
+示例使用下面这张 6 个样本、4 个标注者的表，这里以宽表展示；`labels` 中它是 20 行。
 
 ```text
-item   ann0  ann1  ann2  ann3   gold
-  0     0.9   0.8   0.9   0.4    1
-  1     0.8   0.9   0.6   0.3    1
-  2     0.7   0.4   0.2   0.3    1
-  3     0.6   0.7   0.0   0.2    1
-  4     0.6   0.2   0.8   0.1    0
-  5     0.3   0.5   0.4   0.1    0
-  6     0.2   0.1   0.3   0.0    0
-  7     0.1   0.0   0.1   0.0    0
-  8      -     -    0.7    -
-  9     0.7    -     -    0.3
- 10      -    0.3   0.6    -
- 11     0.5    -     -    0.3
+item    a   b   c   d
+  0     1   1   1   0
+  1     0   0   1   0
+  2     1   1   -   0
+  3     0   -   0   0
+  4     -   1   0   0
+  5     0   0   -   0
 ```
 
-### Part 1 —— 在金标准样本上评估每个标注者
+### Part 1 — 探索标签，并在没有金标准标签的情况下给每个标注者打分
 
-**(a)** 实现硬标签在给定阈值下的 F1 分数。
+**(a)** 汇总每个标注者：它给出的标签数，以及其中为 1 的比例。
 
-**(b)** 按定义实现 AUROC，把每个正例与每个负例比较一次。
-
-**(c)** 用秩（rank）在 $O(n \log n)$ 时间内算出同一个 AUROC。一个分数的*秩*是把 $n$ 个分数按升序排列后
-它所在的位置（从 1 到 $n$）；并列的分数都取它们所占位置的平均值。
-
-**(d)** 找出使某个标注者在金标准样本上 F1 分数最大的阈值：把它的每个不同的分数值都当作阈值试一遍，保留最好的
-那个，并列时取最小的。
-
-然后说明一个标注者的（0.5 处的 F1，AUROC）这一对数值说明了它的什么情况，以及什么时候应该丢弃它的标签，
-而不是给它换一个阈值。
+**(b)** 用与同伴（peers）的一致率给每个标注者打分。对一行（样本 $i$，标注者 $j$，标签 $l$），*同伴*是样本
+$i$ 的其他标签；如果其中超过一半为 1，*同伴多数*（peer majority）为 1，少于一半为 1 则为 0；同伴打平或
+没有同伴的行不计入。$`j`$ 的*一致率*（agreement）是它剩下的行中 $l$ 等于同伴多数的比例。*平衡一致率*
+（balanced agreement）是两个这样的比例的平均：一个在同伴多数为 0 的行上计算，一个在同伴多数为 1 的行上
+计算；两者之一为空时它是 `nan`。
 
 ```py
-def f1_at_threshold(y_true: np.ndarray, score: np.ndarray, threshold: float = 0.5) -> float:
-    """y_true: (n,) int in {0, 1}. score: (n,) float. Returns the F1 score of the hard labels
-    score >= threshold, or nan when TP + FP + FN == 0."""
+def annotator_summary(labels: pd.DataFrame) -> pd.DataFrame:
+    """labels: columns item_id, annotator_id, label. Returns one row per annotator, indexed by
+    annotator_id in sorted order, with columns n_labels and pos_rate (the fraction of its labels that are 1)."""
 
-def auroc_pairwise(y_true: np.ndarray, score: np.ndarray) -> float:
-    """Returns the AUROC of score against y_true by comparing all P * N (positive, negative) pairs,
-    or nan when P == 0 or N == 0."""
-
-def auroc_rank(y_true: np.ndarray, score: np.ndarray) -> float:
-    """Same contract as auroc_pairwise, in O(n log n) time."""
-
-def best_threshold(y_true: np.ndarray, score: np.ndarray) -> float:
-    """Returns the t among the distinct values of score that maximises f1_at_threshold(y_true, score, t),
-    the smallest such t on a tie."""
+def peer_agreement(labels: pd.DataFrame) -> pd.DataFrame:
+    """labels: columns item_id, annotator_id, label. Returns one row per annotator, indexed by
+    annotator_id in sorted order, with columns n_compared, agreement and balanced_agreement, nan where
+    undefined."""
 ```
 
-在例子的金标准样本上：
+在示例上，`annotator_summary` 对 `a` 到 `d` 给出 `n_labels` = (5, 5, 4, 6) 和 `pos_rate` = (0.4, 0.6,
+0.5, 0.0)，`peer_agreement` 给出：
 
-| 标注者 | 0.5 处的 F1 | AUROC | `best_threshold` | 该阈值处的 F1 |
-| --- | --- | --- | --- | --- |
-| 0 | 8/9 ≈ 0.889 | 15.5/16 ≈ 0.969 | 0.6 | 8/9 ≈ 0.889 |
-| 1 | 6/8 = 0.75 | 15/16 ≈ 0.938 | 0.4 | 8/9 ≈ 0.889 |
-| 2 | 4/7 ≈ 0.571 | 8/16 = 0.5 | 0.0 | 8/12 ≈ 0.667 |
-| 3 | 0 | 16/16 = 1 | 0.2 | 1 |
+| 标注者 | `n_compared` | `agreement` | `balanced_agreement` |
+| --- | --- | --- | --- |
+| a | 4 | 1 | 1 |
+| b | 4 | 3/4 | (1 + 2/3) / 2 = 5/6 |
+| c | 3 | 2/3 | (1/2 + 1) / 2 = 3/4 |
+| d | 5 | 3/5 | (1 + 0) / 2 = 1/2 |
 
-以标注者 0 为例：0.5 处的硬标签是 `[1, 1, 1, 1, 1, 0, 0, 0]`，所以 TP = 4、FP = 1、FN = 0，F1 = 8/9。
-计算 AUROC 时，分数为 0.6 的正例与分数为 0.6 的负例打平，并胜过其余三个负例；另外三个正例胜过全部四个负例：
-(4 + 4 + 4 + 3.5) / 16。排序后，八个分数 0.1、0.2、0.3、0.6、0.6、0.7、0.8、0.9 的秩依次是
-1、2、3、4.5、4.5、6、7、8，正例占据的秩是 8、7、6 和 4.5。
+对样本 0 上的 `d`，同伴 `a`、`b`、`c` 都说 1，所以 `d` 的 0 不一致。在样本 2 上，`a` 的同伴是 `b`（1）和
+`d`（0），打平，所以 `a` 的这一行不计入。`d` 在同伴多数为 0 的三行（样本 1、3、5）上全部一致，在同伴多数为
+1 的两行（样本 0 和 2）上全不一致。
 
-### Part 2 —— 聚合投票，在没有金标准时给标注者打分
+### Part 2 — 清洗训练集，并与基线比较
 
-**(a)** 实现加权投票。每个给样本 `i` 打过分的标注者 `j`，按它自己的阈值 `thresholds[j]` 投出它的硬标签，
-权重为 `weights[j]`（`weights` 为 `None` 时每个标注者的权重都是 1）。如果投 1 的总权重严格大于投 0 的总权重，
-样本得到标签 1，否则得到标签 0，所以平局归 0。投票者总权重为 0 的样本没有标签。
+**(a)** 实现多数投票（majority vote）：每个样本一行，样本的标签中超过一半为 1 则标签为 1，少于一半为 1 则为
+0；标签打平的样本被丢弃。
 
-**(b)** 不用金标准给标注者打分。标注者 `j` 的*同伴参照*（peer reference）是其余各列（各自按自己的阈值）
-不加权的 `aggregate_labels`。`j` 的*同伴 AUROC*（peer AUROC）是 `j` 的分数相对于它的同伴参照的 AUROC，
-只在 `j` 打过分、且有同伴参照的样本上计算。
+**(b)** 实现清洗：丢弃平衡一致率低于 `min_balanced`（或为 `nan`）的每个标注者，再对剩下的标签做多数投票。
 
-**(c)** 当 `metric[j]` 比 `metric` 的 `A` 个值的均值低出一个标准差以上时，标记标注者 `j`（标准差取总体
-标准差，即 `np.std` 的算法）。
+**(c)** *基线*（baseline）把 `labels` 本身传给 `train_and_eval`，每个标签一行训练数据。在测试集上把它与全体
+标注者的多数投票以及清洗后的训练集比较。选择要报告的指标并说明原因，并说明每个训练集保留了多少训练样本。
 
 ```py
-def aggregate_labels(scores: np.ndarray, thresholds: np.ndarray,
-                     weights: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
-    """scores: (n, A), nan where missing. thresholds: (A,). weights: (A,) or None (all ones).
-    Returns (labels, has_label), both (n,): labels[i] is 1 iff the weight voting 1 is strictly larger
-    than the weight voting 0; has_label[i] is False iff the voters of item i have total weight 0."""
+def majority_vote(labels: pd.DataFrame) -> pd.DataFrame:
+    """labels: columns item_id, annotator_id, label. Returns one row per item that has a strict
+    majority, columns item_id and label, sorted by item_id."""
 
-def peer_auroc(scores: np.ndarray, thresholds: np.ndarray) -> np.ndarray:
-    """scores: (n, A), nan where missing. thresholds: (A,). Returns the peer AUROC of every annotator,
-    shape (A,), nan where it is undefined."""
-
-def flag_annotators(metric: np.ndarray) -> np.ndarray:
-    """metric: (A,). Returns (A,) bool, True where metric[j] < mean(metric) - std(metric)."""
+def clean_labels(labels: pd.DataFrame, min_balanced: float = 0.6) -> pd.DataFrame:
+    """Drops every annotator whose balanced_agreement is below min_balanced or nan, then returns the
+    majority_vote of the remaining labels."""
 ```
 
-所有阈值都取 0.5 时，`aggregate_labels` 在例子上返回 `[1, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]`；
-样本 3、4、9、10、11 是平局。`peer_auroc` 返回约 `[1.0, 0.70, 0.58, 0.83]`；无论用这些值，还是用 Part 1
-的金标准 AUROC，`flag_annotators` 都只标记标注者 2。
+在示例上，`majority_vote` 给样本 0 到 5 标上 `[1, 0, 1, 0, 0, 0]`；样本 4 由标签 1、0、0 得到 0。
+`clean_labels` 丢弃平衡一致率为 1/2 的 `d`，返回样本 0、1、2、3、5，标签为 `[1, 0, 1, 0, 0]`：样本 4 只剩
+`b`（1）和 `c`（0），打平，被丢弃。
 
-### Part 3 —— 过滤、重设阈值、重新训练
+### Part 3 — 用 EM 估计每个标注者的混淆矩阵
 
-实现 `select_annotators`：对各标注者在金标准样本上的 AUROC 应用 `flag_annotators`，以此标记标注者；没有被
-标记的标注者取 Part 1(d) 在金标准样本上找到的阈值，被标记的取阈值 0.5。然后丢弃被标记的列，把剩下的列按各自
-的阈值聚合，再丢弃没有得到标签的样本。在剩下的 `(X_train, label)` 数据对上训练
-`sklearn.linear_model.LogisticRegression(max_iter=2000)`，并在测试集上用三个数评估它：硬标签
-`predict_proba(X_test)[:, 1] >= 0.5` 的准确率和 F1 分数，以及 `predict_proba(X_test)[:, 1]` 的 AUROC。
-把它与一个基线比较：基线用同样的方式训练，标签是全部六个标注者在阈值 0.5 下由 `aggregate_labels` 得到的。
+用*灵敏度*（sensitivity）$`\alpha_j = P(\text{label } 1 \mid y = 1)`$ 和*特异度*（specificity）
+$\beta_j = P(\text{label } 0 \mid y = 0)$ 刻画标注者 $j$，假设在给定真实类别 $y$ 时各标签相互独立，类别的
+先验为 $\pi = P(y = 1)$。一个样本的*证据*（evidence）是它的标签的对数似然比，
+$\log P(\text{labels} \mid y = 1) - \log P(\text{labels} \mid y = 0)$。
+
+**(a)** 对给定的 $\alpha_j$、$`\beta_j`$，计算每个样本的证据。
+
+**(b)** 实现 Dawid 和 Skene 的期望最大化（expectation–maximisation，EM）估计。从
+$p_i$ = 样本 $i$ 的标签中 1 的比例出发，然后反复：估计
+$\alpha_j = (\sum p_i l + 1) / (\sum p_i + 2)$ 和
+$\beta_j = (\sum (1 - p_i)(1 - l) + 1) / (\sum (1 - p_i) + 2)$，求和遍历 $j$ 的所有行，$`l`$ 是该行的标签，
+$\pi$ 取 $p_i$ 的平均；然后令 $p_i = P(y_i = 1 \mid \text{labels of } i)$。当没有任何 $p_i$ 的变化达到
+`tol` 或 `n_iter` 轮用完时停止。
+
+**(c)** 构造一个包含所有样本的训练集：证据为正的样本标签为 1，否则为 0，权重为 $\lvert \tanh(e / 2) \rvert$，
+其中 $e$ 是证据。把它与 Part 2 比较，并与改用 $p_i > 0.5$ 给每个样本打标签的做法比较。
 
 ```py
-def select_annotators(scores_gold: np.ndarray, y_gold: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """scores_gold: (g, A), no nan. y_gold: (g,). Returns (flagged, thresholds), both (A,): flagged by
-    flag_annotators on the gold AUROCs; thresholds[j] is best_threshold on the gold items if j is not
-    flagged, 0.5 if it is."""
+def item_evidence(labels: pd.DataFrame, annotators: pd.DataFrame) -> pd.Series:
+    """labels: columns item_id, annotator_id, label. annotators: indexed by annotator_id, columns
+    sensitivity and specificity, each in (0, 1). Returns the evidence of every item, indexed by item_id."""
 
-def fit_and_evaluate(X_train: np.ndarray, labels: np.ndarray, has_label: np.ndarray,
-                     X_test: np.ndarray, y_test: np.ndarray) -> tuple[float, float, float]:
-    """Fits LogisticRegression(max_iter=2000) on X_train[has_label], labels[has_label]. Returns
-    (accuracy, F1, AUROC) on the test set: accuracy and F1 of the hard labels predict_proba[:, 1] >= 0.5,
-    AUROC of predict_proba[:, 1]."""
+def dawid_skene(labels: pd.DataFrame, n_iter: int = 200, tol: float = 1e-4
+                ) -> tuple[pd.DataFrame, pd.DataFrame, float]:
+    """labels: columns item_id, annotator_id, label. Returns (items, annotators, prior): items indexed by
+    item_id with columns evidence and posterior, annotators indexed by annotator_id with columns
+    sensitivity and specificity, prior the estimate of P(y = 1)."""
+
+def ds_training_set(labels: pd.DataFrame) -> pd.DataFrame:
+    """Returns one row per item, columns item_id, label = 1 if evidence > 0 else 0, and
+    weight = |tanh(evidence / 2)|, sorted by item_id."""
 ```
 
-在例子上，`select_annotators` 标记 `[False, False, True, False]`，返回阈值 `[0.6, 0.4, 0.5, 0.2]`。
-把第 0、1、3 列按各自的阈值聚合后，样本 0 到 3 和样本 9 得到标签 1，样本 4 到 7、10 和 11 得到标签 0：
-样本 2、3 现在与金标准标签一致，而只有标注者 2 打过分的样本 8 没有标签。
-
-### Part 4 —— 不丢样本的加权投票
-
-丢弃一列，也会丢掉所有只被被丢弃的标注者打过分的样本。改为保留全部六列，沿用 Part 3 的阈值，并给投票加权。
-假设标注者 `j` 的硬标签以概率 $r_j$ 等于真实类别，且与其他标注者相互独立，两个类别的先验概率相等。推导出
-权重 $w_j$，使得 `aggregate_labels(scores, thresholds, w)` 对每个样本返回给定其投票后更可能的那个类别，并实现
-它；对 $r_j \le 0.5$ 的标注者权重取 0。在金标准样本上用加一平滑（add-one smoothing）估计
-$r_j = (c_j + 1) / (g + 2)$，其中 $c_j$ 是标注者 `j` 的硬标签等于金标准标签的金标准样本数，而 $g$ 是金标准
-样本总数。按 Part 3 的方式训练、评估，并比较两条流水线：测试指标，以及有标签的训练样本数。
-
-```py
-def reliability_weights(r: np.ndarray) -> np.ndarray:
-    """r: (A,), each in (0, 1). Returns the weights, shape (A,), each >= 0 and 0 where r <= 0.5."""
-```
-
-在例子上 $r = (0.8, 0.8, 0.6, 0.9)$，`reliability_weights` 返回约 `[1.39, 1.39, 0.41, 2.20]`。用这些权重
-聚合全部四列得到 `[1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 0, 1]`：样本 8 保住了标签；样本 11 上标注者 0 投 0、
-标注者 3 投 1，现在归标注者 3，而不再是平局。
+在示例上，取 `a` 和 `b` 的 $(\alpha, \beta)$ = (0.9, 0.9)，`c` 为 (0.6, 0.8)，`d` 为 (0.05, 0.95)，样本 4
+的证据是 $\log(0.9 / 0.1) + \log(0.4 / 0.8) + \log(0.95 / 0.95) = \log 9 - \log 2 \approx 1.50$：`b` 的
+1 压过了 `c` 的 0，而 `d` 的 0 毫无分量。六个样本的证据分别是 $2\log 9 + \log 3$、$`\log 3 - 2\log 9`$、
+$2\log 9$、$`-\log 9 - \log 2`$、$`\log 9 - \log 2`$ 和 $-2\log 9$，因此标签为 `[1, 0, 1, 0, 1, 0]`。
 
 ## 参考解答
 
 <details>
 <summary>展开参考解答</summary>
 
-有两点值得向面试官确认：F1 和 AUROC 是对每个标注者相对金标准计算，还是对最终的分类器计算，或者两者都要
-（本文两者都做，分别在 Part 1 和 Part 3）；以及指标没有定义时返回什么（本文返回 `nan`，而 scikit-learn 的
-`f1_score` 会返回 0 并给出警告，`roc_auc_score` 会直接报错）。
+值得先和面试官确认两点：以哪个指标为准（这里是类别 1 的 F1，见 Part 2），以及允许丢掉多少数据；Part 2
+保留约 91% 的样本，Part 3 保留全部样本。
 
 ### Part 1
 
-**(a)** F1 只需要混淆矩阵中的三个格子。$`2\,\mathrm{TP} / (2\,\mathrm{TP} + \mathrm{FP} + \mathrm{FN})`$
-这种写法在没有任何标签 1 时（此时精确率是 0/0）仍有定义，并且对一个在含有正例的金标准样本上从不说 1 的标注者
-给出 0。
+**(a)** 一次 `groupby` 加命名聚合（named aggregation）即可。
+
+**(b)** 把标注者 $j$ 排除在它自己的参照之外很重要：一个样本有三个标签时，只要有一个同伴同意 $j$，包含 $j$
+的多数就会与 $j$ 一致。用样本总数减去本行自己的标签，借助 `transform` 一次就得到每一行的同伴计数，不必对每个
+标注者各扫一遍。
+
+需要平衡版本，是因为类别不平衡。一个总说 0 的标注者在所有同伴多数为 0 的样本上都与同伴一致，这类样本约占
+84%，于是按普通一致率它能排进好标注者之列。它的平衡一致率则是 1/2，即抛硬币的水平，与类别比例无关。
 
 ```python
-def f1_at_threshold(y_true: np.ndarray, score: np.ndarray, threshold: float = 0.5) -> float:
-    """y_true: (n,) int in {0, 1}. score: (n,) float. Returns the F1 score of the hard labels
-    score >= threshold, or nan when TP + FP + FN == 0."""
-    # we count three cells of the confusion matrix as sums of products of 0/1 arrays
-    # f1 = 2 * precision * recall / (precision + recall) = 2TP / (2TP + FP + FN),
-    # and the right-hand side stays defined when nothing is labelled 1 (precision = 0/0)
-    pred = (score >= threshold).astype(int)  # (n,), warning: >=, a score equal to the threshold is a 1
-    tp = np.sum(pred * y_true)
-    fp = np.sum(pred * (1 - y_true))
-    fn = np.sum((1 - pred) * y_true)
-    if tp + fp + fn == 0:
-        return np.nan  # no item of class 1 and no label 1, f1 is 0/0
-    return 2 * tp / (2 * tp + fp + fn)
+def annotator_summary(labels: pd.DataFrame) -> pd.DataFrame:
+    """labels: columns item_id, annotator_id, label. Returns one row per annotator, indexed by
+    annotator_id in sorted order, with columns n_labels and pos_rate (the fraction of its labels that are 1)."""
+    return labels.groupby("annotator_id")["label"].agg(n_labels="size", pos_rate="mean")  # (L, 3) => (A, 2)
+
+
+def peer_agreement(labels: pd.DataFrame) -> pd.DataFrame:
+    """labels: columns item_id, annotator_id, label. Returns one row per annotator, indexed by
+    annotator_id in sorted order, with columns n_compared, agreement and balanced_agreement, nan where
+    undefined."""
+    # the peers of a row are the other labels of its item, so we take the item's totals
+    # and subtract the row's own label instead of looping over annotators
+    per_item = labels.groupby("item_id")["label"]
+    n_peers = per_item.transform("size") - 1  # (L,)
+    peer_ones = per_item.transform("sum") - labels["label"]  # (L,), warning: without the subtraction j votes with its peers
+    # 2 * ones - n_peers is > 0 for a peer majority of 1, < 0 for one of 0, and 0 for a tie or no peer
+    margin = 2 * peer_ones - n_peers  # (L,)
+    rows = labels[margin != 0].assign(peer=(margin[margin != 0] > 0).astype(int))  # (L', 4)
+    rows["agree"] = rows["label"] == rows["peer"]  # (L',)
+    out = rows.groupby("annotator_id")["agree"].agg(n_compared="size", agreement="mean")  # (A, 2)
+    # balanced: the agreement on the rows the peers call 0 and on those they call 1, averaged
+    per_class = rows.groupby(["annotator_id", "peer"])["agree"].mean().unstack().reindex(columns=[0, 1])  # (A, 2)
+    out["balanced_agreement"] = per_class.mean(axis=1, skipna=False)  # warning: plain agreement rewards always saying 0
+    return out.reindex(sorted(labels["annotator_id"].unique()))  # an annotator never compared gets nan
 ```
 
-**(b)** 把 $P$ 个正例分数排成一列，把 $N$ 个负例分数排成一行，广播（broadcasting）一次就得到整张比较表，
-时间和内存都是 $O(PN)$。
-
-```python
-def auroc_pairwise(y_true: np.ndarray, score: np.ndarray) -> float:
-    """Returns the AUROC of score against y_true by comparing all P * N (positive, negative) pairs,
-    or nan when P == 0 or N == 0."""
-    pos = score[y_true == 1]  # (P,)
-    neg = score[y_true == 0]  # (N,)
-    if len(pos) == 0 or len(neg) == 0:
-        return np.nan  # warning: sklearn's roc_auc_score raises here
-    wins = pos[:, None] > neg[None, :]  # (P, 1) > (1, N) => (P, N)
-    ties = pos[:, None] == neg[None, :]  # (P, N)
-    return np.mean(wins + 0.5 * ties)  # (P, N) => (), the mean over the P * N pairs
-```
-
-**(c)** 排一次序就能代替这张表：正例的秩之和已经替每个正例数出了排在它下面的负例。结果就是 Mann–Whitney
-$U$ 统计量除以 $PN$；`np.unique` 一次调用就完成排序，并把并列的分数分成组。
-
-```python
-def auroc_rank(y_true: np.ndarray, score: np.ndarray) -> float:
-    """Same contract as auroc_pairwise, in O(n log n) time."""
-    n_pos = np.sum(y_true)
-    n_neg = len(y_true) - n_pos
-    if n_pos == 0 or n_neg == 0:
-        return np.nan
-    # we rank the n scores from 1 (smallest) to n, tied scores sharing the mean of their positions
-    # rank of a positive p = (# scores below p) + 1/2 * (# other scores tied with p) + 1
-    # its negative part, (# negatives below p) + 1/2 * (# negatives tied with p), is p's term in the pairwise sum U
-    # its positive part, summed over all positives, gives 1 per pair of positives (one is below the other,
-    # or 1/2 each on a tie), P(P - 1)/2 in total, plus the 1 of every positive itself, P in total
-    # so U = (sum of the ranks of the positives) - P(P + 1)/2, and AUROC = U / (P * N)
-    _, inverse, counts = np.unique(score, return_inverse=True, return_counts=True)  # (u,) sorted, (n,), (u,)
-    n_below = np.cumsum(counts) - counts  # (u,), scores strictly below each distinct value
-    mean_rank = n_below + (counts + 1) / 2  # (u,), c tied scores hold positions n_below + 1 .. n_below + c
-    rank = mean_rank[inverse]  # (u,) => (n,), warning: argsort of argsort ranks ties apart and breaks the 1/2
-    u_stat = np.sum(rank * y_true) - n_pos * (n_pos + 1) / 2
-    return u_stat / (n_pos * n_neg)
-```
-
-**(d)** 在两个相邻的不同分数之间，硬标签不变，F1 分数也就不变，所以只有这些不同的分数值值得当作阈值去试：
-对 $u$ 个不同的值是 $O(un)$，这里最多 11 个。
-
-```python
-def best_threshold(y_true: np.ndarray, score: np.ndarray) -> float:
-    """Returns the t among the distinct values of score that maximises f1_at_threshold(y_true, score, t),
-    the smallest such t on a tie."""
-    # we try every distinct score, since between two of them the hard labels do not change
-    candidates = np.unique(score)  # (u,), increasing
-    f1 = np.array([f1_at_threshold(y_true, score, t) for t in candidates])  # (u,), never nan: each t labels an item 1
-    return candidates[np.argmax(f1)]  # argmax keeps the first maximum, the smallest threshold
-```
-
-**怎么解读这一对数值。** AUROC 只取决于分数的顺序，F1 只取决于每个分数落在阈值的哪一边。
-
-- *AUROC 接近 0.5*：分数并没有按类别给样本排序，一个随机标注的标注者就会是这样，换什么阈值都救不回来。
-  丢弃它的标签，或者给它一个接近 0 的权重（Part 4）。只看 F1 发现不了它：把每个样本都标成 1 就能得到
-  F1 = $2P / (2P + N)$，类别平衡时是 2/3，这正是 `best_threshold` 为例子里的标注者 2 找到的结果（阈值 0.0）。
-- *AUROC 高、F1 低*：顺序是对的，只是切点错了；这是一个对分数尺度用法不同的标注者，它的阈值没有校准
-  （miscalibrated）。例子里的标注者 3 的 AUROC 为 1，0.5 处的 F1 为 0，而 0.2 处的 F1 为 1。应当在金标准
-  样本上为它重设阈值，而不是丢弃它：它是排序最好的标注者之一。
-- *两者都高*：保持原样。
-
-在 `seed=0` 时，金标准 AUROC 约为 `[1.00, 0.99, 0.97, 0.95, 0.56, 0.99]`，0.5 处的 F1 约为
-`[0.96, 0.97, 0.92, 0.90, 0.58, 0.49]`：标注者 4 大部分时候在随机标注，标注者 5 的排序和最好的标注者一样好，
-分数却很少达到 0.5。`best_threshold` 把它的阈值移到 0.1。
+在 `seed=0` 时，8035 个标签分布为每个样本 3 到 5 个。三个随机标注者的 `pos_rate` ≈ 0.5，两个偷懒的标注者
+≈ 0.03，其他标注者约为 0.2，所以单看汇总表就能把它们挑出来。按普通一致率，偷懒的标注者 `a07` 和 `a11` 得到
+0.81 和 0.85，落在中等标注者的区间（0.78 到 0.85）之内，也接近好标注者（0.83 到 0.88）；按平衡一致率，五个
+差标注者落在 0.49 到 0.54 之间，其余全部高于 0.65。
 
 ### Part 2
 
-**(a)** 每一票都是几个掩码（mask）的乘积：这个标注者给该样本打过分，并且它的分数落在自己阈值的相应一侧。
-
 ```python
-def aggregate_labels(scores: np.ndarray, thresholds: np.ndarray,
-                     weights: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
-    """scores: (n, A), nan where missing. thresholds: (A,). weights: (A,) or None (all ones).
-    Returns (labels, has_label), both (n,): labels[i] is 1 iff the weight voting 1 is strictly larger
-    than the weight voting 0; has_label[i] is False iff the voters of item i have total weight 0."""
-    if weights is None:
-        weights = np.ones(scores.shape[1])  # (A,)
-    # we add the weight of every voter to the side of its hard label, a missing score votes for neither side
-    voted = ~np.isnan(scores)  # (n, A)
-    vote = scores >= thresholds  # (n, A) >= (A,) => (n, A), each annotator at its own threshold
-    w_pos = np.sum(weights * (vote * voted), axis=1)  # (A,) * (n, A) => (n, A) => (n,)
-    w_neg = np.sum(weights * (~vote * voted), axis=1)  # (n,), warning: nan >= t is False, a missing score must not vote 0
-    labels = (w_pos > w_neg).astype(int)  # (n,), a tie goes to 0
-    has_label = w_pos + w_neg > 0  # (n,), nobody scored it, or every voter has weight 0
-    return labels, has_label
+def majority_vote(labels: pd.DataFrame) -> pd.DataFrame:
+    """labels: columns item_id, annotator_id, label. Returns one row per item that has a strict
+    majority, columns item_id and label, sorted by item_id."""
+    frac_ones = labels.groupby("item_id")["label"].mean()  # (n,)
+    frac_ones = frac_ones[frac_ones != 0.5]  # (n',), warning: a tie is not a label, we drop the item
+    return (frac_ones > 0.5).astype(int).rename("label").reset_index()  # (n', 2)
+
+
+def clean_labels(labels: pd.DataFrame, min_balanced: float = 0.6) -> pd.DataFrame:
+    """Drops every annotator whose balanced_agreement is below min_balanced or nan, then returns the
+    majority_vote of the remaining labels."""
+    score = peer_agreement(labels)["balanced_agreement"]  # (A,)
+    keep = score.index[score >= min_balanced]  # nan >= x is False, so an annotator never compared is dropped
+    return majority_vote(labels[labels["annotator_id"].isin(keep)])
 ```
 
-**(b)** 标注者 `j` 的参照不包含 `j` 自己的票。与同伴比较衡量的是一致程度而不是正确程度，但它不需要金标准，
-而且用上了全部 2000 个样本，而不只是 300 个。
+**选哪个指标。** 测试集中约 17% 为 1，所以全部预测 0 的准确率就已经是 0.83：准确率掩盖了找出了多少个 1。
+类别 1 的 F1 不受大量容易的负例影响，精确率和召回率则显示改动帮了哪一边。AUROC 与切点无关，而这种标签噪声
+移动的恰恰是切点，所以 AUROC 几乎不变（见下表）。
 
 ```python
-def peer_auroc(scores: np.ndarray, thresholds: np.ndarray) -> np.ndarray:
-    """scores: (n, A), nan where missing. thresholds: (A,). Returns the peer AUROC of every annotator,
-    shape (A,), nan where it is undefined."""
-    # we use the majority of the other annotators as a stand-in for the true class
-    # warning: with two voters on an item, a majority that includes j's own vote lets j agree with itself
-    n_annotators = scores.shape[1]
-    peer_auc = np.full(n_annotators, np.nan)  # (A,)
-    for j in range(n_annotators):
-        reference, has_reference = aggregate_labels(np.delete(scores, j, axis=1), np.delete(thresholds, j))  # (n,), (n,)
-        rows = ~np.isnan(scores[:, j]) & has_reference  # (n,), scored by j and by at least one peer
-        peer_auc[j] = auroc_rank(reference[rows], scores[rows, j])
-    return peer_auc
+features, labels, test, truth = make_dataset(0)
+results = pd.DataFrame({
+    "raw rows": train_and_eval(labels, features, test),
+    "majority vote": train_and_eval(majority_vote(labels), features, test),
+    "cleaned": train_and_eval(clean_labels(labels), features, test),
+}).T  # (3, 5)
 ```
 
-在 `seed=0` 时，同伴 AUROC 约为 `[0.84, 0.87, 0.84, 0.84, 0.55, 0.93]`。好的标注者在这里的分数比在金标准上
-低，因为参照本身就有噪声；但标注者 4 同样清楚地显露出来，而标注者 5 没有受到惩罚：同伴的投票是拿来与它分数的
-顺序比较的，而不是与它的硬标签比较。
+`seed=0` 时的结果如下；最后三列用到训练样本的真实类别，只有合成数据才有：$`\rho_0`$ 是类别 0 的行中被标为 1
+的比例，$`\rho_1`$ 是类别 1 的行中被标为 0 的比例。
 
-**(c)** 切点相对于标注者群体而定，因此不需要任何常数。无论类别是否平衡，AUROC 的随机水平都是 0.5，所以像
-0.6 这样的固定下限也说得过去。
+| 训练集 | 行数 | 准确率 | 精确率 | 召回率 | F1 | AUROC | $\rho_0$ | $\rho_1$ | 切点 $c$ |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 原始行（基线） | 8035 | 0.852 | 1.000 | 0.142 | 0.249 | 0.979 | 0.18 | 0.38 | 0.73 |
+| 多数投票 | 1910 | 0.886 | 0.992 | 0.340 | 0.506 | 0.981 | 0.05 | 0.29 | 0.68 |
+| 清洗后 | 1822 | 0.932 | 0.948 | 0.642 | 0.766 | 0.981 | 0.03 | 0.10 | 0.54 |
 
-```python
-def flag_annotators(metric: np.ndarray) -> np.ndarray:
-    """metric: (A,). Returns (A,) bool, True where metric[j] < mean(metric) - std(metric)."""
-    # we compare with the pool's own mean and spread instead of a fixed cut
-    # warning: in a pool that is all good but spread out, this still flags the lowest annotator
-    return metric < metric.mean() - metric.std()  # (A,)
-```
+清洗丢掉了五个差标注者，把 F1 从 0.25 提到 0.77，保留了 2000 个样本中的 1822 个：另外 178 个要么只有差
+标签，要么剩下的标签打平。AUROC 始终是 0.98。
+
+原因在于噪声的形式。当标签错误只取决于真实类别时，在 $x$ 处得到标签 1 的概率是
+
+$$P(\tilde y = 1 \mid x) = (1 - \rho_1)\\, \eta(x) + \rho_0\\, (1 - \eta(x)) = \rho_0 + (1 - \rho_0 - \rho_1)\\, \eta(x), \qquad \eta(x) = P(y = 1 \mid x).$$
+
+只要 $\rho_0 + \rho_1 < 1$，它就是 $\eta$ 的增函数，所以样本的顺序不变，AUROC 也随之不变。变的是切点：一个学到
+$P(\tilde y = 1 \mid x)$、在其超过 1/2 时预测 1 的分类器，实际是在
+$\eta(x) \ge c = (1/2 - \rho_0) / (1 - \rho_0 - \rho_1)$ 处预测 1，而 $c$ 恰好在 $\rho_0 = \rho_1$ 时等于
+1/2。在原始行上，偷懒和中等标注者漏掉了很多 1，$`\rho_1 = 0.38 > \rho_0 = 0.18`$，于是模型只在
+$\eta \approx 0.73$ 以上才预测 1：精确率为 1，召回率为 0.14。这里清洗之所以有效，是因为它让两个翻转率都降下来，
+并且彼此接近。
 
 ### Part 3
 
-```python
-def select_annotators(scores_gold: np.ndarray, y_gold: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """scores_gold: (g, A), no nan. y_gold: (g,). Returns (flagged, thresholds), both (A,): flagged by
-    flag_annotators on the gold AUROCs; thresholds[j] is best_threshold on the gold items if j is not
-    flagged, 0.5 if it is."""
-    # we drop on AUROC, which no threshold can repair, and re-threshold everyone else
-    # warning: flagging on f1 would drop an annotator that ranks well but is miscalibrated
-    auc = np.array([auroc_rank(y_gold, s) for s in scores_gold.T])  # (A,)
-    flagged = flag_annotators(auc)  # (A,)
-    best = np.array([best_threshold(y_gold, s) for s in scores_gold.T])  # (A,)
-    return flagged, np.where(flagged, 0.5, best)  # (A,), (A,), warning: a random annotator's best threshold means nothing
+**(a)** 标签 1 在 $y = 1$ 下的概率是 $\alpha_j$，在 $y = 0$ 下是 $1 - \beta_j$；标签 0 则分别是
+$1 - \alpha_j$ 和 $\beta_j$。给定 $y$ 时标签相互独立，所以它们的对数似然比在样本的各行上相加：
 
+$$e_i = \sum\_{j \\,:\\, l\_{ij} = 1} \log \frac{\alpha_j}{1 - \beta_j} + \sum\_{j \\,:\\, l\_{ij} = 0} \log \frac{1 - \alpha_j}{\beta_j} .$$
 
-def fit_and_evaluate(X_train: np.ndarray, labels: np.ndarray, has_label: np.ndarray,
-                     X_test: np.ndarray, y_test: np.ndarray) -> tuple[float, float, float]:
-    """Fits LogisticRegression(max_iter=2000) on X_train[has_label], labels[has_label]. Returns
-    (accuracy, F1, AUROC) on the test set: accuracy and F1 of the hard labels predict_proba[:, 1] >= 0.5,
-    AUROC of predict_proba[:, 1]."""
-    clf = LogisticRegression(max_iter=2000)
-    clf.fit(X_train[has_label], labels[has_label])  # warning: train only on the items that kept a label
-    prob = clf.predict_proba(X_test)[:, 1]  # (m, 2) => (m,), column 1 is class 1 since classes_ is [0, 1]
-    accuracy = np.mean((prob >= 0.5) == y_test)
-    return accuracy, f1_at_threshold(y_test, prob), auroc_rank(y_test, prob)  # warning: AUROC needs prob, not hard labels
-```
+两项恰好在 $\alpha_j + \beta_j = 1$ 时都为 0，所以一个标签与类别无关的标注者（抛硬币的，或总说 0 的）对任何
+样本都毫无贡献。
 
-在 `seed=0` 时，基线在测试集上的准确率为 0.892，F1 为 0.880，AUROC 为 0.966。在金标准样本上做选择后，
-标注者 4 被丢弃，标注者 5 的阈值移到 0.1；在保留了标签的 1895 个样本上训练的分类器达到 0.905、0.904 和
-0.968。如果改用 F1 来标记，就会丢掉标注者 5。在下面检验的每个种子上，过滤都提高了准确率和 F1，而 AUROC 的
-变化都小于 0.01。
+**(b)** 由贝叶斯公式，$`\log(p_i / (1 - p_i)) = \log(\pi / (1 - \pi)) + e_i`$，这就是 E 步。给定 $p_i$，
+$j$ 的行中类别 1 的期望行数是 $\sum p_i$，其中被它标为 1 的期望行数是 $\sum p_i l$，似然在二者之比处最大：
+这一点，加上同样处理的 $\beta_j$ 和 $\pi$，就是 M 步。加一平滑（add-one smoothing）让两者都留在 $(0, 1)$
+内，对数保持有限。
 
-AUROC 几乎不变，这正是标注者的错误只取决于真实类别时应有的结果。对聚合后的标签 $\tilde y$，记
-$\rho_0 = P(\tilde y = 1 \mid y = 0)$ 和 $\rho_1 = P(\tilde y = 0 \mid y = 1)$，则
-$`P(\tilde y = 1 \mid x) = (1 - \rho_1) P(y = 1 \mid x) + \rho_0 P(y = 0 \mid x) = \rho_0 + (1 - \rho_0 - \rho_1) P(y = 1 \mid x)`$，
-只要 $\rho_0 + \rho_1 < 1$，它就是 $P(y = 1 \mid x)$ 的增函数。这类噪声标签保留了样本的顺序，移动的是阈值。
-这里基线标签偏向 0（在 `seed=0` 时约 43% 是 1，而真实类别中是 50%），原因是标注者 5 和平局；所以基线分类器
-对测试样本的排序几乎一样好，损失的是 0.5 切点处的准确率和 F1：这正是 Part 1 的模式，只是换到了分类器身上。
-
-### Part 4
-
-对一个投票者集合为 $V$、硬标签为 $v_j$ 的样本：真实类别为 1 时，投 1 的概率是 $r_j$；真实类别为 0 时，投 1
-的概率是 $1 - r_j$；投 0 则正好相反。各票相互独立，所以
-
-$$\log \frac{P(\mathrm{votes} \mid y = 1)}{P(\mathrm{votes} \mid y = 0)} = \sum\_{j \in V,\ v_j = 1} \log \frac{r_j}{1 - r_j} - \sum\_{j \in V,\ v_j = 0} \log \frac{r_j}{1 - r_j} .$$
-
-先验相等时，类别 1 更可能当且仅当上式为正，这正是 `aggregate_labels` 的加权投票，权重
-$w_j = \log(r_j / (1 - r_j))$，即标注者 `j` 判断正确的对数几率（log-odds）。这是 Dawid–Skene 思路的一步，
-每个标注者只用一个准确率而不是一张混淆矩阵，并用金标准样本来估计它。
+**(c)** 训练标签是把证据切在 0，而不是把后验切在 1/2。切在 0 是等先验下的决策，它最小化的是
+$\rho_0 + \rho_1$ 而不是整体标签错误率，并让两者保持接近；基础比率（base rate）由分类器自己去学。后验给每个
+样本都加上 $\log(\pi / (1 - \pi)) \approx -1.6$，于是边界上的样本都归到 0，$`\rho_1`$ 变大，Part 2 中的切点又
+往上移。权重让标签处于近乎五五开的样本比清楚的样本分量更小，而不必把它丢掉。
 
 ```python
-def gold_reliability(scores_gold: np.ndarray, y_gold: np.ndarray, thresholds: np.ndarray) -> np.ndarray:
-    """scores_gold: (g, A), no nan. y_gold: (g,). thresholds: (A,). Returns r, shape (A,):
-    (number of gold items annotator j labels correctly at thresholds[j] + 1) / (g + 2)."""
-    n_correct = np.sum((scores_gold >= thresholds) == y_gold[:, None], axis=0)  # (g, A) == (g, 1) => (g, A) => (A,)
-    return (n_correct + 1) / (len(y_gold) + 2)  # (A,), add-one smoothing keeps r inside (0, 1)
+def item_evidence(labels: pd.DataFrame, annotators: pd.DataFrame) -> pd.Series:
+    """labels: columns item_id, annotator_id, label. annotators: indexed by annotator_id, columns
+    sensitivity and specificity, each in (0, 1). Returns the evidence of every item, indexed by item_id."""
+    # a label 1 has prob alpha under y = 1 and 1 - beta under y = 0, a label 0 has 1 - alpha and beta,
+    # so its log likelihood ratio is log(alpha / (1 - beta)) or log((1 - alpha) / beta), and the labels add up
+    alpha = labels["annotator_id"].map(annotators["sensitivity"])  # (A,) => (L,)
+    beta = labels["annotator_id"].map(annotators["specificity"])  # (L,)
+    log_lr = np.where(labels["label"] == 1, np.log(alpha / (1 - beta)), np.log((1 - alpha) / beta))  # (L,)
+    return pd.Series(log_lr, index=labels.index).groupby(labels["item_id"]).sum()  # (L,) => (n,)
 
 
-def reliability_weights(r: np.ndarray) -> np.ndarray:
-    """r: (A,), each in (0, 1). Returns the weights, shape (A,), each >= 0 and 0 where r <= 0.5."""
-    # we model annotator j as voting for the true class with prob r_j and for the other one with prob 1 - r_j
-    # log P(votes | y = 1) - log P(votes | y = 0) = sum over voters of +-(log r_j - log(1 - r_j)), + for a vote for 1
-    # with equal priors class 1 is the more likely one iff that sum is > 0,
-    # which is the weighted vote with w_j = log(r_j / (1 - r_j)), the log-odds that j is right
-    w = np.log(r / (1 - r))  # (A,), warning: r == 1 would give inf, the add-one smoothing of r prevents it
-    return np.clip(w, 0.0, None)  # (A,), below chance would be a negative vote, we give weight 0 instead
+def dawid_skene(labels: pd.DataFrame, n_iter: int = 200, tol: float = 1e-4
+                ) -> tuple[pd.DataFrame, pd.DataFrame, float]:
+    """labels: columns item_id, annotator_id, label. Returns (items, annotators, prior): items indexed by
+    item_id with columns evidence and posterior, annotators indexed by annotator_id with columns
+    sensitivity and specificity, prior the estimate of P(y = 1)."""
+    # m-step: alpha_j = sum p_i * label / sum p_i and beta_j = sum (1 - p_i) * (1 - label) / sum (1 - p_i)
+    # over the rows of j, with p_i = P(y_i = 1 | labels of i), and prior = mean of p_i
+    # e-step: log(p_i / (1 - p_i)) = log(prior / (1 - prior)) + evidence_i
+    posterior = labels.groupby("item_id")["label"].mean()  # (n,), we start from the soft majority vote
+    for _ in range(n_iter):
+        # m-step, the expected confusion counts of every annotator
+        p = labels["item_id"].map(posterior)  # (n,) => (L,)
+        rows = labels.assign(p=p, q=1 - p, tp=p * labels["label"], tn=(1 - p) * (1 - labels["label"]))  # (L, 7)
+        sums = rows.groupby("annotator_id")[["p", "q", "tp", "tn"]].sum()  # (A, 4)
+        annotators = pd.DataFrame({"sensitivity": (sums["tp"] + 1) / (sums["p"] + 2),   # warning: add-one, or a lazy
+                                   "specificity": (sums["tn"] + 1) / (sums["q"] + 2)})  # annotator gives log(0)
+        prior = posterior.mean()
+        # e-step
+        evidence = item_evidence(labels, annotators)  # (n,)
+        new_posterior = 1 / (1 + np.exp(-(evidence + np.log(prior / (1 - prior)))))  # (n,)
+        change = np.max(np.abs(new_posterior - posterior))
+        posterior = new_posterior
+        if change < tol:
+            break
+    return pd.DataFrame({"evidence": evidence, "posterior": posterior}), annotators, prior  # (n, 2), (A, 2)
+
+
+def ds_training_set(labels: pd.DataFrame) -> pd.DataFrame:
+    """Returns one row per item, columns item_id, label = 1 if evidence > 0 else 0, and
+    weight = |tanh(evidence / 2)|, sorted by item_id."""
+    # we cut the evidence at 0, not the posterior at 0.5: the classifier learns the base rate itself,
+    # and the cut at 0 keeps the two flip rates small together rather than the overall label error
+    # |tanh(e / 2)| = |2 * sigmoid(e) - 1| is 0 for an item its labels leave at even odds, near 1 for a clear one
+    items, _, _ = dawid_skene(labels)
+    evidence = items["evidence"]  # (n,)
+    return pd.DataFrame({"item_id": evidence.index, "label": (evidence > 0).astype(int).to_numpy(),
+                         "weight": np.abs(np.tanh(evidence / 2)).to_numpy()})  # (n, 3)
 ```
 
-在 `seed=0` 时，权重约为 `[3.10, 3.28, 2.36, 2.13, 0.23, 3.02]`。标注者 4 在 0.5 处只标对了 56% 的金标准
-样本，所以它的票几乎不起作用，但它仍然为那 105 个没有别人打分的样本提供了标签。全部 2000 个样本都保有标签，
-分类器达到 0.913、0.912 和 0.967。在下面检验的每个种子上，加权与过滤的准确率相差都在 0.01 以内：加权不需要
-人为设定的切点，也保住了每个样本，但它救回来的样本带的是一个只比一半略好的标注者给的标签，所以并没有明显更好。
+在 `seed=0` 时，EM 把先验估计为 0.172（训练集真实比例为 0.159）。两个偷懒的标注者得到灵敏度 0.04、特异度约
+0.96，三个随机标注者两者都约为 0.5，所以这五个标注者的 $\alpha + \beta - 1$ 都接近 0，不需要对任何分数设切点
+就自动失去作用。在同一个测试集上：
+
+| 训练集 | 行数 | 准确率 | 精确率 | 召回率 | F1 | AUROC | $\rho_0$ | $\rho_1$ | 切点 $c$ |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 清洗后（Part 2） | 1822 | 0.932 | 0.948 | 0.642 | 0.766 | 0.981 | 0.03 | 0.10 | 0.54 |
+| `ds_training_set` | 2000 | 0.942 | 0.907 | 0.735 | 0.812 | 0.981 | 0.10 | 0.10 | 0.50 |
+| 后验 > 0.5 | 2000 | 0.920 | 0.969 | 0.552 | 0.704 | 0.981 | 0.03 | 0.20 | 0.61 |
+
+EM 训练集保留全部 2000 个样本，F1 达到 0.81；不加权重时为 0.78，而用训练样本的真实类别本身是 0.82。在下面
+检查的每个种子上顺序都相同：原始行 < 多数投票 < 清洗后 < EM。
 
 ### 追问
 
-- AUROC 远低于 0.5，说明标注者的排序一贯是反的：把它的分数翻转成 $1 - s$（AUROC 变成
-  $1 - \mathrm{AUROC}$），而不是丢弃它。如果不在 0 处截断，Part 4 的权重会变成负数，自动完成同样的翻转。
-- 在 0.5 处，标注者 5 在类别 0 上几乎从不出错，在类别 1 上却经常出错。用 Dawid–Skene EM、为每个标注者配
-  一张 2 × 2 混淆矩阵，并从金标准样本出发，可以刻画这种单侧错误，而不是只用一个 $r_j$。
-- 带符号的权重之和就是类别 1 的后验对数几率；若先验 $\pi = P(y = 1)$ 不等于 1/2，还要加上
-  $\log(\pi / (1 - \pi))$。它的 sigmoid 可以用作软标签（soft label）或样本权重，让一个弱标注者的单独一票比
-  全体一致的票分量更轻。
-- 同伴打分假设各标注者的错误相互独立：两个有同样偏差的标注者会互相印证。两两一致率矩阵，或每一对标注者之间的
-  Cohen's kappa，可以揭示这种相关的标注者；金标准样本不受这个问题影响。
-- 对连续分数，`best_threshold` 可以做到 $O(n \log n)$：把分数按降序排序后扫一遍，同时维护 TP 和 FP 的
-  累计计数。
+- 如果有少量专家标注的样本，就用专家标签替换 Part 1 中的同伴多数，并让 EM 从这些样本出发，把它们的 $p_i$
+  固定为 0 或 1。
+- 当标注者给的是置信分而不是硬标签时，每个标注者相对其同伴多数的 AUROC 可以区分校准偏了的标注者（顺序对、
+  切点错：给它重新设阈值）和随机的标注者（AUROC 接近 1/2：丢掉它）。
+- 只有寥寥几个样本时，EM 可能塌缩到一个类别，先验跑到 0 或 1；在示例上就是这样。从多数投票出发，并检查先验
+  是否合理。
+- 同伴一致率和 EM 都假设错误相互独立。两个互相抄的标注者会互相印证；两两一致率矩阵，或每对标注者的
+  Cohen's kappa，可以把它们找出来。
+- 模型的单币（one-coin）版本 $\alpha_j = \beta_j = r_j$ 在加权投票中给每个标注者权重
+  $\log(r_j / (1 - r_j))$；这里需要双币（two-coin）版本，因为中等标注者漏掉 1 的频率远高于漏掉 0。
 
 <details>
-<summary>验证代码（可运行）</summary>
+<summary>检查（可运行）</summary>
 
 ```python
-from sklearn.metrics import f1_score, roc_auc_score
+import math
 
-nan = np.nan
-toy_scores = np.array([
-    [0.9, 0.8, 0.9, 0.4],
-    [0.8, 0.9, 0.6, 0.3],
-    [0.7, 0.4, 0.2, 0.3],
-    [0.6, 0.7, 0.0, 0.2],
-    [0.6, 0.2, 0.8, 0.1],
-    [0.3, 0.5, 0.4, 0.1],
-    [0.2, 0.1, 0.3, 0.0],
-    [0.1, 0.0, 0.1, 0.0],
-    [nan, nan, 0.7, nan],
-    [0.7, nan, nan, 0.3],
-    [nan, 0.3, 0.6, nan],
-    [0.5, nan, nan, 0.3],
-])
-toy_y_gold = np.array([1, 1, 1, 1, 0, 0, 0, 0])
-toy_gold = toy_scores[:8]  # (8, 4), the gold items are items 0 to 7
-half = np.full(4, 0.5)
+toy = pd.DataFrame([
+    (0, "a", 1), (0, "b", 1), (0, "c", 1), (0, "d", 0),
+    (1, "a", 0), (1, "b", 0), (1, "c", 1), (1, "d", 0),
+    (2, "a", 1), (2, "b", 1), (2, "d", 0),
+    (3, "a", 0), (3, "c", 0), (3, "d", 0),
+    (4, "b", 1), (4, "c", 0), (4, "d", 0),
+    (5, "a", 0), (5, "b", 0), (5, "d", 0),
+], columns=["item_id", "annotator_id", "label"])
 
-# part 1, the table of the example
-assert np.allclose([f1_at_threshold(toy_y_gold, s) for s in toy_gold.T], [8 / 9, 6 / 8, 4 / 7, 0.0])
-for auroc in (auroc_pairwise, auroc_rank):
-    assert np.allclose([auroc(toy_y_gold, s) for s in toy_gold.T], [15.5 / 16, 15 / 16, 0.5, 1.0])
-assert [best_threshold(toy_y_gold, s) for s in toy_gold.T] == [0.6, 0.4, 0.0, 0.2]
-assert np.isnan(f1_at_threshold(np.array([0, 0]), np.array([0.2, 0.4])))   # no positive and no label 1
-assert f1_at_threshold(np.array([1, 0]), np.array([0.2, 0.4])) == 0.0       # the positive is missed
-assert np.isnan(auroc_pairwise(np.array([1, 1]), np.array([0.3, 0.7])))
-assert np.isnan(auroc_rank(np.array([0, 0]), np.array([0.3, 0.7])))
+# part 1 on the example
+summary = annotator_summary(toy)
+assert summary["n_labels"].tolist() == [5, 5, 4, 6] and np.allclose(summary["pos_rate"], [0.4, 0.6, 0.5, 0.0])
+agreement = peer_agreement(toy)
+assert agreement.index.tolist() == ["a", "b", "c", "d"] and agreement["n_compared"].tolist() == [4, 4, 3, 5]
+assert np.allclose(agreement["agreement"], [1, 3 / 4, 2 / 3, 3 / 5])
+assert np.allclose(agreement["balanced_agreement"], [1, 5 / 6, 3 / 4, 1 / 2])
+
+# part 2 on the example
+assert majority_vote(toy).values.tolist() == [[0, 1], [1, 0], [2, 1], [3, 0], [4, 0], [5, 0]]
+assert clean_labels(toy).values.tolist() == [[0, 1], [1, 0], [2, 1], [3, 0], [5, 0]]
+
+# part 3 on the example
+toy_annotators = pd.DataFrame({"sensitivity": [0.9, 0.9, 0.6, 0.05], "specificity": [0.9, 0.9, 0.8, 0.95]},
+                              index=["a", "b", "c", "d"])
+log9, log3, log2 = math.log(9), math.log(3), math.log(2)
+assert np.allclose(item_evidence(toy, toy_annotators),
+                   [2 * log9 + log3, log3 - 2 * log9, 2 * log9, -log9 - log2, log9 - log2, -2 * log9])
+assert ds_training_set(toy)["label"].tolist() == [0] * 6 and dawid_skene(toy)[2] < 0.01   # em collapses on 6 items
+
+
+def peer_agreement_loops(labels):   # the definition, one row and one peer at a time
+    by_item = {}
+    for item, ann, lab in labels.itertuples(index=False):
+        by_item.setdefault(item, []).append((ann, lab))
+    agree = {}
+    for item, ann, lab in labels.itertuples(index=False):
+        peers = [l for a, l in by_item[item] if a != ann]
+        ones = sum(peers)
+        if 2 * ones == len(peers):
+            continue                                   # a tie, or no peer
+        agree.setdefault(ann, []).append((int(2 * ones > len(peers)), lab))
+    out = {}
+    for ann, pairs in agree.items():
+        raw = sum(p == l for p, l in pairs) / len(pairs)
+        per_class = [[p == l for p, l in pairs if p == k] for k in (0, 1)]
+        bal = sum(sum(c) / len(c) for c in per_class) / 2 if all(per_class) else math.nan
+        out[ann] = (len(pairs), raw, bal)
+    return out
+
+
+def majority_loops(labels):
+    votes = {}
+    for item, _, lab in labels.itertuples(index=False):
+        votes.setdefault(item, []).append(lab)
+    return [[item, int(2 * sum(v) > len(v))] for item, v in sorted(votes.items()) if 2 * sum(v) != len(v)]
+
+
+def dawid_skene_loops(labels, n_iter):   # the same em, with python loops and floats
+    rows = list(labels.itertuples(index=False))
+    items = sorted({r[0] for r in rows})
+    anns = sorted({r[1] for r in rows})
+    post = {i: np.mean([l for it, _, l in rows if it == i]) for i in items}
+    for _ in range(n_iter):
+        sens, spec = {}, {}
+        for a in anns:
+            mine = [(post[i], l) for i, aa, l in rows if aa == a]
+            sens[a] = (sum(p * l for p, l in mine) + 1) / (sum(p for p, _ in mine) + 2)
+            spec[a] = (sum((1 - p) * (1 - l) for p, l in mine) + 1) / (sum(1 - p for p, _ in mine) + 2)
+        prior = sum(post.values()) / len(items)
+        ev = {i: 0.0 for i in items}
+        for i, a, l in rows:
+            ev[i] += math.log(sens[a] / (1 - spec[a])) if l == 1 else math.log((1 - sens[a]) / spec[a])
+        post = {i: 1 / (1 + math.exp(-(ev[i] + math.log(prior / (1 - prior))))) for i in items}
+    return sens, spec, ev
+
 
 rng = np.random.default_rng(0)
-for _ in range(300):                       # the metrics against scikit-learn, on scores with many ties
-    n = rng.integers(1, 30)
-    y = rng.integers(0, 2, size=n)
-    score = rng.integers(0, 6, size=n) / 5
-    t = rng.integers(0, 6) / 5
-    assert np.allclose(f1_at_threshold(y, score, t), f1_score(y, score >= t, zero_division=np.nan),
-                       equal_nan=True)
-    if 0 < y.sum() < n:
-        assert np.isclose(auroc_pairwise(y, score), roc_auc_score(y, score))
-        assert np.isclose(auroc_rank(y, score), roc_auc_score(y, score))
-
-
-def aggregate_loops(scores, thresholds, weights):   # the definition, one item and one voter at a time
-    labels, has_label = [], []
-    for row in scores:
-        w_one = sum(w for s, t, w in zip(row, thresholds, weights) if not np.isnan(s) and s >= t)
-        w_zero = sum(w for s, t, w in zip(row, thresholds, weights) if not np.isnan(s) and s < t)
-        labels.append(int(w_one > w_zero))
-        has_label.append(bool(w_one + w_zero > 0))
-    return labels, has_label
-
-
-for _ in range(50):
-    S = rng.integers(0, 11, size=(20, 5)) / 10
-    S[rng.random((20, 5)) < 0.4] = nan
-    th = rng.integers(1, 10, size=5) / 10
-    w = rng.integers(0, 4, size=5) / 2                 # some weights are 0
-    labels, has_label = aggregate_labels(S, th, w)
-    assert (labels.tolist(), has_label.tolist()) == aggregate_loops(S, th, w)
-
-# parts 2 to 4 on the example
-labels, has_label = aggregate_labels(toy_scores, half)
-assert labels.tolist() == [1, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0] and has_label.all()
-toy_peer = peer_auroc(toy_scores, half)
-assert np.allclose(toy_peer, [1.0, 0.7, 7 / 12, 5 / 6])
-toy_auc = np.array([auroc_rank(toy_y_gold, s) for s in toy_gold.T])
-assert flag_annotators(toy_peer).tolist() == flag_annotators(toy_auc).tolist() == [False, False, True, False]
-
-toy_flagged, toy_thresholds = select_annotators(toy_gold, toy_y_gold)
-assert toy_flagged.tolist() == [False, False, True, False] and toy_thresholds.tolist() == [0.6, 0.4, 0.5, 0.2]
-labels, has_label = aggregate_labels(toy_scores[:, ~toy_flagged], toy_thresholds[~toy_flagged])
-assert labels.tolist() == [1, 1, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0] and np.where(~has_label)[0].tolist() == [8]
-
-toy_r = gold_reliability(toy_gold, toy_y_gold, toy_thresholds)
-assert np.allclose(toy_r, [0.8, 0.8, 0.6, 0.9])
-toy_w = reliability_weights(toy_r)
-assert np.allclose(toy_w, np.log([4, 4, 1.5, 9]))
-labels, has_label = aggregate_labels(toy_scores, toy_thresholds, toy_w)
-assert labels.tolist() == [1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 0, 1] and has_label.all()
-assert reliability_weights(np.array([0.3, 0.5])).tolist() == [0.0, 0.0]
+for _ in range(40):
+    n_rows = rng.integers(1, 40)
+    small = pd.DataFrame({"item_id": rng.integers(0, 8, size=n_rows),
+                          "annotator_id": rng.choice(list("pqrst"), size=n_rows),
+                          "label": rng.integers(0, 2, size=n_rows)}).drop_duplicates(["item_id", "annotator_id"])
+    got = peer_agreement(small)
+    want = peer_agreement_loops(small)
+    assert sorted(want) == got.dropna(subset=["n_compared"]).index.tolist()
+    for ann, (n, raw, bal) in want.items():
+        assert got.loc[ann, "n_compared"] == n and np.isclose(got.loc[ann, "agreement"], raw)
+        assert np.isclose(got.loc[ann, "balanced_agreement"], bal, equal_nan=True)
+    assert majority_vote(small).values.tolist() == majority_loops(small)
+    if small["label"].nunique() == 2:
+        items, annotators, _ = dawid_skene(small, n_iter=5, tol=0.0)
+        sens, spec, ev = dawid_skene_loops(small, n_iter=5)
+        assert np.allclose(annotators["sensitivity"], [sens[a] for a in annotators.index])
+        assert np.allclose(annotators["specificity"], [spec[a] for a in annotators.index])
+        assert np.allclose(items["evidence"], [ev[i] for i in items.index])
 
 # the pipelines on generated data
-for seed in range(10):
-    X_train, scores, gold_idx, y_gold, X_test, y_test, y_train_true = make_dataset(seed)
-    scores_gold = scores[gold_idx]  # (300, 6)
-    auc = np.array([auroc_rank(y_gold, s) for s in scores_gold.T])
-    f1 = np.array([f1_at_threshold(y_gold, s) for s in scores_gold.T])
-    peer = peer_auroc(scores, np.full(N_ANNOTATORS, 0.5))
-    flagged, thresholds = select_annotators(scores_gold, y_gold)
-    assert np.where(flagged)[0].tolist() == [4]                       # only the random annotator is dropped
-    assert np.where(flag_annotators(peer))[0].tolist() == [4]         # the peers agree without gold labels
-    assert flag_annotators(f1)[5] and thresholds[5] <= 0.2            # f1 would drop annotator 5, re-thresholding keeps it
+for seed in range(5):
+    features, labels, test, truth = make_dataset(seed)
+    tier, y_train = truth["tier"], truth["y_train"]
+    bad = tier.index[tier.isin(["random", "lazy"])]
+    agreement = peer_agreement(labels)
+    flagged = agreement.index[agreement["balanced_agreement"] < 0.6]
+    assert set(bad) <= set(flagged) and not tier[flagged].eq("good").any()   # all bad dropped, no good one
+    lazy = tier.index[tier == "lazy"]
+    assert agreement.loc[lazy, "agreement"].min() > agreement.loc[tier.index[tier == "mid"], "agreement"].min()
 
-    base_labels, base_has = aggregate_labels(scores, np.full(N_ANNOTATORS, 0.5))
-    filt_labels, filt_has = aggregate_labels(scores[:, ~flagged], thresholds[~flagged])
-    w = reliability_weights(gold_reliability(scores_gold, y_gold, thresholds))
-    w_labels, w_has = aggregate_labels(scores, thresholds, w)
-    base = fit_and_evaluate(X_train, base_labels, base_has, X_test, y_test)
-    filt = fit_and_evaluate(X_train, filt_labels, filt_has, X_test, y_test)
-    weighted = fit_and_evaluate(X_train, w_labels, w_has, X_test, y_test)
+    cleaned = clean_labels(labels)
+    ds = ds_training_set(labels)
+    items, annotators, prior = dawid_skene(labels)
+    tilted = (items["posterior"] > 0.5).astype(int).rename("label").reset_index()
+    assert len(cleaned) > 0.85 * N_TRAIN and len(ds) == N_TRAIN
+    youden = annotators["sensitivity"] + annotators["specificity"] - 1
+    assert youden[bad].abs().max() < 0.25 and youden[tier == "good"].min() > 0.55
+    assert abs(prior - y_train.mean()) < 0.03
 
-    assert base_labels.mean() < y_train_true.mean() - 0.04            # the baseline labels lean towards 0
-    assert filt[0] > base[0] and filt[1] > base[1]                    # filtering raises accuracy and f1
-    assert abs(filt[2] - base[2]) < 0.01                              # while the AUROC barely moves
-    assert weighted[0] > base[0] and weighted[1] > base[1]
-    assert abs(weighted[0] - filt[0]) < 0.01                          # weighting is on par with filtering
-    assert filt_has.sum() < N_TRAIN and w_has.all()                   # filtering drops items, weighting keeps all
+    m = {name: train_and_eval(df, features, test) for name, df in
+         [("raw", labels), ("majority", majority_vote(labels)), ("cleaned", cleaned), ("ds", ds), ("tilted", tilted)]}
+    f1 = {k: v["f1"] for k, v in m.items()}
+    auroc = [v["auroc"] for v in m.values()]
+    assert f1["raw"] < f1["majority"] < f1["cleaned"] < f1["ds"]
+    assert f1["tilted"] < f1["ds"] - 0.05
+    assert max(auroc) - min(auroc) < 0.01                                 # the order barely moves
+    assert m["raw"]["accuracy"] > 1 - test["label"].mean()                 # even the worst beats all-zero by a little
     if seed == 0:
-        assert np.round(auc, 2).tolist() == [1.0, 0.99, 0.97, 0.95, 0.56, 0.99]
-        assert np.round(f1, 2).tolist() == [0.96, 0.97, 0.92, 0.9, 0.58, 0.49]
-        assert np.round(peer, 2).tolist() == [0.84, 0.87, 0.84, 0.84, 0.55, 0.93]
-        assert thresholds.tolist() == [0.6, 0.5, 0.5, 0.5, 0.5, 0.1]
-        assert np.round(w, 2).tolist() == [3.1, 3.28, 2.36, 2.13, 0.23, 3.02]
-        assert round(np.mean((scores_gold[:, 4] >= 0.5) == y_gold), 2) == 0.56
-        assert round(base_labels.mean(), 2) == 0.43 and round(y_train_true.mean(), 2) == 0.5
-        assert np.round(base, 3).tolist() == [0.892, 0.88, 0.966]
-        assert np.round(filt, 3).tolist() == [0.905, 0.904, 0.968] and filt_has.sum() == 1895
-        assert np.round(weighted, 3).tolist() == [0.913, 0.912, 0.967]
-        assert N_TRAIN - filt_has.sum() == 105
+        assert len(labels) == 8035 and len(cleaned) == 1822 and len(majority_vote(labels)) == 1910
+        assert round(y_train.mean(), 3) == 0.159 and round(test["label"].mean(), 3) == 0.172
+        assert agreement.loc[bad, "balanced_agreement"].max() < 0.54 < 0.65 < agreement.drop(bad)["balanced_agreement"].min()
+        assert np.round(agreement.loc[lazy, "agreement"], 2).tolist() == [0.81, 0.85]
+        plain = agreement["agreement"].groupby(tier).agg(["min", "max"]).round(2)  # (4, 2)
+        assert plain.loc["mid"].tolist() == [0.78, 0.85] and plain.loc["good"].tolist() == [0.83, 0.88]
+        assert agreement.loc[bad, "balanced_agreement"].min() > 0.49
+        assert np.round(annotators.loc[lazy, "sensitivity"], 2).tolist() == [0.04, 0.04] and round(prior, 3) == 0.172
+        table = pd.DataFrame(m).T[["accuracy", "precision", "recall", "f1", "auroc"]].round(3)
+        assert table.values.tolist() == [[0.852, 1.0, 0.142, 0.249, 0.979], [0.886, 0.992, 0.34, 0.506, 0.981],
+                                         [0.932, 0.948, 0.642, 0.766, 0.981], [0.942, 0.907, 0.735, 0.812, 0.981],
+                                         [0.92, 0.969, 0.552, 0.704, 0.981]]
+        assert round(train_and_eval(ds.drop(columns="weight"), features, test)["f1"], 3) == 0.782
+        assert round(train_and_eval(y_train.rename_axis("item_id").reset_index(), features, test)["f1"], 3) == 0.82
+
+        def flip_rates(df):   # (rho0, rho1) against the hidden classes
+            t = y_train.loc[df["item_id"]].to_numpy()
+            return np.mean(df["label"].to_numpy()[t == 0]), np.mean(1 - df["label"].to_numpy()[t == 1])
+
+        rho = np.array([flip_rates(df) for df in (labels, majority_vote(labels), cleaned, ds, tilted)])  # (5, 2)
+        cut = (0.5 - rho[:, 0]) / (1 - rho[:, 0] - rho[:, 1])  # (5,)
+        assert np.round(rho, 2).tolist() == [[0.18, 0.38], [0.05, 0.29], [0.03, 0.1], [0.1, 0.1], [0.03, 0.2]]
+        assert np.round(cut, 2).tolist() == [0.73, 0.68, 0.54, 0.5, 0.61]
 ```
 
 </details>

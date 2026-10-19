@@ -5,7 +5,7 @@
 <!-- meta:begin -->
 | Type | Priority | Difficulty | Roles | Topics | Format |
 | --- | --- | --- | --- | --- | --- |
-| Coding | ★★★★★ | Medium | SWE · MLE · RE · RS · EM | bfs, simulation, grid, heap | 5 parts / 60 min |
+| Coding | ★★★★★ | Medium | SWE · MLE · RE · RS · EM | bfs, simulation, grid, brute-force, heap | 5 parts / 60 min |
 <!-- meta:end -->
 
 ## Problem
@@ -92,6 +92,11 @@ day 0        day 1        day 2        day 3
 0 0 0 0 1    0 0 0 0 2    1 1 0 0 2    2 2 0 0 2
 ```
 
+*Variant.* In another version a cell recovers before it infects in the step to day $t_0 + D$, so it
+takes part in only $D - 1$ steps. With `[[1, 0]]`, $T = 1$ and $D = 1$ the cell recovers on day 1
+having infected nobody, the answer is `1` and the grid ends as `[[2, 0]]`. Under the rule above
+$(0, 1)$ is infected on day 1 and recovers on day 2, and the answer is `2`.
+
 ### Part 4 — Death countdown
 
 An integer $K \ge 1$ is given, the *death threshold*, and a new state `3` means *dead*. A dead cell never
@@ -138,44 +143,57 @@ day 0    day 1    day 2    day 3    day 4    day 5
 - Day 4: the four cells whose countdowns started on day 2 die. Day 5: $(2, 0)$ dies without ever having
   been infected.
 
-### Part 5 — Sparse grid
+*Variant.* In another reading the death threshold is checked only for infected cells, at their
+infection: a cell infected in a step in which it has at least $K$ infected neighbours dies on day
+$t_0 + D$, the day on which it would have recovered, instead of recovering, and a healthy cell never
+starts a countdown. This reading usually assumes $K \ge T$.
 
-The cells are now given as a list `cells` of triples `(r, c, state)`, one for each cell that exists, with
-state `0`, `1` or `2`. The coordinates are distinct pairs of integers in the signed 32-bit range,
-$-2^{31} \le r, c < 2^{31}$. A position that is not listed holds no cell: it is never infected and never
-counted as a neighbour. There are at most $10^5$ cells, and $D$ is at most $10^9$. The rules and the
-return value are those of Part 4.
+### Part 5 — Burn one row or one column
+
+On day 0, before the first step, one entire row or one entire column of the grid may be *burnt*, or
+nothing; the choice is made once. Every cell of a burnt line is dead from day 0 on, whatever its state in
+the input, so it is neither infected nor infectable and counts as a dead cell. The days then run by the
+rules of Part 4. Return the smallest number of dead cells on the stable day over the $R + C + 1$ choices,
+burnt cells included.
 
 ```py
-def simulate_sparse(cells: list[tuple[int, int, int]], T: int, D: int, K: int | None = None) -> tuple[int, int]:
-    """cells holds (r, c, state) for every cell that exists, state 0, 1 or 2; at most 10**5 cells,
-    coordinates in [-2**31, 2**31), 1 <= T <= 8, 1 <= D <= 10**9, K as in simulate().
-    Returns (stable day, number of dead cells)."""
+def min_deaths(grid: list[list[int]], T: int, D: int, K: int) -> int:
+    """grid holds 0, 1 or 2; 1 <= T <= 8, D >= 1, K >= 1.
+    Returns the fewest dead cells over burning nothing, one row or one column on day 0."""
 ```
 
-Example with $M = 2^{31} - 1$, $T = 1$ and $D = 10^9$:
+Example with $T = D = K = 1$:
 
 ```text
-cells = [(M - 2, -M - 1, 1), (M - 1, -M, 0), (M, -M, 0), (0, 0, 0)]
+0 0 0 0 1
+0 0 1 0 0
+0 0 0 0 1
 ```
 
-The second cell is a diagonal neighbour of the first and is infected on day 1. The third lies below the
-second and is infected on day 2. The last cell has no neighbour. The three infected cells recover on days
-$10^9$, $10^9 + 1$ and $10^9 + 2$, so the answer is `(1000000002, 0)`. With $K = 2$ the second cell has
-two infected neighbours on day 2, starts a countdown on day 3 and dies on day $10^9 + 3$ instead of
-recovering, and the answer is `(1000000003, 1)`.
+Burning nothing ends with 12 dead cells. Column 4 holds two of the three infected cells, but burning it
+costs 3 cells and 11 more die, 14 in all. Burning column 2 costs 3 cells and removes the source $(1, 2)$.
+In the step to day 1 the sources $(0, 4)$ and $(2, 4)$ infect $(0, 3)$, $(1, 3)$, $(2, 3)$ and $(1, 4)$,
+each of which has an infected neighbour on day 0 and so starts a countdown, and the two sources recover.
+The four die on day 2, and the burnt column keeps the infection away from columns 0 and 1. The answer is
+`7`: 3 burnt cells and 4 deaths.
 
 ## Reference solution
 
 <details>
 <summary>Show the reference solution</summary>
 
-Confirm with the interviewer before coding: eight neighbours or four; whether the threshold means at
-least $T$ or more than $T$; in Part 3, whether a cell still infects on the step on which it recovers
-(here it does, so it infects on $D$ steps; with recovery first it would infect on $D - 1$); in Part 4,
-whether a healthy cell can start a countdown and whether a countdown that starts on the recovery day
-prevents the recovery (here both hold). With five parts in 60 minutes, Parts 1 and 2 should take a few
-minutes.
+Confirm with the interviewer before coding: eight neighbours or four, and whether the threshold means at
+least $T$ or more than $T$. Two rules exist in two versions, and the expected outputs differ:
+
+1. Part 3, the order within a step: does a cell infect on the step on which it recovers (here it does, so
+   it infects on $D$ steps), or recover first and infect on $D - 1$? `[[1, 0]]` with $T = D = 1$ gives `2`
+   here and `1` with recovery first.
+2. Part 4, when the death threshold is checked: on every day, for healthy and infected cells, with a
+   countdown of $D$ days from that day that also blocks a recovery due on its first day (here), or only at
+   the moment of infection, with death replacing the recovery on day $t_0 + D$. Ask also whether $K \ge T$.
+
+A plain day-by-day loop over the whole grid is fast enough for every part; the frontier of Parts 1–2 is
+an optimisation, not a requirement.
 
 ### Parts 1–2: frontier with neighbour counts
 
@@ -230,7 +248,7 @@ deaths ($s + D$ is today), recoveries ($t_0 + D$ is today and no countdown), inf
 rules 2 and 3 of Part 4. An infected cell or a running countdown is a change still to come, and without
 them nothing can change again, so the loop stops exactly on the stable day.
 
-A day costs $O(R \cdot C)$. New infections happen on consecutive days (Part 5 shows why), at most
+A day costs $O(R \cdot C)$. New infections happen on consecutive days (the sparse variant below shows why), at most
 $R \cdot C$ of them, and the last recovery or death comes at most $D + 1$ days later, so the total is
 $O(R \cdot C \cdot (R \cdot C + D))$. For Part 3 with $T = 1$ there is a closed form: a cell infects all
 its healthy neighbours on the step right after its infection, whatever $D$ is, so the answer is that of
@@ -291,7 +309,61 @@ def days_until_recovered(grid: list[list[int]], T: int, D: int) -> int:
     return simulate(grid, T, D)[0]  # Part 3 is Part 4 without countdowns
 ```
 
-### Part 5: event-driven simulation
+### Part 5: try every burn
+
+A burn changes which cells are infected later and when, and no score of a line computed on day 0 predicts
+that. Burning the line with the most infected cells is the obvious greedy choice and it fails on the
+example: column 4 holds two sources, but the source $(1, 2)$ left alive still reaches every column,
+while burning column 2 removes that source and walls the left half off. So we try all
+$R + C + 1$ choices, each one run of `simulate` on a copy with the line set to dead. That is
+$R + C + 1$ times the cost of Part 4, a few dozen runs on small grids.
+
+```python
+def min_deaths(grid: list[list[int]], T: int, D: int, K: int) -> int:
+    """grid holds 0, 1 or 2; 1 <= T <= 8, D >= 1, K >= 1.
+    Returns the fewest dead cells over burning nothing, one row or one column on day 0."""
+    if not grid or not grid[0]:
+        return 0
+    # a burn changes everything that follows, so we try all R + C + 1 choices and simulate each one
+    # simulate() never counts or changes a dead input cell, so a burnt line is just DEAD in a copy
+    rows, cols = len(grid), len(grid[0])
+    lines = [[(r, c) for c in range(cols)] for r in range(rows)] + [[(r, c) for r in range(rows)] for c in range(cols)]
+    ans = simulate(grid, T, D, K)[1]  # burn nothing
+    for line in lines:
+        burnt = [row[:] for row in grid]  # we copy the grid
+        for r, c in line:
+            burnt[r][c] = DEAD  # warning: a burnt cell counts as a death whatever it was, immune included
+        # warning: simulate() counts only the cells that die during the run, so we add the burnt ones
+        ans = min(ans, len(line) + simulate(burnt, T, D, K)[1])
+    return ans
+```
+
+### Variant: sparse grid
+
+Instead of a grid, the cells are given as a list `cells` of triples `(r, c, state)`, one for each cell that exists, with
+state `0`, `1` or `2`. The coordinates are distinct pairs of integers in the signed 32-bit range,
+$-2^{31} \le r, c < 2^{31}$. A position that is not listed holds no cell: it is never infected and never
+counted as a neighbour. There are at most $10^5$ cells, and $D$ is at most $10^9$. The rules and the
+return value are those of Part 4.
+
+```py
+def simulate_sparse(cells: list[tuple[int, int, int]], T: int, D: int, K: int | None = None) -> tuple[int, int]:
+    """cells holds (r, c, state) for every cell that exists, state 0, 1 or 2; at most 10**5 cells,
+    coordinates in [-2**31, 2**31), 1 <= T <= 8, 1 <= D <= 10**9, K as in simulate().
+    Returns (stable day, number of dead cells)."""
+```
+
+Example with $M = 2^{31} - 1$, $T = 1$ and $D = 10^9$:
+
+```text
+cells = [(M - 2, -M - 1, 1), (M - 1, -M, 0), (M, -M, 0), (0, 0, 0)]
+```
+
+The second cell is a diagonal neighbour of the first and is infected on day 1. The third lies below the
+second and is infected on day 2. The last cell has no neighbour. The three infected cells recover on days
+$10^9$, $10^9 + 1$ and $10^9 + 2$, so the answer is `(1000000002, 0)`. With $K = 2$ the second cell has
+two infected neighbours on day 2, starts a countdown on day 3 and dies on day $10^9 + 3$ instead of
+recovering, and the answer is `(1000000003, 1)`.
 
 A grid over the bounding box has up to $2^{64}$ positions and the stable day can exceed $10^9$, so
 neither a grid nor a loop over the days works. The states go into a dict keyed by $(r, c)$, and a missing
@@ -381,12 +453,8 @@ def simulate_sparse(cells: list[tuple[int, int, int]], T: int, D: int, K: int | 
 - Four neighbours, threshold 1, no recovery, and the answer is the first day with no healthy cell, or
   −1 if some healthy cell is never infected: the multi-source BFS of Parts 1–2 with four directions,
   counting the healthy cells to catch those walled off by immune cells (`days_until_all_infected` below).
-- Before day 0, burn one row, one column or nothing: burnt cells are dead and count as deaths, and then
-  Part 4 runs. Minimise the deaths. There are $R + C + 1$ options, each one run of `simulate`
-  (`min_deaths` below). Burning the line with the most infected cells is wrong, because it spends the
-  line where the infection is, not where it is going. On `[[0, 0, 0, 0, 1], [0, 0, 1, 0, 0], [0, 0, 0, 0, 1]]`
-  with $T = D = K = 1$, burning nothing costs 12 deaths and column 4 costs 14, while column 2, which
-  removes the middle source and walls off columns 0 and 1, costs 7.
+- Part 5 with the burn allowed on any day $b$ chosen by the candidate: simulate once without a burn,
+  keep the grid and timers of every day, and from each of them try the $R + C$ lines.
 - Characters instead of integers (`.`, `X`, `I`): convert on input and keep the core numeric.
 - The neighbour counts of one day are a 2D convolution of the infected mask with a $3 \times 3$ kernel of
   ones with a zero centre, which vectorises the day loop of Parts 3–4.
@@ -416,21 +484,6 @@ def days_until_all_infected(grid: list[list[int]]) -> int:
                     next_frontier.append((r+dr, c+dc))
         frontier = next_frontier
     return day if n_healthy == 0 else -1  # warning: healthy cells walled off by immune cells give -1
-
-
-def min_deaths(grid: list[list[int]], T: int, D: int, K: int) -> int:
-    """Burn nothing, one row or one column before day 0, then run Part 4. Returns the fewest deaths."""
-    if not grid or not grid[0]:
-        return 0
-    rows, cols = len(grid), len(grid[0])
-    lines = [[(r, c) for c in range(cols)] for r in range(rows)] + [[(r, c) for r in range(rows)] for c in range(cols)]
-    ans = simulate(grid, T, D, K)[1]  # burn nothing
-    for line in lines:
-        burnt = [row[:] for row in grid]
-        for r, c in line:
-            burnt[r][c] = DEAD  # warning: a burnt cell counts as a death whatever it was
-        ans = min(ans, len(line) + simulate(burnt, T, D, K)[1])
-    return ans
 ```
 
 <details>
@@ -504,7 +557,7 @@ assert simulate(F, 3, 2, 2) == (5, 8)
 assert simulate([[1, 1, 0, 0]], 2, 2, 1) == (3, 3)
 assert simulate(F, 3, 2) == (days_until_recovered(F, 3, 2), 0)
 
-# Part 5: the example, an empty list, and a long diagonal chain near the corner of the 32-bit range
+# sparse variant: the example, an empty list, and a long diagonal chain near the corner of the 32-bit range
 assert simulate_sparse(S, 1, 10**9) == (10**9 + 2, 0)
 assert simulate_sparse(S, 1, 10**9, 2) == (10**9 + 3, 1)
 assert simulate_sparse([], 1, 5) == (0, 0)
@@ -530,11 +583,13 @@ for _ in range(1000):
     day, n_dead = naive(dense, T, d_big, K)[:2]
     assert simulate_sparse(cells, T, 10**9, K) == (day - d_big + 10**9 if day else 0, n_dead)
 
-# follow-ups: four neighbours, and burning a line
+# follow-up: four neighbours
 assert days_until_all_infected([[1, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 1]]) == 2
 assert days_until_all_infected([[1, 2, 0], [0, 2, 0], [0, 0, 0]]) == 6
 assert days_until_all_infected([[1, 2, 0], [2, 2, 0]]) == -1
 assert days_until_all_infected([]) == 0 and days_until_all_infected([[2, 2]]) == 0
+
+# Part 5: the example, where the greedy line (column 4, most infected) is worse than burning nothing
 E = [[0, 0, 0, 0, 1],
      [0, 0, 1, 0, 0],
      [0, 0, 0, 0, 1]]
@@ -542,6 +597,12 @@ assert simulate(E, 1, 1, 1)[1] == 12
 assert 3 + simulate([row[:4] + [DEAD] for row in E], 1, 1, 1)[1] == 14              # column 4
 assert 3 + simulate([row[:2] + [DEAD] + row[3:] for row in E], 1, 1, 1)[1] == 7     # column 2
 assert min_deaths(E, 1, 1, 1) == 7
+assert min_deaths([[1]], 1, 1, 1) == 0 and min_deaths([[0, 0], [0, 0]], 1, 2, 1) == 0  # burning nothing is best
+assert min_deaths([[2, 2, 2]], 1, 1, 1) == 0    # a burnt immune cell would still count
+# Part 3 order: the rule used here on the small case that tells the two orders apart
+assert days_until_recovered([[1, 0]], 1, 1) == 2 and naive([[1, 0]], 1, 1)[2] == [[2, 2]]
+
+# random grids: four neighbours, and min_deaths against every burn run through the naive version
 
 for _ in range(300):
     rows, cols = rng.randint(1, 4), rng.randint(1, 4)

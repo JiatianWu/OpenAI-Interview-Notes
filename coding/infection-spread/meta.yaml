@@ -1,12 +1,12 @@
 title: Infection Spread (Grid Cellular Automaton)
 title_zh: 感染扩散（网格元胞自动机）
-summary: 'A healthy cell is infected once at least T of its eight neighbours are, and each part adds a rule: immune cells, recovery after D days, a death countdown, then a sparse grid with 32-bit coordinates and huge D. A frontier with neighbour counts, a day-by-day simulation, then an event-driven one.'
-summary_zh: 健康格在八个邻居中至少有 T 个已感染时被感染，每个 Part 加一条规则：免疫格、D 天后康复、死亡倒计时，最后是坐标为 32 位整数、D 极大的稀疏网格。依次用带邻居计数的扩散前沿、逐天模拟和事件驱动的模拟。
+summary: 'A healthy cell is infected once at least T of its eight neighbours are, and each part adds a rule: immune cells, recovery after D days, a death countdown, then burning one row or column on day 0 to minimise the deaths. A frontier with neighbour counts, a day-by-day simulation, then a brute force over the R + C + 1 burns; a sparse-grid variant is event-driven.'
+summary_zh: 健康格在八个邻居中至少有 T 个已感染时被感染，每个 Part 加一条规则：免疫格、D 天后康复、死亡倒计时，最后是在第 0 天烧掉一整行或一整列，使死亡数最少。依次用带邻居计数的扩散前沿、逐天模拟和对 R + C + 1 种烧法的暴力枚举；稀疏网格变体用事件驱动的模拟。
 category: coding
 kind: Coding
 kind_zh: 编程
 roles: [SWE, MLE, RE, RS, EM]
-topics: [bfs, simulation, grid, heap]
+topics: [bfs, simulation, grid, brute-force, heap]
 difficulty: medium
 frequency: very-high
 format: 5 parts / 60 min
