@@ -36,7 +36,7 @@
 | 1 | [含噪标注者](coding/noisy-annotators/README.zh.md) | ★★★★☆ | 中等 | 众包标注者以长表形式在 pandas DataFrame 中给出二元标签，没有任何样本带金标准标签；用与同伴的一致率给每个标注者打分，清洗训练集并证明给定的黑盒分类器在测试集上变好，再用 Dawid–Skene EM 估计每个标注者的混淆矩阵。 |
 | 2 | [数据标注任务调度](coding/labeling-task-scheduler/README.zh.md) | ★★★★☆ | 中等 | 生成一串（任务, 模型, 标注员）分配：每个标注员至少 k 个任务、不重复做同一任务，并且在列表的任意前缀上每个任务的模型使用次数都保持均衡。 |
 | 3 | [玩具语言的类型推断](coding/type-inference/README.zh.md) | ★★★☆☆ | 中等 | 类型由基本类型、泛型和嵌套元组组成。先实现打印，再把函数的泛型参数和实参做合一，推出返回类型，并报告冲突。 |
-| 4 | [内存分配器](coding/memory-allocator/README.zh.md) | ★★★★☆ | 困难 | 在固定地址空间上实现 malloc / free：首次适配、释放时合并相邻空闲块。线性扫描只是起点，接下来要把两个操作都降到对数时间，最佳适配则要为放置规则再建一个索引。 |
+| 4 | [内存分配器](coding/memory-allocator/README.zh.md) | ★★★★☆ | 中等 | 在固定地址空间上实现 malloc / free：先用线性扫描做首次适配并在释放时合并相邻空闲块，再用按地址和按 (大小, 地址) 排序、彼此同步的两个索引实现最佳适配，并分析每个操作的复杂度。 |
 
 ### 4 · 中频
 
@@ -80,7 +80,7 @@
 | 4 | [前缀矩阵连乘：Autograd、手写反向、Hillis–Steele 扫描](coding/autograd-hillis-steele/README.zh.md) | ★★★★☆ | 困难 | 一组方阵的前缀连乘：解释原地写法为什么会让 autograd 报错，写出非原地前向，手推反向，再用对数深度的并行扫描把前向和反向各实现一遍。 |
 | 5 | [NumPy 1-NN 写成一层 Wx+b](coding/numpy-1nn-affine/README.zh.md) | ★★★★☆ | 中等 | 不用 for 循环写出 NumPy 版 1-NN 分类，分别用平方欧氏距离和 L1 距离，然后说明欧氏版本就是一层 Wx+b 接 argmax 或 softmax。 |
 | 6 | [Transformer 找 bug](coding/transformer-bug-hunt/README.zh.md) | ★★★★☆ | 中等 | 给你一个差一点就能跑通的小 Transformer 和训练脚本，找出埋好的几个 bug 让 loss 收敛，再做扩展：分类头或 KV cache。 |
-| 7 | [内存分配器](coding/memory-allocator/README.zh.md) | ★★★★☆ | 困难 | 在固定地址空间上实现 malloc / free：首次适配、释放时合并相邻空闲块。线性扫描只是起点，接下来要把两个操作都降到对数时间，最佳适配则要为放置规则再建一个索引。 |
+| 7 | [内存分配器](coding/memory-allocator/README.zh.md) | ★★★★☆ | 中等 | 在固定地址空间上实现 malloc / free：先用线性扫描做首次适配并在释放时合并相邻空闲块，再用按地址和按 (大小, 地址) 排序、彼此同步的两个索引实现最佳适配，并分析每个操作的复杂度。 |
 | 8 | [含噪标注者](coding/noisy-annotators/README.zh.md) | ★★★★☆ | 中等 | 众包标注者以长表形式在 pandas DataFrame 中给出二元标签，没有任何样本带金标准标签；用与同伴的一致率给每个标注者打分，清洗训练集并证明给定的黑盒分类器在测试集上变好，再用 Dawid–Skene EM 估计每个标注者的混淆矩阵。 |
 | 9 | [数据标注任务调度](coding/labeling-task-scheduler/README.zh.md) | ★★★★☆ | 中等 | 生成一串（任务, 模型, 标注员）分配：每个标注员至少 k 个任务、不重复做同一任务，并且在列表的任意前缀上每个任务的模型使用次数都保持均衡。 |
 | 10 | [流式熵计算](coding/streaming-entropy/README.zh.md) | ★★★★☆ | 中等 | 计算 softmax(logits) 的熵：先直接算，再做数值稳定版，然后分块、只用常数额外内存，最后是单遍在线版本——running max 变化时要重新缩放累加量。 |
@@ -111,7 +111,7 @@
 | 7 | [技术深挖（带幻灯片）](behavioral/technical-deep-dive/README.zh.md) | ★★★★★ | — | 用幻灯片讲一个做过的项目，并为每个决定辩护：架构、取舍、可量化的影响、重来会改什么，以及“为什么不用 X”。 |
 | 8 | [集群节点计数与拓扑（树上消息传递）](coding/cluster-count-topology/README.zh.md) | ★★★★☆ | 中等 | 机器组成一棵树，只能和父子节点异步通信。实现唯一的消息处理函数，让根节点统计机器总数、再汇总整棵树的拓扑，最后处理消息重复或丢失。 |
 | 9 | [GPU 额度账本](coding/gpu-credits/README.zh.md) | ★★★★☆ | 中等 | 带过期时间的额度账本：消费时先扣最早过期的那笔，事件可能乱序到达，余额查询可以针对任意时间点。 |
-| 10 | [内存分配器](coding/memory-allocator/README.zh.md) | ★★★★☆ | 困难 | 在固定地址空间上实现 malloc / free：首次适配、释放时合并相邻空闲块。线性扫描只是起点，接下来要把两个操作都降到对数时间，最佳适配则要为放置规则再建一个索引。 |
+| 10 | [内存分配器](coding/memory-allocator/README.zh.md) | ★★★★☆ | 中等 | 在固定地址空间上实现 malloc / free：先用线性扫描做首次适配并在释放时合并相邻空闲块，再用按地址和按 (大小, 地址) 排序、彼此同步的两个索引实现最佳适配，并分析每个操作的复杂度。 |
 | 11 | [数据标注任务调度](coding/labeling-task-scheduler/README.zh.md) | ★★★★☆ | 中等 | 生成一串（任务, 模型, 标注员）分配：每个标注员至少 k 个任务、不重复做同一任务，并且在列表的任意前缀上每个任务的模型使用次数都保持均衡。 |
 | 12 | [可持久化 KV 存储：自定义序列化](coding/durable-kv-store/README.zh.md) | ★★★★☆ | 中等 | 不用 JSON / pickle 把字符串 KV 落盘，键值里可以有任意字符；再带着元数据文件切分到有大小上限的多个文件，保存中途崩溃也不能留下半成品；然后口头讨论线程安全；最后改成只追加日志，从写坏的尾巴中恢复，带墓碑删除和压缩。 |
 | 13 | [容错工作队列](coding/fault-tolerant-work-queue/README.zh.md) | ★★★★☆ | 中等 | 一个工作队列：reserve / complete / fail 凭每次预约签发的 token 校验，再加上按手动时钟计时的租约超时、重试上限与死信队列、任务依赖，以及带冷却期且不算失败的抢占；放回的任务保留原来的位置。 |
