@@ -1,13 +1,14 @@
 title: Memory Allocator
 title_zh: 内存分配器
-summary: malloc and free over a fixed address range, with first-fit placement and merging of adjacent free blocks. The linear scan is only the opening move; both operations then have to come down to logarithmic time, and best fit adds a second index for the placement rule.
-summary_zh: 在固定地址空间上实现 malloc / free：首次适配、释放时合并相邻空闲块。线性扫描只是起点，接下来要把两个操作都降到对数时间，最佳适配则要为放置规则再建一个索引。
+summary: malloc and free over a fixed address range. First fit with a linear scan and merging of adjacent free blocks, then best fit with two sorted indexes, by address and by (size, address), kept in step, plus the complexity of each operation.
+summary_zh: 在固定地址空间上实现 malloc / free：先用线性扫描做首次适配并在释放时合并相邻空闲块，再用按地址和按 (大小, 地址) 排序、彼此同步的两个索引实现最佳适配，并分析每个操作的复杂度。
 category: coding
 kind: Coding
 kind_zh: 编程
 roles: [SWE, MLE, RE]
-topics: [data-structure, intervals, balanced-bst]
-difficulty: hard
+topics: [data-structure, intervals, best-fit, sorted-index]
+difficulty: medium
 frequency: high
-format: 3 parts / 75 min
+format: 2 parts / 75 min
+stage: [phone-screen]
 order: 9

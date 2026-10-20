@@ -3,16 +3,16 @@
 [English](README.md) · [中文](README.zh.md)
 
 <!-- meta:begin -->
-| 题型 | 优先级 | 难度 | 岗位 | 考点 | 形式 |
-| --- | --- | --- | --- | --- | --- |
-| 编程 | ★★★★☆ | 困难 | SWE · MLE · RE | data-structure, intervals, balanced-bst | 3 个部分 / 75 分钟 |
+| 题型 | 优先级 | 难度 | 岗位 | 考点 | 形式 | 轮次 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 编程 | ★★★★☆ | 中等 | SWE · MLE · RE | data-structure, intervals, best-fit, sorted-index | 2 个部分 / 75 分钟 | 电话面 |
 <!-- meta:end -->
 
 ## 题目
 
 一个容量为 `capacity` 字节的地址空间，是整数区间 `[0, capacity)`；其中每个地址在任意时刻要么已分配，要么空闲。
 *块*（block）是一段极大的连续地址区间，整体已分配或整体空闲。由于 `free` 总会把新释放的块与相邻的空闲块合并，
-两个空闲块永远不会彼此相邻。分配器会记住它分出的每个块的大小，所以 `free` 只需要传地址。用 Python 完成下面三个
+两个空闲块永远不会彼此相邻。分配器会记住它分出的每个块的大小，所以 `free` 只需要传地址。用 Python 完成下面两个
 部分。此外要为这些类自己编写测试，并说明设计思路。
 
 ### Part 1 —— 首次适配，线性扫描
@@ -38,40 +38,24 @@ class MemoryAllocator:
 例子，`capacity = 25`：
 
 ```text
-allocate(5) -> 0, allocate(5) -> 5, allocate(5) -> 10, allocate(5) -> 15, allocate(5) -> 20   (地址空间全部分配)
+allocate(5) -> 0, allocate(5) -> 5, allocate(5) -> 10, allocate(5) -> 15, allocate(5) -> 20   (fully allocated)
 
-free(5)    # 两侧邻居都已分配                        -> 空闲：[5, 10)
-free(10)   # [5, 10) 在地址 10 处相邻                 -> 空闲：[5, 15)
-free(20)   # 两侧都没有空闲邻居                       -> 空闲：[5, 15), [20, 25)
-free(15)   # 左边与 [5, 15) 相邻，右边与 [20, 25) 相邻  -> 空闲：[5, 25)
-free(0)    # 右边与 [5, 25) 相邻                      -> 空闲：[0, 25)
+free(5)    # both neighbours allocated                            -> free: [5, 10)
+free(10)   # [5, 10) touches at address 10                        -> free: [5, 15)
+free(20)   # no neighbour on either side is free                  -> free: [5, 15), [20, 25)
+free(15)   # touches [5, 15) on the left AND [20, 25) on the right -> free: [5, 25)
+free(0)    # touches [5, 25) on the right                         -> free: [0, 25)
 ```
 
-### Part 2 —— O(log n) 的分配与释放
+### Part 2 —— 用两个有序索引实现最佳适配
 
-实现 `MemoryAllocatorLog`，构造函数与另外两个方法都与上面的 `MemoryAllocator` 相同，对任意输入返回相同的值、
-抛出相同的错误——但 `allocate` 和 `free` 都要在 $O(\log n)$ 时间内完成，其中 $n$ 是当前跟踪的空闲块数量。
-整个调用序列里 `allocate`、`free` 合计最多 $2 \times 10^5$ 次，`capacity` 最大到 $10^9$。可以使用第三方的有序
-容器，例如 `sortedcontainers`；下面的参考解答只用标准库。
+实现 `BestFitAllocator`，构造函数、方法和错误都与 `MemoryAllocator` 相同，只是 `allocate(size)` 按*最佳适配*
+（best fit）放置：在所有大小不小于 `size` 的空闲块中，取大小最小的那一个；大小相同的取起始地址最低的。新块仍然
+从它所在空闲块的低端截取。
 
-```py
-class MemoryAllocatorLog:
-    def __init__(self, capacity: int) -> None: ...
-    def allocate(self, size: int) -> int: ...
-    def free(self, address: int) -> None: ...
-```
-
-区分首次适配与只看大小的放置规则的例子：`capacity = 30`；依次调用
-`allocate(12), allocate(3), allocate(6), allocate(9)`，返回 `0, 12, 15, 21`；接着 `free(0)` 和
-`free(15)` 都没有合并任何邻居，因为它们的邻居（地址 12 和地址 21 处的块）仍然处于已分配状态，留下两个空闲块
-`[0, 12)` 和 `[15, 21)`。`allocate(5)` 必须返回 `0`，即更低的地址，即便 `[15, 21)` 对大小为 5 的请求来说是
-更贴合的块。
-
-### Part 3 —— 最佳适配
-
-实现 `BestFitAllocator`，构造函数、方法、错误和复杂度要求都与 `MemoryAllocatorLog` 相同，只是 `allocate(size)` 按
-*最佳适配*（best fit）放置：在所有大小不小于 `size` 的空闲块中，取大小最小的那一个；大小相同的取起始地址最低的。
-新块仍然从它所在空闲块的低端截取。
+`allocate` 和 `free` 都要在 $O(\log n)$ 内找到它们要处理的块，其中 $n$ 是空闲块数量：把空闲块存进两个有序索引，
+一个按起始地址排序，一个按 `(size, start)` 这对值排序，每次改动都让两者保持同步。整个调用序列里 `allocate`、
+`free` 合计最多 $2 \times 10^5$ 次，`capacity` 最大到 $10^9$。最后说明在你所选的容器下每个操作的时间和空间复杂度。
 
 ```py
 class BestFitAllocator:
@@ -80,8 +64,10 @@ class BestFitAllocator:
     def free(self, address: int) -> None: ...
 ```
 
-例子：Part 2 的那组调用留下空闲块 `[0, 12)` 和 `[15, 21)`。这时 `allocate(5)` 返回 `15`，即更贴合的那个块，而首次适配
-返回的是 `0`；之后空闲块是 `[0, 12)` 和 `[20, 21)`，`allocate(1)` 返回 `20`。
+例子：`capacity = 30`；依次调用 `allocate(12), allocate(3), allocate(6), allocate(9)`，返回 `0, 12, 15, 21`；
+接着 `free(0)` 和 `free(15)` 都没有合并任何邻居，因为它们的邻居（地址 12 和地址 21 处的块）仍然处于已分配状态，
+留下两个空闲块 `[0, 12)` 和 `[15, 21)`。这时 `allocate(5)` 返回 `15`，即更贴合的那个块，而首次适配返回的是 `0`；
+之后空闲块是 `[0, 12)` 和 `[20, 21)`，`allocate(1)` 返回 `20`。
 
 大小相同的例子：`capacity = 20`；五次 `allocate(4)` 返回 `0, 4, 8, 12, 16`；接着 `free(4)` 和 `free(12)` 留下
 `[4, 8)` 和 `[12, 16)`，大小都是 4。`allocate(3)` 返回更低的地址 `4`；之后空闲块是 `[7, 8)` 和 `[12, 16)`，所以第二次
@@ -93,8 +79,8 @@ class BestFitAllocator:
 <summary>展开参考解答</summary>
 
 动手之前值得向面试官确认：失败的 `allocate` 和不合法的 `free` 怎样报告（这里假定是 `MemoryError` 和
-`ValueError`），采用哪种放置规则、大小相同时怎么选（这里是先首次适配，再最佳适配，同样大小取最低地址），以及能否
-使用第三方的有序容器（下面的代码不用，Part 3 会展示用了能省什么）。
+`ValueError`），最佳适配在大小相同时怎么选（这里假定取最低地址），以及能否使用 `sortedcontainers` 这类第三方
+有序容器——有的面试官不允许用库，所以下面的代码只用标准库。
 
 ### Part 1
 
@@ -159,138 +145,51 @@ class MemoryAllocator:
 
 ### Part 2
 
-加速 `free` 是简单的一半：把每个空闲块存进一棵按起始地址排序的树，它能在 $O(\log n)$ 内回答某个键的“前驱”和
-“后继”，Part 1 的四种合并情形就变成恰好一次前驱查询和一次后继查询。
-
-`allocate` 则要仔细选“用哪棵树”。按*大小*排序的树能回答“仍然 `>= size` 的最小块”（这就是最佳适配，Part 3），
-但首次适配问的是它回答不了的问题：起始地址**最低**、且大小 `>= size` 的那个块——这同时涉及地址和大小两种顺序，
-而按大小排序的树早已丢掉了地址信息。换成库里的容器也没有消除这个难点：按地址排序的 `SortedList` 能找邻居，按大小
-排序的能找到足够大的最小块，但要在足够大的块里取地址最低的，两者都只能逐个扫描。这棵树还必须是真正的平衡树，而
-不是普通的 Python 列表：`bisect.bisect_left` 能在 $O(\log n)$ 内找到插入位置，但 `list.insert` 在那个位置插入仍然要
-移动后面的所有元素，不管位置是怎么找到的，都是 $O(n)$。
-
-一棵树可以同时承担两个角色：按起始地址排序（这样合并查询仍是 $O(\log n)$），并在每个节点上额外维护*自身子树
-内的最大块大小*。首次适配查询从根开始向下走：如果左子树的最大值 `>= size`，答案就在左子树里，因为左子树里的
-地址都比当前节点小；否则，如果当前节点本身足够大，它就是答案，因为它是目前为止遇到的最小地址；否则答案（如果
-存在）在右子树里——每一步都排除掉一整棵子树，查询代价是 $O(h)$，$`h`$ 为树高。下面的代码是一棵*树堆*（treap）：
-一棵按地址排序的二叉搜索树，通过给每个节点一个独立的随机优先级、并借助 `split`/`merge` 这对操作维护优先级上
-的大根堆性质，使树在期望意义下保持平衡；插入、删除，以及重新计算最大值这个附加信息，因此也都是期望 $O(\log n)$。
-每个节点把排序用的 `key` 和 `start` 分开存放，因为 Part 3 会用另一个 key 复用同样的函数。
+两个操作问的是两个不同的问题。`allocate` 要的是足够大的最小块，大小相同时取最低地址：在按 Python 元组比较方式
+（先比大小、再比地址）排序的 `(size, start)` 列表里，这就是 `(size, 0)` 处或之后的第一个元素，所以同样大小取
+最低地址不需要额外的代码。`free` 要的是结束于 `address` 和起始于 `address + size` 的空闲块：在起始地址列表里，
+它们就是 `address` 应插入位置两侧的两个元素。两种顺序都回答不了对方的问题——按大小排序时已经丢掉了哪些块相邻的
+信息——所以两个都保留，再加一个从起始地址到大小的映射。块只会在 `_add` 和 `_remove` 里出现和消失，这两个方法
+同时更新三者，索引就不会彼此脱节。
 
 ```python
-import random
+import bisect
 
-# we keep the free blocks in a treap keyed by start address, so merging in free() is O(log n)
-# every node also stores max_size, the largest block size in its subtree
-# so first fit walks down: left subtree if its max_size is enough (smaller addresses), else this node, else right
-
-
-class _Node:
-    __slots__ = ("key", "start", "size", "priority", "left", "right", "max_size")
-
-    def __init__(self, key, start, size):
-        self.key, self.start, self.size, self.max_size = key, start, size, size
-        self.priority = random.random()  # warning: random priorities, so the tree is balanced in expectation
-        self.left = self.right = None
+# we keep every free block in two sorted indexes over the same set of blocks:
+# starts, by start address, so free() finds the left and right neighbours with one bisect
+# by_size, by (size, start), so allocate() finds the best fit with one bisect
+# (size, 0) sorts before every block of that size, since addresses are >= 0,
+# so the first pair at or after it is the smallest sufficient size and, among equals, the lowest address
 
 
-def _pull(node):
-    # we recompute the augmentation from the two children
-    node.max_size = max(node.size, node.left.max_size if node.left else 0,
-                        node.right.max_size if node.right else 0)
-
-
-def _merge(a, b):
-    # every key in a is < every key in b; we keep a max-heap on priority
-    if a is None or b is None:
-        return a or b
-    if a.priority > b.priority:
-        a.right = _merge(a.right, b)
-        _pull(a)
-        return a
-    b.left = _merge(a, b.left)
-    _pull(b)
-    return b
-
-
-def _split(node, key):
-    # => (nodes with key <= key, nodes with key > key), each in the same relative order
-    if node is None:
-        return None, None
-    if node.key <= key:
-        lo, hi = _split(node.right, key)
-        node.right = lo
-        _pull(node)
-        return node, hi
-    lo, hi = _split(node.left, key)
-    node.left = hi
-    _pull(node)
-    return lo, node
-
-
-def _insert(root, key, start, size):
-    lo, hi = _split(root, key)
-    return _merge(_merge(lo, _Node(key, start, size)), hi)
-
-
-def _delete(node, key):
-    # warning: the key must be in the tree, keys are unique
-    if node.key == key:
-        return _merge(node.left, node.right)
-    if key < node.key:
-        node.left = _delete(node.left, key)
-    else:
-        node.right = _delete(node.right, key)
-    _pull(node)
-    return node
-
-
-def _first_fit(node, size):
-    # the leftmost node with size >= `size`, else None
-    if node is None or node.max_size < size:
-        return None
-    if node.left and node.left.max_size >= size:  # warning: the left subtree only has smaller addresses
-        return _first_fit(node.left, size)
-    return node if node.size >= size else _first_fit(node.right, size)
-
-
-def _neighbours(node, key):
-    # (predecessor, successor) of `key`, in one walk down
-    pred = succ = None
-    while node:
-        if node.key < key:
-            pred, node = node, node.right
-        else:
-            succ, node = node, node.left
-    return pred, succ
-
-
-class MemoryAllocatorLog:
+class BestFitAllocator:
     def __init__(self, capacity: int) -> None:
         if capacity <= 0:
             raise ValueError("capacity must be positive")
-        self._free = None  # treap root, None while no byte is free
+        self.starts = []  # start of every free block, sorted
+        self.size_at = {}  # start -> size of the free block starting there
+        self.by_size = []  # (size, start) of every free block, sorted
         self.allocated = {}  # address -> size, which also validates free()
         self._add(0, capacity)
 
-    # every change to the free blocks goes through _add and _remove, so a subclass can keep a second index in step
+    # every change to the free blocks goes through _add and _remove, so the two indexes stay in step
     def _add(self, start: int, size: int) -> None:
-        self._free = _insert(self._free, start, start, size)
+        bisect.insort(self.starts, start)  # warning: O(log n) to find the slot, O(n) to shift the list
+        bisect.insort(self.by_size, (size, start))
+        self.size_at[start] = size
 
     def _remove(self, start: int, size: int) -> None:
-        self._free = _delete(self._free, start)
-
-    def _pick(self, size: int):
-        # the free block that serves a request of this size: first fit
-        return _first_fit(self._free, size)
+        del self.starts[bisect.bisect_left(self.starts, start)]
+        del self.by_size[bisect.bisect_left(self.by_size, (size, start))]
+        del self.size_at[start]
 
     def allocate(self, size: int) -> int:
         if size <= 0:
             raise ValueError("size must be positive")
-        node = self._pick(size)
-        if node is None:
+        i = bisect.bisect_left(self.by_size, (size, 0))
+        if i == len(self.by_size):
             raise MemoryError(f"no free block of size >= {size}")
-        start, block_size = node.start, node.size
+        block_size, start = self.by_size[i]
         self._remove(start, block_size)
         if block_size > size:  # the rest of the block stays free
             self._add(start + size, block_size - size)
@@ -301,122 +200,47 @@ class MemoryAllocatorLog:
         if address not in self.allocated:
             raise ValueError(f"invalid free({address})")
         size = self.allocated.pop(address)
-        # Part 1's four merge cases are one predecessor and one successor lookup
-        pred, succ = _neighbours(self._free, address)
+        # first we find the neighbours: starts[i - 1] is the only possible left one, starts[i] the only right one
+        i = bisect.bisect_left(self.starts, address)
+        # warning: read both before removing anything, a removal shifts the positions in starts
+        left = self.starts[i - 1] if i > 0 else None
+        right = self.starts[i] if i < len(self.starts) else None
+        # then we merge, so a left merge moves the start down and a right merge only adds size
         start, total = address, size
-        if pred is not None and pred.start + pred.size == address:
-            start, total = pred.start, pred.size + total
-            self._remove(pred.start, pred.size)
-        if succ is not None and address + size == succ.start:
-            total += succ.size
-            self._remove(succ.start, succ.size)
+        if left is not None and left + self.size_at[left] == address:
+            start, total = left, total + self.size_at[left]
+            self._remove(left, self.size_at[left])
+        if right is not None and address + size == right:
+            total += self.size_at[right]
+            self._remove(right, self.size_at[right])
         self._add(start, total)
 ```
 
-刻意构造的优先级序列可能让这棵树堆失衡；换成确定性的 AVL 树或红黑树可以消除这一点，代价是更多的簿记开销。
+复杂度。`bisect_left` 在 $O(\log n)$ 内找到位置，所以两个操作中的*查找*都是 $O(\log n)$。但 Python 列表是数组：
+在该位置做 `insort` 或 `del` 要移动后面的所有元素，每次更新最坏是 $O(n)$——实际上是一次很快的内存搬移，
+$2 \times 10^5$ 次调用绰绰有余，但并不是 $O(\log n)$。每次调用对每个索引最多做三次删除和一次插入。把两个列表都换成
+`sortedcontainers.SortedList`（用 `add`、`remove` 代替 `insort`、`del`），更新就降到均摊 $O(\log n)$；平衡二叉搜索树
+则给出最坏情况 $O(\log n)$。空间是 $O(n + m)$，$`n`$ 个空闲块、$`m`$ 个已分配块。
 
-### Part 3
-
-最佳适配就是在一棵按 `(size, start)` 这对值排序的树里做一次查找：这对值先比大小、再比起始地址，所以从 `(size, 0)`
-起往上的第一对，就是足够大的最小块；大小相同时，就是地址最低的那个——同样大小取最低地址不需要额外的代码。
-Part 2 那棵按地址排序的树堆保留不动，因为 `free` 仍然需要某个地址的邻居；按大小排序的树是同一批块上的第二个索引。
-块只会在 `_add` 和 `_remove` 里出现和消失，所以子类重写这两个方法就能让两棵树保持同步，再用 `_pick` 换掉放置规则。
-
-```python
-def _ceiling(node, key):
-    # the node with the smallest key >= `key`, else None
-    best = None
-    while node:
-        if node.key >= key:
-            best, node = node, node.left
-        else:
-            node = node.right
-    return best
-
-
-class BestFitAllocator(MemoryAllocatorLog):
-    def __init__(self, capacity: int) -> None:
-        self._by_size = None  # warning: set before super().__init__, which already calls _add
-        super().__init__(capacity)
-
-    def _add(self, start: int, size: int) -> None:
-        super()._add(start, size)
-        self._by_size = _insert(self._by_size, (size, start), start, size)
-
-    def _remove(self, start: int, size: int) -> None:
-        super()._remove(start, size)
-        self._by_size = _delete(self._by_size, (size, start))
-
-    def _pick(self, size: int):
-        # addresses are >= 0, so (size, 0) is below every block of that size
-        return _ceiling(self._by_size, (size, 0))
-```
-
-用库里的容器，同一个分配器会更短：`SortedList` 充当按大小排序的索引，两个哈希表按精确地址找到被释放块的邻居，
-于是不再需要按地址排序的树。下面的验证代码不运行这个代码块。
-
-```py
-from sortedcontainers import SortedList  # third-party: pip install sortedcontainers
-
-
-class BestFitSorted:
-    def __init__(self, capacity: int) -> None:
-        if capacity <= 0:
-            raise ValueError("capacity must be positive")
-        self.by_size = SortedList()  # (size, start) of every free block
-        self.size_at = {}  # start => size of the free block starting there
-        self.start_ending = {}  # end => start of the free block ending there
-        self.allocated = {}  # address => size
-        self._add(0, capacity)
-
-    def _add(self, start: int, size: int) -> None:
-        self.by_size.add((size, start))
-        self.size_at[start] = size
-        self.start_ending[start + size] = start
-
-    def _remove(self, start: int, size: int) -> None:
-        self.by_size.remove((size, start))
-        del self.size_at[start], self.start_ending[start + size]
-
-    def allocate(self, size: int) -> int:
-        if size <= 0:
-            raise ValueError("size must be positive")
-        i = self.by_size.bisect_left((size, 0))  # smallest sufficient size, lowest address among equals
-        if i == len(self.by_size):
-            raise MemoryError(f"no free block of size >= {size}")
-        block_size, start = self.by_size[i]
-        self._remove(start, block_size)
-        if block_size > size:
-            self._add(start + size, block_size - size)
-        self.allocated[start] = size
-        return start
-
-    def free(self, address: int) -> None:
-        if address not in self.allocated:
-            raise ValueError(f"invalid free({address})")
-        size = self.allocated.pop(address)
-        start, total = address, size
-        if address in self.start_ending:  # a free block ends where this one starts
-            start = self.start_ending[address]
-            total += address - start
-            self._remove(start, address - start)
-        if address + size in self.size_at:  # a free block starts where this one ends
-            right_size = self.size_at[address + size]
-            total += right_size
-            self._remove(address + size, right_size)
-        self._add(start, total)
-```
+**扩展：$`O(\log n)`$ 的首次适配。** 首次适配要的是大小不小于 `size` 的块中地址最低的那个，两个索引都只能靠扫描回答。
+一棵按起始地址排序的平衡树可以做到，只要每个节点额外存它子树内的最大块大小：从根往下走，左子树的最大值不小于
+`size` 就往左（那里的地址都更小），否则当前节点够大就取它，否则往右——每层一步。旋转或树堆（treap）的
+`split`/`merge` 都要从子节点重新计算这个最大值。这比电话面试能写下的代码多得多，所以它是讨论点，不必写出来。
 
 ### 追问
 
-- **对齐。** 要让地址都是某个 `a`（如 8）的倍数，截取块之前把 `size` 向上取整到 `a` 的倍数，后面那个块也就从
-  对齐地址开始。
-- **Realloc。** 原地扩大只有在后面紧跟足够大的空闲块时才行得通；否则内容必须拷贝到 `allocate` 给出的新块，
-  调用者看到的是一个新地址。
-- **线程安全。** 给整个分配器加一把锁最简单也最正确；按大小分类拆成多把锁则需要加锁顺序，因为 `free`
-  可能碰到别的分类管理的邻居块。
-- **外部碎片。** 分级空闲链表把每个请求导向大小相同的一组块；*伙伴系统*（buddy system）让每个块的大小都是 2 的幂，
-  释放的块的“伙伴”翻转地址的某一位就能找到，合并因此是 $O(1)$，代价是每个请求都要向上取整。
+- **最佳适配与首次适配。** 最佳适配留下的剩余最小，常常是之后任何请求都用不上的碎片；首次适配留下的剩余较大，
+  但碎片堆积在低地址处。
+- **用堆做最佳适配。** 按大小的小根堆顶部就是最佳适配，但 `free` 合并时要从堆中间删掉邻居，需要线性查找，
+  `free` 因而变成 $O(n)$。
+- **压力测试。** 用随机大小把内存填满，再按随机顺序释放，每次调用后与字节数组模拟对比；随机顺序的释放能覆盖
+  全部四种合并情形。
+- **测试设计。** 每种合并情形一个测试，各种错误路径（大小为零、块内部地址、重复释放、内存不足），每次调用后检查
+  不变量（没有两个空闲块相接、空闲字节加已分配字节等于 `capacity`、两个索引存的块相同），再加与暴力解的随机对比。
+- **链表或区间树。** 如果每个块（无论空闲还是已分配）都是按地址排序的双向链表（doubly linked list）中的一个节点，
+  且 `allocate` 交出的就是这个节点，`free` 就能在 $O(1)$ 内与两侧邻居合并；在空闲区间上建区间树（interval tree）
+  能在 $O(\log n)$ 内找到邻居。
+- **线程安全。** 给整个分配器加一把锁最简单也最正确。
 - **大小存在哪里。** 真实的分配器把它放在返回地址前的一小段头部，所以 `free(address)` 读一次就能拿到；本文里这个
   角色由 `allocated` 映射扮演。
 
@@ -424,21 +248,17 @@ class BestFitSorted:
 <summary>验证代码（可运行）</summary>
 
 ```python
+import random
+
+
 def free_blocks(impl):
-    """(start, size) of every free block, in address order. Works for every implementation."""
+    """(start, size) of every free block, in address order. Works for both implementations."""
     if hasattr(impl, "gaps"):
         return [tuple(g) for g in impl.gaps]
-    out = []
-
-    def walk(node):
-        if node is None:
-            return
-        walk(node.left)
-        out.append((node.start, node.size))
-        walk(node.right)
-
-    walk(impl._free)
-    return out
+    blocks = [(s, impl.size_at[s]) for s in impl.starts]
+    # the two indexes must hold the same blocks
+    assert sorted((size, s) for s, size in blocks) == impl.by_size
+    return blocks
 
 
 def expect(exc, fn, *args):
@@ -449,7 +269,7 @@ def expect(exc, fn, *args):
     raise AssertionError(f"expected {exc.__name__}")
 
 
-for cls in (MemoryAllocator, MemoryAllocatorLog, BestFitAllocator):
+for cls in (MemoryAllocator, BestFitAllocator):
     a = cls(25)
     assert [a.allocate(5) for _ in range(5)] == [0, 5, 10, 15, 20]
     a.free(5)
@@ -495,7 +315,7 @@ assert free_blocks(tie) == [(4, 4), (12, 4)]
 assert tie.allocate(3) == 4                   # equal sizes: the lower address
 assert free_blocks(tie) == [(7, 1), (12, 4)]
 assert tie.allocate(3) == 12
-print("worked examples and error paths: OK for all three implementations")
+print("worked examples and error paths: OK for both parts")
 
 
 class BruteForceAllocator:
@@ -552,10 +372,16 @@ def call(impl, method, arg):
         return (type(e).__name__, None)
 
 
+def assert_same(oracle, fast):
+    gaps = oracle.gaps()
+    assert gaps == free_blocks(fast)
+    assert all(gaps[k][0] + gaps[k][1] < gaps[k + 1][0] for k in range(len(gaps) - 1))  # no two touch
+
+
+# mixed random calls, including bad arguments, cross-checked after every call
 rng = random.Random(0)
 cov = dict(best_differs_from_first=0, best_tie=0)
-for strategy, make in [("first_fit", MemoryAllocator), ("first_fit", MemoryAllocatorLog),
-                       ("best_fit", BestFitAllocator)]:
+for strategy, make in [("first_fit", MemoryAllocator), ("best_fit", BestFitAllocator)]:
     for trial in range(400):
         capacity = rng.randint(1, 40)
         oracle, fast = BruteForceAllocator(capacity, strategy), make(capacity)
@@ -584,42 +410,61 @@ for strategy, make in [("first_fit", MemoryAllocator), ("first_fit", MemoryAlloc
                 live.remove(arg)
             elif method == "allocate" and r_oracle[0] == "ok":
                 live.append(r_oracle[1])
-
-            gaps = oracle.gaps()
-            assert gaps == free_blocks(fast)
-            assert all(gaps[k][0] + gaps[k][1] < gaps[k + 1][0] for k in range(len(gaps) - 1))    # no two touch
+            assert_same(oracle, fast)
 
 assert min(cov.values()) > 50, cov             # the best-fit runs do exercise a different choice and ties
-print("random cross-check against the byte-array oracle: OK (3 implementations x 400 trials x 60 ops)", cov)
+print("random cross-check against the byte-array oracle: OK (2 parts x 400 trials x 60 ops)", cov)
+
+
+# stress: fill memory with blocks of random sizes, then free them in a random order
+rng = random.Random(1)
+for strategy, make in [("first_fit", MemoryAllocator), ("best_fit", BestFitAllocator)]:
+    for trial in range(100):
+        capacity = rng.randint(20, 200)
+        oracle, fast = BruteForceAllocator(capacity, strategy), make(capacity)
+        live = []
+        while True:
+            size = rng.randint(1, 6)
+            r_oracle, r_fast = call(oracle, "allocate", size), call(fast, "allocate", size)
+            assert r_oracle == r_fast
+            if r_oracle[0] != "ok":
+                break
+            live.append(r_oracle[1])
+        rng.shuffle(live)
+        for address in live:
+            oracle.free(address)
+            fast.free(address)
+            assert_same(oracle, fast)
+        assert free_blocks(fast) == [(0, capacity)]   # everything merged back into one block
+print("fill, then free in random order: OK (2 parts x 100 trials)")
 
 
 import time
 
 # warning: capacity this large rules out the byte-array oracle above (it would need a ~1GB bytearray);
-# check conservation of space and elapsed time instead, since n (the free-block count) is what O(log n) is measured in
-for make in (MemoryAllocatorLog, BestFitAllocator):
-    capacity = 10 ** 9
-    big = make(capacity)
-    live = []
-    rng = random.Random(3)
-    start = time.perf_counter()
-    for _ in range(6_000):
-        if live and rng.random() < 0.5:
-            addr, size = live.pop(rng.randrange(len(live)))
-            big.free(addr)
-        else:
-            size = rng.randint(1, 10 ** 6)
-            try:
-                live.append((big.allocate(size), size))
-            except MemoryError:
-                pass
-    elapsed = time.perf_counter() - start
-    assert elapsed < 3.0, elapsed          # a handful of hundred free blocks, not 10**9 addresses, drives the cost
-    gaps = free_blocks(big)
-    assert sum(g[1] for g in gaps) + sum(size for _, size in live) == capacity
-    assert all(gaps[k][0] + gaps[k][1] < gaps[k + 1][0] for k in range(len(gaps) - 1))
-    print(f"{make.__name__}, capacity=10**9, 6000 calls: {len(gaps)} free blocks left, {elapsed:.3f}s, "
-          "space fully accounted for")
+# check conservation of space and elapsed time instead, since n (the free-block count) drives the cost
+capacity = 10 ** 9
+big = BestFitAllocator(capacity)
+live = []
+rng = random.Random(3)
+start = time.perf_counter()
+for _ in range(20_000):
+    if live and rng.random() < 0.5:
+        addr, size = live.pop(rng.randrange(len(live)))
+        big.free(addr)
+    else:
+        size = rng.randint(1, 10 ** 6)
+        try:
+            live.append((big.allocate(size), size))
+        except MemoryError:
+            pass
+elapsed = time.perf_counter() - start
+assert elapsed < 3.0, elapsed
+gaps = free_blocks(big)
+assert sum(g[1] for g in gaps) + sum(size for _, size in live) == capacity
+assert all(gaps[k][0] + gaps[k][1] < gaps[k + 1][0] for k in range(len(gaps) - 1))
+print(f"BestFitAllocator, capacity=10**9, 20000 calls: {len(gaps)} free blocks left, {elapsed:.3f}s, "
+      "space fully accounted for")
 ```
 
 </details>

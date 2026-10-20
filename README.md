@@ -123,7 +123,7 @@ Sorted by priority within each section. A dash under Difficulty means it has not
 | 5 | [Prefix Matmul: Autograd, Manual Backward, Hillis–Steele Scan](coding/autograd-hillis-steele/README.md) | ★★★★☆ | Hard | RS · RE · MLE | autograd, linear-algebra, parallel-scan, pytorch |
 | 6 | [NumPy 1-NN as an Affine Layer](coding/numpy-1nn-affine/README.md) | ★★★★☆ | Medium | MLE · RE | numpy, vectorization, broadcasting, linear-algebra |
 | 7 | [Transformer Bug Hunt](coding/transformer-bug-hunt/README.md) | ★★★★☆ | Medium | MLE · RS · RE | transformer, debugging, kv-cache, pytorch |
-| 8 | [Memory Allocator](coding/memory-allocator/README.md) | ★★★★☆ | Hard | SWE · MLE · RE | data-structure, intervals, balanced-bst |
+| 8 | [Memory Allocator](coding/memory-allocator/README.md) | ★★★★☆ | Medium | SWE · MLE · RE | data-structure, intervals, best-fit, sorted-index |
 | 9 | [Noisy Annotators](coding/noisy-annotators/README.md) | ★★★★☆ | Medium | MLE · RS · RE | label-noise, pandas, groupby, dawid-skene, f1, auroc |
 | 10 | [Data Labeling Task Scheduler](coding/labeling-task-scheduler/README.md) | ★★★★☆ | Medium | SWE · RE · MLE | scheduling, greedy, fairness |
 | 11 | [Durable KV Store: Custom Serialization](coding/durable-kv-store/README.md) | ★★★★☆ | Medium | SWE · Infra Eng | serialization, persistence, parsing, storage, fault-tolerance, concurrency |
