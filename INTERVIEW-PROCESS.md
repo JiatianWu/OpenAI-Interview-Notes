@@ -22,8 +22,8 @@ has one plain implementation problem, one string or grid simulation, one graph o
 programming problem. Recent accounts name CoderPad as the platform. No account gives a time limit, so go by the
 invitation email. The same problem turns up next to different ones from candidate to candidate, which looks like
 drawing from a pool, so prepare the four patterns rather than one particular set; a few of these problems have also
-been reported in phone screens. Practice sets: [one](coding/new-grad-online-assessment/README.md),
-[two](coding/new-grad-online-assessment-2/README.md), [three](coding/new-grad-online-assessment-3/README.md).
+been reported in phone screens. Practice sets: [one](coding/p2-new-grad-online-assessment/README.md),
+[two](coding/p3-new-grad-online-assessment-2/README.md), [three](coding/p3-new-grad-online-assessment-3/README.md).
 
 Two practical notes. Candidates who rescheduled several times report the process being dropped, so treat the
 first slot you accept as the one you will take. The schedule can also move from the company's side: some loops

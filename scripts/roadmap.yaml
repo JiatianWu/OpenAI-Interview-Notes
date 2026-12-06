@@ -38,14 +38,14 @@ tracks:
         items:
           - coding/p1-noisy-annotators
           - coding/p1-labeling-task-scheduler
-          - coding/p1-type-inference
+          - coding/p2-type-inference
           - coding/p1-memory-allocator
       - name: 4 · Medium frequency
         name_zh: 4 · 中频
         note: Streaming Entropy reuses the log-sum-exp tools from stage 1; the restart question is pure probability.
         note_zh: 流式熵计算复用第 1 阶段的 log-sum-exp 技巧；重启策略那道是纯概率题。
         items:
-          - coding/p2-streaming-entropy
+          - coding/p1-streaming-entropy
           - coding/p2-restart-strategy-math
           - coding/p2-version-dependency
       - name: 5 · Less common, same fundamentals
