@@ -22,9 +22,10 @@ are valid at `timestamp`, starting from the one with the smallest `timestamp + e
 that expires soonest — and moving on to the next once the current one is exhausted, so a single call
 may drain more than one grant. Credit a grant loses this way never comes back.
 
-If `amount` is larger than everything valid at `timestamp`, `subtract` still never raises: the shortfall
-becomes an outstanding *debt*. Debt is not attached to any one grant. It is repaid by grants with a
-later `timestamp`: when a grant activates, its `amount` first pays down whatever debt is still
+If `amount` is larger than the total remaining credit of the grants valid at `timestamp`, `subtract`
+still never raises and never refuses: it drains every valid grant, and the shortfall — `amount` minus
+that total — is added to an outstanding *debt*. Debt is not attached to any one grant. It is repaid by
+grants with a later `timestamp`: when a grant activates, its `amount` first pays down whatever debt is still
 outstanding, and only what is left over, if anything, becomes the grant's credit, which a later
 `subtract` can drain. The part that went to the debt is spent for good, exactly like credit drained by
 `subtract`: the debt does not come back when that grant expires. A ledger can therefore stay in debt
@@ -33,23 +34,25 @@ for a long time, until enough new grants have activated to clear it.
 `get_balance(timestamp)` reports the state of the ledger at `timestamp`, as if every `add_credit` and
 `subtract` made so far had been replayed in increasing order of its own `timestamp` — not the order
 the calls were actually made in — keeping only those whose `timestamp` is at most the one being
-queried. Let $v$ be the sum of the remaining credit of every grant valid at that instant, minus the
-debt outstanding at that instant. `get_balance` returns `None` when $v$ is negative, and returns $v$
+queried. Calls that carry the same `timestamp` are replayed in this order: every `add_credit` first, then
+every `subtract`, and within each of the two kinds in the order the calls were made. So a grant is
+already active for a `subtract` at its own `timestamp`, and when debt is outstanding, the grant whose
+call came first repays it first. Let $v$ be the sum of the remaining credit of every grant valid at that
+instant, minus the debt outstanding at that instant. `get_balance` returns `None` when $v$ is negative, and returns $v$
 itself otherwise. In particular, when no grant is valid and no debt is outstanding — before the first
 grant activates, or after the last one has expired — $v = 0$ and the return value is the integer `0`,
 not `None`.
 
-Amounts, timestamps and durations are non-negative integers. Across `add_credit` and `subtract`
-together, no two calls ever carry the same `timestamp`; two different grants may still expire at the
-same instant. Across the whole call sequence, $U$ (calls to `add_credit`/`subtract`) and $Q$ (calls
-to `get_balance`) are each at most $2 \times 10^4$; every `timestamp` and `expiration` is at most
+Amounts, timestamps and durations are non-negative integers. Across the whole call sequence, $U$ (calls
+to `add_credit`/`subtract`) and $Q$ (calls to `get_balance`) are each at most $2 \times 10^4$; every `timestamp` and `expiration` is at most
 $10^9$, `amount` is between $1$ and $10^9$, and a running total can exceed the range of a 32-bit
 integer.
 
 ### Part 1 — In-order arrival
 
 For this part, `add_credit`, `subtract` and `get_balance` are always called in non-decreasing order of
-`timestamp`: the sequence of calls matches the order in which the events actually happen.
+`timestamp`, and among calls with the same `timestamp` every `add_credit` comes before every `subtract`:
+the sequence of calls is exactly the replay order.
 
 ```py
 class GPUCreditLedger:
@@ -105,6 +108,11 @@ get_balance(52) -> None         # v = 0 - 3 = -3
 add_credit('s3', 3, 57, 10)     # valid on [57, 67]; clears exactly the remaining debt
 get_balance(57) -> 0            # v = 0 - 0, returned as the integer 0, not None
 get_balance(70) -> 0            # s2 and s3 have expired; the debt they repaid does not come back
+add_credit('s4', 6, 75, 20)     # valid on [75, 95]
+subtract(5, 80)                 # called before the add_credit below, which has the same timestamp
+add_credit('s5', 4, 80, 5)      # valid on [80, 85]; at timestamp 80 the grant is replayed before the subtract
+get_balance(80) -> 5            # 10 credits valid, 5 spent: s5 (4) is drained first, then 1 of s4
+get_balance(86) -> 5            # s5 has expired; s4 still holds 5 (had the subtract gone first it would hold 1)
 ```
 
 ### Part 3 — Answering many queries quickly
@@ -129,10 +137,24 @@ class GPUCreditLedgerFast:
 <details>
 <summary>Show the reference solution</summary>
 
-Two rules are worth confirming before coding, because reasonable ledgers differ on them: what
-`get_balance` returns when no grant is valid (here `0`; `None` is reserved for a negative $v$), and what
-happens to an overdraft (here it becomes debt, which later grants repay for good). Also ask whether
-calls are guaranteed to arrive in timestamp order: if they are, Part 1 is already the final answer.
+Three rules are worth confirming before coding, because reasonable ledgers differ on them. Also ask
+whether calls are guaranteed to arrive in timestamp order: if they are, Part 1 is already the final answer.
+
+- What `get_balance` returns when no grant is valid: here `0`; `None` is reserved for a negative $v$.
+- What an overdraft does. Here the shortfall becomes debt, which later grants repay for good. Two other
+  rules are common:
+  - Reject the whole subtraction. If `amount` exceeds the valid credit, the call changes nothing, no debt
+    exists and `get_balance` never returns `None`. In `_LedgerState.apply` it is one guard after the
+    expired grants are dropped (`if amount > self.total: return`). A `subtract` is then accepted or not
+    depending on the grants replayed before it, so a late `add_credit` can turn an earlier rejection into
+    an acceptance and change every later state; the replay of Part 2 already recomputes all of that.
+  - A permanent failure state. The first `subtract` that exceeds the valid credit fails the ledger from
+    its timestamp on: every `get_balance` at or after that timestamp returns `None`, whatever grants
+    arrive later, while queries before it are unaffected. `_LedgerState` keeps a `failed` flag instead of
+    `debt` and `balance` returns `None` once it is set.
+- Which of several events at the same timestamp goes first. Here grants come before subtracts and calls of
+  the same kind keep their call order. Subtracts first is also coherent, but then a same-timestamp grant
+  cannot fund the subtract, so a different grant is drained.
 
 ### Part 1
 
@@ -156,26 +178,29 @@ class _LedgerState:
     """The ledger right after replaying some events in increasing order of timestamp."""
 
     def __init__(self):
-        self.active = []    # heap of [expire_at, remaining]; the earliest-expiring grant is on top
-        self.total = 0      # sum of remaining over self.active
+        self.active = []  # heap of [expire_at, remaining]; the earliest-expiring grant is on top
+        self.total = 0  # sum of remaining over self.active
         self.debt = 0
 
-    def _drop_expired(self, ts):
-        while self.active and self.active[0][0] < ts:     # NOTE: '<', not '<=' -- expiration is inclusive
+    def _drop_expired(self, ts: int) -> None:
+        while self.active and self.active[0][0] < ts:  # warning: '<', not '<=', expiration is inclusive
             self.total -= heapq.heappop(self.active)[1]
 
-    def apply(self, ts, event):
+    def apply(self, ts: int, event: tuple) -> None:
         """Applies one event as of its own timestamp ts."""
         if event[0] == "add":
-            _, _credit_id, amount, expire_at = event
-            paid = min(self.debt, amount)     # NOTE: a new grant repays outstanding debt before it can be spent
+            _, _, amount, expire_at = event
+            paid = min(self.debt, amount)  # warning: a new grant repays outstanding debt before it can be spent
             self.debt -= paid
             if amount > paid:
                 heapq.heappush(self.active, [expire_at, amount - paid])
                 self.total += amount - paid
             return
+
         _, amount = event
+        # first we discard the grants that have already expired
         self._drop_expired(ts)
+        # then we drain the soonest-expiring grant until the amount is covered
         while amount > 0 and self.active:
             grant = self.active[0]
             take = min(amount, grant[1])
@@ -184,25 +209,26 @@ class _LedgerState:
             amount -= take
             if grant[1] == 0:
                 heapq.heappop(self.active)
-        self.debt += amount           # NOTE: whatever no valid grant could cover becomes debt
+        self.debt += amount  # warning: whatever no valid grant could cover becomes debt
 
-    def balance(self, ts):
+    def balance(self, ts: int) -> int | None:
         self._drop_expired(ts)
-        net = self.total - self.debt      # NOTE: O(1); summing the heap here would cost O(k) on every query
-        return None if net < 0 else net
+        # debt only arises once the heap is empty, so a negative net balance means exactly debt > 0
+        net_balance = self.total - self.debt  # warning: O(1), summing the heap would cost O(k) on every query
+        return None if net_balance < 0 else net_balance
 
 
-class GPUCreditLedger:
+class GPUCreditLedger:  # Part 1 is a thin wrapper around the state
     def __init__(self):
         self._state = _LedgerState()
 
-    def add_credit(self, credit_id, amount, timestamp, expiration):
+    def add_credit(self, credit_id: str, amount: int, timestamp: int, expiration: int) -> None:
         self._state.apply(timestamp, ("add", credit_id, amount, timestamp + expiration))
 
-    def subtract(self, amount, timestamp):
+    def subtract(self, amount: int, timestamp: int) -> None:
         self._state.apply(timestamp, ("sub", amount))
 
-    def get_balance(self, timestamp):
+    def get_balance(self, timestamp: int) -> int | None:
         return self._state.balance(timestamp)
 ```
 
@@ -216,23 +242,32 @@ Once calls can arrive in any order, the heap can no longer be updated live: an `
 have to be inserted into a heap that has moved past it. `GPUCreditLedgerAnyOrder` instead keeps every
 call in a plain append-only log, in call order, and rebuilds the state from scratch on every query: sort
 the log by `timestamp` — not call order — keep only the events at or before the query, and feed them to
-a fresh `_LedgerState`.
+a fresh `_LedgerState`. Calls with the same `timestamp` replay in the order the statement fixes, so each
+log entry is a tuple `(timestamp, is_subtract, seq, event)`, with `seq` the number of the call: tuple order
+is then exactly the replay order, and since `seq` is unique, two events are never compared with each other.
 
 ```python
+def _log_entry(seq: int, timestamp: int, event: tuple) -> tuple:
+    """A log entry that sorts in replay order: by timestamp, then grants before subtracts, then call order."""
+    return (timestamp, event[0] == "sub", seq, event)  # seq is unique, so sorting never has to compare events
+
+
 class GPUCreditLedgerAnyOrder:
     def __init__(self):
-        self._events = []   # append-only, call order -- NOT necessarily sorted by timestamp
+        self._events = []  # append-only, call order, warning: NOT necessarily sorted by timestamp
 
-    def add_credit(self, credit_id, amount, timestamp, expiration):
-        self._events.append((timestamp, ("add", credit_id, amount, timestamp + expiration)))
+    def add_credit(self, credit_id: str, amount: int, timestamp: int, expiration: int) -> None:
+        event = ("add", credit_id, amount, timestamp + expiration)
+        self._events.append(_log_entry(len(self._events), timestamp, event))
 
-    def subtract(self, amount, timestamp):
-        self._events.append((timestamp, ("sub", amount)))
+    def subtract(self, amount: int, timestamp: int) -> None:
+        self._events.append(_log_entry(len(self._events), timestamp, ("sub", amount)))
 
-    def get_balance(self, timestamp):
+    def get_balance(self, timestamp: int) -> int | None:
+        # we rebuild the state from scratch: replay every event at or before the query
         state = _LedgerState()
-        for ts, event in sorted(e for e in self._events if e[0] <= timestamp):   # NOTE: sorted by
-            state.apply(ts, event)                                              # timestamp, not call order
+        for ts, _, _, event in sorted(e for e in self._events if e[0] <= timestamp):  # warning: by timestamp, not call order
+            state.apply(ts, event)
         return state.balance(timestamp)
 ```
 
@@ -245,8 +280,8 @@ Two things make Part 2 slow under many queries: it sorts the log again on every 
 every event from the start even when the previous query's timestamp was almost the same.
 `GPUCreditLedgerFast` fixes both, and is fast only on the pattern the statement targets:
 
-- Keep the log sorted by timestamp incrementally with `bisect.insort`, instead of sorting from scratch
-  on every query.
+- Keep the log in replay order incrementally with `bisect.insort`, using the entries of Part 2, instead of
+  sorting from scratch on every query.
 - Keep a *cursor*: the `_LedgerState` left after applying every stored event up to the highest timestamp
   queried so far. A query at or past the cursor only has to apply the events between the two.
 - A query behind the cursor asks about the past. The cursor's state already contains later events and
@@ -264,37 +299,39 @@ import bisect
 
 class GPUCreditLedgerFast:
     def __init__(self):
-        self._log = []                        # (timestamp, event), kept sorted by timestamp
-        self._cursor_ts = float("-inf")       # highest timestamp queried since the last late event
-        self._cursor_idx = 0                  # index into self._log of the next event to apply
-        self._state = _LedgerState()          # every event at or before self._cursor_ts, applied
-        self._cache = {}                      # every key is <= self._cursor_ts
+        self._log = []  # entries of _log_entry, kept in replay order
+        self._cursor_ts = float("-inf")  # highest timestamp queried since the last late event
+        self._cursor_idx = 0  # index into self._log of the next event to apply
+        self._state = _LedgerState()  # every event at or before self._cursor_ts, applied
+        self._cache = {}  # every key is <= self._cursor_ts
 
-    def _insert_event(self, timestamp, event):
-        bisect.insort(self._log, (timestamp, event))
-        if timestamp <= self._cursor_ts:      # NOTE: a late event -- drop the cursor and every cached answer
+    def _insert_event(self, timestamp: int, event: tuple) -> None:
+        bisect.insort(self._log, _log_entry(len(self._log), timestamp, event))
+        if timestamp <= self._cursor_ts:  # warning: a late event, we drop the cursor and every cached answer
             self._cursor_ts, self._cursor_idx = float("-inf"), 0
             self._state = _LedgerState()
             self._cache.clear()
 
-    def add_credit(self, credit_id, amount, timestamp, expiration):
+    def add_credit(self, credit_id: str, amount: int, timestamp: int, expiration: int) -> None:
         self._insert_event(timestamp, ("add", credit_id, amount, timestamp + expiration))
 
-    def subtract(self, amount, timestamp):
+    def subtract(self, amount: int, timestamp: int) -> None:
         self._insert_event(timestamp, ("sub", amount))
 
-    def get_balance(self, timestamp):
+    def get_balance(self, timestamp: int) -> int | None:
         if timestamp in self._cache:
             return self._cache[timestamp]
         if timestamp >= self._cursor_ts:
+            # we advance the cursor: only the events between the two timestamps are applied
             while self._cursor_idx < len(self._log) and self._log[self._cursor_idx][0] <= timestamp:
-                self._state.apply(*self._log[self._cursor_idx])
+                ts, _, _, event = self._log[self._cursor_idx]
+                self._state.apply(ts, event)
                 self._cursor_idx += 1
             self._cursor_ts = timestamp
             state = self._state
-        else:                                 # NOTE: a query behind the cursor -- one full replay, O(n log n)
+        else:  # warning: a query behind the cursor, one full replay, O(n log n)
             state = _LedgerState()
-            for ts, event in self._log:
+            for ts, _, _, event in self._log:
                 if ts > timestamp:
                     break
                 state.apply(ts, event)
@@ -323,8 +360,6 @@ queries faster than Part 2 by well over two orders of magnitude.
 - Reversing a `subtract`: a correct refund has to remember which grants the call drained and by how
   much, so that exactly those amounts are restored; issuing a fresh grant instead changes when the
   credit expires.
-- Two events at the same `timestamp`: once that is allowed, the ledger needs an explicit tie-break as a
-  secondary sort key — grants before subtracts, say, then call order.
 - Rejecting a late `add_credit` instead of absorbing it: track the highest timestamp any `get_balance`
   has already answered, and raise on any `add_credit`/`subtract` landing at or before it.
 
@@ -347,13 +382,18 @@ def when(op):
     return op[3] if op[0] == 'add' else op[2]
 
 
+def replay_key(op):
+    return (when(op), op[0] == 'sub')   # by timestamp, grants before subtracts; sorted() is stable, so call order breaks other ties
+
+
 # --- the two examples of the statement, on every class that accepts their call order ---
 part1_calls = [('add', 'r1', 6, 10, 20), ('ask', 10, 6), ('add', 'r2', 5, 14, 6), ('sub', 3, 16),
                ('add', 'r3', 4, 18, 8), ('sub', 9, 19), ('ask', 19, 3), ('ask', 20, 3),
                ('add', 'r4', 2, 24, 4), ('ask', 28, 5), ('ask', 29, 3), ('ask', 31, 0)]
 part2_calls = [('sub', 5, 42), ('ask', 8, 0), ('add', 's1', 7, 35, 25), ('ask', 35, 7), ('ask', 42, 2),
                ('sub', 10, 48), ('ask', 48, None), ('add', 's2', 5, 52, 10), ('ask', 52, None),
-               ('add', 's3', 3, 57, 10), ('ask', 57, 0), ('ask', 70, 0)]
+               ('add', 's3', 3, 57, 10), ('ask', 57, 0), ('ask', 70, 0),
+               ('add', 's4', 6, 75, 20), ('sub', 5, 80), ('add', 's5', 4, 80, 5), ('ask', 80, 5), ('ask', 86, 5)]
 for calls, classes in [(part1_calls, [GPUCreditLedger, GPUCreditLedgerAnyOrder, GPUCreditLedgerFast]),
                        (part2_calls, [GPUCreditLedgerAnyOrder, GPUCreditLedgerFast])]:
     for cls in classes:
@@ -370,7 +410,7 @@ for calls, classes in [(part1_calls, [GPUCreditLedger, GPUCreditLedgerAnyOrder, 
 # --- an independent reading of the statement: no heap, no shared helper, one linear scan per subtract ---
 def reference_balance(ops, t):
     grants, debt = {}, 0                     # credit_id -> [first valid instant, last valid instant, remaining]
-    for op in sorted((op for op in ops if when(op) <= t), key=when):
+    for op in sorted((op for op in ops if when(op) <= t), key=replay_key):
         if op[0] == 'add':
             _, credit_id, amount, ts, expiration = op
             repaid = min(debt, amount)
@@ -395,6 +435,21 @@ assert [reference_balance(ops, t) for t in (14, 15, 19, 20, 25, 26)] == [0, None
 ops = [('add', 'z', 5, 7, 0)]                           # expiration 0: valid at exactly one instant
 assert [reference_balance(ops, t) for t in (6, 7, 8)] == [0, 5, 0]
 
+# several calls with the same timestamp: grants before subtracts, and call order between two grants
+tie_cases = [
+    ([('add', 'old', 3, 70, 30), ('sub', 5, 80), ('add', 'new', 4, 80, 5)], [79, 80, 86], [3, 2, 2]),
+    ([('sub', 6, 5), ('add', 'p', 4, 10, 50), ('add', 'q', 4, 10, 5)], [9, 10, 16], [None, 2, 0]),  # p repays first
+    ([('sub', 6, 5), ('add', 'q', 4, 10, 5), ('add', 'p', 4, 10, 50)], [9, 10, 16], [None, 2, 2]),  # q repays first
+    ([('sub', 2, 10), ('sub', 3, 10), ('add', 'u', 4, 10, 0)], [9, 10, 11], [0, None, None]),
+]
+for ops, queries, expected in tie_cases:
+    assert [reference_balance(ops, t) for t in queries] == expected, ops
+    for cls in (GPUCreditLedgerAnyOrder, GPUCreditLedgerFast):
+        ledger = cls()
+        for op in ops:
+            feed(ledger, op)
+        assert [ledger.get_balance(t) for t in queries] == expected, (cls.__name__, ops)
+
 # amounts beyond a 32-bit range: five grants of 10**9 each, none expired by the time they are all queried
 big_ops = [('add', f'big{i}', 10 ** 9, i, 100) for i in range(5)]
 for cls in (GPUCreditLedger, GPUCreditLedgerAnyOrder, GPUCreditLedgerFast):
@@ -407,7 +462,8 @@ for cls in (GPUCreditLedger, GPUCreditLedgerAnyOrder, GPUCreditLedgerFast):
 
 def random_ops(rng, n, ts_max):
     ops = []
-    for i, ts in enumerate(rng.sample(range(ts_max + 1), n)):       # distinct timestamps
+    for i in range(n):
+        ts = rng.randint(0, ts_max)                                 # timestamps may repeat
         if rng.random() < 0.55:
             ops.append(('add', f'g{i}', rng.randint(1, 20), ts, rng.choice([0, 1, 4, 4, rng.randint(0, 15)])))
         else:
@@ -431,7 +487,7 @@ for seed in range(600):
 
     # calls in timestamp order, queries in between: all three classes
     ledgers, fed, now = [GPUCreditLedger(), GPUCreditLedgerAnyOrder(), GPUCreditLedgerFast()], [], 0
-    for op in sorted(ops, key=when):
+    for op in sorted(ops, key=replay_key):
         now = rng.randint(now, when(op))
         agree(ledgers, fed, now, ('in order', seed))
         for ledger in ledgers:

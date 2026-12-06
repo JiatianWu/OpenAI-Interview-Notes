@@ -1,13 +1,14 @@
 title: Noisy Annotators
 title_zh: 含噪标注者
-summary: Training labels come from several annotators and some are unreliable. Identify them, drop or down-weight their labels, and check whether the classifier actually improves.
-summary_zh: 训练标签来自多个标注者，其中有人不靠谱。找出这些人，剔除或降低他们标签的权重，再验证分类器是否真的变好。
+summary: Crowd annotators give binary labels in a long pandas table and no item has a gold label; score every annotator by its agreement with its peers, clean the training set and show that a given black-box classifier improves on the test set, then estimate each annotator's confusion matrix with Dawid–Skene EM.
+summary_zh: 众包标注者以长表形式在 pandas DataFrame 中给出二元标签，没有任何样本带金标准标签；用与同伴的一致率给每个标注者打分，清洗训练集并证明给定的黑盒分类器在测试集上变好，再用 Dawid–Skene EM 估计每个标注者的混淆矩阵。
 category: coding
-kind: ML coding · Python
-kind_zh: ML 编程 · Python
+kind: ML data analysis · pandas
+kind_zh: ML 数据分析 · pandas
 roles: [MLE, RS, RE]
-topics: [data-cleaning, label-noise, evaluation, numpy]
+topics: [label-noise, pandas, groupby, dawid-skene, f1, auroc]
 difficulty: medium
 frequency: high
-format: 3 parts
+stage: [phone-screen, onsite]
+format: 3 parts / 60 min
 order: 10

@@ -5,199 +5,152 @@
 <!-- meta:begin -->
 | Type | Priority | Difficulty | Roles | Topics | Format |
 | --- | --- | --- | --- | --- | --- |
-| Refactoring | ★★★☆☆ | Medium | SWE | refactoring, oop-design, event-driven, testing | 4 parts |
+| Refactoring | ★★★☆☆ | Medium | SWE | refactoring, oop-design, dependency-injection, testing | 5 parts |
 <!-- meta:end -->
 
 ## Problem
 
 A chat service delivers every incoming message to a set of bots that react to slash commands. A
-message has a sender name, a text, and an integer timestamp `now`: the number of minutes since
-midnight of the service's first day, never smaller than the previous message's, so 9:00 on the
-first day is `540` and 9:00 on the second day is `1980`. Nothing reads the system clock — every
-call passes `now` explicitly. Sending a message first appends `"{sender}: {text}"` to a shared log,
-then lets each bot look at the raw text and possibly append more lines to that same log. A command
-is recognized only at the very start of the text, as the command word followed by one space
-(`/cheer `, `/focus `, `/poll `, `/vote `); whitespace around the rest of the text is ignored.
-Three bots are registered.
+message has a sender name and a text. Sending a message first appends `"{sender}: {text}"` to a shared
+log, then lets each bot look at the raw text and possibly append more lines to that same log. A command
+is recognized only at the very start of the text, as the command word followed by one space (`/away `,
+`/givetaco `, `/meet `); whitespace around the rest of the text is ignored. A user is *away* while the
+service holds an *away reason* for them, a short text; a new reason replaces the old one, and nothing
+else clears it. Three bots are registered.
 
-**CheerBot**
+**AwayBot**
 
-- Recognizes `/cheer @<name>`, where `<name>` is one or more characters right after the `@`. Any
-  other shape (no `@`, or nothing after it) is not a valid command.
-- Keeps a running cheer count per username, starting at 0.
-- On a valid command, adds 1 to the named user's count and announces the sender, the target
-  exactly as written (with its leading `@`), and the new count.
+- Recognizes `/away <reason>`, where `<reason>` is the rest of the text, stripped, and must not be
+  empty.
+- On a valid command, sets the sender's away reason and announces the sender and the reason.
 
-**FocusBot**
+**TacoBot**
 
-- Recognizes `/focus <n>`, where `<n>` is one or more decimal digits spelling a number `>= 1`. Any
-  other shape (missing, negative, non-numeric) is not a valid command.
-- On a valid command, starts a focus session for the sender that ends at minute `now + n`,
-  replacing any session the sender already has, and announces the sender and the time of day the
-  session ends at, formatted `HH:MM` (a session can run past midnight: one started at 23:50 for 20
-  minutes ends at 00:10).
-- Independently of that, on *every* incoming message — including this bot's own command and every
-  other bot's — for every user whose name appears as a substring of the raw text and whose session
-  is still running (this message's `now` strictly before the session's end), the bot appends one
-  reminder line, in the order those users first ever started a session. Reminders come before
-  every other bot's line for the message, and are decided before a `/focus` in the same message
-  takes effect.
+- Recognizes `/givetaco @<name>` and `/givetaco @<name> <count>`. The text after `/givetaco ` is split
+  at whitespace into one or two words. `<name>` is one or more characters right after the `@`, and
+  `<count>` is one or more decimal digits spelling a number `>= 1`; without it the count is 1. Any
+  other shape (no `@`, a bare `@`, count 0, a non-numeric count, a third word) is not a valid command.
+- Keeps a running taco total per username, starting at 0.
+- On a valid command, adds the count to the named user's total and announces the recipient, the count,
+  the sender and the new total, with `1 taco` for one and `n tacos` for any other number.
 
-**PollBot**
+**MeetBot**
 
-- Recognizes `/poll <question> | <option 1> | <option 2> | ...`: split the text after `/poll ` on
-  `|` and strip the surrounding whitespace from every piece; the first piece is the question, the rest
-  are the options. Valid only with at least 2 options; a valid command replaces whatever poll is
-  currently in progress (voted on or not) with a fresh one, options labelled `A`, `B`, `C`, ... in
-  the given order, every count starting at 0. Announces the poll's author (the sender), its
-  question, and its labelled options.
-- Recognizes `/vote <letter>`, matched case-insensitively against the labels of the poll currently
-  in progress. Valid only when a poll is in progress and the letter matches one of its labels;
-  adds one vote to that option and announces the voter, the chosen option's text, and the updated
-  tally for every label, in label order.
-- A command that isn't a valid `/poll` or `/vote` by the rules above is not recognized.
+- Recognizes `/meet <name>`, where `<name>` is the rest of the text, stripped, made of letters and
+  digits only (no `@`), and different from the sender. Any other shape is not a valid command.
+- On a valid command, and in this order:
+  1. if `<name>` is away, the AwayBot line for `<name>` is added, stating their current reason, exactly
+     as AwayBot announces it;
+  2. the meeting gets the next room number, counting from 1, and MeetBot announces the sender, `<name>`
+     and the room;
+  3. the sender becomes away with the reason `in a meeting with <name>`, and `<name>` with the reason
+     `in a meeting with <sender>`; this adds no line.
 
-A command that fails its bot's validity rule above gets no response from any bot as a command; its
-text still counts as an ordinary message for FocusBot's reminders.
+A command that fails its bot's validity rule above gets no response from any bot.
 
 Here is the current implementation:
 
 ```python
-cheer_counts = {}
-focus_until = {}
-poll_state = {}
+away_reason = {}
+taco_counts = {}
+meetings = []
 messages = []
 
 
-def format_time(t):
-    return f"{(t // 60) % 24:02d}:{t % 60:02d}"
+def tacos(n):
+    return str(n) + (" taco" if n == 1 else " tacos")
 
 
-def handle_message(name, msg, now):
+def handle_message(name, msg):
     messages.append(name + ": " + msg)
 
-    # FocusBot logic: warn if this message mentions someone who is still heads-down
-    for user in focus_until:
-        end = focus_until[user]
-        if user in msg and now < end:
-            messages.append("FocusBot: " + user + " is heads-down until " + format_time(end) + ", try again later.")
+    # AwayBot logic
+    if msg[:6] == "/away ":
+        reason = msg[6:].strip()
+        if reason != "":
+            away_reason[name] = reason
+            messages.append("AwayBot: " + name + " is away (" + reason + ")")
 
-    # CheerBot logic
-    if msg[:7] == "/cheer ":
-        target = msg.split(" ", 1)[1].strip()
-        if target[:1] == "@" and len(target) > 1:
-            username = target[1:]
-            if username not in cheer_counts:
-                cheer_counts[username] = 0
-            cheer_counts[username] += 1
-            messages.append(
-                "CheerBot: "
-                + name
-                + " cheers for "
-                + target
-                + "! "
-                + target
-                + "'s cheer count is now "
-                + str(cheer_counts[username])
-                + "."
-            )
+    # TacoBot logic
+    if msg[:10] == "/givetaco ":
+        args = msg[10:].split()
+        if len(args) in (1, 2) and args[0][:1] == "@" and len(args[0]) > 1:
+            if len(args) == 1 or (args[1].isdecimal() and int(args[1]) >= 1):
+                if len(args) == 1:
+                    count = 1
+                else:
+                    count = int(args[1])
+                who = args[0][1:]
+                if who not in taco_counts:
+                    taco_counts[who] = 0
+                taco_counts[who] += count
+                messages.append(
+                    "TacoBot: " + who + " received " + tacos(count) + " from " + name
+                    + " (" + tacos(taco_counts[who]) + " in total)."
+                )
 
-    # PollBot logic: start a new poll
-    if msg[:6] == "/poll ":
-        parts = msg[6:].split("|")
-        parts = [p.strip() for p in parts]
-        question = parts[0]
-        options = parts[1:]
-        if len(options) >= 2:
-            poll_state.clear()
-            poll_state["question"] = question
-            poll_state["options"] = options
-            votes = {}
-            for i in range(len(options)):
-                votes[chr(65 + i)] = 0
-            poll_state["votes"] = votes
-            poll_state["author"] = name
-            labeled = []
-            for i in range(len(options)):
-                labeled.append(chr(65 + i) + ") " + options[i])
-            messages.append(f"PollBot: {name} started a poll -- {question} [{', '.join(labeled)}]")
-
-    # PollBot logic: vote on the poll in progress
-    if msg[:6] == "/vote ":
-        letter = msg.split(" ", 1)[1].strip().upper()
-        if poll_state and letter in poll_state["votes"]:
-            poll_state["votes"][letter] += 1
-            idx = ord(letter) - 65
-            option_text = poll_state["options"][idx]
-            tally_bits = []
-            for k in poll_state["votes"]:
-                tally_bits.append(k + ": " + str(poll_state["votes"][k]))
-            tally = ", ".join(tally_bits)
-            messages.append(f"PollBot: {name} voted {letter} ({option_text}). Tally -- {tally}")
-
-    # FocusBot logic: start a focus session
-    if msg[:7] == "/focus ":
-        arg = msg.split(" ", 1)[1].strip()
-        if arg.isdecimal() and int(arg) >= 1:
-            minutes = int(arg)
-            end = now + minutes
-            focus_until[name] = end
-            messages.append(
-                "FocusBot: " + name + " is heads-down for " + str(minutes) + " min, back at " + format_time(end) + "."
-            )
+    # MeetBot logic
+    if msg[:6] == "/meet ":
+        target = msg[6:].strip()
+        if target.isalnum() and target != name:
+            if target in away_reason:
+                messages.append("AwayBot: " + target + " is away (" + away_reason[target] + ")")
+            meetings.append((name, target))
+            messages.append("MeetBot: " + name + " and " + target + " are meeting in room " + str(len(meetings)) + ".")
+            away_reason[name] = "in a meeting with " + target
+            away_reason[target] = "in a meeting with " + name
 ```
 
 Its output on the script below is the reference for "unchanged behavior" in every part:
 
 ```python
 SCRIPT = [
-    ("Maya", "Hello everyone", 540),
-    ("Theo", "/focus 20", 545),
-    ("Priya", "Hey Theo, quick question", 550),
-    ("Noah", "/cheer @Priya", 552),
-    ("Sana", "/cheer @Priya", 560),
-    ("Leo", "/cheer @Theo", 561),
-    ("Maya", "/poll Lunch spot? | Tacos | Pasta | Salad", 600),
-    ("Theo", "/vote B", 605),
-    ("Priya", "/vote B", 606),
-    ("Noah", "/vote c", 607),
-    ("Sana", "/vote Z", 608),
-    ("Leo", "/focus abc", 609),
-    ("Maya", "/cheer bob", 610),
-    ("Theo", "/poll Coffee? | OnlyOneOption", 611),
-    ("Priya", "/vote B", 612),
+    ("Maya", "Morning all"),
+    ("Theo", "/away dentist until noon"),
+    ("Priya", "/givetaco @Noah"),
+    ("Sana", "/givetaco @Noah 2"),
+    ("Leo", "/givetaco @Priya 1"),
+    ("Noah", "/meet Theo"),
+    ("Maya", "/meet Priya"),
+    ("Sana", "/meet Noah"),
+    ("Leo", "/away   "),
+    ("Leo", "/givetaco Noah"),
+    ("Priya", "/givetaco @Noah 0"),
+    ("Maya", "/meet Maya"),
+    ("Theo", "/meet @Priya"),
+    ("Kofi", "/givetaco @Theo 3 extra"),
+    ("Priya", "/givetaco @Theo 1"),
 ]
 
-for sender, text, now in SCRIPT:
-    handle_message(sender, text, now)
+for sender, text in SCRIPT:
+    handle_message(sender, text)
 
 EXPECTED_LOG = [
-    "Maya: Hello everyone",
-    "Theo: /focus 20",
-    "FocusBot: Theo is heads-down for 20 min, back at 09:25.",
-    "Priya: Hey Theo, quick question",
-    "FocusBot: Theo is heads-down until 09:25, try again later.",
-    "Noah: /cheer @Priya",
-    "CheerBot: Noah cheers for @Priya! @Priya's cheer count is now 1.",
-    "Sana: /cheer @Priya",
-    "CheerBot: Sana cheers for @Priya! @Priya's cheer count is now 2.",
-    "Leo: /cheer @Theo",
-    "FocusBot: Theo is heads-down until 09:25, try again later.",
-    "CheerBot: Leo cheers for @Theo! @Theo's cheer count is now 1.",
-    "Maya: /poll Lunch spot? | Tacos | Pasta | Salad",
-    "PollBot: Maya started a poll -- Lunch spot? [A) Tacos, B) Pasta, C) Salad]",
-    "Theo: /vote B",
-    "PollBot: Theo voted B (Pasta). Tally -- A: 0, B: 1, C: 0",
-    "Priya: /vote B",
-    "PollBot: Priya voted B (Pasta). Tally -- A: 0, B: 2, C: 0",
-    "Noah: /vote c",
-    "PollBot: Noah voted C (Salad). Tally -- A: 0, B: 2, C: 1",
-    "Sana: /vote Z",
-    "Leo: /focus abc",
-    "Maya: /cheer bob",
-    "Theo: /poll Coffee? | OnlyOneOption",
-    "Priya: /vote B",
-    "PollBot: Priya voted B (Pasta). Tally -- A: 0, B: 3, C: 1",
+    "Maya: Morning all",
+    "Theo: /away dentist until noon",
+    "AwayBot: Theo is away (dentist until noon)",
+    "Priya: /givetaco @Noah",
+    "TacoBot: Noah received 1 taco from Priya (1 taco in total).",
+    "Sana: /givetaco @Noah 2",
+    "TacoBot: Noah received 2 tacos from Sana (3 tacos in total).",
+    "Leo: /givetaco @Priya 1",
+    "TacoBot: Priya received 1 taco from Leo (1 taco in total).",
+    "Noah: /meet Theo",
+    "AwayBot: Theo is away (dentist until noon)",
+    "MeetBot: Noah and Theo are meeting in room 1.",
+    "Maya: /meet Priya",
+    "MeetBot: Maya and Priya are meeting in room 2.",
+    "Sana: /meet Noah",
+    "AwayBot: Noah is away (in a meeting with Theo)",
+    "MeetBot: Sana and Noah are meeting in room 3.",
+    "Leo: /away   ",
+    "Leo: /givetaco Noah",
+    "Priya: /givetaco @Noah 0",
+    "Maya: /meet Maya",
+    "Theo: /meet @Priya",
+    "Kofi: /givetaco @Theo 3 extra",
+    "Priya: /givetaco @Theo 1",
+    "TacoBot: Theo received 1 taco from Priya (1 taco in total).",
 ]
 assert messages == EXPECTED_LOG
 ```
@@ -206,26 +159,28 @@ assert messages == EXPECTED_LOG
 
 Answer the following, each grounded in specific lines of the code above.
 
-1. Trace the call for `("Leo", "/cheer @Theo", 561)` in the script above. Which blocks of
-   `handle_message` run, in what order, and why does the FocusBot line appear before the CheerBot
-   line even though the message is a cheer command, not a focus one?
-2. Give a concrete scenario where calling `handle_message` twice — from two separate test
-   functions, in the same process — makes the second test's result depend on what the first one
-   did, and name the line(s) responsible.
-3. Suppose you add a fourth bot, `PingBot`, triggered by `/ping`. List every place in the file
-   above you would have to touch, and explain what (if anything) stops two bots from silently
-   claiming the same command prefix.
-4. Name two pieces of behavior that cannot be unit-tested without exercising all of
-   `handle_message`, and explain why. What happens to the blocks after `# CheerBot logic` if the
-   loop above it (lines 15-18) were to raise an exception partway through?
+1. Trace the call for `("Noah", "/meet Theo")` in the script above. Which blocks of `handle_message`
+   run, in what order, which block writes the line that starts with `AwayBot:`, and what is Theo's away
+   reason after the call?
+2. Give a concrete scenario where calling `handle_message` twice — from two separate test functions, in
+   the same process — makes the second test's result depend on what the first one did, and name the
+   line(s) responsible.
+3. Suppose you add a fourth bot, `PingBot`, triggered by `/ping`. List every place in the file above you
+   would have to touch, and explain what (if anything) stops two bots from silently claiming the same
+   command prefix.
+4. AwayBot is to store, next to each reason, whether the user set it themselves or a meeting did. Which
+   lines outside the AwayBot block have to change, and what does that say about how MeetBot and AwayBot
+   are coupled?
+5. Line 25 tests the count with `str.isdecimal`. Give a `/givetaco` message that gives 3 tacos although
+   its text contains no `3`, and say why this behavior must survive the refactoring below.
 
 ### Part 2 — A bot interface
 
 Replace the single function with one class per bot behind a shared interface, and a room that
-dispatches an incoming message to whichever registered bots want to see it. State that used to
-live in a module-level dict — the cheer counts, the focus end times, the poll in progress — must
-instead be handed to each bot's constructor, and no bot may read the wall clock: one that needs
-`now` is given a clock object that the room advances.
+dispatches an incoming message to whichever registered bots want to see it. State that used to live in
+a module-level variable — the away reasons, the taco totals, the meetings — must instead be handed to
+each bot's constructor. MeetBot may use AwayBot only through methods of AwayBot, never through its
+storage, and the AwayBot line that MeetBot adds must come from AwayBot.
 
 ```py
 class ChatBot(ABC):
@@ -236,445 +191,586 @@ class ChatBot(ABC):
         """The lines this bot appends to the log for this message."""
 
 
-class Clock:
-    """now: minutes since midnight of the first day, never decreasing. ChatRoom.send sets it; bots only read it."""
-
-    def __init__(self, now: int = 0): ...
-
-
 class ChatRoom:
-    def __init__(self, clock: Clock): ...
     def register(self, bot: "ChatBot") -> None: ...
-    def send(self, sender: str, text: str, now: int) -> list[str]:
-        """Advances clock.now, appends "sender: text", dispatches to every registered bot, returns the log."""
+    def send(self, sender: str, text: str) -> list[str]:
+        """Appends "sender: text", dispatches to every registered bot, returns the log."""
 
 
-class CheerBot(ChatBot):
-    def __init__(self, cheer_counts: dict[str, int]): ...
+class AwayBot(ChatBot):
+    def __init__(self, away_reason: dict[str, str]): ...
+    def status_line(self, user: str) -> str | None:
+        """The AwayBot line for user, or None if user is not away."""
+    def set_away(self, user: str, reason: str) -> None: ...
 
 
-class FocusBot(ChatBot):
-    def __init__(self, clock: Clock, focus_until: dict[str, int]): ...
+class TacoBot(ChatBot):
+    def __init__(self, taco_counts: dict[str, int]): ...
 
 
-class PollBot(ChatBot):
-    def __init__(self, poll_state: dict): ...
+class MeetBot(ChatBot):
+    def __init__(self, away_bot: AwayBot, meetings: list[tuple[str, str]]): ...
 ```
 
-Implement these classes so that, for any sequence of `(sender, text, now)` triples, a `ChatRoom`
-with the three bots registered reproduces `handle_message`'s log line for line. There is no test
-suite to catch a mismatch: check this yourself by running `SCRIPT` through both `handle_message`
-and your `ChatRoom`, and diffing the two logs line by line, rather than reading the two code paths
-side by side and trusting they agree.
+Implement these classes so that, for any sequence of `(sender, text)` pairs, a `ChatRoom` with the three
+bots registered reproduces `handle_message`'s log line for line. There is no test suite to catch a
+mismatch: check this yourself by running `SCRIPT` through both `handle_message` and your `ChatRoom`, and
+diffing the two logs line by line, rather than reading the two code paths side by side and trusting they
+agree.
 
-### Part 3 — Cross-bot events
+### Part 3 — Mention replies
 
-`PollBot` and `CheerBot` must react to each other only by publishing and subscribing to events on
-a shared bus — neither may call the other's methods or hold a reference to it. New rule: once any
-option's vote count reaches 3, that poll ends immediately. `PollBot` must not accept any further
-`/vote` for it (a later `/vote` behaves exactly as if no poll were in progress), and `CheerBot`
-must add 1 to the cheer count of the poll's author and announce it, appended right after
-`PollBot`'s own line for that vote:
+New rule: a *mention* is an `@` followed by one or more letters and digits, taken as far as they go,
+and the name is those letters and digits. For every message, AwayBot adds the line it announces for each
+away user mentioned in the text, once per user, in the order of their first mention. These lines come
+right after the message's own line, before every other bot's line, and are decided before an `/away` or
+`/meet` in the same message takes effect. MeetBot and TacoBot do not change, and a `/meet` keeps its
+own AwayBot line, since `<name>` there carries no `@`.
+
+On `SCRIPT` the log gains four lines, each right after the message named:
 
 ```text
-CheerBot: {author}'s poll reached 3 votes! {author}'s cheer count is now {count}.
+after "Theo: /meet @Priya":             AwayBot: Priya is away (in a meeting with Maya)
+after "Priya: /givetaco @Noah 0":       AwayBot: Noah is away (in a meeting with Sana)
+after "Kofi: /givetaco @Theo 3 extra":  AwayBot: Theo is away (in a meeting with Noah)
+after "Priya: /givetaco @Theo 1":       AwayBot: Theo is away (in a meeting with Noah)
 ```
+
+*Variant.* In another version AwayBot also answers mentions in the lines other bots add, not only in the
+users' messages.
+
+### Part 4 — Multiple channels
+
+The service now hosts several *channels*, each named by a string `channel_id`, and a message is sent to
+exactly one of them. A channel exists from the first message sent to it. Each channel has its own log
+and its own three bots with the rule of Part 3, and each channel's bots keep state of their own: the
+away reasons (so a user is away only in the channel where they set a reason or had a meeting), the taco
+totals and the meeting rooms, which are numbered from 1 in every channel. A message is seen only by the
+bots of its channel, and nothing a bot does in one channel shows in another. Adding a channel changes no
+bot class and no dispatch code, and a new bot type still joins by being added to the list of bots a
+channel starts with.
 
 ```py
-class Event:
-    def __init__(self, type: str, data: dict): ...
+class ChatService:
+    def __init__(self, make_bots: Callable[[], list[ChatBot]]):
+        """make_bots() returns a new list of bots, with state of their own."""
 
+    def send(self, channel_id: str, sender: str, text: str) -> list[str]:
+        """Delivers the message to channel_id only, creating the channel on its first message;
+        returns that channel's log."""
 
-class EventBus:
-    def subscribe(self, event_type: str, handler) -> None:
-        """handler(event) is called for every published event of this type, in subscription order."""
-
-    def publish(self, event: "Event") -> None: ...
+    def log(self, channel_id: str) -> list[str]:
+        """The log of channel_id; empty for a channel that has not received a message."""
 ```
 
-In the script above, the last message, `Priya: /vote B` at minute 612, brings B's tally to 3. With
-the new rule, the log is `EXPECTED_LOG` followed by one more line:
+Example: the service receives the messages below in this order and ends with these two logs.
+
+```py
+CHANNEL_SCRIPT = [
+    ("general", "Theo", "/away lunch"),
+    ("random", "Noah", "/meet Theo"),
+    ("general", "Noah", "/meet Theo"),
+    ("random", "Priya", "/givetaco @Theo"),
+    ("general", "Priya", "/givetaco @Theo 2"),
+]
+```
 
 ```text
-CheerBot: Maya's poll reached 3 votes! Maya's cheer count is now 1.
+general:
+Theo: /away lunch
+AwayBot: Theo is away (lunch)
+Noah: /meet Theo
+AwayBot: Theo is away (lunch)
+MeetBot: Noah and Theo are meeting in room 1.
+Priya: /givetaco @Theo 2
+AwayBot: Theo is away (in a meeting with Noah)
+TacoBot: Theo received 2 tacos from Priya (2 tacos in total).
+
+random:
+Noah: /meet Theo
+MeetBot: Noah and Theo are meeting in room 1.
+Priya: /givetaco @Theo
+AwayBot: Theo is away (in a meeting with Noah)
+TacoBot: Theo received 1 taco from Priya (1 taco in total).
 ```
 
-### Part 4 — Testing
+### Part 5 — Testing
 
 Using the standard library's `unittest` (plain functions with `assert` work too):
 
 - Write unit tests for at least two of the three bots, each constructing only that bot's own
-  dependencies (an explicit `Clock`, an explicit `dict`) without going through `ChatRoom`,
-  covering at least one core rule and at least one input the bot is specified to ignore.
-- Write one end-to-end test that builds a fresh `ChatRoom` with the three bots, replays `SCRIPT`,
-  and asserts the resulting log equals `EXPECTED_LOG`.
+  dependencies (an explicit `dict`, an explicit `AwayBot`) without going through `ChatRoom`, covering at
+  least one core rule and at least one input the bot is specified to ignore.
+- Write one end-to-end test that builds a fresh `ChatRoom` with the three bots, replays `SCRIPT`, and
+  asserts the resulting log equals `EXPECTED_LOG`.
+- Write one test with two channels that fails if any bot state is shared between them.
 
 ## Reference solution
 
 <details>
 <summary>Show the reference solution</summary>
 
-Confirm with the interviewer that a malformed command is silently ignored rather than answered
-with an error (assumed below).
+Confirm three points with the interviewer: that a malformed command is silently ignored rather than
+answered with an error; that nothing but a new reason changes a user's away status (no `/back`, no
+expiry); and, for Part 4, that all bot state belongs to a single channel. All three are assumed below.
+The legacy log is the specification, so the first goal is a refactoring that runs and reproduces it;
+anything beyond that comes after.
 
 ### Part 1
 
-1. Line 12 appends `"Leo: /cheer @Theo"`. Next come lines 15-18, which every message passes
-   through: `focus_until` holds `{"Theo": 565}` from minute 545, `"Theo"` is a substring of the
-   text, and `561 < 565`, so line 18 appends the reminder. Only then does line 21's `/cheer ` check
-   run and append the CheerBot line. The order comes purely from the reminder loop sitting above
-   the CheerBot block: the two blocks touch disjoint state, so swapping them only swaps the two
-   lines.
-2. `cheer_counts` (line 1) lives as long as the process, and lines 25-27 only ever add to it. A test
-   that calls `handle_message("A", "/cheer @X", 0)` and expects the line to end in `is now 1.`
-   passes on its own, but fails after any earlier test that cheered `X`. Likewise for `messages`
-   (line 4).
-3. One change is always needed: a new `if msg[:6] == "/ping ":` block somewhere in lines 12-82,
-   whose position decides the order of the output (question 1); if it keeps state, also a new
-   module-level dict next to lines 1-4. Nothing stops a collision: the prefixes on lines 21, 41, 61
-   and 74 are string literals scattered over separate `if` blocks, with no registry of prefixes in
-   use, so a new block that also tested `"/poll "` would run alongside PollBot's block without any
-   error.
-4. CheerBot's counting (lines 21-38) and PollBot's vote validation (lines 61-71) are statements in
-   one function body; the only way to run them is `handle_message`, which also runs every other
-   block against the shared globals. If lines 15-18 raised partway through, the exception would
-   leave `handle_message` at once and none of the blocks from line 20 on would run for that message.
+1. Line 12 appends `"Noah: /meet Theo"`. The tests on lines 15 and 22 fail, line 40 matches, and on
+   line 42 `"Theo"` is alphanumeric and is not the sender. Theo has had a reason since his `/away`, so
+   line 44 appends `AwayBot: Theo is away (dentist until noon)`: a line signed by AwayBot but written
+   by the MeetBot block, which repeats the format of line 19. Lines 45-46 announce room 1, and lines
+   47-48 overwrite Theo's reason with `in a meeting with Noah`.
+2. `taco_counts` (line 2) lives as long as the process, and lines 31-33 only ever add to it. A test
+   that calls `handle_message("A", "/givetaco @X")` and expects the line to end in `(1 taco in total).`
+   passes on its own, but fails after any earlier test that gave `X` a taco. The same holds for
+   `meetings` (line 3), whose length is the room number, and for `messages` (line 4).
+3. One change is always needed: a new `if msg[:6] == "/ping ":` block somewhere in lines 12-48, whose
+   position decides where its lines appear; if it keeps state, also a new module-level variable next to
+   lines 1-4. Nothing stops a collision: the prefixes on lines 15, 22 and 40 are string literals in
+   separate `if` blocks, with no registry of prefixes in use, so a new block that also tested
+   `"/meet "` would run alongside MeetBot's block without any error.
+4. Lines 43-44 read `away_reason` and rebuild AwayBot's line, and lines 47-48 write `away_reason`.
+   All of them change with the storage, although they belong to MeetBot: MeetBot depends on AwayBot's
+   data layout and on its output format, not on an interface. The refactoring gives AwayBot two
+   methods, `status_line` and `set_away`, and MeetBot calls only those.
+5. `/givetaco @Kofi ٣`, with the Arabic-Indic digit three: `"٣".isdecimal()` is true and `int("٣")`
+   is 3, so line 25 accepts it and line 29 adds 3 tacos. The refactored log must equal the legacy log
+   line for line, so Parts 2-4 keep `isdecimal`; accepting only ASCII digits would change the log and
+   is a separate decision (see the follow-ups).
 
 ### Part 2
 
-Each module-level dict becomes a constructor argument, each group of `if` blocks becomes a class,
-and `ChatRoom.send` goes through the bots in registration order. FocusBot is registered first
-because its reminders precede every other line; CheerBot and PollBot never answer the same message,
-so their relative order is free.
+Each module-level variable becomes a constructor argument and each `if` block becomes a class. AwayBot
+owns the away reasons and the format of its line, and MeetBot receives the AwayBot of its room in its
+constructor and calls `status_line` and `set_away`; it neither reads the dict nor writes a line signed
+by AwayBot. A message matches at most one command, so the registration order of the three bots does not
+change the log here.
 
 ```python
 from abc import ABC, abstractmethod
 
 
-def after(prefix, text):
+def after(prefix: str, text: str) -> str | None:
+    """The stripped argument of a command, or None when text does not start with prefix."""
     return text[len(prefix):].strip() if text.startswith(prefix) else None
 
 
-def hhmm(m):
-    return f"{m // 60 % 24:02d}:{m % 60:02d}"
-
-
-class Clock:
-    def __init__(self, now=0):
-        self.now = now
+def n_tacos(n: int) -> str:
+    return f"{n} taco" if n == 1 else f"{n} tacos"
 
 
 class ChatBot(ABC):
     @abstractmethod
-    def can_handle(self, sender, text): ...
+    def can_handle(self, sender: str, text: str) -> bool:
+        """Whether this bot has anything to say about this message."""
 
     @abstractmethod
-    def handle(self, sender, text): ...
+    def handle(self, sender: str, text: str) -> list[str]:
+        """The lines this bot appends to the log for this message."""
 
 
 class ChatRoom:
-    def __init__(self, clock):
-        self.clock, self.bots, self.log = clock, [], []
+    def __init__(self):
+        self.bots = []
+        self.log = []
 
-    def register(self, bot):
+    def register(self, bot: "ChatBot") -> None:
         self.bots.append(bot)
 
-    def send(self, sender, text, now):
-        self.clock.now = now
+    def send(self, sender: str, text: str) -> list[str]:
+        """Appends "sender: text", dispatches to every registered bot, returns the log."""
         self.log.append(f"{sender}: {text}")
-        for bot in self.bots:  # NOTE: registration order = order of the bots' lines
+        for bot in self.bots:  # warning: registration order = order of the bots' lines
             if bot.can_handle(sender, text):
                 self.log.extend(bot.handle(sender, text))
         return self.log
 
 
-class CheerBot(ChatBot):
-    def __init__(self, cheer_counts):
-        self.cheer_counts = cheer_counts
+class AwayBot(ChatBot):
+    def __init__(self, away_reason: dict[str, str]):
+        self.away_reason = away_reason
 
-    def _target(self, text):
-        arg = after("/cheer ", text) or ""
-        return arg if arg.startswith("@") and len(arg) > 1 else None
+    def status_line(self, user: str) -> str | None:
+        """The AwayBot line for user, or None if user is not away."""
+        reason = self.away_reason.get(user)
+        return None if reason is None else f"AwayBot: {user} is away ({reason})"
 
-    def can_handle(self, sender, text):
-        return bool(self._target(text))
+    def set_away(self, user: str, reason: str) -> None:
+        self.away_reason[user] = reason
 
-    def handle(self, sender, text):
-        target = self._target(text)
-        n = self.cheer_counts[target[1:]] = self.cheer_counts.get(target[1:], 0) + 1
-        return [f"CheerBot: {sender} cheers for {target}! {target}'s cheer count is now {n}."]
+    def can_handle(self, sender: str, text: str) -> bool:
+        return bool(after("/away ", text))  # warning: an empty reason is no command
+
+    def handle(self, sender: str, text: str) -> list[str]:
+        self.set_away(sender, after("/away ", text))
+        return [self.status_line(sender)]
 
 
-class FocusBot(ChatBot):
-    def __init__(self, clock, focus_until):
-        self.clock, self.focus_until = clock, focus_until
+class TacoBot(ChatBot):
+    def __init__(self, taco_counts: dict[str, int]):
+        self.taco_counts = taco_counts
 
-    def _minutes(self, text):
-        arg = after("/focus ", text) or ""
-        return int(arg) if arg.isdecimal() and int(arg) >= 1 else None
+    def _gift(self, text):
+        words = (after("/givetaco ", text) or "").split()  # warning: any whitespace separates the words
+        if len(words) not in (1, 2) or not words[0].startswith("@") or len(words[0]) == 1:
+            return None
+        if len(words) == 1:
+            return words[0][1:], 1
+        # warning: isdecimal() also accepts non-ASCII digits, as the legacy code does
+        return (words[0][1:], int(words[1])) if words[1].isdecimal() and int(words[1]) >= 1 else None
 
-    def _mentioned(self, text):  # NOTE: dict order = order of each user's FIRST session
-        return [u for u, end in self.focus_until.items() if u in text and self.clock.now < end]
+    def can_handle(self, sender: str, text: str) -> bool:
+        return self._gift(text) is not None
 
-    def can_handle(self, sender, text):
-        return bool(self._mentioned(text) or self._minutes(text))
+    def handle(self, sender: str, text: str) -> list[str]:
+        recipient, count = self._gift(text)
+        self.taco_counts[recipient] = self.taco_counts.get(recipient, 0) + count
+        total = self.taco_counts[recipient]
+        return [f"TacoBot: {recipient} received {n_tacos(count)} from {sender} ({n_tacos(total)} in total)."]
 
-    def handle(self, sender, text):
-        lines = [f"FocusBot: {u} is heads-down until {hhmm(self.focus_until[u])}, try again later."
-                 for u in self._mentioned(text)]  # NOTE: before this message's own /focus is recorded
-        if minutes := self._minutes(text):
-            end = self.focus_until[sender] = self.clock.now + minutes
-            lines.append(f"FocusBot: {sender} is heads-down for {minutes} min, back at {hhmm(end)}.")
+
+class MeetBot(ChatBot):
+    def __init__(self, away_bot: AwayBot, meetings: list[tuple[str, str]]):
+        self.away_bot = away_bot  # we use its methods only, never its dict
+        self.meetings = meetings
+
+    def _target(self, sender, text):
+        target = after("/meet ", text) or ""
+        return target if target.isalnum() and target != sender else None
+
+    def can_handle(self, sender: str, text: str) -> bool:
+        return self._target(sender, text) is not None
+
+    def handle(self, sender: str, text: str) -> list[str]:
+        target = self._target(sender, text)
+        # first the target's away status, warning: before the meeting overwrites it
+        status = self.away_bot.status_line(target)
+        lines = [] if status is None else [status]
+        # then the meeting, in the next room
+        self.meetings.append((sender, target))
+        lines.append(f"MeetBot: {sender} and {target} are meeting in room {len(self.meetings)}.")
+        # then both are away, silently
+        self.away_bot.set_away(sender, f"in a meeting with {target}")
+        self.away_bot.set_away(target, f"in a meeting with {sender}")
         return lines
-
-
-class PollBot(ChatBot):
-    def __init__(self, poll_state):
-        self.poll_state = poll_state  # {} while no poll is in progress
-
-    def _poll(self, text):
-        pieces = [p.strip() for p in (after("/poll ", text) or "").split("|")]
-        return pieces if len(pieces) >= 3 else None
-
-    def _letter(self, text):
-        letter = (after("/vote ", text) or "").upper()
-        return letter if self.poll_state and letter in self.poll_state["votes"] else None
-
-    def can_handle(self, sender, text):
-        return bool(self._poll(text) or self._letter(text))
-
-    def handle(self, sender, text):
-        state, pieces = self.poll_state, self._poll(text)
-        if pieces:
-            question, *options = pieces
-            votes = {chr(65 + i): 0 for i in range(len(options))}
-            state.clear()
-            state.update(options=options, author=sender, votes=votes)
-            listed = ", ".join(f"{k}) {o}" for k, o in zip(votes, options))
-            return [f"PollBot: {sender} started a poll -- {question} [{listed}]"]
-        letter = self._letter(text)
-        state["votes"][letter] += 1
-        tally = ", ".join(f"{k}: {v}" for k, v in state["votes"].items())
-        return [f"PollBot: {sender} voted {letter} ({state['options'][ord(letter) - 65]}). Tally -- {tally}"]
 ```
 
 ### Part 3
 
-`DecisivePollBot` and `RewardedCheerBot` subclass Part 2's `PollBot` and `CheerBot` and only add
-code around `super()`, so Part 2's classes need no change. When a count reaches 3,
-`DecisivePollBot` closes the poll and publishes `poll_decided` with the author's name;
-`RewardedCheerBot`'s handler updates the count and queues the line, which `handle` returns on the
-bot's turn. It must be registered after `DecisivePollBot`; otherwise the line appears one message late.
-
-`publish` is synchronous: it calls the handlers subscribed when it starts, in subscription order,
-and an event published inside a handler is fully handled before the outer event's next handler
-runs (depth-first). Two bots that publish as soon as they receive each other's events would
-recurse without end.
+`MentionAwayBot` subclasses Part 2's `AwayBot` and adds code around `super()`, so no other class
+changes. Its `can_handle` is also true when an away user is mentioned, and `handle` lists the replies
+before it records this message's own `/away`. For the replies to come before every other bot's line it
+must be the first bot registered; that is now a rule of the room, so the factory of Part 4 fixes it in
+one place. A `/meet` still gets its target's line from `status_line`, on MeetBot's turn.
 
 ```python
-class Event:
-    def __init__(self, type, data):
-        self.type, self.data = type, data
+def mentions(text: str) -> list[str]:
+    """The names after each @, as far as letters and digits go, in order of first mention."""
+    names = []
+    i = text.find("@")
+    while i != -1:
+        j = i + 1
+        while j < len(text) and text[j].isalnum():
+            j += 1
+        if j > i + 1 and text[i + 1:j] not in names:  # warning: a bare "@" mentions nobody
+            names.append(text[i + 1:j])
+        i = text.find("@", i + 1)
+    return names
 
 
-class EventBus:
-    def __init__(self):
-        self.handlers = {}
+class MentionAwayBot(AwayBot):
+    def _mentioned_away(self, text):
+        return [user for user in mentions(text) if user in self.away_reason]
 
-    def subscribe(self, event_type, handler):
-        self.handlers.setdefault(event_type, []).append(handler)
+    def can_handle(self, sender: str, text: str) -> bool:
+        return super().can_handle(sender, text) or bool(self._mentioned_away(text))
 
-    def publish(self, event):  # NOTE: synchronous and depth-first
-        for handler in list(self.handlers.get(event.type, [])):
-            handler(event)
-
-
-class DecisivePollBot(PollBot):
-    def __init__(self, poll_state, bus):
-        super().__init__(poll_state)
-        self.bus = bus
-
-    def handle(self, sender, text):
-        letter = self._letter(text)  # None unless a valid /vote
-        lines = super().handle(sender, text)
-        if letter and self.poll_state["votes"][letter] >= 3:
-            author = self.poll_state["author"]
-            self.poll_state.clear()  # NOTE: close before publishing, so no handler sees it open
-            self.bus.publish(Event("poll_decided", {"author": author}))
-        return lines
-
-
-class RewardedCheerBot(CheerBot):
-    def __init__(self, cheer_counts, bus):
-        super().__init__(cheer_counts)
-        self.pending = []
-        bus.subscribe("poll_decided", self._on_poll_decided)
-
-    def _on_poll_decided(self, event):
-        author = event.data["author"]
-        n = self.cheer_counts[author] = self.cheer_counts.get(author, 0) + 1
-        self.pending.append(f"CheerBot: {author}'s poll reached 3 votes! {author}'s cheer count is now {n}.")
-
-    def can_handle(self, sender, text):
-        return super().can_handle(sender, text) or bool(self.pending)
-
-    def handle(self, sender, text):
-        lines = super().handle(sender, text) if self._target(text) else []
-        lines, self.pending = lines + self.pending, []
+    def handle(self, sender: str, text: str) -> list[str]:
+        # first the replies, warning: before this message's own /away is recorded
+        lines = [self.status_line(user) for user in self._mentioned_away(text)]
+        # then the command, if there is one
+        if super().can_handle(sender, text):
+            lines += super().handle(sender, text)
         return lines
 ```
 
 ### Part 4
 
-Dependencies are constructor arguments, so a unit test builds just one bot: `CheerBot({})` checks
-that the count starts at 1 and that a missing `@` is ignored; `FocusBot(Clock(now=1430), {})` checks
-that 20 minutes from 23:50 shows as `00:10` and that a non-numeric argument is ignored. The
-end-to-end test registers the three bots in turn, replays `SCRIPT`, and compares the log with
-`EXPECTED_LOG`.
+Part 2 handed every piece of state to the bots through their constructors, so a channel is nothing but
+one more `ChatRoom` with a list of bots built for it, and the service is a dictionary from channel id to
+room, filled on the first message. The channels stay independent as long as `make_bots` builds
+everything it hands out on each call: the dicts, the meeting list and the AwayBot that MeetBot uses. The
+AwayBot is the piece that is easy to share by accident: if it is built once outside the factory, a
+meeting in one channel makes both users away in every channel.
+
+```python
+from collections.abc import Callable
+
+
+def make_bots() -> list[ChatBot]:
+    # warning: build everything inside this call, anything created outside is shared by all channels
+    away_bot = MentionAwayBot({})
+    return [away_bot, TacoBot({}), MeetBot(away_bot, [])]  # warning: AwayBot first, for the mention replies
+
+
+class ChatService:
+    def __init__(self, make_bots: Callable[[], list[ChatBot]]):
+        """make_bots() returns a new list of bots, with state of their own."""
+        self.make_bots = make_bots
+        self.rooms = {}  # channel_id -> ChatRoom
+
+    def send(self, channel_id: str, sender: str, text: str) -> list[str]:
+        """Delivers the message to channel_id only, creating the channel on its first message;
+        returns that channel's log."""
+        if channel_id not in self.rooms:
+            room = ChatRoom()
+            for bot in self.make_bots():
+                room.register(bot)
+            self.rooms[channel_id] = room
+        return self.rooms[channel_id].send(sender, text)
+
+    def log(self, channel_id: str) -> list[str]:
+        """The log of channel_id; empty for a channel that has not received a message."""
+        return self.rooms[channel_id].log if channel_id in self.rooms else []
+```
+
+### Part 5
+
+Dependencies are constructor arguments, so a unit test builds just one bot: `TacoBot({})` checks the
+default count of 1, the plural, and that a count of 0 is ignored; `MeetBot(AwayBot({}), [])` checks
+that a meeting with an away user starts with that user's AwayBot line, that the user's reason changes
+afterwards, and that `/meet @Name` is ignored. The end-to-end test registers the three bots, replays
+`SCRIPT`, and compares the log with `EXPECTED_LOG`. The channel test holds a meeting in one channel of a
+`ChatService` and mentions one of the two users in another, which fails as soon as an AwayBot or a dict
+is shared.
 
 ### Follow-ups
 
-- To answer a malformed command with a usage line, let `can_handle` accept the bare prefix and
-  return the usage text where the parser gives `None`; `ChatRoom` and the other bots do not change.
+- To answer a malformed command with a usage line, let `can_handle` accept the bare prefix and return
+  the usage text where the parser gives `None`; `ChatRoom` and the other bots do not change.
 - The prefix collision from Part 1, question 3 can be caught at `register`: each bot declares its
   command prefixes, and `register` raises if one is already taken.
+- Only ASCII digits as a taco count: test `words[1].isascii()` as well; that changes the log, so it is a
+  new rule to agree on, not part of the refactoring.
+- The variant of Part 3, mentions in the bots' own lines: the room passes each line a bot returns back
+  through `MentionAwayBot`, except AwayBot's own lines, which would otherwise answer themselves.
+- Many bots that react to each other: replace the direct `away_bot` reference with a synchronous event
+  bus (`publish` calls the subscribed handlers in order and returns their lines). For a single
+  dependency, injecting the AwayBot is simpler and enough.
+- Messages arriving concurrently: all state is per channel, so one lock per channel around
+  `ChatRoom.send` keeps every log in a consistent order without serialising the whole service.
+- State that should span channels, such as one taco leaderboard for the whole service, is passed to
+  every channel's bots by `make_bots` from the outside; the factory is the one place that decides what is
+  shared.
 
 <details>
 <summary>Checks (runnable)</summary>
 
 ```python
 import random
+import re
 
 
-# Part 4: two unit tests, each building one bot without ChatRoom, and one end-to-end test
-def test_cheer_bot():
-    bot = CheerBot({})
-    assert not bot.can_handle("Iris", "/cheer Kofi")  # no "@": ignored
-    assert bot.handle("Iris", "/cheer @Kofi") == ["CheerBot: Iris cheers for @Kofi! @Kofi's cheer count is now 1."]
+# Part 5: two unit tests, each building one bot without ChatRoom, one end-to-end test and one for the channels
+def test_taco_bot():
+    bot = TacoBot({})
+    assert not bot.can_handle("Iris", "/givetaco @Kofi 0")  # count 0: ignored
+    assert bot.handle("Iris", "/givetaco @Kofi") == ["TacoBot: Kofi received 1 taco from Iris (1 taco in total)."]
+    assert bot.handle("Iris", "/givetaco @Kofi 4") == ["TacoBot: Kofi received 4 tacos from Iris (5 tacos in total)."]
 
 
-def test_focus_bot():
-    bot = FocusBot(Clock(now=1430), {})
-    assert not bot.can_handle("Kofi", "/focus soon")  # not a number: ignored
-    assert bot.handle("Kofi", "/focus 20") == ["FocusBot: Kofi is heads-down for 20 min, back at 00:10."]
+def test_meet_bot():
+    away_bot = AwayBot({"Kofi": "on a call"})
+    bot = MeetBot(away_bot, [])
+    assert not bot.can_handle("Iris", "/meet @Kofi")  # "@" is not part of a name: ignored
+    assert bot.handle("Iris", "/meet Kofi") == ["AwayBot: Kofi is away (on a call)",
+                                                "MeetBot: Iris and Kofi are meeting in room 1."]
+    assert away_bot.status_line("Kofi") == "AwayBot: Kofi is away (in a meeting with Iris)"
 
 
 def test_script_end_to_end():
-    room = ChatRoom(clock := Clock())
-    for bot in (FocusBot(clock, {}), CheerBot({}), PollBot({})):
+    room = ChatRoom()
+    away_bot = AwayBot({})
+    for bot in (away_bot, TacoBot({}), MeetBot(away_bot, [])):
         room.register(bot)
-    for sender, text, now in SCRIPT:
-        room.send(sender, text, now)
+    for sender, text in SCRIPT:
+        room.send(sender, text)
     assert room.log == EXPECTED_LOG
 
 
-for test in (test_cheer_bot, test_focus_bot, test_script_end_to_end):
+def test_channels_are_independent():
+    service = ChatService(make_bots)
+    service.send("general", "Noah", "/meet Theo")
+    service.send("random", "Priya", "hi @Theo")
+    assert service.log("random") == ["Priya: hi @Theo"]  # Theo is away in general only
+
+
+for test in (test_taco_bot, test_meet_bot, test_script_end_to_end, test_channels_are_independent):
     test()
 
 
 # Part 2: the refactored room against the legacy handle_message, on random message sequences.
-# The two share no code: the legacy function uses its own format_time and module-level dicts.
-NAMES = ["Theo", "TheoBot", "Priya", "Pri", "Noah", "Noa", "Sana", "Leo", "Maya", "Kofi", "us"]
-WORDS = ["hello", "quick", "update", "see", "you", "at", "the", "meeting", "lunch"]
-JUNK = ["", "/", "/cheer", "/vote", "/poll", "/focus", "/Cheer @Theo", "/cheer\t@Theo", "hi @Theo"]
+# The two share no code: the legacy function uses its own tacos() and module-level variables.
+NAMES = ["Theo", "TheoB", "Priya", "Pri", "Noah", "Sana", "Leo", "Maya", "Kofi"]
+WORDS = ["hello", "quick", "update", "see", "you", "at", "lunch", "call", "dentist"]
+JUNK = ["", "/", "/away", "/meet", "/givetaco", "/Away x", "/meet\tTheo", "/givetaco\t@Theo", "hi @Theo"]
 
 
 def random_message(rng, kinds):
     kind = rng.choice(kinds)
+    sender = rng.choice(NAMES)
     pad = rng.choice(["", "", " ", "  "])                       # whitespace around the argument
-    if kind == "cheer":
-        arg = rng.choice(["@" + rng.choice(NAMES), "@", "@@x", "@Kofi Mensah", rng.choice(NAMES), ""])
-    elif kind == "focus":
-        arg = rng.choice(["1", "0", "-3", "abc", "007", "²", "٣", "5 extra", "", str(rng.randint(1, 3000))])
-    elif kind == "poll":
-        arg = rng.choice(WORDS) + "?" + "".join(f" |{pad}{rng.choice(WORDS)}" for _ in range(rng.randint(0, 4)))
-    elif kind == "vote":
-        arg = rng.choice(["A", "B", "C", "D", "Z", "a", "b", "", "AB"])
+    if kind == "away":
+        arg = rng.choice(["", " ", rng.choice(WORDS), " ".join(rng.choices(WORDS + ["@" + n for n in NAMES], k=3))])
+    elif kind == "taco":
+        name = rng.choice(["@" + rng.choice(NAMES), "@", "@@x", rng.choice(NAMES)])
+        count = rng.choice(["", "", " 1", " 2", " 0", " -3", " abc", " 007", " ²", " ٣", " 2 extra", "\t3"])
+        arg = name + count
+    elif kind == "meet":
+        arg = rng.choice([rng.choice(NAMES), rng.choice(NAMES), sender, "@" + rng.choice(NAMES), "Theo B", "", "T1"])
     elif kind == "plain":
-        return rng.choice(NAMES), " ".join(rng.choice(WORDS + NAMES) for _ in range(rng.randint(1, 5)))
+        return sender, " ".join(rng.choice(WORDS + NAMES + ["@" + n for n in NAMES] + ["@", "@@Leo,"])
+                                for _ in range(rng.randint(1, 5)))
     else:
-        return rng.choice(NAMES), rng.choice(JUNK)
-    return rng.choice(NAMES), f"/{kind} {pad}{arg}{pad}"
+        return sender, rng.choice(JUNK)
+    prefix = {"away": "/away ", "taco": "/givetaco ", "meet": "/meet "}[kind]
+    return sender, f"{prefix}{pad}{arg}{pad}"
 
 
 def reset_legacy():
-    for state in (cheer_counts, focus_until, poll_state, messages):
+    for state in (away_reason, taco_counts, meetings, messages):
         state.clear()
 
 
 def fuzz(seed, n, legacy, build_bots, kinds):
     rng = random.Random(seed)
     reset_legacy()
-    clock = Clock()
-    room = ChatRoom(clock)
-    for bot in build_bots(clock):
+    room = ChatRoom()
+    for bot in build_bots():
         room.register(bot)
-    now = 0
     for _ in range(n):
-        now += rng.choice([0, 1, 5, 15, 120, 700])              # crosses midnight many times
         sender, text = random_message(rng, kinds)
-        legacy(sender, text, now)
-        room.send(sender, text, now)
+        legacy(sender, text)
+        room.send(sender, text)
     assert messages == room.log, f"mismatch at seed {seed}"
     return len(room.log)
 
 
-ALL_KINDS = ["cheer", "focus", "poll", "vote", "plain", "junk"]
-part2_bots = lambda clock: [FocusBot(clock, {}), CheerBot({}), PollBot({})]
+def part2_bots():
+    away_bot = AwayBot({})
+    return [away_bot, TacoBot({}), MeetBot(away_bot, [])]
+
+
+ALL_KINDS = ["away", "taco", "meet", "plain", "junk"]
 lines2 = sum(fuzz(seed, 400, handle_message, part2_bots, ALL_KINDS) for seed in range(30))
 print(f"Part 2: 30 seeds x 400 messages, {lines2} log lines, identical to handle_message")
 
 
 # Part 3: an independent version of the new rule, written directly on top of the legacy code
-def handle_message_part3(name, msg, now):
-    handle_message(name, msg, now)
-    if poll_state and max(poll_state["votes"].values()) >= 3:
-        author = poll_state["author"]
-        poll_state.clear()
-        cheer_counts[author] = cheer_counts.get(author, 0) + 1
-        messages.append(f"CheerBot: {author}'s poll reached 3 votes! "
-                        f"{author}'s cheer count is now {cheer_counts[author]}.")
+def handle_message_part3(name, msg):
+    found = []
+    for match in re.finditer(r"@([^\W_]+)", msg):  # letters and digits only
+        if match.group(1) not in found:
+            found.append(match.group(1))
+    replies = ["AwayBot: " + user + " is away (" + away_reason[user] + ")" for user in found if user in away_reason]
+    start = len(messages)
+    handle_message(name, msg)
+    messages[start + 1:start + 1] = replies
 
 
-def part3_bots(clock):
-    bus = EventBus()
-    return [FocusBot(clock, {}), DecisivePollBot({}, bus), RewardedCheerBot({}, bus)]
-
-
-VOTE_HEAVY = ALL_KINDS + ["vote"] * 6                             # so that polls actually reach 3 votes
-decided = 0
+n_replies = 0
 for seed in range(30):
-    fuzz(seed, 400, handle_message_part3, part3_bots, VOTE_HEAVY)
-    decided += sum("poll reached 3 votes" in line for line in messages)
-assert decided > 100
-print(f"Part 3: 30 seeds x 400 messages, {decided} polls closed, identical to the direct version")
+    fuzz(seed, 400, handle_message_part3, make_bots, ALL_KINDS)
+    n_replies += sum(line.startswith("AwayBot") for line in messages)
+assert n_replies > 1000
+print(f"Part 3: 30 seeds x 400 messages, {n_replies} AwayBot lines, identical to the direct version")
 
-# the script from the statement, then one more vote: the poll is closed, so no line at all
-room = ChatRoom(clock := Clock())
-for bot in part3_bots(clock):
+# the four lines of the statement
+room = ChatRoom()
+for bot in make_bots():
     room.register(bot)
-for sender, text, now in SCRIPT + [("Noah", "/vote A", 615)]:
-    room.send(sender, text, now)
-assert room.log == EXPECTED_LOG + ["CheerBot: Maya's poll reached 3 votes! Maya's cheer count is now 1.",
-                                   "Noah: /vote A"]
+for sender, text in SCRIPT:
+    room.send(sender, text)
+added = {"Theo: /meet @Priya": "AwayBot: Priya is away (in a meeting with Maya)",
+         "Priya: /givetaco @Noah 0": "AwayBot: Noah is away (in a meeting with Sana)",
+         "Kofi: /givetaco @Theo 3 extra": "AwayBot: Theo is away (in a meeting with Noah)",
+         "Priya: /givetaco @Theo 1": "AwayBot: Theo is away (in a meeting with Noah)"}
+assert room.log == [line for old in EXPECTED_LOG for line in [old] + ([added[old]] if old in added else [])]
 
-# registered before DecisivePollBot, RewardedCheerBot flushes the line one message late
-bus, room = EventBus(), ChatRoom(clock := Clock())
-for bot in (FocusBot(clock, {}), RewardedCheerBot({}, bus), DecisivePollBot({}, bus)):
-    room.register(bot)
-for sender, text, now in SCRIPT + [("Noah", "hi", 615)]:
-    room.send(sender, text, now)
-assert room.log[-3:] == [EXPECTED_LOG[-1], "Noah: hi",
-                         "CheerBot: Maya's poll reached 3 votes! Maya's cheer count is now 1."]
+# Part 1, question 5: a non-ASCII decimal digit is a count in both versions
+reset_legacy()
+handle_message("Iris", "/givetaco @Kofi ٣")
+assert messages[-1] == "TacoBot: Kofi received 3 tacos from Iris (3 tacos in total)."
+assert TacoBot({}).handle("Iris", "/givetaco @Kofi ٣") == messages[-1:]
 
-# EventBus: subscription order, depth-first re-entrant publish, subscriber list fixed at publish time
-bus, seen = EventBus(), []
-bus.subscribe("a", lambda e: (seen.append("a1"), bus.publish(Event("b", {}))))
-bus.subscribe("a", lambda e: seen.append("a2"))
-bus.subscribe("b", lambda e: seen.append("b1"))
-bus.subscribe("b", lambda e: bus.subscribe("b", lambda e: seen.append("late")))
-bus.publish(Event("a", {}))
-assert seen == ["a1", "b1", "a2"]
+
+# Part 4: the statement's example, one log per channel
+CHANNEL_SCRIPT = [
+    ("general", "Theo", "/away lunch"),
+    ("random", "Noah", "/meet Theo"),
+    ("general", "Noah", "/meet Theo"),
+    ("random", "Priya", "/givetaco @Theo"),
+    ("general", "Priya", "/givetaco @Theo 2"),
+]
+service = ChatService(make_bots)
+for channel_id, sender, text in CHANNEL_SCRIPT:
+    service.send(channel_id, sender, text)
+assert service.log("general") == [
+    "Theo: /away lunch",
+    "AwayBot: Theo is away (lunch)",
+    "Noah: /meet Theo",
+    "AwayBot: Theo is away (lunch)",
+    "MeetBot: Noah and Theo are meeting in room 1.",
+    "Priya: /givetaco @Theo 2",
+    "AwayBot: Theo is away (in a meeting with Noah)",
+    "TacoBot: Theo received 2 tacos from Priya (2 tacos in total).",
+]
+assert service.log("random") == [
+    "Noah: /meet Theo",
+    "MeetBot: Noah and Theo are meeting in room 1.",
+    "Priya: /givetaco @Theo",
+    "AwayBot: Theo is away (in a meeting with Noah)",
+    "TacoBot: Theo received 1 taco from Priya (1 taco in total).",
+]
+assert service.log("elsewhere") == []
+
+
+# Part 4: whatever the interleaving, a channel's log equals what the direct version writes for that
+# channel's own messages, replayed from a clean state
+CHANNELS = ["general", "random", "dev"]
+
+
+def fuzz_channels(seed, n):
+    rng = random.Random(seed)
+    service, sent = ChatService(make_bots), {}
+    for _ in range(n):
+        channel_id = rng.choice(CHANNELS)
+        sender, text = random_message(rng, ALL_KINDS)
+        service.send(channel_id, sender, text)
+        sent.setdefault(channel_id, []).append((sender, text))
+    for channel_id, channel_messages in sent.items():
+        reset_legacy()
+        for sender, text in channel_messages:
+            handle_message_part3(sender, text)
+        assert service.log(channel_id) == messages, f"channel {channel_id} differs at seed {seed}"
+    return sum(len(service.log(channel_id)) for channel_id in sent)
+
+
+lines4 = sum(fuzz_channels(seed, 600) for seed in range(30))
+print(f"Part 4: 30 seeds x 600 messages over {len(CHANNELS)} channels, {lines4} log lines, "
+      "each channel identical to a lone room")
+
+# the trap: one AwayBot for all channels carries a meeting into the other channels
+shared_away = MentionAwayBot({})
+leaky = ChatService(lambda: [shared_away, TacoBot({}), MeetBot(shared_away, [])])
+for service in (leaky, isolated := ChatService(make_bots)):
+    service.send("general", "Noah", "/meet Theo")
+    service.send("dev", "Priya", "/givetaco @Theo")
+assert leaky.log("dev")[1] == "AwayBot: Theo is away (in a meeting with Noah)"
+assert isolated.log("dev") == ["Priya: /givetaco @Theo", "TacoBot: Theo received 1 taco from Priya (1 taco in total)."]
 ```
 
 </details>

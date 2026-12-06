@@ -30,16 +30,16 @@
 不止一个回合。从 0 号格子到 24 号格子最短要八步，所以最好的一次采样能两次到达目标，收集 $2 \cdot 1 - 18 \cdot 0.02 = 1.640$，
 而一个从不到达目标的策略只收集 $20 \cdot (-0.02) = -0.400$。
 
-`PolicyValue` 把一个格子映射成四个动作的 logits，以及一个*基线*（baseline）$V(s)$，也就是网络自己学出来的、
+`PolicyValue` 把一个格子映射成四个动作的 logits，以及一个*基线*（baseline）$`V(s)`$，也就是网络自己学出来的、
 对这个格子能带来多少回报的估计。
 每一轮训练采样一次，然后对下式做一步 Adam（学习率 0.02）：
 
-$$
+```math
 \mathcal{L} = -\overline{\log \pi(a_t \mid s_t) \cdot A_t} \; + \; 0.5 \cdot \overline{(G_t - V(s_t))^2} \; - \; 0.02 \cdot \overline{H_t}
-$$
+```
 
-其中横线表示对一次采样的 $20 \times 64$ 步取平均，$G_t$ 是第 $t$ 步在它自己那一回合内的折扣*剩余回报*（reward-to-go），
-折扣因子 $\gamma = 0.97$；*优势*（advantage）$A_t$ 是第 $t$ 步的实际结果比基线预测的好多少；$H_t$ 是 $s_t$ 处动作分布的熵，
+其中横线表示对一次采样的 $20 \times 64$ 步取平均，$`G_t`$ 是第 $t$ 步在它自己那一回合内的折扣*剩余回报*（reward-to-go），
+折扣因子 $\gamma = 0.97$；*优势*（advantage）$`A_t`$ 是第 $t$ 步的实际结果比基线预测的好多少；$`H_t`$ 是 $s_t$ 处动作分布的熵，
 把它作为奖励加进去，是为了不让策略在还没找到任何东西之前就变成确定性的。训练跑 120 轮，随后 `run_tests` 检查五件事：
 
 1. 一次采样里的两份环境副本不会走出完全相同的轨迹；
@@ -208,7 +208,7 @@ if __name__ == "__main__":
 单独验证。
 
 **Bug 1：`rollout` 里的 `action = logits.argmax(dim=-1)`。** 策略梯度是
-$\nabla_\theta J = \mathbb{E}_{a \sim \pi}[\nabla_\theta \log \pi(a \mid s) \, A(s, a)]$，这里用的单样本形式，
+$`\nabla_\theta J = \mathbb{E}_{a \sim \pi}[\nabla_\theta \log \pi(a \mid s) \, A(s, a)]`$，这里用的单样本形式，
 只有当动作确实是从 $\pi$ 抽样得到时才是它的无偏估计。`argmax` 把行为变成确定性的，于是 64 份副本——同样的起点格子、
 同样的转移规则——走的是同一条轨迹，一次采样的 1280 步携带的信息只相当于一条轨迹。这 120 轮里 reward 只取两个值：
 119 轮是 -0.400，一轮是 +1.640，要么那条唯一的路径恰好穿过目标，要么整批一个也到不了。没有哪一步会去试别的动作，
@@ -245,9 +245,7 @@ for t in reversed(range(rewards.shape[0])):         # was range(rewards.shape[0]
 于是两项在互相抵消的地方停下来。逐步来看，略去两个均值共同带来的 $1/N$，损失对 $V$ 的导数是
 $\log \pi(a \mid s) + 2 \cdot 0.5 \cdot (V - G)$，它在
 
-$$
-G - V = \log \pi(a \mid s)
-$$
+$$G - V = \log \pi(a \mid s)$$
 
 处为零，也就是说基线最终停在它本该预测的回报之上一个*意外度*（surprisal）的位置；对一次采样取平均之后，
 优势等于熵的相反数：第 119 轮的平均优势是 -0.586，而熵是 0.612，`value loss` 是 0.528 而不是 0.077。训练照样能进行，
@@ -269,7 +267,7 @@ policy_loss = -(dist.log_prob(actions) * advantages.detach()).mean()    # was ad
 - 对参考策略的 KL 惩罚约束的是整个分布的漂移，这是裁剪比值做不到的：裁剪只管得住出现在这批数据里的那些动作。
   在 RLHF 里参考策略是进入 RL 阶段之前的那个策略，这一项惩罚正是让模型不至于坍塌到奖励模型打分最高的那类输出上。
 - 用优势而不是原始回报，是因为对任何不依赖动作的 $b$ 都有
-  $\mathbb{E}_{a \sim \pi}[\nabla \log \pi(a \mid s) \, b(s)] = 0$：减去一个基线不改变任何期望，只改变方差。
+  $`\mathbb{E}_{a \sim \pi}[\nabla \log \pi(a \mid s) \, b(s)] = 0`$：减去一个基线不改变任何期望，只改变方差。
   只用回报的话，在一个好状态里采取的每个动作都会被强化，包括其中差的那些。
 - GRPO 干脆去掉价值网络：它对同一个提示采样一组 $K$ 个回答，用这一组自己的平均回报当基线。这样就没有一个学出来的估计
   可供 bug 4 去污染，代价是每个提示要采样 $K$ 次，而且基线只在这一组回答之间做比较。
@@ -285,20 +283,21 @@ import torch
 import torch.nn as nn
 from torch.distributions import Categorical
 
-GRID, START, GOAL = 5, 0, 24                # states 0..24 of a 5x5 grid, row-major; 0 is top-left
+GRID, START, GOAL = 5, 0, 24  # states 0..24 of a 5x5 grid, row-major; 0 is top-left
 HORIZON, STEP_COST, GAMMA = 20, 0.02, 0.97
 VALUE_COEF, ENT_COEF = 0.5, 0.02
+UP, DOWN, LEFT, RIGHT = 0, 1, 2, 3
 
 
-def env_step(pos, action):                  # pos, action: (B,) long
+def env_step(pos, action):
     """One step in every environment. Returns the next position, the reward and the done flag."""
-    row, col = pos // GRID, pos % GRID
-    row = (row + (action == 1).long() - (action == 0).long()).clamp(0, GRID - 1)   # 0 = up, 1 = down
-    col = (col + (action == 3).long() - (action == 2).long()).clamp(0, GRID - 1)   # 2 = left, 3 = right
-    moved = row * GRID + col
-    done = moved == GOAL
-    reward = torch.where(done, 1.0, -STEP_COST)
-    return torch.where(done, torch.full_like(moved, START), moved), reward, done
+    row, col = pos // GRID, pos % GRID  # (B,), (B,)
+    row = (row + (action == DOWN).long() - (action == UP).long()).clamp(0, GRID - 1)  # (B,)
+    col = (col + (action == RIGHT).long() - (action == LEFT).long()).clamp(0, GRID - 1)  # (B,)
+    moved = row * GRID + col  # (B,)
+    done = moved == GOAL  # (B,)
+    reward = torch.where(done, 1.0, -STEP_COST)  # (B,)
+    return torch.where(done, torch.full_like(moved, START), moved), reward, done  # a finished episode restarts
 
 
 class PolicyValue(nn.Module):
@@ -308,45 +307,47 @@ class PolicyValue(nn.Module):
         self.policy = nn.Linear(hidden, n_actions)
         self.value = nn.Linear(hidden, 1)
 
-    def forward(self, pos):                 # pos: (...,) long -> logits (..., n_actions), values (...,)
-        hidden = self.trunk(pos)
-        return self.policy(hidden), self.value(hidden).squeeze(-1)
+    def forward(self, pos):
+        hidden = self.trunk(pos)  # (...,) => (..., hidden)
+        return self.policy(hidden), self.value(hidden).squeeze(-1)  # (..., n_actions), (...,)
 
 
 @torch.no_grad()
 def rollout(model, n_envs):
     """HORIZON steps in n_envs environments. Every returned tensor has shape (HORIZON, n_envs)."""
-    pos = torch.full((n_envs,), START)
+    pos = torch.full((n_envs,), START)  # (B,)
     states, actions, rewards, dones = [], [], [], []
     for _ in range(HORIZON):
-        logits, _ = model(pos)
-        action = Categorical(logits=logits).sample()        # bug 1: was logits.argmax(dim=-1)
-        states.append(pos)                                  # NOTE: the square the action was chosen in
+        logits, _ = model(pos)  # (B, 4)
+        action = Categorical(logits=logits).sample()  # (B,), bug 1: was logits.argmax(dim=-1)
+        states.append(pos)  # warning: the square the action was chosen in, not the one it leads to
         actions.append(action)
         pos, reward, done = env_step(pos, action)
         rewards.append(reward)
         dones.append(done)
-    return torch.stack(states), torch.stack(actions), torch.stack(rewards), torch.stack(dones)
+    return torch.stack(states), torch.stack(actions), torch.stack(rewards), torch.stack(dones)  # (T, B) each
 
 
-def compute_returns(rewards, dones):        # rewards, dones: (T, B) -> (T, B)
+def compute_returns(rewards, dones):
     """returns[t] is the discounted reward-to-go of step t inside its own episode."""
-    returns = torch.zeros_like(rewards)
-    running = torch.zeros(rewards.shape[1])
-    for t in reversed(range(rewards.shape[0])):             # bug 3: was range(rewards.shape[0])
-        # NOTE: a terminal step cuts the chain, so no reward of the next episode leaks into this one
-        running = rewards[t] + GAMMA * running * (~dones[t]).float()
+    # we go backwards: G[t] = r[t] + GAMMA * G[t+1], and G[t+1] is dropped when step t ends the episode
+    returns = torch.zeros_like(rewards)  # (T, B)
+    running = torch.zeros(rewards.shape[1])  # (B,)
+    for t in reversed(range(rewards.shape[0])):  # bug 3: was range(rewards.shape[0])
+        # warning: a terminal step cuts the chain, so no reward of the next episode leaks into this one
+        running = rewards[t] + GAMMA * running * (~dones[t]).float()  # (B,)
         returns[t] = running
     return returns
 
 
 def surrogate(model, states, actions, returns):
     """The loss whose gradient is the policy gradient, plus the baseline and entropy terms."""
-    logits, values = model(states)
+    # grad of -mean(log pi(a|s) * A) is the policy gradient, with A = G - V(s) a constant
+    logits, values = model(states)  # (T, B, 4), (T, B)
     dist = Categorical(logits=logits)
-    advantages = returns - values                           # bug 2: was values - returns
-    # NOTE: detach, or the policy term trains the baseline to sit one surprisal above the return
-    policy_loss = -(dist.log_prob(actions) * advantages.detach()).mean()    # bug 4: was advantages
+    advantages = returns - values  # (T, B), bug 2: was values - returns
+    # warning: detach, or the policy term trains the baseline to sit one surprisal above the return
+    policy_loss = -(dist.log_prob(actions) * advantages.detach()).mean()  # bug 4: was advantages
     value_loss = advantages.pow(2).mean()
     entropy = dist.entropy().mean()
     loss = policy_loss + VALUE_COEF * value_loss - ENT_COEF * entropy
@@ -360,17 +361,19 @@ def train(iters=120, n_envs=64, lr=0.02, seed=0):
     opt = torch.optim.Adam(model.parameters(), lr=lr)
     history = []
     for it in range(iters):
+        # first we collect a rollout with the current policy
         states, actions, rewards, dones = rollout(model, n_envs)
         returns = compute_returns(rewards, dones)
+        # then one gradient step on it
         loss, stats = surrogate(model, states, actions, returns)
         opt.zero_grad()
         loss.backward()
         opt.step()
         history.append({"reward": rewards.sum(0).mean().item(), **stats})
         if it % 20 == 0 or it == iters - 1:
-            h = history[-1]
-            print(f"iter {it:3d}  reward {h['reward']:+.3f}  entropy {h['entropy']:.3f}  "
-                  f"value loss {h['value_loss']:.3f}  mean adv {h['advantage']:+.3f}")
+            last = history[-1]
+            print(f"iter {it:3d}  reward {last['reward']:+.3f}  entropy {last['entropy']:.3f}  "
+                  f"value loss {last['value_loss']:.3f}  mean adv {last['advantage']:+.3f}")
     return model, history
 
 
@@ -381,7 +384,7 @@ def run_tests(model, history):
     torch.manual_seed(7)
     probe = PolicyValue()
     states, taken = torch.full((1, 8), START), torch.zeros(1, 8, dtype=torch.long)
-    returns = torch.full((1, 8), 5.0)       # far above anything the untrained value head predicts
+    returns = torch.full((1, 8), 5.0)  # far above anything the untrained value head predicts
     with torch.no_grad():
         before = Categorical(logits=probe(states)[0]).log_prob(taken).mean().item()
     opt = torch.optim.SGD(probe.parameters(), lr=0.1)

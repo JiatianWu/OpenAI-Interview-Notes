@@ -14,7 +14,9 @@
 $W_0, W_1, \dots, W_{N-1}$ of size $D \times D$, where `W[i]` is $W_i$. The $i$-th *prefix product* is
 the product of the first $i + 1$ matrices, taken from left to right:
 
-$$P_i = W_0 W_1 \cdots W_i, \qquad i = 0, 1, \dots, N-1,$$
+```math
+P_i = W_0 W_1 \cdots W_i, \qquad i = 0, 1, \dots, N-1,
+```
 
 so $P_0 = W_0$ and $P_i = P_{i-1} W_i$ for $i \ge 1$. The output is a tensor `P` of shape `(N, D, D)`
 with `P[i]` equal to $P_i$. All $N$ prefix products are returned. For example, with $N = 3$ and $D = 2$:
@@ -67,7 +69,7 @@ Part 1(b) runs and `W.grad` holds the correct gradient.
 ### Part 3 — Backward pass by hand
 
 Let $L$ be a scalar loss that depends on all the $P_i$. The *upstream gradient* $G_i = \partial L / \partial P_i$
-is given. It has the same shape as $P_i$, and its entry $(a, b)$ is $\partial L / \partial (P_i)_{ab}$.
+is given. It has the same shape as $P_i$, and its entry $(a, b)$ is $`\partial L / \partial (P_i)_{ab}`$.
 Without using autograd, derive a formula for $\partial L / \partial W_i$ and implement it:
 
 ```py
@@ -75,6 +77,9 @@ def prefix_products_backward(W: torch.Tensor, P: torch.Tensor, G: torch.Tensor) 
     """W, P, G: shape (N, D, D). P is the forward output and G[i] = dL/dP[i].
     Returns dW of shape (N, D, D) with dW[i] = dL/dW[i]."""
 ```
+
+Besides `W`, `P`, `G` and the returned tensor, the function may hold only a constant number of
+$D \times D$ matrices at any time: its working memory is $O(D^2)$ for every $N$.
 
 Verify the result against the `W.grad` that autograd computes for the function of Part 2, or against
 central finite differences $\bigl(L(W + \varepsilon E) - L(W - \varepsilon E)\bigr) / 2\varepsilon$, where
@@ -88,7 +93,9 @@ $\lceil \log_2 N \rceil$ rounds with the Hillis–Steele scan. Start from $x_i =
 $k = 0, 1, 2, \dots$ uses the stride $s = 2^k$ and is executed while $s < N$. In one round, simultaneously
 for every $i \ge s$,
 
-$$x_i \leftarrow x_{i-s}\, x_i ,$$
+```math
+x_i \leftarrow x_{i-s}\, x_i ,
+```
 
 where the right-hand side uses the values from before the round, and the entries with $i < s$ stay
 unchanged. After the last round $x_i = P_i$. The products inside one round do not depend on each other
@@ -121,11 +128,13 @@ opposite order moves every transpose below to the other side.
 import torch
 
 
-def prefix_products_inplace(W):
-    P = torch.empty_like(W)
+def prefix_products_inplace(W: torch.Tensor) -> torch.Tensor:
+    """W: float tensor of shape (N, D, D). Returns P of shape (N, D, D) with P[i] = W[0] @ ... @ W[i]."""
+    P = torch.empty_like(W)  # (N, D, D)
     P[0] = W[0]
     for i in range(1, W.shape[0]):
-        P[i] = P[i - 1] @ W[i]      # NOTE: P[i - 1] is a view of P, and this line writes into P
+        # warning: P[i - 1] is a view of P, and this line writes into P
+        P[i] = P[i - 1] @ W[i]  # (D, D) @ (D, D) => (D, D)
     return P
 ```
 
@@ -145,40 +154,48 @@ backward pass needs would really be lost.
 ### Part 2
 
 ```python
-def prefix_products(W):
+def prefix_products(W: torch.Tensor) -> torch.Tensor:
+    """W: float tensor of shape (N, D, D). Returns P with P[i] = W[0] @ ... @ W[i], without any in-place operation."""
     products = [W[0]]
     for i in range(1, W.shape[0]):
-        products.append(products[-1] @ W[i])    # every product is a new tensor; nothing is overwritten
-    return torch.stack(products)                # stack allocates a new (N, D, D) tensor and is differentiable
+        products.append(products[-1] @ W[i])  # (D, D), every product is a new tensor; nothing is overwritten
+    return torch.stack(products)  # N x (D, D) => (N, D, D), stack allocates a new tensor and is differentiable
 ```
 
 ### Part 3
 
 Write $\bar{X} = \partial L / \partial X$ for any matrix $X$. For a single product $Y = AB$ we have
 $Y_{ab} = \sum_c A_{ac} B_{cb}$, so the chain rule gives
-$\bar{A}_{ac} = \sum_b \bar{Y}_{ab} B_{cb}$ and $\bar{B}_{cb} = \sum_a A_{ac} \bar{Y}_{ab}$, that is
+$`\bar{A}_{ac} = \sum_b \bar{Y}_{ab} B_{cb}`$ and $`\bar{B}_{cb} = \sum_a A_{ac} \bar{Y}_{ab}`$, that is
 
 $$\bar{A} = \bar{Y} B^\top, \qquad \bar{B} = A^\top \bar{Y}.$$
 
 In the forward pass $P_i$ is used twice: by the loss, which contributes $G_i$, and as the left factor of
 $P_{i+1} = P_i W_{i+1}$. The total gradient $A_i$ arriving at $P_i$ is the sum of both contributions:
 
-$$A_{N-1} = G_{N-1}, \qquad A_i = G_i + A_{i+1} W_{i+1}^\top .$$
+$$A\_{N-1} = G\_{N-1}, \qquad A_i = G_i + A\_{i+1} W\_{i+1}^\top .$$
 
 $W_i$ is used once, as the right factor of $P_i = P_{i-1} W_i$, hence
 
-$$\frac{\partial L}{\partial W_i} = P_{i-1}^\top A_i \quad (i \ge 1), \qquad \frac{\partial L}{\partial W_0} = A_0 .$$
+$$\frac{\partial L}{\partial W_i} = P\_{i-1}^\top A_i \quad (i \ge 1), \qquad \frac{\partial L}{\partial W_0} = A_0 .$$
 
 One loop from $i = N - 1$ down to $0$ computes everything in $O(N D^3)$, the cost of the forward pass.
+Each $A_i$ is needed only to form $A_{i-1}$ and $\partial L / \partial W_i$, so a single $D \times D$ matrix
+`carry` is kept besides the output, which meets the memory limit.
 
 ```python
-def prefix_products_backward(W, P, G):
-    dW = torch.empty_like(W)
-    carry = torch.zeros_like(W[0])                          # holds A_i
+def prefix_products_backward(W: torch.Tensor, P: torch.Tensor, G: torch.Tensor) -> torch.Tensor:
+    """W, P, G: shape (N, D, D). P is the forward output and G[i] = dL/dP[i].
+    Returns dW of shape (N, D, D) with dW[i] = dL/dW[i]."""
+    # for Y = A @ B we have dA = dY @ B.T and dB = A.T @ dY
+    # P[i] feeds the loss and P[i+1] = P[i] @ W[i+1], so A_i = G[i] + A_{i+1} @ W[i+1].T
+    # W[i] is the right factor of P[i] = P[i-1] @ W[i], so dW[i] = P[i-1].T @ A_i, and dW[0] = A_0
+    dW = torch.empty_like(W)  # (N, D, D)
+    carry = torch.zeros_like(W[0])  # (D, D), holds A_i
     for i in reversed(range(W.shape[0])):
-        carry = carry + G[i]                                # NOTE: a sum, because P[i] feeds the loss AND P[i+1]
-        dW[i] = carry if i == 0 else P[i - 1].T @ carry     # NOTE: i == 0 has no left factor
-        carry = carry @ W[i].T                              # the part of A_i that flows on to P[i-1]
+        carry = carry + G[i]  # (D, D), warning: a sum, because P[i] feeds the loss AND P[i+1]
+        dW[i] = carry if i == 0 else P[i - 1].T @ carry  # (D, D), warning: i == 0 has no left factor
+        carry = carry @ W[i].T  # (D, D), the part of A_i that flows on to P[i-1]
     return dW
 ```
 
@@ -190,13 +207,16 @@ the adjacent block of $s$ matrices ending at $i$, and their product joins the tw
 $2s \ge N$, so entry $i$ holds $P_i$.
 
 ```python
-def scan_forward(W):
+def scan_forward(W: torch.Tensor) -> tuple[torch.Tensor, list]:
     """Returns (P, tape). tape[k] = (stride, input of round k), kept for the backward pass."""
-    X, tape, stride = W, [], 1
+    # after the round with stride s, entry i holds the product of the last min(i + 1, 2s) matrices ending at i
+    X, tape, stride = W, [], 1  # (N, D, D)
     while stride < W.shape[0]:
-        Y = X.clone()                               # NOTE: read from X, write to Y; never update X in place
-        Y[stride:] = X[:-stride] @ X[stride:]       # NOTE: lower indices on the LEFT, matmul does not commute
-        tape.append((stride, X))                    #       (diagonal test matrices would hide a swapped order)
+        Y = X.clone()  # (N, D, D), warning: read from X, write to Y; never update X in place
+        # warning: lower indices on the LEFT, matmul does not commute
+        # (diagonal test matrices would hide a swapped order)
+        Y[stride:] = X[:-stride] @ X[stride:]  # (N - s, D, D) @ (N - s, D, D) => (N - s, D, D)
+        tape.append((stride, X))
         X, stride = Y, 2 * stride
     return X, tape
 ```
@@ -205,18 +225,22 @@ Backward. Undo the rounds from last to first. One round maps $X$ to $Y$ with $Y_
 $Y_j = X_{j-s} X_j$ for $j \ge s$. Given $H = \partial L / \partial Y$, entry $X_j$ receives one term for
 each place where it is used, by the rule for a single product:
 
-$$\bar{X}_j = \underbrace{H_j}_{j < s} + \underbrace{X_{j-s}^\top H_j}_{j \ge s} + \underbrace{H_{j+s} X_{j+s}^\top}_{j + s < N} .$$
+$$\bar{X}\_j = \underbrace{H_j}\_{j \< s} + \underbrace{X\_{j-s}^\top H_j}\_{j \ge s} + \underbrace{H\_{j+s} X\_{j+s}^\top}\_{j + s \< N} .$$
 
 ```python
-def scan_backward(tape, G):
-    H = G
+def scan_backward(tape: list, G: torch.Tensor) -> torch.Tensor:
+    """Given the tape of scan_forward and G = dL/dP of shape (N, D, D), returns dL/dW of shape (N, D, D)."""
+    # we undo the rounds from last to first; one round is Y_j = X_j for j < s and Y_j = X_{j-s} @ X_j for j >= s
+    # so X_j gets H_j (j < s), X_{j-s}.T @ H_j (j >= s) and H_{j+s} @ X_{j+s}.T (j + s < N)
+    H = G  # (N, D, D)
     for stride, X in reversed(tape):
-        dX = torch.zeros_like(H)
-        dX[:stride] += H[:stride]                                   # copied entries
-        dX[stride:] += X[:-stride].transpose(1, 2) @ H[stride:]     # X_j as the right factor of Y_j
-        dX[:-stride] += H[stride:] @ X[stride:].transpose(1, 2)     # X_j as the left factor of Y_{j+s}
-        H = dX                                                      # NOTE: all three lines are +=, most entries
-    return H                                                        #       are used twice in one round
+        # warning: all three lines are +=, most entries are used twice in one round
+        dX = torch.zeros_like(H)  # (N, D, D)
+        dX[:stride] += H[:stride]  # (s, D, D), copied entries
+        dX[stride:] += X[:-stride].transpose(1, 2) @ H[stride:]  # (N - s, D, D), X_j as the right factor of Y_j
+        dX[:-stride] += H[stride:] @ X[stride:].transpose(1, 2)  # (N - s, D, D), X_j as the left factor of Y_{j+s}
+        H = dX
+    return H
 ```
 
 The scan does $O(N \log N \cdot D^3)$ work instead of $O(N D^3)$, in $\lceil \log_2 N \rceil$ dependent
@@ -233,6 +257,12 @@ faster only when the products of a round really run in parallel.
 - Where this is used: a linear recurrence $h_t = A_t h_{t-1} + b_t$ is a prefix scan over an associative
   operation on the pairs $(A_t, b_t)$, which is how linear recurrent networks and state-space models
   are trained in parallel along the sequence.
+- Backward through a sort and a median. Let $f(x) = \mathrm{sort}(x) / \mathrm{median}(x)$ for $x \in \mathbb{R}^n$ with
+  $n$ odd and distinct entries, let $\pi$ be the permutation with $`\mathrm{sort}(x)_k = x_{\pi(k)}`$, and let
+  $m = x_{\pi((n-1)/2)}$ be the median. Locally $f$ is a permutation divided by one of the entries, so for an
+  upstream gradient $v$ the output $k$ sends $v_k / m$ back to $x_{\pi(k)}$, and the median entry also receives
+  $`-\sum_k v_k \, \mathrm{sort}(x)_k / m^2`$. This costs $O(n \log n)$ for the sort; at ties $\pi$ is not unique and
+  $f$ is not differentiable there (code in the checks).
 - Setting $D = 1$ turns Parts 3–4 into a 1D variant — prefix products of scalars $x_1, \dots, x_n$ with
   $n \le 2 \times 10^5$, and $dx$ from an upstream gradient $g$ — and the same carry recurrence of Part 3
   already computes it using only multiplication, so no division is needed and $dx$ stays correct even
@@ -269,7 +299,7 @@ assert torch.equal(prefix_products(W_example)[2], torch.tensor([[5., 1.], [3., 1
 
 torch.manual_seed(0)
 for N in (1, 2, 5, 8, 11):                                      # includes lengths that are not powers of two
-    W = torch.randn(N, 3, 3, dtype=torch.float64, requires_grad=True)   # NOTE: float64; float32 is too coarse
+    W = torch.randn(N, 3, 3, dtype=torch.float64, requires_grad=True)   # warning: float64; float32 is too coarse
     G = torch.randn(N, 3, 3, dtype=torch.float64)                       #       for finite differences / gradcheck
     loss = lambda W: (prefix_products(W) * G).sum()             # a loss whose upstream gradient is exactly G
 
@@ -307,6 +337,24 @@ p_vec = prefix_products(x_vec)
 (dx_autograd,) = torch.autograd.grad((p_vec * g_vec).sum(), x_vec)
 dx_hand = prefix_products_backward(x_vec.detach(), p_vec.detach(), g_vec)
 assert torch.allclose(dx_hand, dx_autograd)
+
+
+# Follow-up: f(x) = sort(x) / median(x), by hand
+def sort_median_backward(x, v):
+    """x: (n,) with n odd and distinct entries, v: (n,) upstream gradient. Returns dL/dx, shape (n,)."""
+    order = torch.argsort(x)  # (n,), sort(x)[k] = x[order[k]]
+    sorted_x = x[order]  # (n,)
+    mid = len(x) // 2
+    dx = torch.zeros_like(x)  # (n,)
+    dx[order] = v / sorted_x[mid]  # (n,), the permutation sends v_k / m back to the entry that produced output k
+    dx[order[mid]] -= (v * sorted_x).sum() / sorted_x[mid] ** 2  # warning: only the middle entry gets the term of m
+    return dx
+
+
+x_med = torch.tensor([3., -1., 2., 5., 4.], dtype=torch.float64, requires_grad=True)  # median 3
+v_med = torch.randn(5, dtype=torch.float64)
+(dx_autograd,) = torch.autograd.grad(x_med.sort().values / x_med.median(), x_med, v_med)
+assert torch.allclose(sort_median_backward(x_med.detach(), v_med), dx_autograd)
 ```
 
 </details>

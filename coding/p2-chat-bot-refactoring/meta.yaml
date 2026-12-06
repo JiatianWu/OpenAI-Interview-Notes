@@ -1,13 +1,13 @@
 title: Chat Bot Refactoring
 title_zh: 聊天机器人重构
-summary: Read a working but tangled chat service whose three slash-command bots share global state, refactor it into bot classes behind one interface without changing a single log line, add a cross-bot rule over an event bus, and write the tests.
-summary_zh: 读一份能运行但很乱、三个斜杠命令机器人共用全局状态的聊天服务代码，把它重构成同一接口下的机器人类且日志一行不变，再通过事件总线加一条机器人之间的联动规则，并写出测试。
+summary: Read a working but tangled chat service whose three slash-command bots (away status, tacos, meetings) share global state and reach into each other's data, refactor it into bot classes behind one interface without changing a single log line, add mention replies, give every channel of a multi-channel service its own bot state, and write the tests.
+summary_zh: 读一份能运行但很乱的聊天服务代码，其中三个斜杠命令机器人（离开状态、送 taco、开会）共用全局状态并直接读写彼此的数据；把它重构成同一接口下的机器人类且日志一行不变，再加上提及回复，让多频道服务里的每个频道各有一份独立的机器人状态，并写出测试。
 category: coding
 kind: Refactoring
 kind_zh: 重构
 roles: [SWE]
-topics: [refactoring, oop-design, event-driven, testing]
+topics: [refactoring, oop-design, dependency-injection, testing]
 difficulty: medium
 frequency: medium
-format: 4 parts
+format: 5 parts
 order: 15

@@ -156,7 +156,7 @@ Part 1 是关于上面这份代码的问题，Part 2 和 Part 3 在它的基础�
 ### Part 2 —— 扩展：从学到的混淆矩阵估计标注者可靠度
 
 给 `CrowdLayer` 加一个方法，直接从它学到的混淆矩阵估计每个标注者的可靠度，再写一个函数找出其中最不可靠的那个。
-标注者的可靠度定义为：在 $C$ 个类别上取平均，它上报真实类别的概率：$\frac{1}{C}\sum_c M_a[c, c]$。
+标注者的可靠度定义为：在 $C$ 个类别上取平均，它上报真实类别的概率：$`\frac{1}{C}\sum_c M_a[c, c]`$。
 把 `reliability` 写成一个普通函数，再用 `CrowdLayer.reliability = reliability` 把它挂到类上。
 
 ```py
@@ -212,12 +212,12 @@ def nll_vectorized(p: torch.Tensor, M: torch.Tensor, Y: torch.Tensor) -> torch.T
 3. `p[i]` 形状 `(C,)`，`M[a]` 形状 `(C, C)`：这是一次 `(m,) @ (m, k)` 的向量-矩阵乘，这里 $m = k = C$，
    时间 $O(C^2)$；结果 `q` 是长度为 $C$ 的向量，占用 $O(C)$。
 4. `net.l1`：`(N, D) @ (D, H)`，时间 $O(NDH)$，前向输出 `(N, H)`，占用 $O(NH)$。`net.l2`：`(N, H) @ (H, C)`，
-   时间 $O(NHC)$，输出 `(N, C)`，占用 $O(NC)$。反向传播要保留 `l1` 的输入（`X`，$O(ND)$）、`ReLU` 的输出
-   （$O(NH)$；它既是 `l2` 的输入，也用来决定梯度能否通过 `ReLU`，所以激活前的值不必保留）和 softmax 的输出 `p`（$O(NC)$），
+   时间 $O(NHC)$，输出 `(N, C)`，占用 $O(NC)$。反向传播要保留 `l1` 的输入（`X`，$`O(ND)`$）、`ReLU` 的输出
+   （$`O(NH)`$；它既是 `l2` 的输入，也用来决定梯度能否通过 `ReLU`，所以激活前的值不必保留）和 softmax 的输出 `p`（$`O(NC)`$），
    都与前向的激活同阶。
 5. 宽松上界 $O(NAC^2)$：双重循环最多跑 $N \cdot A$ 次，每一次不 `continue` 的迭代都做一次 $O(C^2)$ 的
-   向量-矩阵乘。因为 `lab < 0` 时会直接 `continue`，更紧的界是 $O(PC^2)$，$P$ 是真正跑到乘法那一步的迭代次数。
-   这里 $N \cdot A = 2000$，$P = 998$——相差约 2 倍。
+   向量-矩阵乘。因为 `lab < 0` 时会直接 `continue`，更紧的界是 $O(PC^2)$，$`P`$ 是真正跑到乘法那一步的迭代次数。
+   这里 $N \cdot A = 2000$，$`P = 998`$——相差约 2 倍。
 6. 一次性对所有组合计算 `p[i] @ M[a]`，比如用 `einsum('nc,acd->nad', p, M)`，得到的张量形状是 `(N, A, C)`，
    占用 $O(NAC)$ 内存。在这个规模下是 $2000 \times 4 = 8000$ 个浮点数，不算什么，但它与真正需要的 $O(PC)$
    之间的比例会随 $N \cdot A / P$ 增长：标注者远多于每条样本实际拥有的标注数时，这张网格里大部分位置都对应
@@ -234,15 +234,20 @@ def nll_vectorized(p: torch.Tensor, M: torch.Tensor, Y: torch.Tensor) -> torch.T
 它答对类别 $c$ 的概率，对对角线取平均就得到每个标注者的一个可靠度数字，而且全程没有用到 `y`。
 
 ```python
-def reliability(self):
-    return self.forward().diagonal(dim1=-2, dim2=-1).mean(-1)
+def reliability(self) -> torch.Tensor:
+    """Attached as CrowdLayer.reliability. Returns r of shape (A,), r[a] in [0, 1]: the estimated
+    reliability of annotator a, computed from self.forward(), the learned confusion matrices."""
+    # M[a, c, c] is the probability that annotator a reports the true class c, so we average the diagonal
+    M = self.forward()  # (A, C, C)
+    return M.diagonal(dim1=-2, dim2=-1).mean(-1)  # (A, C, C) => (A, C) => (A,)
 
 
-CrowdLayer.reliability = reliability          # attach to the CrowdLayer class given in the problem
+CrowdLayer.reliability = reliability  # attach to the CrowdLayer class given in the problem
 
 
-def least_reliable(r):
-    return int(r.argmin().item())
+def least_reliable(r: torch.Tensor) -> int:
+    """r: (A,). Returns the index of the annotator with the lowest estimated reliability."""
+    return int(r.argmin().item())  # warning: the contract asks for an int, not a 0-dim tensor
 ```
 
 在题目里训练好的 `crowd` 上，`crowd.reliability()` 约为 `[0.94, 0.82, 0.58, 0.31, 0.26]`，而真实值
@@ -257,33 +262,38 @@ def least_reliable(r):
 `M` 对应的矩阵，把这 $P$ 次向量-矩阵乘当成一次批量矩阵乘算出来。
 
 ```python
-def nll_vectorized(p, M, Y):
-    idx_i, idx_a = (Y >= 0).nonzero(as_tuple=True)                    # P pairs, P = (Y >= 0).sum()
-    lab = Y[idx_i, idx_a]
-    q = torch.bmm(p[idx_i].unsqueeze(1), M[idx_a]).squeeze(1)         # (P, 1, C) @ (P, C, C) -> (P, C)
-    return -torch.log(q.gather(1, lab.unsqueeze(1)).squeeze(1) + 1e-8).sum()
+def nll_vectorized(p: torch.Tensor, M: torch.Tensor, Y: torch.Tensor) -> torch.Tensor:
+    """p: (N, C) class probabilities. M: (A, C, C) confusion matrices. Y: (N, A) observed labels,
+    -1 for missing. Returns the same scalar as nll_loop(p, M, Y)."""
+    # we take the P valid (sample, annotator) pairs first, so no (N, A, C) tensor is ever built
+    # then all P products p[i] @ M[a] run as one batched matmul
+    sample_idx, annotator_idx = (Y >= 0).nonzero(as_tuple=True)  # (P,), (P,), P = (Y >= 0).sum()
+    lab = Y[sample_idx, annotator_idx]  # (P,)
+    q = torch.bmm(p[sample_idx].unsqueeze(1), M[annotator_idx]).squeeze(1)  # (P, 1, C) @ (P, C, C) => (P, C)
+    chosen = q.gather(1, lab.unsqueeze(1)).squeeze(1)  # (P, C) => (P,), prob of the label actually reported
+    return -torch.log(chosen + 1e-8).sum()  # warning: the same 1e-8 floor as nll_loop, else the values differ
 ```
 
-`p[idx_i]` 和 `M[idx_a]` 是高级索引，产生形状 `(P, C)` 和 `(P, C, C)` 的新张量；`torch.bmm` 把最前面
+`p[sample_idx]` 和 `M[annotator_idx]` 是高级索引，产生形状 `(P, C)` 和 `(P, C, C)` 的新张量；`torch.bmm` 把最前面
 的维度当成 $P$ 个互相独立的 `(1, C) @ (C, C)` 乘积一起算；`gather` 从 `q` 的这 $P$ 行里，各自取出标注者
 实际上报的那个类别对应的概率。渐进时间与 `nll_loop` 紧的上界一样，都是 $O(PC^2)$——乘加次数没有变——中间
 张量占用 $O(PC)$，而不是 Part 1 问题 6 里的 $O(NAC)$，因为 `nonzero` 在做任何算术之前就先选出了这 $P$
 个组合。变化的地方在于：这 $P$ 次乘法现在是对 `torch.bmm` 的一次调用，而不是 $P$ 次 Python 级调用。
 在题目里训练好的 `p`、`M`、`Y` 上和 `nll_loop` 核对，两者在浮点误差内一致，对 `p`、`M` 的梯度也一致。
 预热几次之后重复测量 30 次取平均，`nll_loop` 约 21 毫秒，`nll_vectorized` 远小于 1 毫秒——在这个规模下
-（$N = 400$、$A = 5$、$P = 998$）快了一百倍以上，几乎全部来自 Part 1 问题 7 里说的 Python 循环开销，
+（$`N = 400`$、$`A = 5`$、$`P = 998`$）快了一百倍以上，几乎全部来自 Part 1 问题 7 里说的 Python 循环开销，
 而不是算法本身的差别。
 
 ### Bonus
 
 1. 时间 $O(L^2 d + Ld^2)$：拆成 $h$ 个维度为 $d / h$ 的头不会改变第一项，因为每个头的 $QK^\top$ 和
-   注意力权重 $\times V$ 各花 $O(L^2 \cdot d/h)$，一共 $h$ 个头；$Q$、$K$、$V$ 和输出这四次投影各花
+   注意力权重 $\times V$ 各花 $O(L^2 \cdot d/h)$，一共 $h$ 个头；$`Q`$、$`K`$、$`V`$ 和输出这四次投影各花
    $O(Ld^2)$，与 $h$ 无关。反向传播所需的显存由 $O(hL^2)$ 主导：每个头 softmax 之后的注意力权重都要保留下来，
    供 softmax 的反向传播使用，这一项随 $h$ 线性增长，不只是随 $d$ 增长。这正是 FlashAttention 一类融合算子
    要避免物化的张量——它们在反向传播时重新算一遍，把显存降到 $O(Ld)$。
-2. 时间 $O(B \cdot C_{in} \cdot C_{out} \cdot k^2 \cdot H_{out} \cdot W_{out})$：$B \cdot C_{out} \cdot H_{out} \cdot W_{out}$
+2. 时间 $O(B \cdot C_{in} \cdot C_{out} \cdot k^2 \cdot H_{out} \cdot W_{out})$：$`B \cdot C_{out} \cdot H_{out} \cdot W_{out}`$
    个输出位置里的每一个，都是对 $C_{in} \cdot k^2$ 个输入元素求和。
-3. 时间 $O(Bnmp)$：$B$ 个互相独立的 $(n, m) @ (m, p)$ 乘积，每个 $O(nmp)$。输出形状 $(B, n, p)$，占用
+3. 时间 $O(Bnmp)$：$`B`$ 个互相独立的 $(n, m) @ (m, p)$ 乘积，每个 $O(nmp)$。输出形状 $(B, n, p)$，占用
    $O(Bnp)$ 内存。
 
 ### 追问

@@ -1,7 +1,7 @@
 title: 'Sharded Matmul: Forward, Backward, Bug Hunt'
 title_zh: 分片矩阵乘法：前向、反向与找 bug
-summary: Derive and implement forward and backward for a matrix multiply whose operands are split across devices, then track down several planted bugs by tracing shapes.
-summary_zh: 对操作数被切到多个设备上的矩阵乘法，推导并实现前向和反向，然后靠追踪张量形状找出几个埋好的 bug。
+summary: Derive and implement forward and backward for a matrix multiply whose operands are split across devices, then find five planted bugs in a two-layer ReLU MLP whose layers are both sharded by output rows and whose only communication is an all_gather.
+summary_zh: 对操作数被切到多个设备上的矩阵乘法，推导并实现前向和反向，然后在一个两层 ReLU MLP 里找出五个埋好的 bug，这个 MLP 的两层都按输出行切分，通信只有 all_gather。
 category: coding
 kind: Derivation, coding and debugging · NumPy / PyTorch
 kind_zh: 推导 + 编程 + 调试 · NumPy / PyTorch

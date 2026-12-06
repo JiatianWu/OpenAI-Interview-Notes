@@ -33,7 +33,7 @@ class Network:
     def __init__(self, seed=0):
         self.nodes = {}
         self._queue = []                 # list of (to_id, from_id, message), not yet delivered
-        self._rng = random.Random(seed)  # NOTE: seeded, so a run is reproducible for a fixed seed
+        self._rng = random.Random(seed)  # warning: seeded, so a run is reproducible for a fixed seed
 
     def register(self, node):
         self.nodes[node.node_id] = node
@@ -44,7 +44,7 @@ class Network:
     def run(self, max_rounds=10_000):
         rounds = 0
         while self._queue and rounds < max_rounds:
-            batch, self._queue = self._queue, []       # NOTE: freeze this round's batch first, so
+            batch, self._queue = self._queue, []       # warning: freeze this round's batch first, so
             self._rng.shuffle(batch)                    #       sends made while delivering it land
             for to_id, from_id, message in batch:       #       in self._queue for the NEXT round
                 self.nodes[to_id].receive_message(from_id, message)
@@ -122,20 +122,23 @@ whatever order, it computes `1 + 3 + 1 + 3 = 8`, which is `A.result`.
 ### Part 2 — Mapping the topology
 
 Do the same downward-request, upward-aggregation as Part 1, but gather the shape of the whole tree
-instead of a count. Represent the subtree rooted at a machine with id `x` and children subtrees
-`t_1, ..., t_k`, listed in the same order as `children_ids`, as the nested tuple `(x, [t_1, ...,
-t_k])`; a leaf is `(x, [])`. Once `Network.run()` returns, the root's `result` attribute must hold
-this tuple for the whole cluster.
+instead of a count, as a *topology string*. Machine ids are strings that contain none of the characters
+`(`, `)` and `,`. The topology string of the subtree rooted at machine `x` is `x` itself if `x` has no
+children. Otherwise it is `x`, then `(`, then the topology strings of its children's subtrees separated
+by `,` with no spaces, then `)`. The children appear in increasing order of id (ids compared as strings),
+whatever order they are listed in `children_ids` or answer in. For instance, machine `1` with children `2`
+and `3`, where `2` has children `4` and `5` and `3` has the single child `6`, is `1(2(4,5),3(6))`. Once
+`Network.run()` returns, the root's `result` attribute must hold the topology string of the whole
+cluster.
 
 ```py
 class TopologyNode(Node):
     def receive_message(self, from_id: str | None, message) -> None:
-        """After Network.run() returns, self.result on the ROOT holds (node_id, [child topologies])
-        for the whole cluster, children listed in the order of children_ids."""
+        """After Network.run() returns, self.result on the ROOT holds the topology string of the
+        whole cluster, children in increasing order of id."""
 ```
 
-On the tree above, the result is
-`("A", [("B", [("E", []), ("F", [])]), ("C", []), ("D", [("G", [("H", [])])])])`.
+On the tree above, the result is `"A(B(E,F),C,D(G(H)))"`.
 
 ### Part 3 — Duplicated and lost messages
 
@@ -159,7 +162,7 @@ class UnreliableNetwork(Network):
 
     def send_async_message(self, from_id, to_id, message):
         if self._rng.random() < self.drop_prob:
-            return                                        # NOTE: silently discarded, never queued
+            return                                        # warning: silently discarded, never queued
         super().send_async_message(from_id, to_id, message)
         if self._rng.random() < self.duplicate_prob:
             super().send_async_message(from_id, to_id, message)   # a second, independent delivery
@@ -176,7 +179,7 @@ class UnreliableNetwork(Network):
             else:
                 idle += 1
             for node in self.nodes.values():
-                node.on_tick()                            # NOTE: ticks even on an idle round, so a
+                node.on_tick()                            # warning: ticks even on an idle round, so a
             rounds += 1                                    #       pending timeout still fires
             if idle >= idle_rounds_to_stop and not self._queue:
                 break
@@ -231,11 +234,13 @@ is acceptable (assumed yes, this is a logic exercise, not a long-running service
 Parts 1 and 2 are the same shape — broadcast a request down, aggregate the answers back up — with
 only the combining rule different, so write that shape once, keyed by a `query_type`, and configure
 it with a pair of functions: `leaf_value(node)` for what a childless machine contributes, and
-`combine(node, child_values)` for what a machine with children computes once every entry of
-`children_ids`, in that order, has answered.
+`combine(node, child_values)` for what a machine with children computes once every child has answered,
+with the values listed in increasing order of child id.
 
 ```python
-QUERIES = {}   # query_type -> (leaf_value(node), combine(node, child_values in children_ids order))
+# we write the shape once: broadcast a request down, aggregate the answers back up
+# only the combining rule differs between parts, so each query_type maps to a pair of functions
+QUERIES = {}  # query_type -> (leaf_value(node), combine(node, child_values in increasing child id order))
 
 
 class QueryNode(Node):
@@ -243,62 +248,65 @@ class QueryNode(Node):
 
     def __init__(self, node_id, parent_id, children_ids, network):
         super().__init__(node_id, parent_id, children_ids, network)
-        self.result = None     # set on the ROOT only, once the query has completed
-        self._pending = {}     # query_type -> set of children that have not answered yet
-        self._answers = {}     # query_type -> {child_id: value}  NOTE: per child, not a running total
+        self.result = None  # set on the ROOT only, once the query has completed
+        self._pending = {}  # query_type -> set of children that have not answered yet
+        self._answers = {}  # query_type -> {child_id: value}, warning: per child, not a running total
 
     def _respond(self, query_type, value):
-        if self.parent_id is None:
+        if self.parent_id is None:  # the root keeps the value instead of sending it
             self.result = value
         else:
             self.send(self.parent_id, ("response", query_type, value))
 
-    def receive_message(self, from_id, message):
+    def receive_message(self, from_id: str | None, message) -> None:
+        """After Network.run() returns, self.result on the ROOT holds the value of the query."""
         kind = message[0]
-        if kind == "request":             # from the parent, or from outside for the root
+        if kind == "request":  # from the parent, or from outside for the root
             _, query_type = message
-            leaf_value, _combine = QUERIES[query_type]
+            leaf_value, _ = QUERIES[query_type]
             if not self.children_ids:
-                self._respond(query_type, leaf_value(self))     # a leaf answers immediately
-            else:
-                self._pending[query_type] = set(self.children_ids)
-                self._answers[query_type] = {}
-                for child in self.children_ids:
-                    self.send(child, ("request", query_type))
-        elif kind == "response":          # from one child
+                self._respond(query_type, leaf_value(self))  # a leaf answers immediately
+                return
+            # first we remember who has to answer, then we forward the request
+            self._pending[query_type] = set(self.children_ids)
+            self._answers[query_type] = {}
+            for child in self.children_ids:
+                self.send(child, ("request", query_type))
+        elif kind == "response":  # from one child
             _, query_type, value = message
             pending = self._pending.get(query_type, ())
             if from_id not in pending:
-                return                    # NOTE: not a child we are still waiting on
+                return  # warning: not a child we are still waiting on
             self._answers[query_type][from_id] = value
             pending.discard(from_id)
-            if not pending:               # every child has now answered
+            if not pending:  # every child has now answered
                 _, combine = QUERIES[query_type]
-                ordered = [self._answers[query_type][c] for c in self.children_ids]
-                self._respond(query_type, combine(self, ordered))
+                # warning: children answer in any order, so we put the values back in increasing id order
+                child_values = [self._answers[query_type][c] for c in sorted(self.children_ids)]
+                self._respond(query_type, combine(self, child_values))
 
 
 QUERIES["count"] = (
     lambda node: 1,
-    lambda node, child_counts: 1 + sum(child_counts),
+    lambda node, child_counts: 1 + sum(child_counts),  # 1 for the node itself
 )
-CountingNode = QueryNode      # Part 1: start it with ("request", "count")
+CountingNode = QueryNode  # Part 1: start it with ("request", "count")
 ```
 
 Recording which child each answer came from, instead of just adding to a running total, makes no
 difference to a count on a reliable network. Part 2 needs it to put the answers back into
-`children_ids` order, and Part 3 needs it to recognise a repeated answer.
+increasing id order, and Part 3 needs it to recognise a repeated answer.
 
 ### Part 2
 
-The topology query needs only a different pair of functions: a leaf contributes its own id with no
-children, and combining wraps a node's id around the list of its children's topologies, which
-`ordered` above already produces in `children_ids` order.
+The topology query needs only a different pair of functions: a leaf contributes its own id, and combining
+wraps a node's id around its children's topology strings, joined by commas, which `child_values` above
+already produces in increasing id order.
 
 ```python
 QUERIES["topology"] = (
-    lambda node: (node.node_id, []),
-    lambda node, child_topologies: (node.node_id, child_topologies),
+    lambda node: node.node_id,
+    lambda node, child_topologies: f"{node.node_id}({','.join(child_topologies)})",
 )
 TopologyNode = QueryNode      # Part 2: the same class, started with ("request", "topology")
 ```
@@ -315,51 +323,54 @@ only the state machine wrapped around them changes.
 class RobustNode(Node):
     """QueryNode's protocol over the same QUERIES table, with all state kept per request_id."""
 
-    TIMEOUT = 3   # ticks to wait for a child's answer before asking that child again
+    TIMEOUT = 3  # ticks to wait for a child's answer before asking that child again
 
     def __init__(self, node_id, parent_id, children_ids, network):
         super().__init__(node_id, parent_id, children_ids, network)
-        self.results = {}   # request_id -> final value, on the ROOT only
-        self._state = {}    # request_id -> see _new_state; kept forever, it is also the cache
+        self.results = {}  # request_id -> final value, on the ROOT only
+        self._state = {}  # request_id -> see _new_state; kept forever, it is also the cache
         self._tick = 0
 
     def _new_state(self, query_type):
         return {
             "query_type": query_type,
             "pending": set(self.children_ids),
-            "answers": {},   # NOTE: keyed by child_id, never `+=`
+            "answers": {},  # warning: keyed by child_id, never `+=`
             "done": False,
             "value": None,
             "last_sent": {c: self._tick for c in self.children_ids},
         }
 
-    def receive_message(self, from_id, message):
+    def receive_message(self, from_id: str | None, message) -> None:
+        """Same task as Parts 1-2, run over an UnreliableNetwork. Once the query for a given
+        request_id has finished, its value is stored in self.results[request_id] on the ROOT;
+        correct even when requests or responses are duplicated or dropped."""
         kind = message[0]
         if kind == "request":
             _, query_type, request_id = message
             state = self._state.get(request_id)
             if state is not None:
                 if state["done"]:
-                    self._reply(request_id)   # NOTE: cached replay, nothing is recomputed
-                return                        # NOTE: still in progress -> ignore, do not restart
-            leaf_value, _combine = QUERIES[query_type]
+                    self._reply(request_id)  # warning: cached replay, nothing is recomputed
+                return  # warning: still in progress, so we ignore it and do not restart
+            leaf_value, _ = QUERIES[query_type]
             self._state[request_id] = self._new_state(query_type)
             if not self.children_ids:
                 self._finish(request_id, leaf_value(self))
-            else:
-                for child in self.children_ids:
-                    self.send(child, ("request", query_type, request_id))
+                return
+            for child in self.children_ids:
+                self.send(child, ("request", query_type, request_id))
         elif kind == "response":
             _, request_id, value = message
             state = self._state.get(request_id)
             if state is None or state["done"] or from_id not in state["pending"]:
-                return   # NOTE: a repeated or late answer: this child is already recorded
+                return  # warning: a repeated or late answer, this child is already recorded
             state["answers"][from_id] = value
             state["pending"].discard(from_id)
-            if not state["pending"]:
+            if not state["pending"]:  # every child has now answered
                 _, combine = QUERIES[state["query_type"]]
-                ordered = [state["answers"][c] for c in self.children_ids]
-                self._finish(request_id, combine(self, ordered))
+                child_values = [state["answers"][c] for c in sorted(self.children_ids)]  # increasing id order
+                self._finish(request_id, combine(self, child_values))
 
     def _finish(self, request_id, value):
         state = self._state[request_id]
@@ -373,13 +384,16 @@ class RobustNode(Node):
         else:
             self.send(self.parent_id, ("response", request_id, state["value"]))
 
-    def on_tick(self):
+    def on_tick(self) -> None:
+        """Called once per round by UnreliableNetwork.run(). Resend a request to any child that has
+        been pending too long for some request_id."""
         self._tick += 1
         for request_id, state in self._state.items():
             if state["done"]:
                 continue
-            for child in self.children_ids:   # NOTE: not the set: its order changes from run to run
+            for child in self.children_ids:  # warning: not the set, its order changes from run to run
                 if child in state["pending"] and self._tick - state["last_sent"][child] >= self.TIMEOUT:
+                    # we resend to this child alone, not to every child again
                     self.send(child, ("request", state["query_type"], request_id))
                     state["last_sent"][child] = self._tick
 ```
@@ -411,7 +425,13 @@ with a wrong one — and with `idle_rounds_to_stop=100` all of them finish.
   parents also re-ask children that are merely still working (ignored, harmless, but wasteful): a chain
   of depth 100 sends 3,586 messages without any loss, where 200 would do.
 - Two queries in flight at once already work unmodified, since `_state` and `results` are both keyed
-  by `request_id`; the caller only has to pick two different ids.
+  by `request_id`; the caller only has to pick two different ids. State shared by all queries would break
+  this: a machine-wide `visited` flag makes the second query's request look like a duplicate and be dropped.
+- Concurrent requests with real threads: if a machine's `receive_message` and `on_tick` can run on several
+  threads at once, the check-then-act steps race. Two copies of one request can both find no state and both
+  broadcast, and two responses from one child can both pass the `pending` test and both be counted. Guard a
+  machine's `_state` with one lock held for the whole handler. Since `send` only enqueues, holding the lock
+  during a send cannot deadlock, provided the network's queue is itself thread-safe (`queue.Queue`).
 
 <details>
 <summary>Checks (runnable)</summary>
@@ -439,7 +459,10 @@ def true_count(children, node=0):
 
 
 def true_topology(children, node=0):
-    return (str(node), [true_topology(children, c) for c in children[node]])
+    kids = sorted(children[node], key=str)         # increasing id, ids compared as strings
+    if not kids:
+        return str(node)
+    return f"{node}({','.join(true_topology(children, c) for c in kids)})"
 
 
 def build_nodes(children, network, cls):
@@ -447,7 +470,9 @@ def build_nodes(children, network, cls):
     for p, kids in children.items():
         for k in kids:
             parent[k] = p
-    return {i: cls(str(i), (str(parent[i]) if i in parent else None), [str(c) for c in children[i]], network)
+    # children_ids in decreasing order, so nothing can rely on it being the output order
+    return {i: cls(str(i), (str(parent[i]) if i in parent else None), sorted((str(c) for c in children[i]), reverse=True),
+                   network)
             for i in children}
 
 
@@ -492,7 +517,7 @@ for children in shapes3:
 
 # The examples of the problem statement, on the 8-machine tree.
 EXAMPLE = {"A": ["B", "C", "D"], "B": ["E", "F"], "C": [], "D": ["G"], "E": [], "F": [], "G": ["H"], "H": []}
-EXAMPLE_TOPOLOGY = ("A", [("B", [("E", []), ("F", [])]), ("C", []), ("D", [("G", [("H", [])])])])
+EXAMPLE_TOPOLOGY = "A(B(E,F),C,D(G(H)))"
 
 
 def build_example(network, cls):
@@ -510,6 +535,27 @@ for seed in range(20):
     root.receive_message(None, ("request", "topology"))
     network.run()
     assert root.result == EXAMPLE_TOPOLOGY
+
+# children_ids in any order, over a lossy network too: the output order is by id alone
+for seed in range(20):
+    network = UnreliableNetwork(drop_prob=0.2, duplicate_prob=0.2, seed=seed)
+    root = build_example(network, RobustNode)
+    root.children_ids.reverse()
+    root.receive_message(None, ("request", "topology", "q"))
+    network.run()
+    assert root.results["q"] == EXAMPLE_TOPOLOGY
+
+# the format of the statement: 1(2(4,5),3(6)); ids compare as strings, so "10" sorts before "9"
+network = Network(seed=3)
+nodes = build_nodes({1: [3, 2], 2: [5, 4], 3: [6], 4: [], 5: [], 6: []}, network, QueryNode)
+nodes[1].receive_message(None, ("request", "topology"))
+network.run()
+assert nodes[1].result == "1(2(4,5),3(6))"
+network = Network(seed=4)
+nodes = build_nodes({0: [9, 10], 9: [], 10: []}, network, QueryNode)
+nodes[0].receive_message(None, ("request", "topology"))
+network.run()
+assert nodes[0].result == "0(10,9)"
 
 
 def early_stops(drop, dup, seeds, timeout=RobustNode.TIMEOUT, **run_kwargs):

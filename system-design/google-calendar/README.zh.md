@@ -42,13 +42,13 @@
 
 ### 需求与规模
 
-**日程存储。** $100{,}000{,}000$ 个用户，任意两年内平均每人有 $120$ 条日程定义，共 $1.2\times10^{10}$ 行；其中 $20\%$、即 $2.4\times10^9$ 行是重复系列，其余是单次日程。按每行大约 280 字节估算（标题、起止时间、重复规则的各个字段、外键、标志位），日程存储共占用约 $1.2\times10^{10}\times280 \approx 3{,}129$ GiB——几个 TB 的量级，在一个水平分片的存储上不难容纳。
+**日程存储。** $100{,}000{,}000$ 个用户，任意两年内平均每人有 $120$ 条日程定义，共 $1.2\times10^{10}$ 行；其中 $`20\%`$、即 $2.4\times10^9$ 行是重复系列，其余是单次日程。按每行大约 280 字节估算（标题、起止时间、重复规则的各个字段、外键、标志位），日程存储共占用约 $1.2\times10^{10}\times280 \approx 3{,}129$ GiB——几个 TB 的量级，在一个水平分片的存储上不难容纳。
 
-**读写 QPS。** $30{,}000{,}000$ 个日活用户平均每天写 $2$ 次——创建、编辑、取消或回复邀请——共 $6\times10^7$ 次写入/天：平均约 $694$ QPS，按当天高峰时段 $5$ 倍的峰值系数，峰值约 $3{,}472$ QPS。同样这些用户每天加载 $15$ 次视图，共 $4.5\times10^8$ 次读取/天：平均约 $5{,}208$ QPS，峰值 $26{,}042$——读写比达到 $7.5$:$1$，这也是为什么值得把复杂度花在读路径而不是写路径上。
+**读写 QPS。** $30{,}000{,}000$ 个日活用户平均每天写 $2$ 次——创建、编辑、取消或回复邀请——共 $6\times10^7$ 次写入/天：平均约 $694$ QPS，按当天高峰时段 $5$ 倍的峰值系数，峰值约 $3{,}472$ QPS。同样这些用户每天加载 $15$ 次视图，共 $4.5\times10^8$ 次读取/天：平均约 $5{,}208$ QPS，峰值 $26{,}042$——读写比达到 $7.5$:$`1`$，这也是为什么值得把复杂度花在读路径而不是写路径上。
 
 **实例索引与写放大。** 按用户的实例索引为每个参与者的每个实例各存一行，覆盖从 90 天前到 2 年后。设一个重复系列两年内平均有 40 个实例（这是假设：多数按周重复，不少几个月就结束），一个用户的日程定义每两年产生 $96 + 24\times40 = 1{,}056$ 个实例，2.25 年的窗口内是 $1{,}188$ 个；每个实例进入 $2.5$ 个参与者的索引：每个用户 $2{,}970$ 行，共 $3\times10^{11}$ 行，按每行 100 字节约 $27$ TiB，接近日程存储的九倍，所以分片数由索引决定；折合每个用户每天约 $3.6$ 行。如果五次写入里有一次改写某个系列往后的 40 个实例，每次写入平均写 $(0.8 + 0.2\times40)\times2.5 = 22$ 行索引，峰值约每秒 $76{,}000$ 行；同一参与者的行在同一个分区里，合成一批写入，每个请求 $2.5$ 批，峰值约每秒 $8{,}700$ 批。
 
-**同步推送量。** 每一次写入都要向每个参与者的每台设备推送一条“有变化”的通知：按 $2.5$ 个参与者、每人 $2.5$ 台设备算，每次写入 $6.25$ 个推送目标（含写入者自己的设备，略有高估），$6\times10^7\times6.25 = 3.75\times10^8$ 次推送/天：平均约 $4{,}340$ QPS，峰值 $21{,}701$。这与视图读取的速率相当，但推送不带日程数据，只引来一次对变更日志的小读取。
+**同步推送量。** 每一次写入都要向每个参与者的每台设备推送一条“有变化”的通知：按 $2.5$ 个参与者、每人 $2.5$ 台设备算，每次写入 $6.25$ 个推送目标（含写入者自己的设备，略有高估），$`6\times10^7\times6.25 = 3.75\times10^8`$ 次推送/天：平均约 $4{,}340$ QPS，峰值 $21{,}701$。这与视图读取的速率相当，但推送不带日程数据，只引来一次对变更日志的小读取。
 
 ### 数据模型与 API
 
@@ -179,7 +179,7 @@ def RecurrenceRule(freq, interval=1, by_day=(), by_month_day=None, by_set_pos=No
 def _period(rule, d0, k):  # first day of the k-th day / Monday-started week / month
     if rule.freq == "DAILY":
         return d0 + timedelta(days=k * rule.interval)
-    if rule.freq == "WEEKLY":  # NOTE: weeks start on Monday (WKST=MO)
+    if rule.freq == "WEEKLY":  # warning: weeks start on Monday (WKST=MO)
         return d0 - timedelta(days=d0.weekday()) + timedelta(weeks=k * rule.interval)
     t = d0.year * 12 + d0.month - 1 + k * rule.interval
     return date(t // 12, t % 12 + 1, 1)
@@ -193,7 +193,7 @@ def _dates(rule, p):  # the rule's dates in the period starting at p
     n = calendar.monthrange(p.year, p.month)[1]
     if rule.by_month_day is not None:
         d = rule.by_month_day if rule.by_month_day > 0 else n + 1 + rule.by_month_day
-        return [p.replace(day=d)] if 1 <= d <= n else []  # NOTE: no April 31: nothing, not counted
+        return [p.replace(day=d)] if 1 <= d <= n else []  # warning: no April 31: nothing, not counted
     m = [p.replace(day=i) for i in range(1, n + 1) if WD[p.replace(day=i).weekday()] in rule.by_day]
     i = rule.by_set_pos - 1 if rule.by_set_pos > 0 else rule.by_set_pos
     return [m[i]] if -len(m) <= i < len(m) else []
@@ -203,12 +203,12 @@ def expand_series(start_local, duration, tz_name, rule, exceptions, range_start,
     """Sorted UTC (start, end, original_start) overlapping [range_start, range_end); exceptions map
     original_start_utc to None (cancelled) or (new_start_utc, new_end_utc)."""
     tz, d0, tod = ZoneInfo(tz_name), start_local.date(), start_local.time()
-    # NOTE: an exception moved into the range can come from any later occurrence
+    # warning: an exception moved into the range can come from any later occurrence
     horizon = max([range_end] + [o for o, x in exceptions.items() if x and x[0] < range_end and x[1] > range_start])
     out, n, k = [], 0, 0
     while _period(rule, d0, k) <= horizon.astimezone(tz).date():
         for d in (d for d in _dates(rule, _period(rule, d0, k)) if d >= d0):
-            # NOTE: fold=0 is RFC 5545's reading: a repeated 01:30 is the first; a skipped 02:30 takes
+            # warning: fold=0 is RFC 5545's reading: a repeated 01:30 is the first; a skipped 02:30 takes
             # the offset from before the gap (03:30 daylight time)
             base = datetime.combine(d, tod, tzinfo=tz).astimezone(UTC)
             n += 1
@@ -216,7 +216,7 @@ def expand_series(start_local, duration, tz_name, rule, exceptions, range_start,
                 return sorted(out)
             if base in exceptions and exceptions[base] is None:
                 continue  # cancelled (EXDATE), still counted
-            s, e = exceptions.get(base) or (base, base + duration)  # NOTE: exact, not wall-clock, duration
+            s, e = exceptions.get(base) or (base, base + duration)  # warning: exact, not wall-clock, duration
             if s < range_end and e > range_start:
                 out.append((s, e, base))
         k += 1
@@ -290,7 +290,7 @@ for case in range(500):
     if rng.random() < 0.3:
         rule.count = rng.randint(1, 12)
     elif rng.random() < 0.4:
-        rule.until_utc = rng.choice(allb[:15])  # NOTE: exactly an occurrence: inclusive
+        rule.until_utc = rng.choice(allb[:15])  # warning: exactly an occurrence: inclusive
     rs = rng.choice(allb[:20]) + rng.randint(-72, 72) * H
     re_ = rs + rng.choice([1, 7, 31, 366]) * D
     exc = {}

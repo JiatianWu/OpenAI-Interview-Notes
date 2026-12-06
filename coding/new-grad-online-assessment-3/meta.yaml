@@ -1,0 +1,14 @@
+title: New-Grad Online Assessment 3
+title_zh: 应届生在线测评（OA）3
+summary: 'Four independent auto-graded problems: mirroring or box-blurring an image, repairing one command of a robot program so that it ends on the goal, the largest square of ones in a binary matrix, and the first player''s score in a two-player game of picking from the ends.'
+summary_zh: 四道相互独立的自动评测题：图像镜像或均值模糊、修改机器人程序中的一条指令使其停在终点、二进制矩阵中最大的全 1 正方形，以及两人从两端取数的博弈中先手的得分。
+category: coding
+kind: Online assessment
+kind_zh: 在线测评
+roles: [SWE]
+topics: [matrix, simulation, dp, game]
+difficulty: medium
+frequency: low
+format: 4 independent parts
+format_zh: 4 个独立部分
+order: 54

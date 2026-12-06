@@ -1,0 +1,14 @@
+title: New-Grad Online Assessment
+title_zh: 应届生在线测评（OA）
+summary: 'Four independent auto-graded problems: the end of a walk in a functional graph, counting 4-node paths that cover four node types, simulating neighbour eating on a line, and a three-colour cost DP with no colour on consecutive days, returning the cheapest colour sequence.'
+summary_zh: 四道相互独立的自动评测题：函数图上游走的终点、统计覆盖四种节点类型的四点路径、模拟直线上的邻居吞食，以及三种颜色、连续两天不能同色的成本 DP，返回最便宜的颜色序列。
+category: coding
+kind: Online assessment
+kind_zh: 在线测评
+roles: [SWE]
+topics: [graph, counting, simulation, dp]
+difficulty: easy
+frequency: medium
+format: 4 independent parts
+format_zh: 4 个独立部分
+order: 52

@@ -8,6 +8,6 @@ kind_zh: 编程
 roles: [SWE, RE]
 topics: [recursion, unification, tree]
 difficulty: medium
-frequency: high
+frequency: medium
 format: 2 parts
 order: 11

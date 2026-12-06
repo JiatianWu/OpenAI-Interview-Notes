@@ -5,7 +5,7 @@
 <!-- meta:begin -->
 | 题型 | 优先级 | 难度 | 岗位 | 考点 | 形式 |
 | --- | --- | --- | --- | --- | --- |
-| 编程 | ★★★★☆ | 中等 | SWE · RE | recursion, unification, tree | 2 个部分 |
+| 编程 | ★★★☆☆ | 中等 | SWE · RE | recursion, unification, tree | 2 个部分 |
 <!-- meta:end -->
 
 ## 题目
@@ -53,6 +53,11 @@ def __str__(self) -> str: ...        # Function
 ([T1,bool],T2,char) -> [T2,[T1,int]]
 ```
 
+例子也常用*方括号记法*（bracket notation）来写，Part 2 的例子里有一个就用了它。元组在每个逗号后面加一个空格，如
+`[int, T1]`。函数把参数列表像元组一样写在方括号里，参数之间用 `,` 或 `;` 隔开，后面接 ` -> ` 和返回类型：
+`[int; [int, T1]; T2] -> [char, T2]` 是参数为 `int`、`[int,T1]`、`T2`，返回类型为 `[char,T2]` 的函数。这只是同样那些对象的另一种
+写法；打印出来的形式由上面的 `__str__` 规定。
+
 ### Part 2 —— 返回类型推断
 
 上面的五个基本类型是固定的，其余的原子名字都是*泛型*：判断依据是名字是不是基本类型，而不是 `T` 加数字这种拼写。一次调用给每个声明的参数一个具体类型，放在列表 `parameters` 里；具体类型里不会出现泛型。实现：
@@ -84,6 +89,10 @@ call: char, [char,bool], int
 function: (T1,bool) -> [T1,T1]
 call: [int,float], bool
 -> [[int,float],[int,float]]
+
+function: [T1; [T1, T2]; T2] -> [T2, [T1, int]]      # 方括号记法
+call: [char, [char, bool], bool]
+-> [bool, [char, int]]
 
 function: (T1,int,bool) -> T1
 call: char, int
@@ -121,23 +130,26 @@ PRIMITIVES = {"int", "float", "str", "bool", "char"}
 
 class Node:
     def __init__(self, value: Union[str, List["Node"]]) -> None:
+        """An atomic node: value is its name. A tuple node: value is the list of its element
+        types, possibly empty."""
+        # we store exactly one of name and children, the other one is None
         if isinstance(value, str):
             self.name, self.children = value, None
         else:
-            self.name, self.children = None, list(value)   # NOTE: [] is a legal empty tuple, distinct from None
+            self.name, self.children = None, list(value)  # warning: [] is a legal empty tuple, distinct from None
 
     def __str__(self) -> str:
         if self.children is None:
             return self.name
-        return "[" + ",".join(str(c) for c in self.children) + "]"
+        return "[" + ",".join(str(child) for child in self.children) + "]"
 
     def __eq__(self, other) -> bool:
-        return isinstance(other, Node) and str(self) == str(other)   # structural equality, via the string form
+        return isinstance(other, Node) and str(self) == str(other)  # structural equality, via the string form
 
     def clone(self) -> "Node":
         if self.children is None:
             return Node(self.name)
-        return Node([c.clone() for c in self.children])
+        return Node([child.clone() for child in self.children])
 
 
 class Function:
@@ -181,34 +193,39 @@ def is_tuple(node: Node) -> bool:
 
 
 def is_generic_base(node: Node) -> bool:
-    # NOTE: asks about `node` itself, never about a generic somewhere inside it -- see contains_generic below.
+    # warning: asks about `node` itself, never about a generic somewhere inside it, see contains_generic below
     return not is_tuple(node) and node.name not in PRIMITIVES
 
 
 def contains_generic(node: Node) -> bool:
     if is_tuple(node):
-        return any(contains_generic(c) for c in node.children)
+        return any(contains_generic(child) for child in node.children)
     return is_generic_base(node)
 
 
 def bind_generics(expected: Node, actual: Node, bindings: dict) -> None:
-    if is_generic_base(expected):                                    # 1. a generic: bind it, or check the old binding
-        if expected.name in bindings:
-            if bindings[expected.name] != actual:
-                raise GenericConflictError(
-                    f"{expected.name} is bound to two different types: {bindings[expected.name]} and {actual}")
-        else:
-            bindings[expected.name] = actual.clone()                  # NOTE: clone so `bindings` never aliases `actual`
+    # first a generic: we bind it, or check the old binding
+    # warning: before anything else, [T1,int] is not a generic and falls through to the tuple case
+    if is_generic_base(expected):
+        if expected.name not in bindings:
+            bindings[expected.name] = actual.clone()  # warning: clone so `bindings` never aliases `actual`
+            return
+        if bindings[expected.name] != actual:
+            raise GenericConflictError(
+                f"{expected.name} is bound to two different types: {bindings[expected.name]} and {actual}")
         return
-    if expected == actual:                                           # 2. both concrete, and already identical
+    # then both concrete, and already identical
+    if expected == actual:
         return
-    if is_tuple(expected) and is_tuple(actual):                      # 3. neither is a generic: recurse into tuples
+    # then neither is a generic: we recurse into tuples
+    if is_tuple(expected) and is_tuple(actual):
         if len(expected.children) != len(actual.children):
             raise TypeMismatchError(f"expected {expected} but received {actual}")
-        for e, a in zip(expected.children, actual.children):
-            bind_generics(e, a, bindings)
+        for expected_child, actual_child in zip(expected.children, actual.children):
+            bind_generics(expected_child, actual_child, bindings)
         return
-    raise TypeMismatchError(f"expected {expected} but received {actual}")   # 4. concrete and different
+    # anything left over is concrete and different
+    raise TypeMismatchError(f"expected {expected} but received {actual}")
 ```
 
 代入只遍历一遍返回类型。内部完全不含泛型的子树原样拷贝一份；一个裸露的泛型换成它绑定的类型，这个绑定值本身也可能是个元组；
@@ -218,17 +235,19 @@ def bind_generics(expected: Node, actual: Node, bindings: dict) -> None:
 
 ```python
 def substitute_generics(node: Node, bindings: dict) -> Node:
+    # warning: every branch returns a clone, never a node of function.return_type or of bindings
     if not contains_generic(node):
         return node.clone()
     if is_generic_base(node):
-        return bindings[node.name].clone()
-    return Node([substitute_generics(c, bindings) for c in node.children])
+        return bindings[node.name].clone()  # a binding may itself be a tuple
+    return Node([substitute_generics(child, bindings) for child in node.children])
 
 
 def get_return_type(parameters: List[Node], function: Function) -> Node:
     if len(parameters) != len(function.parameters):
         raise ArityError(f"expected {len(function.parameters)} arguments, got {len(parameters)}")
-    bindings: dict = {}
+    # first we match the parameters and bind the generics, then we substitute them into the return type
+    bindings = {}  # generic name -> concrete Node
     for expected, actual in zip(function.parameters, parameters):
         bind_generics(expected, actual, bindings)
     return substitute_generics(function.return_type, bindings)
@@ -261,6 +280,44 @@ examples = [
 ]
 for function, parameters, expected in examples:
     assert str(get_return_type(parameters, function)) == expected
+
+# The bracket notation: a small parser for the text of an example, outside the solution.
+import re
+
+
+def parse_bracket_notation(text):
+    """A type as a Node, or, when the text has ' -> ', a Function whose parameters are the outer bracket list."""
+    tokens = re.findall(r"->|[\[\],;]|\w+", text)
+    pos = 0
+
+    def parse_type():
+        nonlocal pos
+        token = tokens[pos]
+        pos += 1
+        if token != "[":
+            return Node(token)
+        elements = []
+        while tokens[pos] != "]":
+            elements.append(parse_type())
+            if tokens[pos] in (",", ";"):
+                pos += 1
+        pos += 1
+        return Node(elements)
+
+    first = parse_type()
+    if pos == len(tokens):
+        return first
+    assert tokens[pos] == "->"
+    pos += 1
+    return Function(first.children, parse_type())
+
+
+assert str(parse_bracket_notation("[int; [int, T1]; T2] -> [char, T2]")) == "(int,[int,T1],T2) -> [char,T2]"
+assert str(parse_bracket_notation("[int, [int, T1], T2] -> [char, T2]")) == "(int,[int,T1],T2) -> [char,T2]"
+signature = parse_bracket_notation("[T1; [T1, T2]; T2] -> [T2, [T1, int]]")
+call = parse_bracket_notation("[char, [char, bool], bool]").children
+assert str(signature) == "(T1,[T1,T2],T2) -> [T2,[T1,int]]"
+assert str(get_return_type(call, signature)) == "[bool,[char,int]]"
 
 fn_arity = Function([Node("T1"), Node("int"), Node("bool")], Node("T1"))
 try:
@@ -307,9 +364,9 @@ def random_node(rng, generics, depth):
 
 def random_function(rng, generics=("T1", "T2")):
     parameters = [random_node(rng, generics, 2) for _ in range(3)]
-    parameters[0] = random_node(rng, (), 2)              # NOTE: a purely concrete slot, for mismatch tests below
+    parameters[0] = random_node(rng, (), 2)              # warning: a purely concrete slot, for mismatch tests below
     g = rng.choice(generics)
-    parameters[1] = parameters[2] = Node(g)              # NOTE: one generic reused, for conflict tests below
+    parameters[1] = parameters[2] = Node(g)              # warning: one generic reused, for conflict tests below
     used = sorted({name for p in parameters for name in generic_names_in(p)})
     return_type = random_node(rng, used, 2) if used else random_node(rng, (), 2)
     return Function(parameters, return_type)

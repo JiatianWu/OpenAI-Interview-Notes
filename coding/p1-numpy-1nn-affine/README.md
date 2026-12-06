@@ -18,19 +18,24 @@ whose rows $q_0, \dots, q_{m-1}$ are the points to classify.
 *1-nearest-neighbour (1-NN) classification* gives a query $q$ the label of the training point closest
 to it. Closeness is measured by the *squared Euclidean distance*
 
-$$\lVert q - x_i \rVert^2 = \sum_{k=0}^{d-1} (q_k - x_{ik})^2 ,$$
+```math
+\lVert q - x_i \rVert^2 = \sum_{k=0}^{d-1} (q_k - x_{ik})^2 ,
+```
 
 and when several training points are equally close, the one with the smallest index wins:
 
-$$\mathrm{nn}(q) = \text{the smallest } i \text{ such that } \lVert q - x_i \rVert^2 = \min_k \lVert q - x_k \rVert^2 .$$
+```math
+\mathrm{nn}(q) = \text{the smallest } i \text{ such that } \lVert q - x_i \rVert^2 = \min_k \lVert q - x_k \rVert^2 .
+```
 
-The predicted label of $q$ is `y_train[nn(q)]`. Take $1 \le n, m \le 2000$ and $1 \le d \le 50$
-throughout. Implement the following two parts using NumPy only, without calling `scipy.spatial`,
+The predicted label of $q$ is `y_train[nn(q)]`. Part 1(b) replaces the squared Euclidean distance by
+another distance and keeps the rule for ties and the label. Take $1 \le n, m \le 2000$ and
+$1 \le d \le 50$ throughout. Implement the following two parts using NumPy only, without calling `scipy.spatial`,
 `sklearn`, or any other external distance or machine-learning library.
 
 ### Part 1 — 1-NN without Python loops
 
-Return the predicted labels of all $m$ queries. The code must not iterate in Python over training
+**(a)** Return the predicted labels of all $m$ queries. The code must not iterate in Python over training
 points, queries or coordinates: no `for` or `while`, no comprehension, no `map`, no `np.vectorize`.
 Every step is an operation on whole arrays. State the shape of every intermediate array.
 
@@ -57,6 +62,35 @@ X_train = [[0, 0],        y_train = [2, 0, 0, 1]        X_query = [[1, 0],
 
 The function returns `[2, 0, 1]`.
 
+**(b)** Use the *L1 distance* (also called the Manhattan or taxicab distance) in place of the squared
+Euclidean distance:
+
+```math
+\lVert q - x_i \rVert_1 = \sum_{k=0}^{d-1} \lvert q_k - x_{ik} \rvert .
+```
+
+The rule for the loops is that of (a), with one exception: a single `for` over consecutive blocks of
+`block` queries is allowed, and no array may have more than `block * n * d` entries. State why the
+method of (a) does not apply.
+
+```py
+def predict_1nn_l1(X_train: np.ndarray, y_train: np.ndarray, X_query: np.ndarray,
+                   block: int = 64) -> np.ndarray:
+    """Shapes: X_train (n, d) float, y_train (n,) int, X_query (m, d) float.
+    Returns the predicted labels, shape (m,). The queries are processed `block` rows at a time."""
+```
+
+Example with `X_train` and `y_train` of (a) and three other queries:
+
+| query | L1 distance to $x_0$ | to $x_1$ | to $x_2$ | to $x_3$ | nearest index | predicted label |
+| --- | --- | --- | --- | --- | --- | --- |
+| $q_0 = (2, 2)$ | 4 | 2 | 2 | 2 | 1 (tie between 1, 2 and 3) | `y_train[1]` = 0 |
+| $q_1 = (0, 1)$ | 1 | 3 | 1 | 5 | 0 (tie between 0 and 2) | `y_train[0]` = 2 |
+| $q_2 = (4, 2)$ | 6 | 4 | 4 | 2 | 3 | `y_train[3]` = 1 |
+
+The function returns `[0, 2, 1]`. The squared Euclidean distance would send $q_0$ to the training point
+with index 3 and give the label 1.
+
 ### Part 2 — The same prediction as an affine layer followed by an activation
 
 An *affine layer* (also called a fully connected or linear layer, `torch.nn.Linear` in PyTorch) maps an
@@ -64,7 +98,9 @@ input vector $x \in \mathbb{R}^d$ to $Wx + b$. The *weight matrix* $W$ and the *
 depend on $x$. An *activation function* is a fixed non-linear function applied to the output of a
 layer. Here it is the *softmax*, which maps $z \in \mathbb{R}^n$ to a vector of $n$ probabilities:
 
-$$\mathrm{softmax}(z)_i = \frac{e^{z_i}}{\sum_{k} e^{z_k}} .$$
+```math
+\mathrm{softmax}(z)_i = \frac{e^{z_i}}{\sum_{k} e^{z_k}} .
+```
 
 The network of this part sends a query through one affine layer with $n$ outputs, applies the softmax,
 takes the index of the largest probability (the smallest such index if there are several, which is
@@ -74,7 +110,9 @@ what `np.argmax` returns) and looks this index up in `y_train`.
 $W_1 \in \mathbb{R}^{n \times d}$ and $b_1 \in \mathbb{R}^n$, computed from the training set alone, such
 that for every $q$
 
-$$\arg\max_i \mathrm{softmax}(W_1 q + b_1)_i = \mathrm{nn}(q) ,$$
+```math
+\arg\max_i \mathrm{softmax}(W_1 q + b_1)_i = \mathrm{nn}(q) ,
+```
 
 including the rule for ties. Prove the equality.
 
@@ -108,7 +146,7 @@ for a batch of rows, `X_query @ W + b`.
 
 ### Part 1
 
-The direct loop-free version subtracts with broadcasting, `X_query[:, None, :] - X_train[None, :, :]`,
+**(a)** The direct loop-free version subtracts with broadcasting, `X_query[:, None, :] - X_train[None, :, :]`,
 then squares and sums over the last axis. It is correct but allocates an `(m, n, d)` array. Expanding
 the square removes the third axis:
 
@@ -116,7 +154,7 @@ $$\lVert q - x \rVert^2 = (q - x)^\top (q - x) = \lVert q \rVert^2 - 2 q^\top x 
 
 With $Q$ = `X_query` and $X$ = `X_train`, entry $(j, i)$ of the $m \times n$ matrix of squared distances is
 
-$$D_{ji} = \lVert q_j \rVert^2 + \lVert x_i \rVert^2 - 2 (Q X^\top)_{ji} .$$
+$$D\_{ji} = \lVert q_j \rVert^2 + \lVert x_i \rVert^2 - 2 (Q X^\top)\_{ji} .$$
 
 The three terms have shapes `(m, 1)`, `(n,)` and `(m, n)`, and broadcasting adds them to `(m, n)`. The
 matrix product dominates: $O(mnd)$ time and $O(mn)$ extra memory. The square root is increasing, so the
@@ -126,20 +164,49 @@ Euclidean distance itself has the same argmin and is never needed.
 import numpy as np
 
 
-def nearest_indices(X_train, X_query):
-    sq_train = (X_train ** 2).sum(axis=1)                           # (n,)    |x_i|^2
-    sq_query = (X_query ** 2).sum(axis=1, keepdims=True)            # (m, 1)  |q_j|^2
-    # NOTE: keepdims=True. With shape (m,) the sum below raises "operands could not be broadcast together"
-    #       if m != n, and if m == n it silently adds |q_j|^2 to COLUMN j, which changes the argmin.
-    inner = X_query @ X_train.T                                     # (m, d) @ (d, n) -> (m, n)
-    sqdist = sq_query + sq_train - 2.0 * inner                      # (m, 1) + (n,) - (m, n) -> (m, n)
-    # NOTE: rounding can leave entries such as -7e-15. Harmless for argmin; clip at 0 before any sqrt.
-    # NOTE: axis=1 runs over the training points, and argmin returns the FIRST minimum, which is the tie rule.
-    return np.argmin(sqdist, axis=1)                                # (m,)
+def predict_1nn(X_train: np.ndarray, y_train: np.ndarray, X_query: np.ndarray) -> np.ndarray:
+    """Shapes: X_train (n, d) float, y_train (n,) int, X_query (m, d) float.
+    Returns the predicted labels, shape (m,)."""
+    # dist_sq = (X_query - X_train)^2 = X_query^2 + X_train^2 - 2 * X_query * X_train
+    train_norm = np.sum(X_train**2, axis=1)  # (n,), warning: we sum up each matrix first to avoid O(mnd) space in dist_sq
+    query_norm = np.sum(X_query**2, axis=1)  # (m,)
 
+    dist_sq = query_norm[:, None] + train_norm[None, :] - 2 * X_query @ X_train.T  # (m, 1) + (1, n) - (m, n) => (m, n)
+    # warning: the matrix multiplication is @, not *
+    # warning: without [:, None] the sum fails if m != n, and if m == n it adds |q_j|^2 to column j
+    # rounding can leave entries such as -7e-15, harmless for argmin; clip at 0 before any sqrt
 
-def predict_1nn(X_train, y_train, X_query):
-    return y_train[nearest_indices(X_train, X_query)]               # integer-array indexing: (n,)[(m,)] -> (m,)
+    nearest_idx = np.argmin(dist_sq, axis=1)  # (m,), argmin returns the first minimum, which is the tie rule
+
+    return y_train[nearest_idx]  # (m,), warning: we need the label, not the index
+```
+
+**(b)** The L1 distance does not expand like the squared one. For the squared distance each coordinate gives
+$(q_k - x_k)^2 = q_k^2 - 2 q_k x_k + x_k^2$: a term of $q$ alone, a term of $x$ alone and a product, and
+the products add up to the inner product $q^\top x$, one matrix product for all pairs. $\lvert q_k - x_k \rvert$
+has no such split, so there is no matrix product to hand the work to and the $d$ differences of every
+pair have to be formed. Broadcasting `X_query[:, None, :] - X_train[None, :, :]` gives an `(m, n, d)` array,
+and `np.abs` followed by a sum over the last axis gives the `(m, n)` distances. The time is still
+$O(mnd)$, but it is elementwise work instead of a matrix product, so it runs much slower than (a) at
+equal size. The memory is the real constraint: $8mnd$ bytes for float64, 1.6 GB at $m = n = 2000$,
+$d = 50$. The rows of `X_query` are independent, so we send `block` of them at a time and the peak
+falls to $8 \cdot \text{block} \cdot nd$ bytes, 51 MB for `block = 64`. A loop over the $d$ coordinates that adds
+`np.abs(X_query[:, k, None] - X_train[None, :, k])` to an `(m, n)` array needs only $O(mn)$ memory, but
+it is a Python loop over coordinates, which is excluded.
+
+```python
+def predict_1nn_l1(X_train: np.ndarray, y_train: np.ndarray, X_query: np.ndarray,
+                   block: int = 64) -> np.ndarray:
+    """Shapes: X_train (n, d) float, y_train (n,) int, X_query (m, d) float.
+    Returns the predicted labels, shape (m,). The queries are processed `block` rows at a time."""
+    # dist_l1 = sum_k |q_k - x_k|, and |q_k - x_k| has no q_k * x_k term to move into a matrix product
+    # so we form the differences themselves, but only for `block` queries at a time to cap the memory
+    nearest_idx = np.empty(len(X_query), dtype=np.intp)  # (m,)
+    for start in range(0, len(X_query), block):  # a loop over blocks of queries, not over points
+        diff = X_query[start:start + block, None, :] - X_train[None, :, :]  # (B, 1, d) - (1, n, d) => (B, n, d)
+        dist_l1 = np.sum(np.abs(diff), axis=2)  # (B, n, d) => (B, n), warning: abs before the sum, |sum| is not sum of |.|
+        nearest_idx[start:start + block] = np.argmin(dist_l1, axis=1)  # (B,), the first minimum is the tie rule
+    return y_train[nearest_idx]  # (m,), warning: we need the label, not the index
 ```
 
 ### Part 2
@@ -152,25 +219,20 @@ $$z_i = 2 x_i^\top q - \lVert x_i \rVert^2 = \lVert q \rVert^2 - \lVert q - x_i 
 
 This is affine in $q$, namely $z = W_1 q + b_1$ with
 
-$$W_1 = 2X \in \mathbb{R}^{n \times d} \quad (\text{row } i \text{ is } 2 x_i^\top), \qquad (b_1)_i = -\lVert x_i \rVert^2 ,$$
+$$W_1 = 2X \in \mathbb{R}^{n \times d} \quad (\text{row } i \text{ is } 2 x_i^\top), \qquad (b_1)\_i = -\lVert x_i \rVert^2 ,$$
 
 and both depend on the training set only. Because $z_i$ is a constant minus the squared distance, $z$
 is largest exactly where the distance is smallest, so $\arg\max_i z_i = \mathrm{nn}(q)$ with the same
 ties. The dropped term is quadratic in $q$, so no affine layer could have produced it. It is not needed
 only because the argmax ignores a shift.
 
-The softmax does not change the argmax. All $p_i = \mathrm{softmax}(z)_i$ share one positive
+The softmax does not change the argmax. All $`p_i = \mathrm{softmax}(z)_i`$ share one positive
 denominator and $t \mapsto e^t$ is strictly increasing, so $p_i > p_k$ if and only if $z_i > z_k$, and
 $p_i = p_k$ if and only if $z_i = z_k$. Order and ties are preserved.
 
 For the data of Part 1 and the query $q_1 = (2, 1)$ with $\lVert q_1 \rVert^2 = 5$:
 
-```math
-W_1 = \begin{pmatrix} 0 & 0 \\ 4 & 0 \\ 0 & 4 \\ 6 & 6 \end{pmatrix},\quad
-b_1 = \begin{pmatrix} 0 \\ -4 \\ -4 \\ -18 \end{pmatrix},\quad
-z = W_1 q_1 + b_1 = \begin{pmatrix} 0 \\ 4 \\ 0 \\ 0 \end{pmatrix},\quad
-5 - z = \begin{pmatrix} 5 \\ 1 \\ 5 \\ 5 \end{pmatrix}
-```
+$`\displaystyle W_1 = \begin{pmatrix} 0 & 0 \\ 4 & 0 \\ 0 & 4 \\ 6 & 6 \end{pmatrix},\quad b_1 = \begin{pmatrix} 0 \\ -4 \\ -4 \\ -18 \end{pmatrix},\quad z = W_1 q_1 + b_1 = \begin{pmatrix} 0 \\ 4 \\ 0 \\ 0 \end{pmatrix},\quad 5 - z = \begin{pmatrix} 5 \\ 1 \\ 5 \\ 5 \end{pmatrix}`$
 
 The last vector is the row of $q_1$ in the table of Part 1. The pair $(W_1, b_1)$ is not unique:
 $(cW_1, cb_1 + t\mathbf{1})$ with any $c > 0$ and any $t$ has the same argmax, and $c$ acts as an inverse
@@ -184,30 +246,35 @@ which broadcasting adds to every row. `torch.nn.Linear(d, n)` uses both conventi
 a weight of shape `(n, d)`, which is $W_1$, and computes `x @ weight.T + bias`.
 
 ```python
-def affine_layer(X_train):
-    # NOTE: W is the TRANSPOSE of W_1, column i is 2 x_i. Without .T, X_query @ W raises a shape error
-    #       if d != n and is silently wrong if d == n.
-    W = 2.0 * X_train.T                                 # (d, n)
-    b = -(X_train ** 2).sum(axis=1)                     # (n,)
-    return W, b
+def affine_layer(X_train: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Builds the layer from X_train of shape (n, d). Returns W of shape (d, n) and b of shape (n,)."""
+    # in this case we use argmax to retrieve the index (softmax prob), the opposite of the direct prediction (argmin of distance)
+    # a natural way is to take -(X_query - X_train)^2 = -X_query^2 - X_train^2 + 2 * X_query * X_train
+    # we find that X_query @ W + b == 2 * X_query @ X_train.T + (-X_query^2 - X_train^2)
+    # so W is 2 * X_train.T, b is -X_train^2
+    # we discard -X_query^2 because it doesn't affect which X_train index an X_query would retrieve
+    return 2 * X_train.T, -np.sum(X_train**2, axis=1)  # (d, n), (n,), warning: W is the transpose of W_1
 
 
-def softmax(Z):
-    # NOTE: the logits grow like |x|^2. np.exp(1000.0) is inf and inf / inf is nan, so shift every row to max 0.
-    E = np.exp(Z - Z.max(axis=1, keepdims=True))        # (m, n) - (m, 1) -> (m, n)
-    # NOTE: axis=1, one distribution per query. axis=0 runs without an error and changes the argmax.
-    return E / E.sum(axis=1, keepdims=True)             # (m, n) / (m, 1) -> (m, n)
+def softmax(logits: np.ndarray) -> np.ndarray:
+    """logits (m, n)"""
+    logits = logits - logits.max(axis=1, keepdims=True)  # (m, n), warning: the logits grow like |x|^2, exp(1000) is inf
+    exp_logits = np.exp(logits)  # (m, n)
+    return exp_logits / exp_logits.sum(axis=1, keepdims=True)  # (m, n), warning: axis=1, one distribution per query
 
 
-def predict_1nn_affine(X_train, y_train, X_query):
+def predict_1nn_affine(X_train: np.ndarray, y_train: np.ndarray,
+                       X_query: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Forward pass. Returns (probs, labels): probs[j] = softmax(logits[j]), shape (m, n),
+    and labels[j] = y_train[argmax(probs[j])], shape (m,)."""
     W, b = affine_layer(X_train)
-    logits = X_query @ W + b                            # (m, d) @ (d, n) + (n,) -> (m, n)
-    # NOTE: b of shape (n,) lines up with the LAST axis of (m, n), so it is added to every row.
-    probs = softmax(logits)                             # (m, n), every row sums to 1
-    nearest = np.argmax(probs, axis=1)                  # (m,)
-    # NOTE: in floating point the softmax can turn two distinct logits into a tie: softmax([[-1e-17, 0.]])
-    #       is [[0.5, 0.5]], and the argmax moves from 1 to 0. np.argmax(logits, axis=1) avoids this.
-    return probs, y_train[nearest]
+    logits = X_query @ W + b  # (m, d) @ (d, n) + (n,) => (m, n)
+    probs = softmax(logits)  # (m, n)
+    indices = np.argmax(probs, axis=1)  # (m,)
+    # warning: softmax can turn two distinct logits into a tie: softmax([[-1e-17, 0.]]) is [[0.5, 0.5]],
+    # and the argmax moves from 1 to 0; np.argmax(logits, axis=1) avoids this
+
+    return probs, y_train[indices]
 ```
 
 The layer has one output unit per training point and $nd + n$ parameters, none of them trained: the
@@ -219,13 +286,13 @@ network stores the training set in its weights.
   `probs @ Y` has shape `(m, c)` and is a second linear layer. It is a vote of all training points with
   the kernel weights above and can disagree with 1-NN (example in the checks); the 1-NN label needs the
   argmax over the training points first and the lookup in `y_train` second.
-- **L1 distance.** One affine layer with an argmax cannot represent it: the set of $q$ where unit $i$ wins
+- **L1 distance as a network.** The method of Part 1(b) has no affine form: one affine layer with an argmax cannot represent it: the set of $q$ where unit $i$ wins
   is an intersection of half-spaces, hence convex, while an L1 nearest-neighbour cell need not be. Two
   layers are enough: $nd$ hidden units $q_k - x_{ik}$ with the activation $\lvert t \rvert$, then minus the
   sum of each group of $d$ units (both in the checks).
 - **Cosine similarity.** Divide every training row by its norm and use $W = \hat{X}^\top$, $b = 0$. The
   norm of the query is a positive factor common to its whole row of logits and does not move the argmax.
-- **$m \times n$ does not fit in memory.** Build `W` and `b` once and send `X_query` through in blocks of
+- **$`m \times n`$ does not fit in memory.** Build `W` and `b` once and send `X_query` through in blocks of
   $B$ rows. The rows are independent, so the result is identical and the extra memory is $O(Bn)$.
 - **Complexity.** $O(mnd)$ time, dominated by the matrix product, and $O(mn)$ extra memory, against
   $O(mnd)$ memory for the broadcast difference. For very large $n$, exact search gives way to an
@@ -235,13 +302,16 @@ network stores the training set in its weights.
 <summary>Checks and the code for the follow-ups (runnable)</summary>
 
 ```python
-def nearest_indices_loops(X_train, X_query):                # the definition, with two explicit loops
+import tracemalloc
+
+
+def nearest_indices_loops(X_train, X_query, p=2):           # the definition, with two explicit loops; p=1 is L1
     nearest = []
     for q in X_query:
         best, best_dist = 0, np.inf
         for i, x in enumerate(X_train):
-            dist = np.sum((q - x) ** 2)
-            if dist < best_dist:                            # NOTE: strict <, so the first minimum is kept
+            dist = np.sum(np.abs(q - x) ** p)
+            if dist < best_dist:                            # warning: strict <, so the first minimum is kept
                 best, best_dist = i, dist
         nearest.append(best)
     return np.array(nearest)
@@ -273,7 +343,7 @@ def predict_1nn_l1_network(X_train, y_train, X_query):
 X_train = np.array([[0., 0.], [2., 0.], [0., 2.], [3., 3.]])
 y_train = np.array([2, 0, 0, 1])
 X_query = np.array([[1., 0.], [2., 1.], [2., 3.]])
-assert nearest_indices(X_train, X_query).tolist() == [0, 1, 3]              # q_0 is a tie between 0 and 1
+assert predict_1nn(X_train, np.arange(4), X_query).tolist() == [0, 1, 3]  # labels 0..n-1 give the index              # q_0 is a tie between 0 and 1
 assert predict_1nn(X_train, y_train, X_query).tolist() == [2, 0, 1]
 W, b = affine_layer(X_train)
 assert W.T.tolist() == [[0, 0], [4, 0], [0, 4], [6, 6]] and b.tolist() == [0, -4, -4, -18]
@@ -282,12 +352,18 @@ assert z.tolist() == [0, 4, 0, 0] and (5 - z).tolist() == [5, 1, 5, 5]
 probs, labels = predict_1nn_affine(X_train, y_train, X_query)
 assert labels.tolist() == [2, 0, 1] and probs[0, 0] == probs[0, 1] == probs[0].max()
 
+# The example of Part 1(b): the L1 distance, and the answer differs from the squared Euclidean one
+X_query_l1 = np.array([[2., 2.], [0., 1.], [4., 2.]])
+assert predict_1nn_l1(X_train, np.arange(4), X_query_l1).tolist() == [1, 0, 3]  # ties at q_0 (1, 2, 3) and q_1 (0, 2)
+assert predict_1nn_l1(X_train, y_train, X_query_l1).tolist() == [0, 2, 1]
+assert predict_1nn(X_train, np.arange(4), X_query_l1).tolist() == [3, 0, 3]
+
 # Random tests against the double loop
 rng = np.random.default_rng(0)
-ties = 0
+ties = ties_l1 = 0
 for trial in range(300):
     n, d, m = rng.integers(1, 9), rng.integers(1, 5), rng.integers(1, 8)
-    if trial % 2:                   # NOTE: small integer coordinates produce exact ties and duplicate points
+    if trial % 2:                   # warning: small integer coordinates produce exact ties and duplicate points
         X_train = rng.integers(0, 3, (n, d)).astype(float)
         X_query = rng.integers(0, 3, (m, d)).astype(float)
     else:
@@ -297,7 +373,7 @@ for trial in range(300):
     dist = np.sum((X_query[:, None, :] - X_train[None, :, :]) ** 2, axis=2)
     ties += np.sum(np.sum(dist == dist.min(axis=1, keepdims=True), axis=1) > 1)
 
-    assert np.array_equal(nearest_indices(X_train, X_query), expected)
+    assert np.array_equal(predict_1nn(X_train, np.arange(n), X_query), expected)
     assert np.array_equal(nearest_indices_broadcast(X_train, X_query), expected)
     W, b = affine_layer(X_train)
     probs, labels = predict_1nn_affine(X_train, y_train, X_query)
@@ -307,9 +383,21 @@ for trial in range(300):
     kernel = np.exp(-dist)
     assert np.allclose(probs, kernel / kernel.sum(axis=1, keepdims=True))   # Gaussian kernel weights, rows sum to 1
     assert np.array_equal(predict_1nn_blocks(X_train, y_train, X_query, block=3), labels)
-    l1 = nearest_indices_broadcast(X_train, X_query, p=1)
+    l1 = nearest_indices_loops(X_train, X_query, p=1)
+    assert np.array_equal(nearest_indices_broadcast(X_train, X_query, p=1), l1)
     assert np.array_equal(predict_1nn_l1_network(X_train, y_train, X_query), y_train[l1])
-assert ties > 100                   # the tie rule was really exercised
+    for block in (1, 3, 64):        # the block size must not change the answer
+        assert np.array_equal(predict_1nn_l1(X_train, y_train, X_query, block=block), y_train[l1])
+    dist_l1 = np.sum(np.abs(X_query[:, None, :] - X_train[None, :, :]), axis=2)
+    ties_l1 += np.sum(np.sum(dist_l1 == dist_l1.min(axis=1, keepdims=True), axis=1) > 1)
+assert ties > 100 and ties_l1 > 100  # the tie rule was really exercised
+
+# The block size caps the memory: the full (m, n, d) array would take 40 MB here, the blocks well under 4 MB
+tracemalloc.start()
+big_train, big_query = rng.normal(size=(500, 20)), rng.normal(size=(500, 20))
+predict_1nn_l1(big_train, np.arange(500), big_query, block=8)
+assert tracemalloc.get_traced_memory()[1] < 4e6
+tracemalloc.stop()
 
 # Softmax: large logits stay finite; two distinct logits can become a tie
 assert np.allclose(softmax(np.array([[1872., 1873.]])), [[0.26894142, 0.73105858]])

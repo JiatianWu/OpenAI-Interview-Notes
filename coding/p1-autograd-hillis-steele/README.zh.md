@@ -10,13 +10,15 @@
 
 ## 题目
 
-`W` 是一个形状为 `(N, D, D)` 的浮点张量，$N \ge 1$。它存放 $N$ 个 $D \times D$ 的方阵 $W_0, W_1, \dots, W_{N-1}$，
+`W` 是一个形状为 `(N, D, D)` 的浮点张量，$`N \ge 1`$。它存放 $N$ 个 $D \times D$ 的方阵 $W_0, W_1, \dots, W_{N-1}$，
 其中 `W[i]` 就是 $W_i$。第 $i$ 个*前缀积*（prefix product）是前 $i + 1$ 个矩阵按从左到右的顺序相乘的结果：
 
-$$P_i = W_0 W_1 \cdots W_i, \qquad i = 0, 1, \dots, N-1,$$
+```math
+P_i = W_0 W_1 \cdots W_i, \qquad i = 0, 1, \dots, N-1,
+```
 
 因此 $P_0 = W_0$，且当 $i \ge 1$ 时 $P_i = P_{i-1} W_i$。输出是形状为 `(N, D, D)` 的张量 `P`，其中 `P[i]` 等于 $P_i$，
-即要返回全部 $N$ 个前缀积。例如取 $N = 3$、$D = 2$：
+即要返回全部 $N$ 个前缀积。例如取 $N = 3$、$`D = 2`$：
 
 ```math
 W_0 = \begin{pmatrix} 1 & 1 \\ 0 & 1 \end{pmatrix},\qquad
@@ -63,7 +65,7 @@ loss.backward()
 ### Part 3 —— 手写反向传播
 
 设 $L$ 是一个依赖于所有 $P_i$ 的标量损失，已知*上游梯度*（upstream gradient） $G_i = \partial L / \partial P_i$。
-它与 $P_i$ 形状相同，位置 $(a, b)$ 上的元素是 $\partial L / \partial (P_i)_{ab}$。
+它与 $P_i$ 形状相同，位置 $(a, b)$ 上的元素是 $`\partial L / \partial (P_i)_{ab}`$。
 不使用 autograd，推导 $\partial L / \partial W_i$ 的公式并实现：
 
 ```py
@@ -71,6 +73,8 @@ def prefix_products_backward(W: torch.Tensor, P: torch.Tensor, G: torch.Tensor) 
     """W, P, G: shape (N, D, D). P is the forward output and G[i] = dL/dP[i].
     Returns dW of shape (N, D, D) with dW[i] = dL/dW[i]."""
 ```
+
+除 `W`、`P`、`G` 和返回的张量之外，函数在任何时刻只允许持有常数个 $D \times D$ 矩阵：不论 $N$ 多大，工作内存都是 $O(D^2)$。
 
 用两种方式之一验证结果：与 autograd 对 Part 2 的函数算出的 `W.grad` 比较；或与中心有限差分
 $\bigl(L(W + \varepsilon E) - L(W - \varepsilon E)\bigr) / 2\varepsilon$ 比较，其中 $E$ 只在一个位置上为 1，其余为 0。
@@ -81,9 +85,11 @@ Part 1–3 的循环要依次做 $N - 1$ 次乘法，因为第 $i$ 步需要第 
 所以同样的前缀积可以用 Hillis–Steele 扫描在 $\lceil \log_2 N \rceil$ 轮内算出。初始时 $x_i = W_i$。
 第 $k = 0, 1, 2, \dots$ 轮使用步长 $s = 2^k$，只要 $s < N$ 就执行。在一轮之内，对所有 $i \ge s$ 同时执行
 
-$$x_i \leftarrow x_{i-s}\, x_i ,$$
+```math
+x_i \leftarrow x_{i-s}\, x_i ,
+```
 
-其中右边使用的是这一轮开始之前的值，$i < s$ 的元素保持不变。最后一轮结束后 $x_i = P_i$。
+其中右边使用的是这一轮开始之前的值，$`i < s`$ 的元素保持不变。最后一轮结束后 $x_i = P_i$。
 同一轮内的各次乘法互不依赖，可以并行执行。以 $N = 4$ 为例：
 
 | | $x_0$ | $x_1$ | $x_2$ | $x_3$ |
@@ -110,11 +116,13 @@ $$x_i \leftarrow x_{i-s}\, x_i ,$$
 import torch
 
 
-def prefix_products_inplace(W):
-    P = torch.empty_like(W)
+def prefix_products_inplace(W: torch.Tensor) -> torch.Tensor:
+    """W: float tensor of shape (N, D, D). Returns P of shape (N, D, D) with P[i] = W[0] @ ... @ W[i]."""
+    P = torch.empty_like(W)  # (N, D, D)
     P[0] = W[0]
     for i in range(1, W.shape[0]):
-        P[i] = P[i - 1] @ W[i]      # NOTE: P[i - 1] is a view of P, and this line writes into P
+        # warning: P[i - 1] is a view of P, and this line writes into P
+        P[i] = P[i - 1] @ W[i]  # (D, D) @ (D, D) => (D, D)
     return P
 ```
 
@@ -130,75 +138,89 @@ def prefix_products_inplace(W):
 ### Part 2
 
 ```python
-def prefix_products(W):
+def prefix_products(W: torch.Tensor) -> torch.Tensor:
+    """W: float tensor of shape (N, D, D). Returns P with P[i] = W[0] @ ... @ W[i], without any in-place operation."""
     products = [W[0]]
     for i in range(1, W.shape[0]):
-        products.append(products[-1] @ W[i])    # every product is a new tensor; nothing is overwritten
-    return torch.stack(products)                # stack allocates a new (N, D, D) tensor and is differentiable
+        products.append(products[-1] @ W[i])  # (D, D), every product is a new tensor; nothing is overwritten
+    return torch.stack(products)  # N x (D, D) => (N, D, D), stack allocates a new tensor and is differentiable
 ```
 
 ### Part 3
 
 对任意矩阵 $X$，记 $\bar{X} = \partial L / \partial X$。对单次乘法 $Y = AB$，有 $Y_{ab} = \sum_c A_{ac} B_{cb}$，由链式法则得
-$\bar{A}_{ac} = \sum_b \bar{Y}_{ab} B_{cb}$，$\bar{B}_{cb} = \sum_a A_{ac} \bar{Y}_{ab}$，即
+$`\bar{A}_{ac} = \sum_b \bar{Y}_{ab} B_{cb}`$，$`\bar{B}_{cb} = \sum_a A_{ac} \bar{Y}_{ab}`$，即
 
 $$\bar{A} = \bar{Y} B^\top, \qquad \bar{B} = A^\top \bar{Y}.$$
 
 在前向传播中 $P_i$ 被用了两次：被损失直接使用，贡献 $G_i$；以及作为 $P_{i+1} = P_i W_{i+1}$ 的左因子。
 到达 $P_i$ 的总梯度 $A_i$ 是这两项贡献之和：
 
-$$A_{N-1} = G_{N-1}, \qquad A_i = G_i + A_{i+1} W_{i+1}^\top .$$
+$$A\_{N-1} = G\_{N-1}, \qquad A_i = G_i + A\_{i+1} W\_{i+1}^\top .$$
 
 $W_i$ 只被用了一次，作为 $P_i = P_{i-1} W_i$ 的右因子，因此
 
-$$\frac{\partial L}{\partial W_i} = P_{i-1}^\top A_i \quad (i \ge 1), \qquad \frac{\partial L}{\partial W_0} = A_0 .$$
+$$\frac{\partial L}{\partial W_i} = P\_{i-1}^\top A_i \quad (i \ge 1), \qquad \frac{\partial L}{\partial W_0} = A_0 .$$
 
 一个从 $i = N - 1$ 到 $0$ 的循环就能算出全部结果，代价是 $O(N D^3)$，与前向传播相同。
+每个 $A_i$ 只用来算 $A_{i-1}$ 和 $\partial L / \partial W_i$，所以除输出外只需保留一个 $D \times D$ 矩阵 `carry`，满足内存限制。
 
 ```python
-def prefix_products_backward(W, P, G):
-    dW = torch.empty_like(W)
-    carry = torch.zeros_like(W[0])                          # holds A_i
+def prefix_products_backward(W: torch.Tensor, P: torch.Tensor, G: torch.Tensor) -> torch.Tensor:
+    """W, P, G: shape (N, D, D). P is the forward output and G[i] = dL/dP[i].
+    Returns dW of shape (N, D, D) with dW[i] = dL/dW[i]."""
+    # for Y = A @ B we have dA = dY @ B.T and dB = A.T @ dY
+    # P[i] feeds the loss and P[i+1] = P[i] @ W[i+1], so A_i = G[i] + A_{i+1} @ W[i+1].T
+    # W[i] is the right factor of P[i] = P[i-1] @ W[i], so dW[i] = P[i-1].T @ A_i, and dW[0] = A_0
+    dW = torch.empty_like(W)  # (N, D, D)
+    carry = torch.zeros_like(W[0])  # (D, D), holds A_i
     for i in reversed(range(W.shape[0])):
-        carry = carry + G[i]                                # NOTE: a sum, because P[i] feeds the loss AND P[i+1]
-        dW[i] = carry if i == 0 else P[i - 1].T @ carry     # NOTE: i == 0 has no left factor
-        carry = carry @ W[i].T                              # the part of A_i that flows on to P[i-1]
+        carry = carry + G[i]  # (D, D), warning: a sum, because P[i] feeds the loss AND P[i+1]
+        dW[i] = carry if i == 0 else P[i - 1].T @ carry  # (D, D), warning: i == 0 has no left factor
+        carry = carry @ W[i].T  # (D, D), the part of A_i that flows on to P[i-1]
     return dW
 ```
 
 ### Part 4
 
 前向。用归纳法：步长为 $s$ 的那一轮结束后，第 $i$ 个元素保存的是以下标 $i$ 结尾的最后 $\min(i + 1, 2s)$ 个矩阵的乘积。
-这是因为 $x_{i-s}$ 保存的是以 $i - s$ 结尾的那一段，$x_i$ 保存的是紧接其后、以 $i$ 结尾的 $s$ 个矩阵，两者相乘正好把两段接起来。
+这是因为 $x_{i-s}$ 保存的是以 $i - s$ 结尾的那一段，$`x_i`$ 保存的是紧接其后、以 $i$ 结尾的 $s$ 个矩阵，两者相乘正好把两段接起来。
 最后一轮之后 $2s \ge N$，所以第 $i$ 个元素就是 $P_i$。
 
 ```python
-def scan_forward(W):
+def scan_forward(W: torch.Tensor) -> tuple[torch.Tensor, list]:
     """Returns (P, tape). tape[k] = (stride, input of round k), kept for the backward pass."""
-    X, tape, stride = W, [], 1
+    # after the round with stride s, entry i holds the product of the last min(i + 1, 2s) matrices ending at i
+    X, tape, stride = W, [], 1  # (N, D, D)
     while stride < W.shape[0]:
-        Y = X.clone()                               # NOTE: read from X, write to Y; never update X in place
-        Y[stride:] = X[:-stride] @ X[stride:]       # NOTE: lower indices on the LEFT, matmul does not commute
-        tape.append((stride, X))                    #       (diagonal test matrices would hide a swapped order)
+        Y = X.clone()  # (N, D, D), warning: read from X, write to Y; never update X in place
+        # warning: lower indices on the LEFT, matmul does not commute
+        # (diagonal test matrices would hide a swapped order)
+        Y[stride:] = X[:-stride] @ X[stride:]  # (N - s, D, D) @ (N - s, D, D) => (N - s, D, D)
+        tape.append((stride, X))
         X, stride = Y, 2 * stride
     return X, tape
 ```
 
-反向。从最后一轮到第一轮逐轮回退。一轮运算把 $X$ 映射为 $Y$：$j < s$ 时 $Y_j = X_j$，$j \ge s$ 时 $Y_j = X_{j-s} X_j$。
+反向。从最后一轮到第一轮逐轮回退。一轮运算把 $X$ 映射为 $Y$：$`j < s`$ 时 $Y_j = X_j$，$`j \ge s`$ 时 $Y_j = X_{j-s} X_j$。
 已知 $H = \partial L / \partial Y$，则 $X_j$ 每被使用一次，就按单次乘法的梯度公式得到一项：
 
-$$\bar{X}_j = \underbrace{H_j}_{j < s} + \underbrace{X_{j-s}^\top H_j}_{j \ge s} + \underbrace{H_{j+s} X_{j+s}^\top}_{j + s < N} .$$
+$$\bar{X}\_j = \underbrace{H_j}\_{j \< s} + \underbrace{X\_{j-s}^\top H_j}\_{j \ge s} + \underbrace{H\_{j+s} X\_{j+s}^\top}\_{j + s \< N} .$$
 
 ```python
-def scan_backward(tape, G):
-    H = G
+def scan_backward(tape: list, G: torch.Tensor) -> torch.Tensor:
+    """Given the tape of scan_forward and G = dL/dP of shape (N, D, D), returns dL/dW of shape (N, D, D)."""
+    # we undo the rounds from last to first; one round is Y_j = X_j for j < s and Y_j = X_{j-s} @ X_j for j >= s
+    # so X_j gets H_j (j < s), X_{j-s}.T @ H_j (j >= s) and H_{j+s} @ X_{j+s}.T (j + s < N)
+    H = G  # (N, D, D)
     for stride, X in reversed(tape):
-        dX = torch.zeros_like(H)
-        dX[:stride] += H[:stride]                                   # copied entries
-        dX[stride:] += X[:-stride].transpose(1, 2) @ H[stride:]     # X_j as the right factor of Y_j
-        dX[:-stride] += H[stride:] @ X[stride:].transpose(1, 2)     # X_j as the left factor of Y_{j+s}
-        H = dX                                                      # NOTE: all three lines are +=, most entries
-    return H                                                        #       are used twice in one round
+        # warning: all three lines are +=, most entries are used twice in one round
+        dX = torch.zeros_like(H)  # (N, D, D)
+        dX[:stride] += H[:stride]  # (s, D, D), copied entries
+        dX[stride:] += X[:-stride].transpose(1, 2) @ H[stride:]  # (N - s, D, D), X_j as the right factor of Y_j
+        dX[:-stride] += H[stride:] @ X[stride:].transpose(1, 2)  # (N - s, D, D), X_j as the left factor of Y_{j+s}
+        H = dX
+    return H
 ```
 
 扫描的计算量是 $O(N \log N \cdot D^3)$，顺序循环是 $O(N D^3)$；扫描只需要 $\lceil \log_2 N \rceil$ 个相互依赖的步骤，顺序循环需要 $N$ 个；
@@ -211,9 +233,13 @@ def scan_backward(tape, G):
 - 降低 tape 的内存：在反向传播时重新计算各轮，或者改用 Blelloch 的 work-efficient 扫描，它的计算量是 $O(N)$，轮数约为 $2 \log_2 N$。
 - 实际用途：线性递推 $h_t = A_t h_{t-1} + b_t$ 是在二元组 $(A_t, b_t)$ 上对一个满足结合律的运算做前缀扫描，
   线性循环网络和状态空间模型就是靠它在序列维度上并行训练的。
-- 取 $D = 1$，Part 3–4 就变成一个一维版本——对标量 $x_1, \dots, x_n$（$n \le 2 \times 10^5$）求前缀积，
+- 穿过排序和中位数的反向传播。设 $f(x) = \mathrm{sort}(x) / \mathrm{median}(x)$，其中 $x \in \mathbb{R}^n$，$`n`$ 为奇数且各分量互不相同；
+  记 $\pi$ 为满足 $`\mathrm{sort}(x)_k = x_{\pi(k)}`$ 的置换，$`m = x_{\pi((n-1)/2)}`$ 为中位数。局部来看 $f$ 是一个置换再除以其中一个分量，
+  所以对上游梯度 $v$，第 $k$ 个输出把 $v_k / m$ 送回 $x_{\pi(k)}$，中位数所在的分量再额外得到 $`-\sum_k v_k \, \mathrm{sort}(x)_k / m^2`$。
+  排序的代价是 $O(n \log n)$；有并列时 $\pi$ 不唯一，$`f`$ 在那里不可导（代码见验证代码）。
+- 取 $D = 1$，Part 3–4 就变成一个一维版本——对标量 $x_1, \dots, x_n$（$`n \le 2 \times 10^5`$）求前缀积，
   并由上游梯度 $g$ 算出 $dx$——Part 3 的同一个 carry 递推本身就只用乘法完成这件事，不需要除法，
-  即便某个 $x_i = 0$，$dx$ 依然正确。
+  即便某个 $x_i = 0$，$`dx`$ 依然正确。
 
 <details>
 <summary>验证代码与 torch.autograd.Function 封装（可运行）</summary>
@@ -246,7 +272,7 @@ assert torch.equal(prefix_products(W_example)[2], torch.tensor([[5., 1.], [3., 1
 
 torch.manual_seed(0)
 for N in (1, 2, 5, 8, 11):                                      # includes lengths that are not powers of two
-    W = torch.randn(N, 3, 3, dtype=torch.float64, requires_grad=True)   # NOTE: float64; float32 is too coarse
+    W = torch.randn(N, 3, 3, dtype=torch.float64, requires_grad=True)   # warning: float64; float32 is too coarse
     G = torch.randn(N, 3, 3, dtype=torch.float64)                       #       for finite differences / gradcheck
     loss = lambda W: (prefix_products(W) * G).sum()             # a loss whose upstream gradient is exactly G
 
@@ -284,6 +310,24 @@ p_vec = prefix_products(x_vec)
 (dx_autograd,) = torch.autograd.grad((p_vec * g_vec).sum(), x_vec)
 dx_hand = prefix_products_backward(x_vec.detach(), p_vec.detach(), g_vec)
 assert torch.allclose(dx_hand, dx_autograd)
+
+
+# Follow-up: f(x) = sort(x) / median(x), by hand
+def sort_median_backward(x, v):
+    """x: (n,) with n odd and distinct entries, v: (n,) upstream gradient. Returns dL/dx, shape (n,)."""
+    order = torch.argsort(x)  # (n,), sort(x)[k] = x[order[k]]
+    sorted_x = x[order]  # (n,)
+    mid = len(x) // 2
+    dx = torch.zeros_like(x)  # (n,)
+    dx[order] = v / sorted_x[mid]  # (n,), the permutation sends v_k / m back to the entry that produced output k
+    dx[order[mid]] -= (v * sorted_x).sum() / sorted_x[mid] ** 2  # warning: only the middle entry gets the term of m
+    return dx
+
+
+x_med = torch.tensor([3., -1., 2., 5., 4.], dtype=torch.float64, requires_grad=True)  # median 3
+v_med = torch.randn(5, dtype=torch.float64)
+(dx_autograd,) = torch.autograd.grad(x_med.sort().values / x_med.median(), x_med, v_med)
+assert torch.allclose(sort_median_backward(x_med.detach(), v_med), dx_autograd)
 ```
 
 </details>

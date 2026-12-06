@@ -1,14 +1,14 @@
-title: Scheduling Agent Tool Calls with Dependencies
-title_zh: 带依赖的工具调用调度
-summary: Schedule every agent's dependent tool calls under a concurrency cap, escalating from one agent's own cap, to independent per-agent caps, to one cap shared by all agents, with a deterministic tie-break and an event-driven simulator instead of a per-tick scan.
-summary_zh: 用离散事件模拟在并发上限下调度各个 agent 里有依赖关系的工具调用：由单个 agent 自己的并发上限，到多个 agent 各自独立的上限，再到所有 agent 共享同一个全局上限；确定性的字典序并列规则，用事件驱动模拟取代逐时间步扫描。
+title: Concurrent Dispatcher for Agent Tool Calls
+title_zh: agent 工具调用的并发调度器
+summary: A multi-threaded dispatcher whose process_request hands each agent tool call back as a Future[str] at once and runs it in the background once its dependencies have completed, escalating from one agent, to many agents submitting concurrently and independently, to one global concurrency limit shared by all of them.
+summary_zh: 一个多线程调度器：process_request 立即为 agent 的每个工具调用返回一个 Future[str]，等它的依赖全部完成后在后台执行；由单个 agent，到多个 agent 并发、互不影响地提交，再到所有 agent 共享一个全局并发上限。
 category: coding
-kind: Coding
-kind_zh: 编程
+kind: Coding · Python concurrency
+kind_zh: 编程 · Python 并发
 roles: [SWE, RE, Infra Eng]
-topics: [scheduling, dag, simulation, concurrency]
+topics: [concurrency, threading, futures, dag]
 difficulty: medium
-frequency: rare
+frequency: low
 stage: [phone-screen]
-format: 3 parts
+format: 3 parts / 60 min
 order: 36

@@ -3,319 +3,585 @@
 [English](README.md) · [中文](README.zh.md)
 
 <!-- meta:begin -->
-| Type | Priority | Difficulty | Roles | Topics | Format |
-| --- | --- | --- | --- | --- | --- |
-| ML coding · Python | ★★★★☆ | Medium | MLE · RS · RE | data-cleaning, label-noise, evaluation, numpy | 3 parts |
+| Type | Priority | Difficulty | Roles | Topics | Format | Round |
+| --- | --- | --- | --- | --- | --- | --- |
+| ML data analysis · pandas | ★★★★☆ | Medium | MLE · RS · RE | label-noise, pandas, groupby, dawid-skene, f1, auroc | 3 parts / 60 min | Phone screen · Onsite |
 <!-- meta:end -->
 
 ## Problem
 
-`X_train` is a float array of shape `(2000, 60)`; its rows are training points in $\mathbb{R}^{60}$.
-`X_test` and `y_test`, of shape `(1000, 60)` and `(1000,)`, are a held-out test set whose true class is
-in `{0, 1, 2}`. The training points have no single trusted label. Instead, `annotations` is an integer
-array of shape `(2000, 6)`: `annotations[i, j]` is the class that annotator `j` assigned to sample `i`,
-or `-1` if annotator `j` did not label sample `i`. Every row has at least two entries that are not `-1`.
-A minority of the 6 annotators are unreliable on the samples they labeled: some label close to randomly,
-and some are systematically biased toward one class.
+The task is binary classification of $n = 2000$ training items with true classes in `{0, 1}`, about 16%
+of them 1. The true classes of the training items are not given, and no item has an expert label.
+Instead, $A = 20$ crowd annotators labelled them, each item by 3 to 5 distinct annotators. The data
+comes as three pandas DataFrames:
+
+- `features`: one row per training item, columns `item_id` (0 to 1999) and `x0` to `x9`;
+- `labels`: one row per label, in *long form*, columns `item_id`, `annotator_id` (such as `"a07"`) and
+  `label` in `{0, 1}`; it has $L$ rows, about 8000, and no (item, annotator) pair twice;
+- `test`: 2000 held-out items, columns `x0` to `x9` and their true class `label`.
+
+The annotators fall into quality tiers that are not given: most label well or fairly well, some label at
+random, and some answer 0 almost every time. The model is given and is used as a black box:
+`train_and_eval(train, features, test)` takes a training set with one row per training example, columns
+`item_id`, `label` and optionally `weight` (the same item may appear in several rows), joins the
+features, fits a logistic regression and returns its accuracy, precision, recall and F1 score on the test
+set at the cut 0.5, and its AUROC. The task is to improve the returned metrics by changing only the
+training set.
 
 ```python
 import numpy as np
-from sklearn.datasets import make_classification
+import pandas as pd
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import accuracy_score
+from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score, roc_auc_score
 
-N_TRAIN, N_TEST, N_FEATURES, N_CLASSES, N_ANNOTATORS = 2000, 1000, 60, 3, 6
+N_TRAIN, N_TEST, N_FEATURES, N_ANNOTATORS = 2000, 2000, 10, 20
+FEATURE_COLS = [f"x{k}" for k in range(N_FEATURES)]
 
 
 def make_dataset(seed):
-    """Returns (X_train, y_train_true, X_test, y_test, annotations), built deterministically from seed.
-    y_train_true, shape (2000,), is the ground-truth class of every training point: use it only to
-    check your answer to Part 1, never to build a training label. annotations, shape (2000, 6), has
-    entries in {-1, 0, 1, 2}."""
+    """Returns (features, labels, test, truth), built deterministically from seed.
+    features: one row per training item, columns item_id, x0..x9. labels: one row per (item, annotator)
+    label, columns item_id, annotator_id, label. test: columns x0..x9, label. truth: the hidden true
+    class of every training item and the hidden tier of every annotator; use it only to check an
+    answer, never to build a label."""
     rng = np.random.default_rng(seed)
-    X, y = make_classification(n_samples=N_TRAIN + N_TEST, n_features=N_FEATURES, n_informative=40,
-                                n_redundant=10, n_classes=N_CLASSES, n_clusters_per_class=2,
-                                class_sep=1.6, flip_y=0.01, random_state=seed)
-    X_train, X_test = X[:N_TRAIN], X[N_TRAIN:]
-    y_train, y_test = y[:N_TRAIN], y[N_TRAIN:]
+    X = rng.normal(size=(N_TRAIN + N_TEST, N_FEATURES))
+    direction = rng.normal(size=N_FEATURES)
+    direction /= np.linalg.norm(direction)
+    y = (rng.random(N_TRAIN + N_TEST) < 1 / (1 + np.exp(-6 * (X @ direction - 1.05)))).astype(int)  # (n_total,), about 16% are 1
+    features = pd.DataFrame(X[:N_TRAIN], columns=FEATURE_COLS)
+    features.insert(0, "item_id", np.arange(N_TRAIN))
+    test = pd.DataFrame(X[N_TRAIN:], columns=FEATURE_COLS).assign(label=y[N_TRAIN:])
+    y_train = y[:N_TRAIN]
 
-    annotations = np.full((N_TRAIN, N_ANNOTATORS), -1)
+    # four tiers of annotators; the bad ones label twice as many items
+    tier = rng.permutation(["good"] * 8 + ["mid"] * 7 + ["random"] * 3 + ["lazy"] * 2)
+    annotator_ids = np.array([f"a{j:02d}" for j in range(N_ANNOTATORS)])
+    volume = np.where(np.isin(tier, ["random", "lazy"]), 2.0, 1.0)
+    item, ann = [], []
     for i in range(N_TRAIN):
-        k = rng.integers(2, 5)                                    # 2 to 4 annotators label this sample
-        for j in rng.choice(N_ANNOTATORS, size=int(k), replace=False):
-            if j == 4:                                             # NOTE: ignores X_train and y_train entirely
-                annotations[i, j] = rng.integers(0, N_CLASSES)
-            elif j == 5:                                           # NOTE: systematically biased, not noisy
-                annotations[i, j] = 0
-            elif rng.random() < 0.92:
-                annotations[i, j] = y_train[i]
-            else:
-                others = [c for c in range(N_CLASSES) if c != y_train[i]]
-                annotations[i, j] = rng.choice(others)
-    return X_train, y_train, X_test, y_test, annotations
+        chosen = rng.choice(N_ANNOTATORS, size=rng.integers(3, 6), replace=False, p=volume / volume.sum())
+        item += [i] * len(chosen)
+        ann += list(chosen)
+    item, ann = np.array(item), np.array(ann)
+    true_class, t, u = y_train[item], tier[ann], rng.random(len(item))
+    flip = np.select([t == "good", t == "mid"], [0.08, np.where(true_class == 1, 0.35, 0.12)], 0.0)
+    label = np.where(u < flip, 1 - true_class, true_class)  # good: 8% wrong, mid: 35% of the 1s and 12% of the 0s wrong
+    label = np.where(t == "random", (u < 0.5).astype(int), label)  # random: a coin
+    label = np.where(t == "lazy", (u < 0.03).astype(int), label)  # lazy: almost always 0
+    labels = pd.DataFrame({"item_id": item, "annotator_id": annotator_ids[ann], "label": label})
+    truth = {"y_train": pd.Series(y_train, name="label"), "tier": pd.Series(tier, index=annotator_ids)}
+    return features, labels, test, truth
+
+
+def train_and_eval(train: pd.DataFrame, features: pd.DataFrame, test: pd.DataFrame) -> dict[str, float]:
+    """Given. train: one row per training example, columns item_id, label and optionally weight
+    (an item may appear in several rows). Fits a logistic regression on the features of the items and
+    returns its metrics on the test set, at the cut 0.5 except for auroc."""
+    data = train.merge(features, on="item_id", how="left", validate="many_to_one")
+    weight = data["weight"].to_numpy() if "weight" in data else None
+    clf = LogisticRegression(max_iter=1000).fit(data[FEATURE_COLS].to_numpy(), data["label"].to_numpy(),
+                                                sample_weight=weight)
+    prob = clf.predict_proba(test[FEATURE_COLS].to_numpy())[:, 1]
+    pred = (prob >= 0.5).astype(int)
+    y = test["label"].to_numpy()
+    return {"accuracy": accuracy_score(y, pred), "precision": precision_score(y, pred, zero_division=0.0),
+            "recall": recall_score(y, pred), "f1": f1_score(y, pred), "auroc": roc_auc_score(y, prob)}
 ```
 
-Build a pipeline that turns `annotations` into training labels and a classifier, in three parts.
+Against true classes, hard predictions give *true positives* (TP: class 1, predicted 1), *false
+positives* (FP: class 0, predicted 1) and *false negatives* (FN: class 1, predicted 0). The *precision*
+is TP / (TP + FP), the *recall* is TP / (TP + FN), and the *F1 score* is their harmonic mean,
+2 TP / (2 TP + FP + FN). The *AUROC* is the probability that a random item of class 1 gets a higher
+predicted probability than a random item of class 0, ties counting one half.
 
-### Part 1 — Aggregating votes and scoring annotators
-
-**(a)** Implement `aggregate_labels(annotations, n_classes, weights=None)`. For each sample, sum the
-weight of every annotator who labeled it into that annotator's chosen class (weight `1.0` for every
-annotator when `weights` is `None`), and predict the class with the highest total. Break ties by the
-smaller class index. A sample nobody labeled — or one where every annotator who labeled it has weight
-`0` — has no prediction.
-
-```py
-def aggregate_labels(annotations: np.ndarray, n_classes: int,
-                      weights: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
-    """annotations: (n, A) int, -1 for missing. weights: (A,) or None (all-ones).
-    Returns (labels, has_label): labels[i] is the predicted class (arbitrary if has_label[i] is False),
-    has_label[i] is False iff sample i got no label with positive total weight."""
-```
-
-**(b)** Implement `annotator_reliability(annotations, n_classes)`: for annotator `j`, the *reliability
-score* is the fraction of the samples it labeled on which its label agrees with `aggregate_labels` of
-every *other* annotator (unweighted). A sample fewer than one other annotator labeled does not count
-towards `j`'s score.
-
-```py
-def annotator_reliability(annotations: np.ndarray, n_classes: int) -> np.ndarray:
-    """Returns r of shape (A,), each entry in [0, 1]."""
-```
-
-**(c)** Implement `flag_bad_annotators(r)`: flag annotator `j` when its score is more than one standard
-deviation below the mean of all `A` scores.
-
-```py
-def flag_bad_annotators(r: np.ndarray) -> np.ndarray:
-    """r: (A,). Returns a boolean array of shape (A,), True where the annotator is flagged."""
-```
-
-Example, `n_classes = 2`, 7 samples and 4 annotators (`-1` = not labeled):
+The examples use this table of 6 items and 4 annotators, shown wide; `labels` holds it as 20 rows.
 
 ```text
-ann0 ann1 ann2 ann3
- 0    0    0    1
- 1    1    1    1
- 0    0    1    1
- 0    0    0    1
- 1    0    0    1
- 1    1    1    1
- 0   -1    1    1
+item    a   b   c   d
+  0     1   1   1   0
+  1     0   0   1   0
+  2     1   1   -   0
+  3     0   -   0   0
+  4     -   1   0   0
+  5     0   0   -   0
 ```
 
-`annotator_reliability` returns approximately `[0.57, 0.67, 0.57, 0.29]`, and `flag_bad_annotators`
-flags only annotator 3. `aggregate_labels` on the full matrix returns `[0, 1, 0, 0, 0, 1, 1]`.
+### Part 1 — Explore the labels and score every annotator without gold labels
 
-### Part 2 — Filter and retrain
+**(a)** Summarise every annotator: the number of labels it gave and the fraction of them that are 1.
 
-Drop the columns of the annotators flagged in Part 1, aggregate the remaining columns with
-`aggregate_labels`, and discard the rows left with no label. Train
-`sklearn.linear_model.LogisticRegression(max_iter=2000)` on the surviving `(X_train, label)` pairs and
-score it on `(X_test, y_test)`. Compare against a baseline trained the same way on the labels aggregated
-from *all* six annotators, unfiltered.
+**(b)** Score every annotator by its agreement with its peers. For a row (item $i$, annotator $j$,
+label $l$), the *peers* are the other labels of item $i$, and the *peer majority* is 1 if more than
+half of them are 1, 0 if fewer than half are; a row whose peers tie, or that has no peer, is left out.
+The *agreement* of $j$ is the fraction of its remaining rows on which $l$ equals the peer majority. The
+*balanced agreement* is the mean of two such fractions, one over the rows whose peer majority is 0 and
+one over those whose peer majority is 1; it is `nan` when one of the two is empty.
 
 ```py
-def fit_and_score(X_train: np.ndarray, labels: np.ndarray, has_label: np.ndarray,
-                   X_test: np.ndarray, y_test: np.ndarray) -> float:
-    """Fits LogisticRegression(max_iter=2000) on X_train[has_label], labels[has_label].
-    Returns its accuracy on (X_test, y_test)."""
+def annotator_summary(labels: pd.DataFrame) -> pd.DataFrame:
+    """labels: columns item_id, annotator_id, label. Returns one row per annotator, indexed by
+    annotator_id in sorted order, with columns n_labels and pos_rate (the fraction of its labels that are 1)."""
+
+def peer_agreement(labels: pd.DataFrame) -> pd.DataFrame:
+    """labels: columns item_id, annotator_id, label. Returns one row per annotator, indexed by
+    annotator_id in sorted order, with columns n_compared, agreement and balanced_agreement, nan where
+    undefined."""
 ```
 
-On the matrix above, dropping annotator 3 and re-aggregating the remaining three columns changes the
-label of the last sample from `1` to `0`.
+On the example, `annotator_summary` gives `n_labels` = (5, 5, 4, 6) and `pos_rate` = (0.4, 0.6, 0.5,
+0.0) for `a` to `d`, and `peer_agreement` gives:
 
-### Part 3 — Weighted voting without dropping samples
+| Annotator | `n_compared` | `agreement` | `balanced_agreement` |
+| --- | --- | --- | --- |
+| a | 4 | 1 | 1 |
+| b | 4 | 3/4 | (1 + 2/3) / 2 = 5/6 |
+| c | 3 | 2/3 | (1/2 + 1) / 2 = 3/4 |
+| d | 5 | 3/5 | (1 + 0) / 2 = 1/2 |
 
-Dropping an annotator also drops every sample whose winning label depended on that annotator's vote —
-with `d = 60` features that can leave too little training data. Reuse the reliability scores of Part 1
-instead: derive and implement a weight for each annotator so that
-`aggregate_labels(annotations, n_classes, weights=w)` down-weights an unreliable annotator's vote rather
-than discarding their samples, and compare its test accuracy and its number of labeled training samples
-against Part 2.
+For `d` on item 0, the peers `a`, `b`, `c` all say 1, so `d`'s 0 disagrees. On item 2, `a` has the
+peers `b` (1) and `d` (0), a tie, so that row of `a` is left out. `d` agrees on all three rows whose
+peer majority is 0 (items 1, 3 and 5) and on none of the two whose peer majority is 1 (items 0 and 2).
+
+### Part 2 — Clean the training set and compare with the baseline
+
+**(a)** Implement the majority vote: one row per item, label 1 if more than half of the item's labels
+are 1 and 0 if fewer than half are; an item whose labels tie is dropped.
+
+**(b)** Implement the cleaning: drop every annotator whose balanced agreement is below `min_balanced`
+(or `nan`), then take the majority vote of the remaining labels.
+
+**(c)** The *baseline* passes `labels` itself to `train_and_eval`, one training row per label. Compare
+it with the majority vote of all annotators and with the cleaned training set on the test set. Choose
+the metric to report, say why, and say how many training items each set keeps.
 
 ```py
-def reliability_weights(r: np.ndarray, n_classes: int) -> np.ndarray:
-    """r: (A,), values in [0, 1]. Returns weights of shape (A,), each >= 0."""
+def majority_vote(labels: pd.DataFrame) -> pd.DataFrame:
+    """labels: columns item_id, annotator_id, label. Returns one row per item that has a strict
+    majority, columns item_id and label, sorted by item_id."""
+
+def clean_labels(labels: pd.DataFrame, min_balanced: float = 0.6) -> pd.DataFrame:
+    """Drops every annotator whose balanced_agreement is below min_balanced or nan, then returns the
+    majority_vote of the remaining labels."""
 ```
 
-On the matrix above, `reliability_weights` returns approximately `[0.29, 0.69, 0.29, 0.0]`, and
-`aggregate_labels` with these weights on the full four-column matrix again predicts `0` for the last
-sample — without dropping annotator 3's column.
+On the example, `majority_vote` labels items 0 to 5 with `[1, 0, 1, 0, 0, 0]`; item 4 gets 0 from the
+labels 1, 0, 0. `clean_labels` drops `d`, whose balanced agreement is 1/2, and returns items 0, 1, 2, 3
+and 5 with `[1, 0, 1, 0, 0]`: item 4 is left with `b` (1) and `c` (0), a tie, and is dropped.
+
+### Part 3 — Estimate every annotator's confusion matrix with EM
+
+Model annotator $j$ by its *sensitivity* $\alpha_j = P(\text{label } 1 \mid y = 1)$ and its
+*specificity* $\beta_j = P(\text{label } 0 \mid y = 0)$, the labels as independent given the true
+class $y$, and the classes with prior $\pi = P(y = 1)$. The *evidence* of an item is the log likelihood
+ratio of its labels, $\log P(\text{labels} \mid y = 1) - \log P(\text{labels} \mid y = 0)$.
+
+**(a)** Compute the evidence of every item for given $\alpha_j$, $\beta_j$.
+
+**(b)** Implement the expectation–maximisation (EM) estimate of Dawid and Skene. Start from
+$p_i$ = the fraction of 1s among the labels of item $i$. Then repeat: estimate
+$\alpha_j = (\sum p_i l + 1) / (\sum p_i + 2)$ and
+$\beta_j = (\sum (1 - p_i)(1 - l) + 1) / (\sum (1 - p_i) + 2)$, the sums over the rows of $j$ with
+label $l$, and $\pi$ = the mean of the $p_i$; then set $p_i = P(y_i = 1 \mid \text{labels of } i)$.
+Stop when no $p_i$ moves by `tol` or more, or after `n_iter` rounds.
+
+**(c)** Build a training set with every item: label 1 where its evidence is positive, 0 otherwise, and
+weight $\lvert \tanh(e / 2) \rvert$ for the evidence $e$. Compare it with Part 2, and with labelling
+every item by $p_i > 0.5$ instead.
+
+```py
+def item_evidence(labels: pd.DataFrame, annotators: pd.DataFrame) -> pd.Series:
+    """labels: columns item_id, annotator_id, label. annotators: indexed by annotator_id, columns
+    sensitivity and specificity, each in (0, 1). Returns the evidence of every item, indexed by item_id."""
+
+def dawid_skene(labels: pd.DataFrame, n_iter: int = 200, tol: float = 1e-4
+                ) -> tuple[pd.DataFrame, pd.DataFrame, float]:
+    """labels: columns item_id, annotator_id, label. Returns (items, annotators, prior): items indexed by
+    item_id with columns evidence and posterior, annotators indexed by annotator_id with columns
+    sensitivity and specificity, prior the estimate of P(y = 1)."""
+
+def ds_training_set(labels: pd.DataFrame) -> pd.DataFrame:
+    """Returns one row per item, columns item_id, label = 1 if evidence > 0 else 0, and
+    weight = |tanh(evidence / 2)|, sorted by item_id."""
+```
+
+On the example, with $(\alpha, \beta)$ = (0.9, 0.9) for `a` and `b`, (0.6, 0.8) for `c` and
+(0.05, 0.95) for `d`, item 4 has the evidence $\log(0.9 / 0.1) + \log(0.4 / 0.8) + \log(0.95 / 0.95)
+= \log 9 - \log 2 \approx 1.50$: `b`'s 1 outweighs `c`'s 0, and `d`'s 0 counts for nothing. The six
+items get the evidence $2\log 9 + \log 3$, $\log 3 - 2\log 9$, $2\log 9$, $-\log 9 - \log 2$,
+$\log 9 - \log 2$ and $-2\log 9$, hence the labels `[1, 0, 1, 0, 1, 0]`.
 
 ## Reference solution
 
 <details>
 <summary>Show the reference solution</summary>
 
-Two points worth confirming with the interviewer: whether an annotator's reliability should be scored
-against the majority of every other annotator (assumed here) or against a trusted subset, and whether a
-flagged annotator's labels should be dropped by default or down-weighted by default.
+Two points worth confirming with the interviewer: which metric decides (F1 on class 1 here, see Part 2),
+and how much data may be dropped; Part 2 keeps about 91% of the items, Part 3 all of them.
 
 ### Part 1
 
-**(a)** A vote is a sum of weights per class, one addend per annotator who labeled the sample; the
-predicted class is the one with the largest sum, and `np.argmax` already breaks ties by the smallest
-index. `has_label` catches the two ways a sample can end up with no vote: nobody labeled it, or every
-annotator who did has weight `0`.
+**(a)** One `groupby` with named aggregations.
+
+**(b)** Leaving annotator $j$ out of its own reference matters: with three labels on an item, a majority
+that includes $j$ agrees with $j$ whenever one peer does. Per-item totals minus the row's own label give
+the peers' count for every row at once, with `transform`, instead of one pass per annotator.
+
+The balanced version is needed because the classes are imbalanced. An annotator that always says 0
+agrees with its peers on every item whose majority is 0, about 84% of them, which puts it among the good
+annotators on plain agreement. Its balanced agreement is 1/2, the level of a coin, whatever the class
+balance.
 
 ```python
-def aggregate_labels(annotations, n_classes, weights=None):
-    n, A = annotations.shape
-    if weights is None:
-        weights = np.ones(A)
-    scores = np.zeros((n, n_classes))
-    for j in range(A):
-        labeled = annotations[:, j] != -1
-        scores[labeled, annotations[labeled, j]] += weights[j]
-    has_label = scores.sum(axis=1) > 0
-    labels = np.argmax(scores, axis=1)               # NOTE: argmax keeps the FIRST max -> ties go to class 0
-    return labels, has_label
+def annotator_summary(labels: pd.DataFrame) -> pd.DataFrame:
+    """labels: columns item_id, annotator_id, label. Returns one row per annotator, indexed by
+    annotator_id in sorted order, with columns n_labels and pos_rate (the fraction of its labels that are 1)."""
+    return labels.groupby("annotator_id")["label"].agg(n_labels="size", pos_rate="mean")  # (L, 3) => (A, 2)
+
+
+def peer_agreement(labels: pd.DataFrame) -> pd.DataFrame:
+    """labels: columns item_id, annotator_id, label. Returns one row per annotator, indexed by
+    annotator_id in sorted order, with columns n_compared, agreement and balanced_agreement, nan where
+    undefined."""
+    # the peers of a row are the other labels of its item, so we take the item's totals
+    # and subtract the row's own label instead of looping over annotators
+    per_item = labels.groupby("item_id")["label"]
+    n_peers = per_item.transform("size") - 1  # (L,)
+    peer_ones = per_item.transform("sum") - labels["label"]  # (L,), warning: without the subtraction j votes with its peers
+    # 2 * ones - n_peers is > 0 for a peer majority of 1, < 0 for one of 0, and 0 for a tie or no peer
+    margin = 2 * peer_ones - n_peers  # (L,)
+    rows = labels[margin != 0].assign(peer=(margin[margin != 0] > 0).astype(int))  # (L', 4)
+    rows["agree"] = rows["label"] == rows["peer"]  # (L',)
+    out = rows.groupby("annotator_id")["agree"].agg(n_compared="size", agreement="mean")  # (A, 2)
+    # balanced: the agreement on the rows the peers call 0 and on those they call 1, averaged
+    per_class = rows.groupby(["annotator_id", "peer"])["agree"].mean().unstack().reindex(columns=[0, 1])  # (A, 2)
+    out["balanced_agreement"] = per_class.mean(axis=1, skipna=False)  # warning: plain agreement rewards always saying 0
+    return out.reindex(sorted(labels["annotator_id"].unique()))  # an annotator never compared gets nan
 ```
 
-**(b)** An annotator is compared against the majority of the *others*, never one that includes its own
-vote — with as few as two voters on a sample, folding an annotator's vote into its own reference majority
-would let it "agree with itself" and inflate the score.
-
-```python
-def annotator_reliability(annotations, n_classes):
-    n, A = annotations.shape
-    r = np.zeros(A)
-    for j in range(A):
-        peers = np.delete(annotations, j, axis=1)
-        majority, has_majority = aggregate_labels(peers, n_classes)
-        labeled_by_j = annotations[:, j] != -1
-        mask = labeled_by_j & has_majority
-        r[j] = np.mean(annotations[mask, j] == majority[mask]) if mask.any() else 0.0
-    return r
-```
-
-**(c)** A fixed cutoff such as `0.5` would need retuning for a different number of classes; scoring
-against the annotator pool's own mean and spread does not.
-
-```python
-def flag_bad_annotators(r):
-    return r < r.mean() - r.std()
-```
-
-At `seed=7`, `annotator_reliability` returns approximately `[0.67, 0.66, 0.66, 0.67, 0.35, 0.40]` and
-`flag_bad_annotators` flags exactly annotators 4 and 5 — the two built into `make_dataset` above. This
-holds for every seed checked below.
+At `seed=0`, the 8035 labels split into 3 to 5 per item. The three random annotators have `pos_rate`
+≈ 0.5 and the two lazy ones ≈ 0.03, against about 0.2 for the others, so the summary alone already
+singles them out. On plain agreement, the lazy annotators `a07` and `a11` score 0.81 and 0.85, inside the
+range of the mid annotators (0.78 to 0.85) and close to the good ones (0.83 to 0.88); on balanced
+agreement, the five bad annotators lie between 0.49 and 0.54 and all the others above 0.65.
 
 ### Part 2
 
 ```python
-def fit_and_score(X_train, labels, has_label, X_test, y_test):
-    clf = LogisticRegression(max_iter=2000)
-    clf.fit(X_train[has_label], labels[has_label])
-    return accuracy_score(y_test, clf.predict(X_test))
+def majority_vote(labels: pd.DataFrame) -> pd.DataFrame:
+    """labels: columns item_id, annotator_id, label. Returns one row per item that has a strict
+    majority, columns item_id and label, sorted by item_id."""
+    frac_ones = labels.groupby("item_id")["label"].mean()  # (n,)
+    frac_ones = frac_ones[frac_ones != 0.5]  # (n',), warning: a tie is not a label, we drop the item
+    return (frac_ones > 0.5).astype(int).rename("label").reset_index()  # (n', 2)
+
+
+def clean_labels(labels: pd.DataFrame, min_balanced: float = 0.6) -> pd.DataFrame:
+    """Drops every annotator whose balanced_agreement is below min_balanced or nan, then returns the
+    majority_vote of the remaining labels."""
+    score = peer_agreement(labels)["balanced_agreement"]  # (A,)
+    keep = score.index[score >= min_balanced]  # nan >= x is False, so an annotator never compared is dropped
+    return majority_vote(labels[labels["annotator_id"].isin(keep)])
 ```
 
-At `seed=7`, the baseline (majority vote over all six annotators) reaches `0.72` test accuracy; after
-dropping annotators 4 and 5 and re-aggregating, the filtered classifier reaches `0.86`, trained on 1954
-of the 2000 samples — the other 46 lost every one of their annotators once the flagged columns were
-removed. Every one of the annotators dropped by that pruning genuinely was one of the two implanted as
-unreliable, so no informative vote was thrown away with them; the improvement comes only from removing
-noise, never from removing signal.
+**Which metric.** About 17% of the test items are 1, so predicting 0 everywhere already has accuracy
+0.83: accuracy hides how many 1s are found. F1 on class 1 does not move with the many easy negatives,
+and precision and recall show which side a change helps. AUROC does not depend on the cut, and the cut is
+what this label noise moves, so the AUROC barely changes (see the table).
+
+```python
+features, labels, test, truth = make_dataset(0)
+results = pd.DataFrame({
+    "raw rows": train_and_eval(labels, features, test),
+    "majority vote": train_and_eval(majority_vote(labels), features, test),
+    "cleaned": train_and_eval(clean_labels(labels), features, test),
+}).T  # (3, 5)
+```
+
+At `seed=0`; the last three columns use the true training classes, which only a synthetic set has:
+$\rho_0$ is the fraction of class-0 rows labelled 1 and $\rho_1$ the fraction of class-1 rows labelled 0.
+
+| Training set | Rows | Accuracy | Precision | Recall | F1 | AUROC | $\rho_0$ | $\rho_1$ | Cut $c$ |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| raw rows (baseline) | 8035 | 0.852 | 1.000 | 0.142 | 0.249 | 0.979 | 0.18 | 0.38 | 0.73 |
+| majority vote | 1910 | 0.886 | 0.992 | 0.340 | 0.506 | 0.981 | 0.05 | 0.29 | 0.68 |
+| cleaned | 1822 | 0.932 | 0.948 | 0.642 | 0.766 | 0.981 | 0.03 | 0.10 | 0.54 |
+
+Cleaning drops the five bad annotators and raises F1 from 0.25 to 0.77, keeping 1822 of the 2000 items:
+the other 178 had only bad labels or a tie among the labels that remain. The AUROC stays at 0.98 throughout.
+
+The reason is in the noise. When the label errors depend only on the true class, the probability of a
+label 1 at $x$ is
+
+$$P(\tilde y = 1 \mid x) = (1 - \rho_1)\\, \eta(x) + \rho_0\\, (1 - \eta(x)) = \rho_0 + (1 - \rho_0 - \rho_1)\\, \eta(x), \qquad \eta(x) = P(y = 1 \mid x).$$
+
+It is an increasing function of $\eta$ whenever $\rho_0 + \rho_1 < 1$, so the order of the items, and
+with it the AUROC, does not change. What changes is the cut: a classifier that learns
+$P(\tilde y = 1 \mid x)$ and predicts 1 above 1/2 predicts 1 where
+$\eta(x) \ge c = (1/2 - \rho_0) / (1 - \rho_0 - \rho_1)$, which is 1/2 exactly when $\rho_0 = \rho_1$.
+On the raw rows the lazy and mid annotators miss many 1s, $\rho_1 = 0.38 > \rho_0 = 0.18$, so the model
+predicts 1 only above $\eta \approx 0.73$: precision 1, recall 0.14. Cleaning works here by bringing the
+two flip rates down and closer together.
 
 ### Part 3
 
-Model annotator $j$ as a noisy channel: given the true class $c$, it reports $c$ with probability $r_j$
-and each other class with probability $(1 - r_j) / (K - 1)$, where $K$ is `n_classes` — the same one
-shared error rate for annotator $j$ that Part 1 estimates, standing in for a full confusion matrix. For
-a sample with voters $V_i$ and candidate true class $c$, the log-likelihood of the votes it received is
+**(a)** A label 1 has the probability $\alpha_j$ under $y = 1$ and $1 - \beta_j$ under $y = 0$, and a
+label 0 has $1 - \alpha_j$ and $\beta_j$. The labels are independent given $y$, so their log
+likelihood ratios add up over the rows of the item:
 
-$$L_i(c) = \sum_{j \in V_i} \Bigl( \mathbb{1}[\ell_{ij} = c] \log r_j
-         + \mathbb{1}[\ell_{ij} \ne c] \log \frac{1 - r_j}{K - 1} \Bigr) .$$
+$$e_i = \sum\_{j \\,:\\, l\_{ij} = 1} \log \frac{\alpha_j}{1 - \beta_j} + \sum\_{j \\,:\\, l\_{ij} = 0} \log \frac{1 - \alpha_j}{\beta_j} .$$
 
-Writing $\mathbb{1}[\ell_{ij} \ne c] = 1 - \mathbb{1}[\ell_{ij} = c]$ splits this into a term that does
-not depend on $c$ and one that does:
+Both terms are 0 exactly when $\alpha_j + \beta_j = 1$, so an annotator whose label does not depend on
+the class (a coin, or always 0) adds nothing to any item.
 
-$$L_i(c) = \sum_{j \in V_i} \log \frac{1 - r_j}{K - 1}
-         + \sum_{j \in V_i} \mathbb{1}[\ell_{ij} = c] \Bigl( \log r_j - \log \frac{1 - r_j}{K - 1} \Bigr) .$$
+**(b)** By Bayes' rule $\log(p_i / (1 - p_i)) = \log(\pi / (1 - \pi)) + e_i$, the E-step. Given the
+$p_i$, the expected number of class-1 rows of $j$ is $\sum p_i$ and the expected number of those it
+labels 1 is $\sum p_i l$, so the likelihood is largest at their ratio: that, with $\beta_j$ and $\pi$
+the same way, is the M-step. The add-one smoothing keeps both in $(0, 1)$, where the logarithms are
+finite.
 
-The first sum is the same for every $c$, so it drops out of the arg max, leaving exactly the weighted
-vote of `aggregate_labels`, with
-
-$$w_j = \log \frac{r_j (K - 1)}{1 - r_j} .$$
-
-This is a single, non-iterative pass of the same idea behind the Dawid–Skene EM algorithm: it reuses the
-$r_j$ that Part 1 already estimated instead of alternating between confusion matrices and soft labels.
+**(c)** The training label cuts the evidence at 0, not the posterior at 1/2. The cut at 0 is the
+decision with equal priors, which minimises $\rho_0 + \rho_1$ rather than the overall label error, and
+keeps the two close together; the classifier learns the base rate by itself. The posterior adds
+$\log(\pi / (1 - \pi)) \approx -1.6$ to every item, so the borderline items go to 0, $\rho_1$ grows,
+and the cut of Part 2 moves up again. The weight lets an item whose labels leave it near even odds
+count less than a clear one, without dropping it.
 
 ```python
-def reliability_weights(r, n_classes):
-    r = np.clip(r, 1e-2, 1 - 1e-2)                    # NOTE: avoids log(0) at r == 0 or r == 1
-    w = np.log(r * (n_classes - 1) / (1 - r))
-    return np.clip(w, 0.0, None)                      # NOTE: chance-level or worse -> weight 0, not a negative vote
+def item_evidence(labels: pd.DataFrame, annotators: pd.DataFrame) -> pd.Series:
+    """labels: columns item_id, annotator_id, label. annotators: indexed by annotator_id, columns
+    sensitivity and specificity, each in (0, 1). Returns the evidence of every item, indexed by item_id."""
+    # a label 1 has prob alpha under y = 1 and 1 - beta under y = 0, a label 0 has 1 - alpha and beta,
+    # so its log likelihood ratio is log(alpha / (1 - beta)) or log((1 - alpha) / beta), and the labels add up
+    alpha = labels["annotator_id"].map(annotators["sensitivity"])  # (A,) => (L,)
+    beta = labels["annotator_id"].map(annotators["specificity"])  # (L,)
+    log_lr = np.where(labels["label"] == 1, np.log(alpha / (1 - beta)), np.log((1 - alpha) / beta))  # (L,)
+    return pd.Series(log_lr, index=labels.index).groupby(labels["item_id"]).sum()  # (L,) => (n,)
+
+
+def dawid_skene(labels: pd.DataFrame, n_iter: int = 200, tol: float = 1e-4
+                ) -> tuple[pd.DataFrame, pd.DataFrame, float]:
+    """labels: columns item_id, annotator_id, label. Returns (items, annotators, prior): items indexed by
+    item_id with columns evidence and posterior, annotators indexed by annotator_id with columns
+    sensitivity and specificity, prior the estimate of P(y = 1)."""
+    # m-step: alpha_j = sum p_i * label / sum p_i and beta_j = sum (1 - p_i) * (1 - label) / sum (1 - p_i)
+    # over the rows of j, with p_i = P(y_i = 1 | labels of i), and prior = mean of p_i
+    # e-step: log(p_i / (1 - p_i)) = log(prior / (1 - prior)) + evidence_i
+    posterior = labels.groupby("item_id")["label"].mean()  # (n,), we start from the soft majority vote
+    for _ in range(n_iter):
+        # m-step, the expected confusion counts of every annotator
+        p = labels["item_id"].map(posterior)  # (n,) => (L,)
+        rows = labels.assign(p=p, q=1 - p, tp=p * labels["label"], tn=(1 - p) * (1 - labels["label"]))  # (L, 7)
+        sums = rows.groupby("annotator_id")[["p", "q", "tp", "tn"]].sum()  # (A, 4)
+        annotators = pd.DataFrame({"sensitivity": (sums["tp"] + 1) / (sums["p"] + 2),   # warning: add-one, or a lazy
+                                   "specificity": (sums["tn"] + 1) / (sums["q"] + 2)})  # annotator gives log(0)
+        prior = posterior.mean()
+        # e-step
+        evidence = item_evidence(labels, annotators)  # (n,)
+        new_posterior = 1 / (1 + np.exp(-(evidence + np.log(prior / (1 - prior)))))  # (n,)
+        change = np.max(np.abs(new_posterior - posterior))
+        posterior = new_posterior
+        if change < tol:
+            break
+    return pd.DataFrame({"evidence": evidence, "posterior": posterior}), annotators, prior  # (n, 2), (A, 2)
+
+
+def ds_training_set(labels: pd.DataFrame) -> pd.DataFrame:
+    """Returns one row per item, columns item_id, label = 1 if evidence > 0 else 0, and
+    weight = |tanh(evidence / 2)|, sorted by item_id."""
+    # we cut the evidence at 0, not the posterior at 0.5: the classifier learns the base rate itself,
+    # and the cut at 0 keeps the two flip rates small together rather than the overall label error
+    # |tanh(e / 2)| = |2 * sigmoid(e) - 1| is 0 for an item its labels leave at even odds, near 1 for a clear one
+    items, _, _ = dawid_skene(labels)
+    evidence = items["evidence"]  # (n,)
+    return pd.DataFrame({"item_id": evidence.index, "label": (evidence > 0).astype(int).to_numpy(),
+                         "weight": np.abs(np.tanh(evidence / 2)).to_numpy()})  # (n, 3)
 ```
 
-At `seed=7` the weights are approximately `[1.42, 1.34, 1.38, 1.42, 0.09, 0.28]`: annotator 4 (the
-uniform guesser) is worth almost nothing, and annotator 5 (biased to class 0) still carries a small
-positive weight, since one fixed answer is occasionally right by chance. Aggregating with these weights
-keeps all 2000 samples labeled — no vote total is ever driven to exactly `0` here — and the resulting
-classifier reaches `0.88` test accuracy, slightly above the `0.86` of Part 2, without giving up any
-training data.
+At `seed=0` EM puts the prior at 0.172 (the true training rate is 0.159). The two lazy annotators get
+a sensitivity of 0.04 and a specificity of about 0.96, the three random ones about 0.5 and 0.5, so all
+five have $\alpha + \beta - 1$ near 0 and drop out by themselves, with no cut on any score. On the
+same test set:
+
+| Training set | Rows | Accuracy | Precision | Recall | F1 | AUROC | $\rho_0$ | $\rho_1$ | Cut $c$ |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| cleaned (Part 2) | 1822 | 0.932 | 0.948 | 0.642 | 0.766 | 0.981 | 0.03 | 0.10 | 0.54 |
+| `ds_training_set` | 2000 | 0.942 | 0.907 | 0.735 | 0.812 | 0.981 | 0.10 | 0.10 | 0.50 |
+| posterior > 0.5 | 2000 | 0.920 | 0.969 | 0.552 | 0.704 | 0.981 | 0.03 | 0.20 | 0.61 |
+
+The EM training set keeps all 2000 items and reaches F1 0.81; without the weights it reaches 0.78,
+and the true training classes themselves give 0.82. On every seed checked below the order is the same:
+raw rows < majority vote < cleaned < EM.
 
 ### Follow-ups
 
-- Majority vote itself can fail on a single sample when most of the annotators who happened to label it
-  are unreliable, independently of how well Part 1 scores the *annotators*; wider per-sample coverage
-  makes this rarer but never rules it out.
-- Running the E/M steps of Dawid–Skene to convergence, instead of stopping at this one-shot version,
-  lets each annotator have a full confusion matrix (different error rates per true class) rather than a
-  single shared $r_j$.
-- The reliability score here treats annotators independently; two annotators who share the same bias
-  reinforce rather than catch each other. A pairwise annotator-by-annotator agreement matrix (or Cohen's
-  kappa between each pair) surfaces that kind of correlated error, which agreement-with-the-majority alone
-  cannot.
+- With a few expert-labelled items, replace the peer majority of Part 1 by the expert label, and start
+  EM from those items with their $p_i$ held at 0 or 1.
+- When the annotators give confidence scores instead of hard labels, the AUROC of each annotator against
+  its peer majority separates a miscalibrated annotator (good order, wrong cut: re-threshold it) from a
+  random one (AUROC near 1/2: drop it).
+- On a handful of items EM can collapse to one class, the prior running to 0 or 1; on the example it does.
+  Start from the majority vote and check that the prior is plausible.
+- Peer agreement and EM both assume independent errors. Two annotators who copy each other confirm
+  each other; a matrix of pairwise agreement, or Cohen's kappa per pair, exposes them.
+- The one-coin version of the model, $\alpha_j = \beta_j = r_j$, gives every annotator the weight
+  $\log(r_j / (1 - r_j))$ in a weighted vote; the two-coin version is needed here because the mid
+  annotators miss 1s far more often than 0s.
 
 <details>
 <summary>Checks (runnable)</summary>
 
 ```python
-toy = np.array([
-    [0, 0, 0, 1],
-    [1, 1, 1, 1],
-    [0, 0, 1, 1],
-    [0, 0, 0, 1],
-    [1, 0, 0, 1],
-    [1, 1, 1, 1],
-    [0, -1, 1, 1],
-])
-r_toy = annotator_reliability(toy, 2)
-bad_toy = flag_bad_annotators(r_toy)
-full_labels, _ = aggregate_labels(toy, 2)
-filt_labels, _ = aggregate_labels(toy[:, ~bad_toy], 2)
-w_toy = reliability_weights(r_toy, 2)
-w_labels, _ = aggregate_labels(toy, 2, weights=w_toy)
+import math
 
-assert np.round(r_toy, 2).tolist() == [0.57, 0.67, 0.57, 0.29]
-assert bad_toy.tolist() == [False, False, False, True]
-assert full_labels.tolist() == [0, 1, 0, 0, 0, 1, 1]         # at the last row, annotator 3 tips 1-1 into a 2-1 win
-assert filt_labels.tolist() == [0, 1, 0, 0, 0, 1, 0]         # dropping annotator 3 flips it back to a 1-1 tie -> 0
-assert np.round(w_toy, 2).tolist() == [0.29, 0.69, 0.29, 0.0]
-assert w_labels.tolist() == filt_labels.tolist()             # weighting recovers the same fix, no rows dropped
+toy = pd.DataFrame([
+    (0, "a", 1), (0, "b", 1), (0, "c", 1), (0, "d", 0),
+    (1, "a", 0), (1, "b", 0), (1, "c", 1), (1, "d", 0),
+    (2, "a", 1), (2, "b", 1), (2, "d", 0),
+    (3, "a", 0), (3, "c", 0), (3, "d", 0),
+    (4, "b", 1), (4, "c", 0), (4, "d", 0),
+    (5, "a", 0), (5, "b", 0), (5, "d", 0),
+], columns=["item_id", "annotator_id", "label"])
 
-for seed in range(10):
-    X_train, y_train_true, X_test, y_test, annotations = make_dataset(seed=seed)
-    r = annotator_reliability(annotations, N_CLASSES)
-    bad = flag_bad_annotators(r)
-    assert np.where(bad)[0].tolist() == [4, 5]                # the two implanted bad annotators, every seed
+# part 1 on the example
+summary = annotator_summary(toy)
+assert summary["n_labels"].tolist() == [5, 5, 4, 6] and np.allclose(summary["pos_rate"], [0.4, 0.6, 0.5, 0.0])
+agreement = peer_agreement(toy)
+assert agreement.index.tolist() == ["a", "b", "c", "d"] and agreement["n_compared"].tolist() == [4, 4, 3, 5]
+assert np.allclose(agreement["agreement"], [1, 3 / 4, 2 / 3, 3 / 5])
+assert np.allclose(agreement["balanced_agreement"], [1, 5 / 6, 3 / 4, 1 / 2])
 
-    base_labels, base_has = aggregate_labels(annotations, N_CLASSES)
-    base_acc = fit_and_score(X_train, base_labels, base_has, X_test, y_test)
+# part 2 on the example
+assert majority_vote(toy).values.tolist() == [[0, 1], [1, 0], [2, 1], [3, 0], [4, 0], [5, 0]]
+assert clean_labels(toy).values.tolist() == [[0, 1], [1, 0], [2, 1], [3, 0], [5, 0]]
 
-    filt_labels, filt_has = aggregate_labels(annotations[:, ~bad], N_CLASSES)
-    filt_acc = fit_and_score(X_train, filt_labels, filt_has, X_test, y_test)
+# part 3 on the example
+toy_annotators = pd.DataFrame({"sensitivity": [0.9, 0.9, 0.6, 0.05], "specificity": [0.9, 0.9, 0.8, 0.95]},
+                              index=["a", "b", "c", "d"])
+log9, log3, log2 = math.log(9), math.log(3), math.log(2)
+assert np.allclose(item_evidence(toy, toy_annotators),
+                   [2 * log9 + log3, log3 - 2 * log9, 2 * log9, -log9 - log2, log9 - log2, -2 * log9])
+assert ds_training_set(toy)["label"].tolist() == [0] * 6 and dawid_skene(toy)[2] < 0.01   # em collapses on 6 items
 
-    w = reliability_weights(r, N_CLASSES)
-    w_labels, w_has = aggregate_labels(annotations, N_CLASSES, weights=w)
-    weighted_acc = fit_and_score(X_train, w_labels, w_has, X_test, y_test)
 
-    assert filt_acc > base_acc                     # filtering beats the unfiltered baseline
-    assert weighted_acc > base_acc                  # so does weighting
-    assert filt_has.sum() < base_has.sum()          # filtering silently drops some samples
-    assert w_has.sum() == base_has.sum() == N_TRAIN # weighting never drops a sample here
+def peer_agreement_loops(labels):   # the definition, one row and one peer at a time
+    by_item = {}
+    for item, ann, lab in labels.itertuples(index=False):
+        by_item.setdefault(item, []).append((ann, lab))
+    agree = {}
+    for item, ann, lab in labels.itertuples(index=False):
+        peers = [l for a, l in by_item[item] if a != ann]
+        ones = sum(peers)
+        if 2 * ones == len(peers):
+            continue                                   # a tie, or no peer
+        agree.setdefault(ann, []).append((int(2 * ones > len(peers)), lab))
+    out = {}
+    for ann, pairs in agree.items():
+        raw = sum(p == l for p, l in pairs) / len(pairs)
+        per_class = [[p == l for p, l in pairs if p == k] for k in (0, 1)]
+        bal = sum(sum(c) / len(c) for c in per_class) / 2 if all(per_class) else math.nan
+        out[ann] = (len(pairs), raw, bal)
+    return out
+
+
+def majority_loops(labels):
+    votes = {}
+    for item, _, lab in labels.itertuples(index=False):
+        votes.setdefault(item, []).append(lab)
+    return [[item, int(2 * sum(v) > len(v))] for item, v in sorted(votes.items()) if 2 * sum(v) != len(v)]
+
+
+def dawid_skene_loops(labels, n_iter):   # the same em, with python loops and floats
+    rows = list(labels.itertuples(index=False))
+    items = sorted({r[0] for r in rows})
+    anns = sorted({r[1] for r in rows})
+    post = {i: np.mean([l for it, _, l in rows if it == i]) for i in items}
+    for _ in range(n_iter):
+        sens, spec = {}, {}
+        for a in anns:
+            mine = [(post[i], l) for i, aa, l in rows if aa == a]
+            sens[a] = (sum(p * l for p, l in mine) + 1) / (sum(p for p, _ in mine) + 2)
+            spec[a] = (sum((1 - p) * (1 - l) for p, l in mine) + 1) / (sum(1 - p for p, _ in mine) + 2)
+        prior = sum(post.values()) / len(items)
+        ev = {i: 0.0 for i in items}
+        for i, a, l in rows:
+            ev[i] += math.log(sens[a] / (1 - spec[a])) if l == 1 else math.log((1 - sens[a]) / spec[a])
+        post = {i: 1 / (1 + math.exp(-(ev[i] + math.log(prior / (1 - prior))))) for i in items}
+    return sens, spec, ev
+
+
+rng = np.random.default_rng(0)
+for _ in range(40):
+    n_rows = rng.integers(1, 40)
+    small = pd.DataFrame({"item_id": rng.integers(0, 8, size=n_rows),
+                          "annotator_id": rng.choice(list("pqrst"), size=n_rows),
+                          "label": rng.integers(0, 2, size=n_rows)}).drop_duplicates(["item_id", "annotator_id"])
+    got = peer_agreement(small)
+    want = peer_agreement_loops(small)
+    assert sorted(want) == got.dropna(subset=["n_compared"]).index.tolist()
+    for ann, (n, raw, bal) in want.items():
+        assert got.loc[ann, "n_compared"] == n and np.isclose(got.loc[ann, "agreement"], raw)
+        assert np.isclose(got.loc[ann, "balanced_agreement"], bal, equal_nan=True)
+    assert majority_vote(small).values.tolist() == majority_loops(small)
+    if small["label"].nunique() == 2:
+        items, annotators, _ = dawid_skene(small, n_iter=5, tol=0.0)
+        sens, spec, ev = dawid_skene_loops(small, n_iter=5)
+        assert np.allclose(annotators["sensitivity"], [sens[a] for a in annotators.index])
+        assert np.allclose(annotators["specificity"], [spec[a] for a in annotators.index])
+        assert np.allclose(items["evidence"], [ev[i] for i in items.index])
+
+# the pipelines on generated data
+for seed in range(5):
+    features, labels, test, truth = make_dataset(seed)
+    tier, y_train = truth["tier"], truth["y_train"]
+    bad = tier.index[tier.isin(["random", "lazy"])]
+    agreement = peer_agreement(labels)
+    flagged = agreement.index[agreement["balanced_agreement"] < 0.6]
+    assert set(bad) <= set(flagged) and not tier[flagged].eq("good").any()   # all bad dropped, no good one
+    lazy = tier.index[tier == "lazy"]
+    assert agreement.loc[lazy, "agreement"].min() > agreement.loc[tier.index[tier == "mid"], "agreement"].min()
+
+    cleaned = clean_labels(labels)
+    ds = ds_training_set(labels)
+    items, annotators, prior = dawid_skene(labels)
+    tilted = (items["posterior"] > 0.5).astype(int).rename("label").reset_index()
+    assert len(cleaned) > 0.85 * N_TRAIN and len(ds) == N_TRAIN
+    youden = annotators["sensitivity"] + annotators["specificity"] - 1
+    assert youden[bad].abs().max() < 0.25 and youden[tier == "good"].min() > 0.55
+    assert abs(prior - y_train.mean()) < 0.03
+
+    m = {name: train_and_eval(df, features, test) for name, df in
+         [("raw", labels), ("majority", majority_vote(labels)), ("cleaned", cleaned), ("ds", ds), ("tilted", tilted)]}
+    f1 = {k: v["f1"] for k, v in m.items()}
+    auroc = [v["auroc"] for v in m.values()]
+    assert f1["raw"] < f1["majority"] < f1["cleaned"] < f1["ds"]
+    assert f1["tilted"] < f1["ds"] - 0.05
+    assert max(auroc) - min(auroc) < 0.01                                 # the order barely moves
+    assert m["raw"]["accuracy"] > 1 - test["label"].mean()                 # even the worst beats all-zero by a little
+    if seed == 0:
+        assert len(labels) == 8035 and len(cleaned) == 1822 and len(majority_vote(labels)) == 1910
+        assert round(y_train.mean(), 3) == 0.159 and round(test["label"].mean(), 3) == 0.172
+        assert agreement.loc[bad, "balanced_agreement"].max() < 0.54 < 0.65 < agreement.drop(bad)["balanced_agreement"].min()
+        assert np.round(agreement.loc[lazy, "agreement"], 2).tolist() == [0.81, 0.85]
+        plain = agreement["agreement"].groupby(tier).agg(["min", "max"]).round(2)  # (4, 2)
+        assert plain.loc["mid"].tolist() == [0.78, 0.85] and plain.loc["good"].tolist() == [0.83, 0.88]
+        assert agreement.loc[bad, "balanced_agreement"].min() > 0.49
+        assert np.round(annotators.loc[lazy, "sensitivity"], 2).tolist() == [0.04, 0.04] and round(prior, 3) == 0.172
+        table = pd.DataFrame(m).T[["accuracy", "precision", "recall", "f1", "auroc"]].round(3)
+        assert table.values.tolist() == [[0.852, 1.0, 0.142, 0.249, 0.979], [0.886, 0.992, 0.34, 0.506, 0.981],
+                                         [0.932, 0.948, 0.642, 0.766, 0.981], [0.942, 0.907, 0.735, 0.812, 0.981],
+                                         [0.92, 0.969, 0.552, 0.704, 0.981]]
+        assert round(train_and_eval(ds.drop(columns="weight"), features, test)["f1"], 3) == 0.782
+        assert round(train_and_eval(y_train.rename_axis("item_id").reset_index(), features, test)["f1"], 3) == 0.82
+
+        def flip_rates(df):   # (rho0, rho1) against the hidden classes
+            t = y_train.loc[df["item_id"]].to_numpy()
+            return np.mean(df["label"].to_numpy()[t == 0]), np.mean(1 - df["label"].to_numpy()[t == 1])
+
+        rho = np.array([flip_rates(df) for df in (labels, majority_vote(labels), cleaned, ds, tilted)])  # (5, 2)
+        cut = (0.5 - rho[:, 0]) / (1 - rho[:, 0] - rho[:, 1])  # (5,)
+        assert np.round(rho, 2).tolist() == [[0.18, 0.38], [0.05, 0.29], [0.03, 0.1], [0.1, 0.1], [0.03, 0.2]]
+        assert np.round(cut, 2).tolist() == [0.73, 0.68, 0.54, 0.5, 0.61]
 ```
 
 </details>

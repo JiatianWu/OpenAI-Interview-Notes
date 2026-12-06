@@ -8,6 +8,6 @@ kind_zh: 编程 · 并发，Python
 roles: [SWE, MLE]
 topics: [concurrency, threading, fairness]
 difficulty: hard
-frequency: rare
+frequency: low
 format: 2 parts
 order: 25

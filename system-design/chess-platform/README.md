@@ -198,7 +198,7 @@ the design below is event-based.
 On a move stamped $t_{\text{recv}}$, with $r$ the mover's remaining time and $t_{\text{turn}}$
 (`turn_started_at_ms`) the start of the turn, the mover's new remaining time is
 
-$$r' = r - (t_{\text{recv}} - t_{\text{turn}}) + \text{inc}, \quad \text{only if } r - (t_{\text{recv}} - t_{\text{turn}}) > 0$$
+$$r' = r - (t\_{\text{recv}} - t\_{\text{turn}}) + \text{inc}, \quad \text{only if } r - (t\_{\text{recv}} - t\_{\text{turn}}) > 0$$
 
 so the increment is added after a completed move (a Fischer increment). If the difference is not
 positive, the move is rejected and the mover loses on time — a move that arrives after the flag fell
@@ -309,6 +309,13 @@ shard's pools from the `waiting` queue entries.
   relay above, which is sized and ordered for exactly two recipients.
 - A daily (multi-day) time control should not keep a game resident in memory for days: load it per
   move, and put its deadline in the durable table a scheduler polls.
+- A submitted move is a claim, so the game service validates it against the rules and never trusts the
+  client. It generates the legal moves of the side to move: how each piece moves and is blocked, no move
+  that leaves the mover's own king in check, castling (king and rook unmoved, squares between them empty,
+  king not in check and not crossing or landing on an attacked square), en passant (only on the move right
+  after a two-square pawn advance), and the promotion piece. A move is accepted only if `(from, to,
+  promotion)` is in that list, and an empty list is exactly checkmate (in check) or stalemate (not in check).
+  A maintained rules library does this, since hand-written validators fail on castling and en passant.
 
 <details>
 <summary>Estimate check (runnable)</summary>

@@ -16,10 +16,10 @@
 （special move）走到 `(i+2, j)`——特殊移动在整条路径里总共最多能用 `K` 次。落点在网格外的移动一律不合法；
 特别地，特殊移动永远不能从第 `N - 2` 行发起，因为那样会让 `i + 2` 落到 `N`，超出最后一行。路径在第一次到达第 `N - 1` 行时停止；
 当 `N = 1` 时，这一行就是起点本身，路径不走任何一步。记 $v_0, v_1, \dots, v_L$ 为按访问顺序排列的各格子的值
-（$v_0 = board[0][p]$，$v_L$ 是第 `N - 1` 行上的值）。路径的*基础分数*（base score）是
+（$`v_0 = board[0][p]`$，$`v_L`$ 是第 `N - 1` 行上的值）。路径的*基础分数*（base score）是
 $\sum_{t=0}^{L} v_t$。
 
-$N$ 和 $M$ 都至多为 $200$，$K$ 满足 $0 \le K \le N$，`board` 每个格子的整数绝对值至多为 $10^9$。
+$N$ 和 $M$ 都至多为 $200$，$`K`$ 满足 $0 \le K \le N$，`board` 每个格子的整数绝对值至多为 $10^9$。
 
 完成下面四个部分。
 
@@ -85,6 +85,20 @@ board = [[ 2,  5],
 （依次经过 `2, 0, 3`）和 `(0,0) -> (2,0)`（依次经过 `2, 3`，用了特殊移动）——所以
 `count_optimal_paths(board, 0, 1) == 2`。
 
+再给一个 $4 \times 4$ 的例子，同时覆盖 Part 1 到 Part 3：
+
+```text
+board = [[-5,  4, -3,  5],
+         [-5, -5, -1, -3],
+         [ 1, -4, -3, -5],
+         [-4, -6, -2,  9]]
+```
+
+`p = 2`、`K = 1`：`max_score(board, 2, 1) == 3`，`count_optimal_paths(board, 2, 1) == 2`。两条最优路径都用了特殊移动，
+但用在不同的行：`(0,2) -> (1,3) -> (3,3)`（依次经过 `-3, -3, 9`，从第 1 行跳到第 3 行）和
+`(0,2) -> (2,2) -> (3,3)`（依次经过 `-3, -3, 9`，从第 0 行跳到第 2 行）。由于 `(1,3) < (2,2)`，
+`optimal_path(board, 2, 1)` 返回第一条。当 `K = 0` 时最大分数只有 `2`，仅由
+`(0,2) -> (1,2) -> (2,2) -> (3,3)`（依次经过 `-3, -1, -3, 9`）这一条路径取得。
 ### Part 4 —— 奖励分
 
 在基础分数之上叠加两条奖励规则，都是针对格子被*访问*（visited）的先后顺序定义的——一次特殊移动同样会让
@@ -128,34 +142,48 @@ board = [[ 3,  1],
 ### Part 1
 
 设 $dp[i][j][k]$ 为从 $(i, j)$ 出发、到第 $N - 1$ 行结束、最多还能使用 $k$ 次特殊移动的路径，
-其基础分数的最大值。到了最后一行就无事可做：对所有 $j, k$，$dp[N-1][j][k] = board[N-1][j]$。
+其基础分数的最大值。到了最后一行就无事可做：对所有 $j, k$，$`dp[N-1][j][k] = board[N-1][j]`$。
 否则，路径的第一步决定了剩下的部分：
 
-$$dp[i][j][k] = board[i][j] + \max\Bigl(\{\, dp[i{+}1][j{+}\delta][k] : \delta \in \{-1,0,1\},\ 0 \le j{+}\delta < M \,\} \ \cup\ \{\, dp[i{+}2][j][k{-}1] : k \ge 1,\ i{+}2 \le N{-}1 \,\}\Bigr).$$
+$$dp[i][j][k] = board[i][j] + \max\Bigl(\\{\\, dp[i{+}1][j{+}\delta][k] : \delta \in \\{-1,0,1\\},\ 0 \le j{+}\delta \< M \\,\\} \ \cup\ \\{\\, dp[i{+}2][j][k{-}1] : k \ge 1,\ i{+}2 \le N{-}1 \\,\\}\Bigr).$$
 
 答案就是 $dp[0][p][K]$。状态共有 $N \cdot M \cdot (K+1)$ 个，每个状态的转移是 $O(1)$，所以时间和空间都是
 $O(N M K)$。
 
 ```python
-def _best_scores(board, K):
-    """dp[i][j][k]: max base score of a path from (i, j) to row N - 1, using at
+directions = [(1, -1), (1, 0), (1, 1)]  # the three steps, by increasing column
+
+
+def _next_states(r: int, c: int, k: int, rows: int, cols: int) -> list[tuple[int, int, int]]:
+    """The states (row, column, special moves left) one move away from (r, c, k), in ascending (row, column) order."""
+    moves = [(r+dr, c+dc, k) for dr, dc in directions if 0 <= c+dc < cols]
+    # warning: r+2 <= rows-1 excludes r == rows-2, where r+2 == rows is outside the grid
+    if k > 0 and r+2 <= rows-1:
+        moves.append((r+2, c, k-1))  # the special move always has the larger row, so it goes last
+    return moves
+
+
+def _best_scores(board: list[list[int]], K: int) -> list[list[list[int]]]:
+    """dp[r][c][k]: max base score of a path from (r, c) to row N - 1, using at
     most k more special moves."""
-    N, M = len(board), len(board[0])
-    dp = [[[0] * (K + 1) for _ in range(M)] for _ in range(N)]
-    for j in range(M):
+    # we fill the table from the last row up:
+    # dp[N-1][c][k] = board[N-1][c], nothing left to do
+    # dp[r][c][k] = board[r][c] + max(dp of the next states), the first move fixes the rest
+    rows, cols = len(board), len(board[0])
+    dp = [[[0] * (K + 1) for _ in range(cols)] for _ in range(rows)]
+    for c in range(cols):
         for k in range(K + 1):
-            dp[N - 1][j][k] = board[N - 1][j]
-    for i in range(N - 2, -1, -1):
-        for j in range(M):
+            dp[rows-1][c][k] = board[rows-1][c]
+    for r in range(rows - 2, -1, -1):
+        for c in range(cols):
             for k in range(K + 1):
-                candidates = [dp[i + 1][j + dj][k] for dj in (-1, 0, 1) if 0 <= j + dj < M]
-                if k > 0 and i + 2 <= N - 1:              # NOTE: excludes i == N-2, where i+2 == N is outside the grid
-                    candidates.append(dp[i + 2][j][k - 1])
-                dp[i][j][k] = board[i][j] + max(candidates)   # NOTE: dj = 0 is always in range, candidates is never empty
+                # warning: dc = 0 is always in range, so max() never sees an empty list
+                dp[r][c][k] = board[r][c] + max(dp[nr][nc][nk] for nr, nc, nk in _next_states(r, c, k, rows, cols))
     return dp
 
 
-def max_score(board, p, K):
+def max_score(board: list[list[int]], p: int, K: int) -> int:
+    """1 <= N, M <= 200, |board[i][j]| <= 10**9, 0 <= p < M, 0 <= K <= N. Returns the largest base score."""
     return _best_scores(board, K)[0][p][K]
 ```
 
@@ -170,22 +198,22 @@ def max_score(board, p, K):
 因为最优路径的剩余部分从这个状态出发也是最优的；而贪心规则选的是满足条件的最小格子，所以贪心得到的路径在这里更小。
 
 ```python
-def optimal_path(board, p, K):
+def optimal_path(board: list[list[int]], p: int, K: int) -> list[tuple[int, int]]:
+    """Same input as max_score. Returns the lexicographically smallest cell list among the
+    paths that attain the maximum base score."""
+    # we walk forward from (0, p, K) and take the smallest next state that keeps the score optimal
     dp = _best_scores(board, K)
-    N, M = len(board), len(board[0])
-    i, j, k = 0, p, K
+    rows, cols = len(board), len(board[0])
+    r, c, k = 0, p, K
     path = [(0, p)]
-    while i != N - 1:
-        moves = [(i + 1, j + dj, k) for dj in (-1, 0, 1) if 0 <= j + dj < M]
-        if k > 0 and i + 2 <= N - 1:
-            moves.append((i + 2, j, k - 1))
-        # NOTE: `moves` is already in ascending (row, column) order, so the first
+    while r != rows - 1:
+        # warning: the moves are in ascending (row, column) order, so the first
         # one that keeps the score optimal is the lexicographically smallest choice
-        for (ni, nj, nk) in moves:
-            if board[i][j] + dp[ni][nj][nk] == dp[i][j][k]:
-                i, j, k = ni, nj, nk
+        for nr, nc, nk in _next_states(r, c, k, rows, cols):
+            if board[r][c] + dp[nr][nc][nk] == dp[r][c][k]:
+                r, c, k = nr, nc, nk
                 break
-        path.append((i, j))
+        path.append((r, c))
     return path
 ```
 
@@ -201,76 +229,82 @@ $S$ 时比较的是 Part 1 里算出来的、未经处理的（可能为负的�
 MOD = 10 ** 9 + 7
 
 
-def count_optimal_paths(board, p, K):
-    N, M = len(board), len(board[0])
-    dp = [[[0] * (K + 1) for _ in range(M)] for _ in range(N)]
-    cnt = [[[0] * (K + 1) for _ in range(M)] for _ in range(N)]
-    for j in range(M):
+def count_optimal_paths(board: list[list[int]], p: int, K: int) -> int:
+    """Same input as max_score. Returns the number of distinct maximum-base-score paths,
+    modulo 10**9 + 7."""
+    # we run Part 1's recurrence with a parallel table cnt:
+    # cnt[N-1][c][k] = 1
+    # cnt[r][c][k] = sum of cnt over the next states that attain the max
+    rows, cols = len(board), len(board[0])
+    dp = [[[0] * (K + 1) for _ in range(cols)] for _ in range(rows)]
+    cnt = [[[0] * (K + 1) for _ in range(cols)] for _ in range(rows)]
+    for c in range(cols):
         for k in range(K + 1):
-            dp[N - 1][j][k] = board[N - 1][j]
-            cnt[N - 1][j][k] = 1
-    for i in range(N - 2, -1, -1):
-        for j in range(M):
+            dp[rows-1][c][k] = board[rows-1][c]
+            cnt[rows-1][c][k] = 1
+    for r in range(rows - 2, -1, -1):
+        for c in range(cols):
             for k in range(K + 1):
-                moves = [(i + 1, j + dj, k) for dj in (-1, 0, 1) if 0 <= j + dj < M]
-                if k > 0 and i + 2 <= N - 1:
-                    moves.append((i + 2, j, k - 1))
-                best, total = None, 0
-                for (ni, nj, nk) in moves:
-                    val = dp[ni][nj][nk]
-                    if best is None or val > best:       # NOTE: strict '>' — a new best discards the old tie count
-                        best, total = val, cnt[ni][nj][nk]
-                    elif val == best:                     # NOTE: compare the real (possibly negative) scores, never
-                        total = (total + cnt[ni][nj][nk]) % MOD  #      `% MOD`-reduced ones; only `total` is reduced
-                dp[i][j][k] = board[i][j] + best
-                cnt[i][j][k] = total
+                ans, n_paths = None, 0
+                for nr, nc, nk in _next_states(r, c, k, rows, cols):
+                    score = dp[nr][nc][nk]
+                    if ans is None or score > ans:  # warning: strict '>', a new best discards the old tie count
+                        ans, n_paths = score, cnt[nr][nc][nk]
+                    # warning: compare the real (possibly negative) scores, never `% MOD`-reduced ones;
+                    # only n_paths is reduced
+                    elif score == ans:
+                        n_paths = (n_paths + cnt[nr][nc][nk]) % MOD
+                dp[r][c][k] = board[r][c] + ans
+                cnt[r][c][k] = n_paths
     return cnt[0][p][K]
 ```
 
 ### Part 4
 
-考虑路径的第 $t$ 步，即从 $(i, j)$ 出发的那一次移动：$v_{t-1} = board[i][j]$，$v_t = w$ 是落点格子的值。
+考虑路径的第 $t$ 步，即从 $(i, j)$ 出发的那一次移动：$`v_{t-1} = board[i][j]`$，$`v_t = w`$ 是落点格子的值。
 这一步的相等奖励只取决于这两个值，二者都能直接从网格里读到；递增奖励还牵涉 $v_{t-2}$，即紧挨在 $(i, j)$
 之前被访问的格子的值，但只通过一个比较 $v_{t-2} < board[i][j]$ 用到它，另一半 $board[i][j] < w$ 用的都是手头已有的值。所以状态只需多记一位——不需要已走过的路径，不需要上一个格子的位置，
 甚至不需要它的值：紧挨在 $(i, j)$ 之前被访问的格子的值小于 $board[i][j]$ 时 $u = 1$，否则 $u = 0$；
 起点之前没有格子，也取 $u = 0$。以相同的 $k$ 和 $u$ 到达 $(i, j)$ 的任意两段路径，此后能拿到的奖励完全相同，
 所以把它们合并不会丢失任何东西。设 $g[i][j][k][u]$ 为从 $(i, j)$ 出发、到第 $N - 1$ 行结束、最多还能使用
 $k$ 次特殊移动的路径的最大总分（基础分数加奖励），边界是 $g[N-1][j][k][u] = board[N-1][j]$。对 Part 1 的每个候选
-$(i', j', k')$，记 $w = board[i'][j']$、$u' = [board[i][j] < w]$，它就是那个状态的 $u$（方括号里的条件成立时取 1，
+$(i', j', k')$，记 $w = board[i'][j']$、$`u' = [board[i][j] < w]`$，它就是那个状态的 $u$（方括号里的条件成立时取 1，
 否则取 0）：
 
-$$g[i][j][k][u] = board[i][j] + \max_{(i',j',k')} \Bigl( X \cdot [board[i][j] = w] + Y \cdot u \cdot u' + g[i'][j'][k'][u'] \Bigr).$$
+$$g[i][j][k][u] = board[i][j] + \max\_{(i',j',k')} \Bigl( X \cdot [board[i][j] = w] + Y \cdot u \cdot u' + g[i'][j'][k'][u'] \Bigr).$$
 
 答案是 $g[0][p][K][0]$。这张表是 Part 1 的两倍大，所以时间和空间仍然是 $O(NMK)$。把上一个格子的值本身
 而不是 $u$ 放进状态也是正确的，因为值决定了 $u$；只是把行为完全相同的状态拆成了几份。
 
 ```python
-def max_score_with_bonuses(board, p, K, X, Y):
-    """g[i][j][k][u]: max base score plus bonuses of a path from (i, j) to row N - 1,
-    using at most k more special moves, where u = 1 iff the cell visited just before
-    (i, j) has a smaller value than (i, j)."""
-    N, M = len(board), len(board[0])
-    g = [[[[0, 0] for _ in range(K + 1)] for _ in range(M)] for _ in range(N)]
-    for j in range(M):
+def max_score_with_bonuses(board: list[list[int]], p: int, K: int, X: int, Y: int) -> int:
+    """Same input as max_score, plus bonus amounts 0 <= X, Y <= 10**9. Returns the largest
+    base score plus bonuses over all paths."""
+    # g[r][c][k][u]: max base score plus bonuses of a path from (r, c) to row N - 1,
+    # using at most k more special moves, where u = 1 iff the cell visited just before
+    # (r, c) has a smaller value than (r, c)
+    # the pair bonus of a move needs only board[r][c] and the next value,
+    # the triple bonus needs one more bit, u, so u is all the state has to remember
+    rows, cols = len(board), len(board[0])
+    g = [[[[0, 0] for _ in range(K + 1)] for _ in range(cols)] for _ in range(rows)]
+    for c in range(cols):
         for k in range(K + 1):
-            g[N - 1][j][k] = [board[N - 1][j], board[N - 1][j]]
-    for i in range(N - 2, -1, -1):
-        for j in range(M):
-            cur = board[i][j]
+            g[rows-1][c][k] = [board[rows-1][c], board[rows-1][c]]
+    for r in range(rows - 2, -1, -1):
+        for c in range(cols):
+            cur = board[r][c]
             for k in range(K + 1):
-                moves = [(i + 1, j + dj, k) for dj in (-1, 0, 1) if 0 <= j + dj < M]
-                if k > 0 and i + 2 <= N - 1:
-                    moves.append((i + 2, j, k - 1))
+                moves = _next_states(r, c, k, rows, cols)
                 for u in (0, 1):
-                    best = None
-                    for (ni, nj, nk) in moves:
-                        nxt = board[ni][nj]
-                        up = 1 if cur < nxt else 0     # NOTE: this is the next cell's u
-                        cand = g[ni][nj][nk][up] + (X if cur == nxt else 0) + (Y if u and up else 0)
-                        if best is None or cand > best:
-                            best = cand
-                    g[i][j][k][u] = cur + best
-    return g[0][p][K][0]   # NOTE: u = 0 at the start: no earlier cell, so no triple can end at t = 1
+                    ans = None
+                    for nr, nc, nk in moves:
+                        nxt = board[nr][nc]
+                        next_u = 1 if cur < nxt else 0  # warning: this is the next cell's u
+                        cand = g[nr][nc][nk][next_u] + (X if cur == nxt else 0) + (Y if u and next_u else 0)
+                        if ans is None or cand > ans:
+                            ans = cand
+                    g[r][c][k][u] = cur + ans
+    return g[0][p][K][0]  # warning: u = 0 at the start, no earlier cell, so no triple can end at t = 1
 ```
 
 ### 追问
@@ -390,6 +424,14 @@ assert optimal_path(boardA, 0, 1) == [(0, 0), (1, 1), (3, 1), (4, 0)]
 
 boardC = [[2, 5], [0, -9], [3, 1]]
 assert count_optimal_paths(boardC, 0, 1) == 2
+
+boardE = [[-5, 4, -3, 5], [-5, -5, -1, -3], [1, -4, -3, -5], [-4, -6, -2, 9]]
+assert max_score(boardE, 2, 1) == 3 and max_score(boardE, 2, 0) == 2
+assert optimal_path(boardE, 2, 1) == [(0, 2), (1, 3), (3, 3)]
+assert optimal_path(boardE, 2, 0) == [(0, 2), (1, 2), (2, 2), (3, 3)]
+assert count_optimal_paths(boardE, 2, 1) == 2 and count_optimal_paths(boardE, 2, 0) == 1
+assert sorted(path for path in brute_force_all_paths(boardE, 2, 1)
+              if _base_score(boardE, path) == 3) == [[(0, 2), (1, 3), (3, 3)], [(0, 2), (2, 2), (3, 3)]]
 
 boardD = [[3, 1], [-2, 5], [1, 2], [6, 6], [5, 6]]
 assert max_score(boardD, 0, 1) == 22

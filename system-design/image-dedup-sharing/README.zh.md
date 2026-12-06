@@ -40,11 +40,11 @@
 
 ### 需求与规模
 
-**存储。** $U = 400{,}000$ 次上传/天、平均大小 $s = 3$ MiB，得到 $U \cdot s = 1{,}200{,}000$ MiB $\approx 1.14$ TiB/天，这是去重之前到达服务的字节量。按 $30\%$ 的重复率，$(1 - 0.30) \cdot 1{,}200{,}000 = 840{,}000$ MiB $\approx 820.3$ GiB/天是真正需要新对象的新内容——也就是存储的日增量，在重复率保持稳定的情况下相当于 $840{,}000 \times 365 \approx 292.4$ TiB/年。删除会随时间收回其中一部分，但按一整年的纯增长来估算容量是更保守的数字。
+**存储。** $U = 400{,}000$ 次上传/天、平均大小 $s = 3$ MiB，得到 $U \cdot s = 1{,}200{,}000$ MiB $\approx 1.14$ TiB/天，这是去重之前到达服务的字节量。按 $`30\%`$ 的重复率，$`(1 - 0.30) \cdot 1{,}200{,}000 = 840{,}000`$ MiB $\approx 820.3$ GiB/天是真正需要新对象的新内容——也就是存储的日增量，在重复率保持稳定的情况下相当于 $840{,}000 \times 365 \approx 292.4$ TiB/年。删除会随时间收回其中一部分，但按一整年的纯增长来估算容量是更保守的数字。
 
 **上传路径。** 平均 QPS 为 $400{,}000 / 86{,}400 \approx 4.6$；按 $5$ 倍的峰均比（上传集中在傍晚和周末，4000 万用户分布在不同时区多少抹平了一些峰值）算，峰值约为 $23$ QPS——按大约 $25$ QPS 来配置上传路径。
 
-**下载路径与带宽。** 每天 4,000,000 次下载，读写比是 $10\!:\!1$，元数据层平均约 $46.3$ QPS——无论字节本身是否来自缓存，每次查看和下载都要打到这一层（见深入话题 (c)）。按假设的 3 MiB 平均大小，这相当于每天提供 $4{,}000{,}000 \times 3 \approx 11.44$ TiB 的图片字节；在 $92\%$ 的 CDN 命中率下，只有剩下的 $8\%$——约 $0.92$ TiB/天，平均约 $93$ Mbps，在 $4$ 倍读峰值下约 $373$ Mbps——才需要从对象存储发出。
+**下载路径与带宽。** 每天 4,000,000 次下载，读写比是 $`10\!:\!1`$，元数据层平均约 $46.3$ QPS——无论字节本身是否来自缓存，每次查看和下载都要打到这一层（见深入话题 (c)）。按假设的 3 MiB 平均大小，这相当于每天提供 $4{,}000{,}000 \times 3 \approx 11.44$ TiB 的图片字节；在 $`92\%`$ 的 CDN 命中率下，只有剩下的 $`8\%`$——约 $0.92$ TiB/天，平均约 $93$ Mbps，在 $4$ 倍读峰值下约 $373$ Mbps——才需要从对象存储发出。
 
 ### 数据模型与 API
 
@@ -199,7 +199,7 @@ def moves(w, bug, timing):
         out.append(("", w._replace(ups=at("dead", g, spool, 0))))                 # the call dies for good
         if retries:
             out.append(("", w._replace(ups=at("hash", 0, None, retries - 1))))  # dies; the client retries
-        if step == "hash":                             # NOTE: one read of staging both hashes and spools
+        if step == "hash":                             # warning: one read of staging both hashes and spools
             data = w.staging if u == 0 else GOOD
             out.append(("", w._replace(ups=at("claim" if data == GOOD else "other", 0, data, retries))))
         elif step == "claim" and u in w.done:          # a retry finds Upload.image_id already set
@@ -208,7 +208,7 @@ def moves(w, bug, timing):
                                   or (state == "deleted" and bug == "revive_deleted_in_place")):
             out.append(("revive" if state != "committed" else "",
                         w._replace(row=("committed", gen, refs + 1), ups=at("done", gen, spool, retries), **link)))
-        elif step == "claim" and state in ("absent", "deleted"):   # NOTE: never reuse a tombstoned generation
+        elif step == "claim" and state in ("absent", "deleted"):   # warning: never reuse a tombstoned generation
             out.append(("new generation",
                         w._replace(row=("pending", gen + 1, 0), ups=at("write", gen + 1, spool, retries))))
         elif step == "claim":                          # pending: write and commit that same generation
@@ -225,7 +225,7 @@ def moves(w, bug, timing):
 
     for d, img in (("C1", "C"), ("C2", "C"), ("A", "A")):
         if d not in w.dels:
-            hit = img in w.images or bug == "blind_decrement"  # NOTE: decrement only if a row was deleted
+            hit = img in w.images or bug == "blind_decrement"  # warning: decrement only if a row was deleted
             row = ("deleting" if refs == 1 else state, gen, refs - 1) if hit else w.row
             out.append(("" if hit else "no-op delete",
                         w._replace(row=row, images=w.images - {img}, dels=w.dels | {d})))
@@ -240,7 +240,7 @@ def moves(w, bug, timing):
         if ripe and bug in ("stale_tombstone", "delete_before_tombstone"):    # split into two steps
             early = drop(w.objects, key(gen, bug)) if bug == "delete_before_tombstone" else w.objects
             out.append(("", sw("tombstone", gen, crashes, objects=early)))
-        elif ripe:                                     # NOTE: conditional tombstone + enqueue, one transaction
+        elif ripe:                                     # warning: conditional tombstone + enqueue, one transaction
             out.append(("", sw("idle", 0, crashes, row=("deleted", gen, 0), gc=w.gc | {gen},
                                budget=w.budget - 1)))
         for q in w.gc:
@@ -251,7 +251,7 @@ def moves(w, bug, timing):
                                budget=w.budget - 1)))
         else:
             out.append(("", sw("idle", 0, crashes)))
-    elif step == "purge":                              # NOTE: delete the object first, its queue row after
+    elif step == "purge":                              # warning: delete the object first, its queue row after
         gone = not any(k == key(g, bug) for k, _ in w.objects)
         label = "repeat purge" if gone else "late purge" if gen > g and state == "committed" else ""
         if bug == "dequeue_first":
