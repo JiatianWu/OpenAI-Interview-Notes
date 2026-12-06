@@ -2,7 +2,7 @@
 """Find emphasis markers that GitHub will print literally instead of rendering.
 
     python scripts/check_render.py                      # every page, plus the top-level README, ROADMAP, CONTRIBUTING
-    python scripts/check_render.py coding/gpu-credits    # only these folders
+    python scripts/check_render.py coding/p1-gpu-credits # only these folders
 
 CommonMark closes `*...*` only if the closing star is "right-flanking". A star that follows punctuation and is
 followed by a letter is not, so `*原地（in-place）*操作` shows its stars. Write `*原地*（in-place）操作` instead.

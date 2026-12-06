@@ -59,7 +59,7 @@ class Problem:
     meta: dict
 
     @property
-    def rel(self) -> str:                       # e.g. "coding/infection-spread"
+    def rel(self) -> str:                       # e.g. "coding/p0-infection-spread"
         return self.path.relative_to(ROOT).as_posix()
 
     def title(self, lang: str) -> str:

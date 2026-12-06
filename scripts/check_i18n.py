@@ -2,7 +2,7 @@
 """Consistency checks for the bilingual notes. Exits non-zero when something is off.
 
     python scripts/check_i18n.py                         # whole repository
-    python scripts/check_i18n.py coding/gpu-credits       # only these problem folders (no link check)
+    python scripts/check_i18n.py coding/p1-gpu-credits    # only these problem folders (no link check)
 
 For every problem folder:
   * meta.yaml has the required keys and legal values

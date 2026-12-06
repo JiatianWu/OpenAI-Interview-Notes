@@ -1,46 +1,55 @@
-# GPU 额度账本
+# GPU Credits
 
 [English](README.md) · [中文](README.zh.md)
 
 <!-- meta:begin -->
-| 题型 | 优先级 | 难度 | 岗位 | 考点 | 形式 |
+| Type | Priority | Difficulty | Roles | Topics | Format |
 | --- | --- | --- | --- | --- | --- |
-| 编程 | ★★★★☆ | 中等 | SWE | data-structure, simulation, heap | 3 个部分 |
+| Coding | ★★★★☆ | Medium | SWE | data-structure, simulation, heap | 3 parts |
 <!-- meta:end -->
 
-## 题目
+## Problem
 
-一个 *GPU 额度账本*（GPU credit ledger）以*授予*（grant）的形式发放额度，额度随时间被消耗。
+A *GPU credit ledger* issues credit in *grants* and spends it over time.
 
-`add_credit(credit_id, amount, timestamp, expiration)` 发放一笔新的授予，数量为 `amount`，用 `credit_id`
-标识（在所有发放过的授予中唯一）。`expiration` 是一个时长，不是绝对时刻：这笔授予在闭区间
-`[timestamp, timestamp + expiration]` 内有效，两端都包含在内。
+`add_credit(credit_id, amount, timestamp, expiration)` issues a new grant of `amount` credits,
+identified by `credit_id` (unique across every grant ever issued). `expiration` is a duration, not an
+absolute time: the grant is valid on the closed interval `[timestamp, timestamp + expiration]`,
+including both endpoints.
 
-`subtract(amount, timestamp)` 在时刻 `timestamp` 消耗 `amount` 数量的额度。它从在 `timestamp` 时刻有效的
-授予中扣减，先扣 `timestamp + expiration` 最小的那一笔——也就是最快过期的那一笔——扣完之后再扣下一笔，
-所以一次调用可能跨越多笔授予。一笔授予被这样扣掉的额度不会再恢复。
+`subtract(amount, timestamp)` spends `amount` credits at time `timestamp`. It drains the grants that
+are valid at `timestamp`, starting from the one with the smallest `timestamp + expiration` — the one
+that expires soonest — and moving on to the next once the current one is exhausted, so a single call
+may drain more than one grant. Credit a grant loses this way never comes back.
 
-如果 `amount` 超过 `timestamp` 时刻所有有效授予的总量，`subtract` 仍然不会报错：超出的部分记为一笔未偿还的
-*欠额*（debt）。欠额不附着在任何一笔具体的授予上，而是由 `timestamp` 更晚的授予偿还：一笔授予生效时，它的
-`amount` 首先用于偿还尚未清偿的欠额，偿还之后还有剩余，剩余部分才成为这笔授予的额度，供之后的 `subtract`
-扣减。用于偿还的部分和被 `subtract` 扣掉的额度一样，花掉就不再恢复：这笔授予过期时，它还掉的欠额不会重新
-出现。因此账本可能长时间处于欠额状态，直到后续生效的授予累计足以补上为止。
+If `amount` is larger than everything valid at `timestamp`, `subtract` still never raises: the shortfall
+becomes an outstanding *debt*. Debt is not attached to any one grant. It is repaid by grants with a
+later `timestamp`: when a grant activates, its `amount` first pays down whatever debt is still
+outstanding, and only what is left over, if anything, becomes the grant's credit, which a later
+`subtract` can drain. The part that went to the debt is spent for good, exactly like credit drained by
+`subtract`: the debt does not come back when that grant expires. A ledger can therefore stay in debt
+for a long time, until enough new grants have activated to clear it.
 
-`get_balance(timestamp)` 报告账本在 `timestamp` 时刻的状态。这个状态的定义是：把迄今为止的所有
-`add_credit` 和 `subtract` 调用按各自 `timestamp` 从小到大的顺序（而不是调用实际发生的顺序）重放一遍，
-其中只重放 `timestamp` 不超过被查询时刻的那些调用。设 $v$ 为该时刻所有有效授予的剩余额度之和，减去该时刻
-尚未偿还的欠额。`get_balance` 在 $v$ 为负时返回 `None`，否则返回 $v$ 本身。特别地，当没有任何有效授予、
-也没有欠额时——第一笔授予生效之前，或者最后一笔授予过期之后——$v = 0$，返回值是整数 `0`，而不是 `None`。
+`get_balance(timestamp)` reports the state of the ledger at `timestamp`, as if every `add_credit` and
+`subtract` made so far had been replayed in increasing order of its own `timestamp` — not the order
+the calls were actually made in — keeping only those whose `timestamp` is at most the one being
+queried. Let $v$ be the sum of the remaining credit of every grant valid at that instant, minus the
+debt outstanding at that instant. `get_balance` returns `None` when $v$ is negative, and returns $v$
+itself otherwise. In particular, when no grant is valid and no debt is outstanding — before the first
+grant activates, or after the last one has expired — $v = 0$ and the return value is the integer `0`,
+not `None`.
 
-数量、时间戳和时长都是非负整数。`add_credit` 与 `subtract` 合在一起，任何两次调用的 `timestamp` 都不相同；
-不过两笔不同的授予可以在同一时刻过期。整个调用序列中，$U$（`add_credit`/`subtract` 调用次数）和 $Q$
-（`get_balance` 调用次数）各自最多 $2 \times 10^4$；`timestamp`、`expiration` 都不超过 $10^9$，`amount`
-在 $1$ 到 $10^9$ 之间，累计总额可能超出 32 位整数的范围。
+Amounts, timestamps and durations are non-negative integers. Across `add_credit` and `subtract`
+together, no two calls ever carry the same `timestamp`; two different grants may still expire at the
+same instant. Across the whole call sequence, $U$ (calls to `add_credit`/`subtract`) and $Q$ (calls
+to `get_balance`) are each at most $2 \times 10^4$; every `timestamp` and `expiration` is at most
+$10^9$, `amount` is between $1$ and $10^9$, and a running total can exceed the range of a 32-bit
+integer.
 
-### Part 1 —— 按时间顺序到达
+### Part 1 — In-order arrival
 
-在这一部分中，`add_credit`、`subtract` 和 `get_balance` 总是按 `timestamp` 非降序被调用：调用的先后顺序
-与事件实际发生的先后顺序一致。
+For this part, `add_credit`, `subtract` and `get_balance` are always called in non-decreasing order of
+`timestamp`: the sequence of calls matches the order in which the events actually happen.
 
 ```py
 class GPUCreditLedger:
@@ -49,29 +58,30 @@ class GPUCreditLedger:
     def get_balance(self, timestamp: int) -> int | None: ...
 ```
 
-例子：
+Example:
 
 ```text
-add_credit('r1', 6, 10, 20)   # 在 [10, 30] 内有效
-get_balance(10)  -> 6         # r1 的有效区间正好从 10 开始
-add_credit('r2', 5, 14, 6)    # 在 [14, 20] 内有效
-subtract(3, 16)               # r2 过期更早，先扣它：r2 5 -> 2
-add_credit('r3', 4, 18, 8)    # 在 [18, 26] 内有效
-subtract(9, 19)               # 按过期时间从早到晚：r2 扣 2，r3 扣 4，r1 扣 3（原有 6）
-get_balance(19)  -> 3         # 只剩 r1，还有 3
-get_balance(20)  -> 3         # 20 是 r2 的区间 [14, 20] 的最后一刻，但 r2 早已扣空
-add_credit('r4', 2, 24, 4)    # 在 [24, 28] 内有效
-get_balance(28)  -> 5         # r1（3）和 r4（2）都还有效
-get_balance(29)  -> 3         # r4 的区间 [24, 28] 刚刚结束，只剩 r1
-get_balance(31)  -> 0         # r1 的区间 [10, 30] 也结束了：没有任何有效授予，答案是 0
+add_credit('r1', 6, 10, 20)   # valid on [10, 30]
+get_balance(10)  -> 6         # r1's window starts exactly at 10
+add_credit('r2', 5, 14, 6)    # valid on [14, 20]
+subtract(3, 16)               # drains r2 first, since it expires sooner: r2 5 -> 2
+add_credit('r3', 4, 18, 8)    # valid on [18, 26]
+subtract(9, 19)               # earliest-expiring first: r2 (2), then r3 (4), then r1 (3 of 6)
+get_balance(19)  -> 3         # only r1 is left, holding 3 credits
+get_balance(20)  -> 3         # 20 is the last instant of r2's window [14, 20], but r2 is already empty
+add_credit('r4', 2, 24, 4)    # valid on [24, 28]
+get_balance(28)  -> 5         # r1 (3) and r4 (2) are both still valid
+get_balance(29)  -> 3         # r4's window [24, 28] has just ended; only r1 remains
+get_balance(31)  -> 0         # r1's window [10, 30] has ended too: nothing is valid, and the answer is 0
 ```
 
-### Part 2 —— 乱序到达
+### Part 2 — Out-of-order arrival
 
-现实中的调用方无法保证这一点：`add_credit` 和 `subtract` 现在可以按任意顺序被调用，与它们各自的
-`timestamp` 无关——一个 `timestamp = 42` 的 `subtract` 可能在为它提供额度的 `timestamp = 35` 的
-`add_credit` 之前就被调用。`get_balance(timestamp)` 的定义不变：仍然是把迄今为止的所有调用按 `timestamp`
-从小到大重放一遍所得到的结果。
+Real callers cannot guarantee this: `add_credit` and `subtract` may now be called in any order,
+independent of their `timestamp` — a `subtract` for `timestamp = 42` may be called before the
+`add_credit` for `timestamp = 35` that is meant to fund it. `get_balance(timestamp)` must still behave
+exactly as defined above, as if every call made so far had been replayed in increasing order of
+`timestamp`.
 
 ```py
 class GPUCreditLedgerAnyOrder:
@@ -80,30 +90,32 @@ class GPUCreditLedgerAnyOrder:
     def get_balance(self, timestamp: int) -> int | None: ...
 ```
 
-例子（下面按调用发生的先后顺序列出，这个顺序并不是各自 `timestamp` 的顺序）：
+Example (calls are listed in the order they are made, which is not the order of their `timestamp`):
 
 ```text
-subtract(5, 42)                 # 此时还没有调用过任何 add_credit
-get_balance(8)  -> 0            # 还没有 timestamp <= 8 的调用
-add_credit('s1', 7, 35, 25)     # 在 [35, 60] 内有效
-get_balance(35) -> 7            # 那次 subtract 的 timestamp 是 42，对这次查询来说还没有发生
-get_balance(42) -> 2            # 按 timestamp 的顺序重放：7 - 5 = 2
-subtract(10, 48)                # 48 时刻只有 2 个有效额度，其余 8 记为欠额
+subtract(5, 42)                 # called before any add_credit at all
+get_balance(8)  -> 0            # nothing has a timestamp <= 8 yet
+add_credit('s1', 7, 35, 25)     # valid on [35, 60]
+get_balance(35) -> 7            # the subtract's timestamp (42) is still in the future of this query
+get_balance(42) -> 2            # replayed in timestamp order: 7 - 5 = 2
+subtract(10, 48)                # only 2 credits are valid at 48; the other 8 become debt
 get_balance(48) -> None         # v = 0 - 8 = -8
-add_credit('s2', 5, 52, 10)     # 在 [52, 62] 内有效；5 全部用来还欠额，8 -> 3，s2 自己一点不剩
+add_credit('s2', 5, 52, 10)     # valid on [52, 62]; all 5 go to the debt, 8 -> 3, and s2 holds nothing
 get_balance(52) -> None         # v = 0 - 3 = -3
-add_credit('s3', 3, 57, 10)     # 在 [57, 67] 内有效；正好还清剩下的欠额
-get_balance(57) -> 0            # v = 0 - 0，返回整数 0，而不是 None
-get_balance(70) -> 0            # s2 和 s3 都已过期；它们还掉的欠额不会重新出现
+add_credit('s3', 3, 57, 10)     # valid on [57, 67]; clears exactly the remaining debt
+get_balance(57) -> 0            # v = 0 - 0, returned as the integer 0, not None
+get_balance(70) -> 0            # s2 and s3 have expired; the debt they repaid does not come back
 ```
 
-### Part 3 —— 快速回答大量查询
+### Part 3 — Answering many queries quickly
 
-实现 `GPUCreditLedgerFast`，行为与 `GPUCreditLedgerAnyOrder` 相同，但要让一段以 `get_balance` 为主的长
-调用序列跑得快。当 $Q$ 次 `get_balance` 调用的时间戳非降序，且每次查询都发生在所有 `timestamp` 不超过它的
-`add_credit`/`subtract` 之后时，全部 $Q$ 次调用合计耗时必须是 $O(U \log U + Q)$——而每次查询都从头重放
-全部调用要花 $O(Q \cdot U \log U)$。其他到达方式（查询不满足上述顺序，或者有 `add_credit`/`subtract`
-落在某个已经查询过的时间戳上或它之前）可以退化到较慢的路径，但 `get_balance` 仍必须返回上面定义的那个值。
+Implement `GPUCreditLedgerFast`, with the same behavior as `GPUCreditLedgerAnyOrder`, so that a long
+call sequence dominated by `get_balance` is fast. When the $Q$ calls to `get_balance` have
+non-decreasing timestamps, each made after every `add_credit`/`subtract` whose `timestamp` is at most
+its own, the time spent inside all $Q$ of them together must be $O(U \log U + Q)$ — against the
+$O(Q \cdot U \log U)$ of replaying every call from scratch on each query. Other arrival patterns (a
+query out of that order, or an `add_credit`/`subtract` landing at or behind a timestamp already
+queried) may fall back to a slower path, but `get_balance` must still return the value defined above.
 
 ```py
 class GPUCreditLedgerFast:
@@ -112,25 +124,29 @@ class GPUCreditLedgerFast:
     def get_balance(self, timestamp: int) -> int | None: ...
 ```
 
-## 参考解答
+## Reference solution
 
 <details>
-<summary>展开参考解答</summary>
+<summary>Show the reference solution</summary>
 
-动手之前值得确认两条规则，因为合理的账本在这两处做法不一：没有任何有效授予时 `get_balance` 返回什么
-（这里返回 `0`，`None` 只留给 $v$ 为负的情形）；超支之后怎么办（这里记为欠额，由之后的授予偿还，还掉就
-不再恢复）。还要问清调用能否保证按时间戳顺序到达：能的话，Part 1 就已经是最终答案。
+Two rules are worth confirming before coding, because reasonable ledgers differ on them: what
+`get_balance` returns when no grant is valid (here `0`; `None` is reserved for a negative $v$), and what
+happens to an overdraft (here it becomes debt, which later grants repay for good). Also ask whether
+calls are guaranteed to arrive in timestamp order: if they are, Part 1 is already the final answer.
 
 ### Part 1
 
-用一个按 `timestamp + expiration` 排序的小根堆保存当前有效的授予，堆顶永远是最快过期的那一笔；再记两个数：
-堆中剩余额度之和 `total`，以及累计的 `debt`。`add_credit` 先用新授予的额度偿还 `debt`，剩下的部分再入堆。
-`subtract` 在它自己的时间戳上，先丢弃堆里已经过期的授予，再反复从堆顶扣减，直到扣满所需数量或堆变空为止，
-扣不掉的部分计入 `debt`。`get_balance` 用同样的方式丢弃过期的授予，然后返回 `total - debt`，为负时返回
-`None`。欠额只在堆被扣空之后才会产生，新授予也要等欠额还清才会入堆，所以返回 `None` 正好等价于 `debt > 0`。
+Keep the currently valid grants in a min-heap keyed by `timestamp + expiration`, so the one that expires
+soonest is always on top, together with `total`, the sum of what the heap holds, and the running `debt`.
+`add_credit` first pays down `debt`, then pushes whatever amount is left. `subtract`, at its own
+timestamp, first discards anything from the heap that has already expired, then drains the top of the
+heap repeatedly until the requested amount is covered or the heap is empty, adding whatever is left over
+to `debt`. `get_balance` discards expired grants the same way and returns `total - debt`, or `None` when
+that is negative. Debt only arises once the heap is empty, and a new grant is pushed only after the debt
+is cleared, so `None` means exactly `debt > 0`.
 
-Part 2 和 Part 3 都要通过同一套逻辑重放事件，所以把它写成一个小的状态类，每个事件用一个元组表示；Part 1
-的账本只是它外面薄薄的一层：
+Parts 2 and 3 replay events through the same logic, so it lives in a small state class that takes each
+event as a tuple; the ledger of Part 1 is a thin wrapper around it:
 
 ```python
 import heapq
@@ -190,15 +206,17 @@ class GPUCreditLedger:
         return self._state.balance(timestamp)
 ```
 
-一次 `subtract` 可能从堆里弹出好几笔授予，但每笔授予一生中只入堆一次、最多出堆一次，所以 $n$ 次调用的
-总代价是 $O(n \log n)$。
+A single `subtract` can pop several grants off the heap, but each grant is pushed once and popped at
+most once over its whole lifetime, so $n$ calls cost $O(n \log n)$ in total.
 
 ### Part 2
 
-一旦调用可以乱序到达，堆就不能再实时更新了：如果 `timestamp = 42` 的 `subtract` 已经处理完，
-`timestamp = 35` 的 `add_credit` 才被调用，它就得插进一个已经越过这个时刻的堆里。`GPUCreditLedgerAnyOrder`
-转而把每次调用按调用顺序追加到一份日志里，每次查询都从头重建状态：把日志按 `timestamp`（而不是调用顺序）
-排序，只保留不晚于查询时刻的事件，依次交给一个全新的 `_LedgerState`。
+Once calls can arrive in any order, the heap can no longer be updated live: an `add_credit` for
+`timestamp = 35` that is called after a `subtract` for `timestamp = 42` has already been applied would
+have to be inserted into a heap that has moved past it. `GPUCreditLedgerAnyOrder` instead keeps every
+call in a plain append-only log, in call order, and rebuilds the state from scratch on every query: sort
+the log by `timestamp` — not call order — keep only the events at or before the query, and feed them to
+a fresh `_LedgerState`.
 
 ```python
 class GPUCreditLedgerAnyOrder:
@@ -218,23 +236,27 @@ class GPUCreditLedgerAnyOrder:
         return state.balance(timestamp)
 ```
 
-这对任意到达顺序都是正确的，但每次 `get_balance` 都要把相关的整段日志重新排序、重放一遍：对不晚于查询
-时刻的 $n$ 次调用，每次都是 $O(n \log n)$。
+This is correct for any arrival order, but every `get_balance` call re-sorts and replays the whole
+relevant log: $O(n \log n)$ for the $n$ calls at or before the query, every single time.
 
 ### Part 3
 
-面对大量查询时，Part 2 慢在两处：每次调用都要重新排序日志；即便这一次查询的时间戳与上一次几乎相同，也要
-从头重放一遍。`GPUCreditLedgerFast` 把这两处都解决掉，但只在题目指定的那种到达方式下才快：
+Two things make Part 2 slow under many queries: it sorts the log again on every call, and it replays
+every event from the start even when the previous query's timestamp was almost the same.
+`GPUCreditLedgerFast` fixes both, and is fast only on the pattern the statement targets:
 
-- 用 `bisect.insort` 让日志始终按时间戳有序，而不是每次查询都重新排序。
-- 维护一个*游标*（cursor）：把不晚于“迄今查询过的最大时间戳”的全部事件都应用之后得到的 `_LedgerState`。
-  不早于游标的查询只需应用两者之间的事件。
-- 早于游标的查询是在问过去。游标处的状态已经包含了更晚的事件，无法倒退，所以这种查询退回到和 Part 2
-  一样的完整重放，不动游标。
-- 落在游标上或游标之前的 `add_credit`/`subtract` 会使游标失效：那份状态是在没有这个事件时算出来的。于是
-  丢弃游标，等下一次查询再重建。
-- 答案按时间戳缓存，重复查询同一个时间戳只是一次字典查找。缓存里的时间戳都不晚于游标，所以游标之后的新事件
-  改变不了任何已缓存的答案；迟到的事件则连同游标一起清空缓存。
+- Keep the log sorted by timestamp incrementally with `bisect.insort`, instead of sorting from scratch
+  on every query.
+- Keep a *cursor*: the `_LedgerState` left after applying every stored event up to the highest timestamp
+  queried so far. A query at or past the cursor only has to apply the events between the two.
+- A query behind the cursor asks about the past. The cursor's state already contains later events and
+  cannot be rewound, so such a query falls back to one full replay, as in Part 2, and leaves the cursor
+  alone.
+- An `add_credit`/`subtract` that lands at or behind the cursor invalidates it: the state was built
+  without this event, so the cursor is dropped and rebuilt lazily by the next query.
+- Answers are cached by timestamp, so asking the same timestamp again is a dictionary lookup. Every
+  cached timestamp is at or behind the cursor, so an event past the cursor cannot change a cached answer,
+  and a late event clears the cache together with the cursor.
 
 ```python
 import bisect
@@ -280,28 +302,34 @@ class GPUCreditLedgerFast:
         return self._cache[timestamp]
 ```
 
-只要游标一直在推进——查询非降序、没有迟到的事件——账本整个生命周期里每个事件只被应用一次，每笔授予最多
-入堆、出堆各一次，合计 $O(U \log U)$；除此之外每次查询只是一次字典查找加一次减法，总共
-$O(U \log U + Q)$。`bisect.insort` 每次调用仍要花 $O(n)$ 移动列表；如果 `add_credit`/`subtract`
-也很频繁，就把列表换成一棵按时间戳排序的平衡树，例如[内存分配器](../memory-allocator/README.zh.md)里的
-树堆。先乱序调用 2000 次 `add_credit`/`subtract`、再做 20000 次非降序查询，这个实现回答查询比 Part 2
-快两个数量级以上。
+While the cursor only ever advances — non-decreasing queries, no late event — every stored event is
+applied exactly once over the life of the ledger and every grant is pushed and popped at most once,
+$O(U \log U)$ in total; beyond that a query is a dictionary lookup and one subtraction, for
+$O(U \log U + Q)$ altogether. `bisect.insort` still costs $O(n)$ per call to shift the list; if
+`add_credit`/`subtract` calls are frequent too, replace the list with a balanced tree keyed by
+timestamp, such as the treap in [Memory Allocator](../p1-memory-allocator/README.md). On 2,000
+out-of-order `add_credit`/`subtract` calls followed by 20,000 non-decreasing queries, it answers the
+queries faster than Part 2 by well over two orders of magnitude.
 
-### 追问
+### Follow-ups
 
-- 生产环境里的额度控制：执行请求所代表的昂贵工作之前先查 `get_balance`，余额够付预估成本才放行，做完再按
-  实际成本 `subtract`。让 `subtract` 永远成功、任由欠额累积，是记账方式，不是消费策略。
-- 迟到的事件很频繁：每隔若干个事件给状态存一份快照，迟到的事件只需退回到它之前最近的快照，而不是从头重建；
-  日志持久化之后，同一批快照也就是恢复用的检查点。
-- 撤销一次 `subtract`：正确的退款要记住这次扣减动用了哪些授予、各扣了多少，才能原样补回；改为补发一笔新的
-  授予，额度的过期时间就变了。
-- 同一个 `timestamp` 上有多个事件：一旦允许，就要约定次序作为排序的第二关键字，例如先授予、后消耗，再按
-  调用先后。
-- 拒绝迟到的 `add_credit`，而不是照单全收：记住 `get_balance` 已经回答过的最大时间戳，任何落在它之前或
-  之上的 `add_credit`/`subtract` 都直接报错。
+- Enforcing credit in production: check `get_balance` before starting the expensive work a request
+  stands for, admit the request only if the balance covers its estimated cost, and `subtract` the actual
+  cost afterwards. Letting `subtract` always succeed and run up debt is a bookkeeping choice, not a
+  spending policy.
+- Frequent late events: snapshot the state every so many events, so that a late event rewinds only to
+  the nearest snapshot before it instead of to the start; once the log is persisted, the same snapshots
+  are the recovery checkpoints.
+- Reversing a `subtract`: a correct refund has to remember which grants the call drained and by how
+  much, so that exactly those amounts are restored; issuing a fresh grant instead changes when the
+  credit expires.
+- Two events at the same `timestamp`: once that is allowed, the ledger needs an explicit tie-break as a
+  secondary sort key — grants before subtracts, say, then call order.
+- Rejecting a late `add_credit` instead of absorbing it: track the highest timestamp any `get_balance`
+  has already answered, and raise on any `add_credit`/`subtract` landing at or before it.
 
 <details>
-<summary>验证代码（可运行）</summary>
+<summary>Checks (runnable)</summary>
 
 ```python
 import random
