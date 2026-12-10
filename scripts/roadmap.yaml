@@ -23,37 +23,37 @@ tracks:
         note: The three ML coding problems that come up most. They share two skills, tracing tensor shapes and differentiating matrix products.
         note_zh: 出现最多的三道 ML 编程题，共用两项基本功：追踪张量形状，对矩阵乘法求导。
         items:
-          - coding/p1-transformer-bug-hunt
-          - coding/p1-numpy-1nn-affine
-          - coding/p1-autograd-hillis-steele
+          - coding/re/p1-re-transformer-bug-hunt
+          - coding/re/p1-re-numpy-1nn-affine
+          - coding/re/p1-re-autograd-hillis-steele
       - name: 2 · Most frequent general coding
         name_zh: 2 · 频率最高的通用编程题
         note: The two most frequent coding problems overall; research roles get them too.
         note_zh: 整体频率最高的两道编程题，研究岗同样会遇到。
         items:
-          - coding/p0-infection-spread
-          - coding/p0-social-network
+          - coding/re/p0-re-infection-spread
+          - coding/re/p0-re-social-network
       - name: 3 · Frequent, research-tagged
         name_zh: 3 · 高频且面向研究岗
         items:
-          - coding/p1-noisy-annotators
-          - coding/p1-labeling-task-scheduler
-          - coding/p2-type-inference
-          - coding/p1-memory-allocator
+          - coding/re/p1-re-noisy-annotators
+          - coding/re/p1-re-labeling-task-scheduler
+          - coding/re/p2-re-type-inference
+          - coding/re/p1-re-memory-allocator
       - name: 4 · Medium frequency
         name_zh: 4 · 中频
         note: Streaming Entropy reuses the log-sum-exp tools from stage 1; the restart question is pure probability.
         note_zh: 流式熵计算复用第 1 阶段的 log-sum-exp 技巧；重启策略那道是纯概率题。
         items:
-          - coding/p1-streaming-entropy
-          - coding/p2-restart-strategy-math
-          - coding/p2-version-dependency
+          - coding/re/p1-re-streaming-entropy
+          - coding/math/p2-re-restart-strategy-math
+          - coding/re/p2-re-version-dependency
       - name: 5 · Less common, same fundamentals
         name_zh: 5 · 较少见，但考的是同一套基本功
         items:
-          - coding/p4-cross-entropy-loss
-          - coding/p4-sharded-matmul-backprop
-          - coding/p4-pytorch-code-reading
+          - coding/re/p4-re-cross-entropy-loss
+          - coding/re/p4-re-sharded-matmul-backprop
+          - coding/re/p4-re-pytorch-code-reading
       - name: 6 · ML design, deep dive and behavioral
         name_zh: 6 · ML 设计、技术深挖与行为面
         note: Start the deep dive and the hiring-manager round early. Both are ★★★★★, and a story that survives follow-up questions takes longer to prepare than a coding problem.

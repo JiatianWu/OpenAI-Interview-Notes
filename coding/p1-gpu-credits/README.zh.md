@@ -315,7 +315,7 @@ class GPUCreditLedgerFast:
 只要游标一直在推进——查询非降序、没有迟到的事件——账本整个生命周期里每个事件只被应用一次，每笔授予最多
 入堆、出堆各一次，合计 $O(U \log U)$；除此之外每次查询只是一次字典查找加一次减法，总共
 $O(U \log U + Q)$。`bisect.insort` 每次调用仍要花 $O(n)$ 移动列表；如果 `add_credit`/`subtract`
-也很频繁，就把列表换成一棵按时间戳排序的平衡树，例如[内存分配器](../p1-memory-allocator/README.zh.md)里的
+也很频繁，就把列表换成一棵按时间戳排序的平衡树，例如[内存分配器](../re/p1-re-memory-allocator/README.zh.md)里的
 树堆。先乱序调用 2000 次 `add_credit`/`subtract`、再做 20000 次非降序查询，这个实现回答查询比 Part 2
 快两个数量级以上。
 

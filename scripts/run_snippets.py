@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the ```python blocks of a page, top to bottom, in one namespace.
 
-    python scripts/run_snippets.py coding/p0-infection-spread
+    python scripts/run_snippets.py coding/re/p0-re-infection-spread
     python scripts/run_snippets.py --all          # every page
     python scripts/run_snippets.py --hash-seeds coding/p1-cluster-count-topology   # run twice, PYTHONHASHSEED=0 and 1
     python scripts/run_snippets.py --all --strict # a missing library is a failure, not a skip (used by CI)
@@ -74,7 +74,7 @@ def run_hash_seeds(rel: str) -> bool:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("pages", nargs="*", help="problem folders such as coding/p0-infection-spread")
+    ap.add_argument("pages", nargs="*", help="problem folders such as coding/re/p0-re-infection-spread")
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--hash-seeds", action="store_true", help="run each page under two string-hash seeds")
     ap.add_argument("--strict", action="store_true", help="fail instead of skipping when a library is missing")

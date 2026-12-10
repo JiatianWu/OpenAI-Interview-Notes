@@ -163,8 +163,12 @@ def main() -> int:
 
     for cat in ([] if only else CATEGORIES):
         for folder in (ROOT / cat).iterdir():
-            if folder.is_dir() and not (folder / "meta.yaml").exists():
-                errors.append(f"{folder.relative_to(ROOT)}: folder without meta.yaml")
+            if not folder.is_dir() or (folder / "meta.yaml").exists():
+                continue
+            group = [f for f in folder.iterdir() if f.is_dir()]          # a group folder such as coding/re/
+            for f in group or [folder]:
+                if not (f / "meta.yaml").exists():
+                    errors.append(f"{f.relative_to(ROOT)}: folder without meta.yaml")
 
     if warnings:
         print("\n".join(f"⚠ {w}" for w in warnings))

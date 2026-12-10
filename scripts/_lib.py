@@ -59,7 +59,7 @@ class Problem:
     meta: dict
 
     @property
-    def rel(self) -> str:                       # e.g. "coding/p0-infection-spread"
+    def rel(self) -> str:                       # e.g. "coding/re/p0-re-infection-spread"
         return self.path.relative_to(ROOT).as_posix()
 
     def title(self, lang: str) -> str:
@@ -75,7 +75,7 @@ class Problem:
 def load_problems() -> list[Problem]:
     problems = []
     for cat in CATEGORIES:
-        for meta_file in sorted((ROOT / cat).glob("*/meta.yaml")):
+        for meta_file in sorted((ROOT / cat).glob("**/meta.yaml")):   # problems can sit in a group folder, e.g. coding/re/
             meta = yaml.safe_load(meta_file.read_text(encoding="utf-8")) or {}
             problems.append(Problem(meta_file.parent, meta))
     return problems
