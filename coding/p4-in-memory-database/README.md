@@ -92,7 +92,8 @@ db.select("employees", ["name"], where=[("salary", "<", 70000)])
 ### Part 3 — Sorting with ORDER BY
 
 `select` grows an `order_by` parameter: a list of `(column, ascending)` pairs, the most significant
-column first. Rows that tie on every `order_by` column keep their relative insertion order. Within one
+column first. `ascending` is `True` for ascending order on that column and `False` for descending order.
+Rows that tie on every `order_by` column keep their relative insertion order. Within one
 column, values are ordered as in Part 2 and `None` counts as smaller than every `int` and every `str`,
 so combined with that column's direction, `None` values come first when it is ascending and last when
 it is descending.

@@ -10,17 +10,16 @@
 
 ## 题目
 
-*画板*（board）是由 `width` × `height` 个单位格组成的网格。格子 `(x, y)` 的列号为 `x`、行号为 `y`，
-满足 `0 <= x < width`、`0 <= y < height`。*矩形*（rectangle）由四个整数 `(x1, y1, x2, y2)` 给出，覆盖所有满足
-`x1 <= x < x2` 且 `y1 <= y < y2` 的格子 `(x, y)`（两个方向都是左闭右开）。当
-`0 <= x1 < x2 <= width` 且 `0 <= y1 < y2 <= height` 时矩形*合法*，即它至少覆盖一个格子且完全位于画板内。
-矩形之间可以重叠。分五个部分搭建这块画板，每个部分都给同一个 `Board` 类增加方法。
+*画板*（board）是由 `width` × `height` 个单位格组成的网格。格子 `(x, y)` 的列号是 `x`，行号是 `y`，满足 `0 <= x < width`、`0 <= y < height`。*矩形*（rectangle）用四个整数 `(x1, y1, x2, y2)` 表示，覆盖满足 `x1 <= x < x2` 且 `y1 <= y < y2` 的所有格子 `(x, y)`，两个方向都是左闭右开。满足 `0 <= x1 < x2 <= width` 且 `0 <= y1 < y2 <= height` 的矩形是*合法*的，也就是说它至少覆盖一个格子，并且完全在画板内。矩形之间可以重叠。本题分五个部分实现这块画板，每个部分都给同一个 `Board` 类添加方法。
 
-画板上的每个矩形都有一个 *id*，是添加时分配的正整数。画板发出的第一个 id 是 1，之后每个 id 是前一个加 1，
-且同一个 id 绝不会发出两次，即使它对应的矩形后来已被删除。矩形按 *z 序*（z-order）叠放：后添加的矩形位于
-此前所有矩形之上。某个格子处的*最上层矩形*（topmost）是覆盖该格子的矩形中 id 最大的那一个。
+画板上的每个矩形都有一个 *id*，它是添加矩形时分配的正整数。画板分配的第一个 id 是 1，之后每次加 1。id 永不复用：矩形删除之后，它的 id 也不会再分配出去。矩形按 *z 序*（z-order）叠放，后添加的矩形压在之前所有矩形的上面。某个格子的*最上层矩形*（topmost）是覆盖这个格子的矩形里 id 最大的那个。
 
 ### Part 1 —— 添加
+
+- `Board(width, height)` 创建一块空画板，要求 `width >= 1` 且 `height >= 1`，否则抛出 `ValueError`。
+- `add(x1, y1, x2, y2)` 把矩形放在所有矩形的最上面，返回新分配的 id。矩形不合法时抛出 `ValueError`，画板不变。
+- `get(rect_id)` 返回这个 id 对应的矩形 `(x1, y1, x2, y2)`；画板上没有这个 id 时返回 `None`。
+- `ids()` 按 z 序从下到上返回画板上所有矩形的 id。
 
 ```py
 class Board:
@@ -48,11 +47,13 @@ b.add(1, 1, 3, 2)         # 3
 b.ids()                   # [1, 2, 3]
 b.get(2)                  # (2, 1, 6, 5)
 b.get(9)                  # None
-b.add(5, 5, 5, 6)         # ValueError -- x1 == x2, no cell covered
-b.add(6, 0, 9, 2)         # ValueError -- x2 > width
+b.add(5, 5, 5, 6)         # ValueError：x1 == x2，不覆盖任何格子
+b.add(6, 0, 9, 2)         # ValueError：x2 > width
 ```
 
 ### Part 2 —— 删除
+
+`remove(rect_id)` 删除这个 id 对应的矩形，其余矩形的相对 z 序不变。画板上没有这个 id 时抛出 `KeyError`，画板不变。
 
 ```py
 def remove(self, rect_id: int) -> None:
@@ -63,17 +64,17 @@ def remove(self, rect_id: int) -> None:
 例如，接着上面的画板：
 
 ```text
-b.remove(2)               # board now holds ids [1, 3]
-b.remove(2)               # KeyError -- already gone
-b.add(5, 0, 8, 2)         # 4 -- the id 2 is not issued again, and the next id is not 3
+b.remove(2)               # 画板上剩下 id [1, 3]
+b.remove(2)               # KeyError：已经删掉了
+b.add(5, 0, 8, 2)         # 4：id 2 不会再分配，下一个 id 也不是 3
 b.ids()                   # [1, 3, 4]
 ```
 
 ### Part 3 —— 撤销
 
-*操作*（operation）指改变了画板的调用：成功的 `add` 或 `remove`，以及后续部分中成功的 `remove_at` 或
-`remove_many`。抛出异常的调用、或没有改变任何东西的调用都不是操作。`undo` 回退最近一个尚未被回退的操作，
-可以连续调用以继续往前回退。`undo` 之后画板与该操作之前完全一致：矩形、id 和 z 序都相同。id 计数器不回退。
+*操作*（operation）是改变了画板的调用，包括成功的 `add`、`remove`，以及后面几个部分里成功的 `remove_at`、`remove_many`。抛出异常的调用和没有改变任何东西的调用都不算操作。`undo` 回退最近一个还没被回退的操作，连续调用就继续往前回退。回退之后，画板和那个操作之前完全一样：矩形、id、z 序都相同。id 计数器不回退。
+
+`undo()` 回退成功时返回 `True`；没有可回退的操作时什么也不做，返回 `False`。
 
 ```py
 def undo(self) -> bool:
@@ -81,18 +82,20 @@ def undo(self) -> bool:
     or returns False and does nothing if there is no such operation."""
 ```
 
-例如，在上面的画板上（历史：add 1、add 2、add 3、remove 2、add 4）：
+例如，接着上面的画板（历史依次是 add 1、add 2、add 3、remove 2、add 4）：
 
 ```text
-b.undo()                  # True  -- the rectangle 4 is gone:  ids [1, 3]
-b.undo()                  # True  -- the rectangle 2 is back:  ids [1, 2, 3], z-order as before
-b.add(0, 4, 2, 6)         # 5     -- not 4: ids are never reused, also after an undo
-b.undo()                  # True  -- ids [1, 2, 3]
-b.undo(); b.undo(); b.undo()   # True each time -> ids [], after undoing add 3, add 2, add 1
-b.undo()                  # False -- nothing left to undo
+b.undo()                  # True：矩形 4 没了，ids [1, 3]
+b.undo()                  # True：矩形 2 回来了，ids [1, 2, 3]，z 序和原来一样
+b.add(0, 4, 2, 6)         # 5：不是 4，undo 之后 id 也不复用
+b.undo()                  # True：ids [1, 2, 3]
+b.undo(); b.undo(); b.undo()   # 每次都返回 True，依次回退 add 3、add 2、add 1，ids 变为 []
+b.undo()                  # False：没有可回退的操作了
 ```
 
 ### Part 4 —— 删除某个格子处的矩形
+
+`remove_at(x, y)` 删除覆盖格子 `(x, y)` 的最上层矩形，并返回它的 id；没有矩形覆盖这个格子时返回 `None`，画板不变。`(x, y)` 不是画板上的格子时抛出 `ValueError`。成功的 `remove_at` 和 `remove` 一样算一个操作，可以被 `undo` 回退。
 
 ```py
 def remove_at(self, x: int, y: int) -> int | None:
@@ -101,19 +104,19 @@ def remove_at(self, x: int, y: int) -> int | None:
     cell of the board."""
 ```
 
-一次成功的 `remove_at` 是一个操作，由 `undo` 回退，与 `remove` 相同。
-
-例如，在一块新的 `Board(8, 6)` 上，id 1、2、3 依次为 `(0, 0, 4, 3)`、`(2, 1, 6, 5)`、`(1, 1, 3, 2)`：
+例如，新建一块 `Board(8, 6)`，依次添加 `(0, 0, 4, 3)`、`(2, 1, 6, 5)`、`(1, 1, 3, 2)`，它们的 id 是 1、2、3：
 
 ```text
-b.remove_at(2, 1)         # 3     -- all three cover (2, 1); id 3 is the topmost
+b.remove_at(2, 1)         # 3：三个矩形都覆盖 (2, 1)，id 3 在最上层
 b.remove_at(2, 1)         # 2
-b.remove_at(5, 4)         # None  -- only id 2 covered (5, 4), and it is gone
-b.remove_at(4, 0)         # None  -- x2 is excluded: id 1 covers columns 0..3 only
-b.undo()                  # True  -- reverts the second remove_at(2, 1): id 2 is back
+b.remove_at(5, 4)         # None：只有 id 2 覆盖过 (5, 4)，而它已经被删了
+b.remove_at(4, 0)         # None：右边界 x2 不含在内，id 1 只覆盖第 0..3 列
+b.undo()                  # True：回退第二次 remove_at(2, 1)，id 2 回来了
 ```
 
 ### Part 5 —— 批量删除
+
+`remove_many(rect_ids)` 把列表里的矩形作为一个操作一起删除。列表里有重复的 id 时抛出 `ValueError`，有不在画板上的 id 时抛出 `KeyError`，这两种情况都不删除任何矩形。空列表什么也不做，也不算操作。一次 `undo` 回退整个 `remove_many`：这些矩形一起恢复，各自保持原来的 id 和 z 序。
 
 ```py
 def remove_many(self, rect_ids: list[int]) -> None:
@@ -122,17 +125,15 @@ def remove_many(self, rect_ids: list[int]) -> None:
     An empty list does nothing and is not an operation."""
 ```
 
-一次 `undo` 回退整个 `remove_many` 调用：其中所有矩形一起恢复，各自保持原来的 id 和 z 序。
-
-例如，在 Part 4 那样持有 id 1、2、3 的新 `Board(8, 6)` 上：
+例如，像 Part 4 那样新建一块有 id 1、2、3 的 `Board(8, 6)`：
 
 ```text
 b.remove_many([3, 1])     # ids [2]
-b.undo()                  # True -- one step brings back both: ids [1, 2, 3]
-b.remove_many([1, 9])     # KeyError -- 9 is not on the board; id 1 is still there
+b.undo()                  # True：一步就把两个矩形都恢复了，ids [1, 2, 3]
+b.remove_many([1, 9])     # KeyError：9 不在画板上，id 1 也没有被删
 b.remove_many([2, 2])     # ValueError
-b.remove_many([])         # nothing happens
-b.undo()                  # True -- reverts the add of id 3, not an empty operation
+b.remove_many([])         # 什么也不发生
+b.undo()                  # True：回退的是 add 3，而不是一个空操作
 ```
 
 ## 参考解答
@@ -140,31 +141,23 @@ b.undo()                  # True -- reverts the add of id 3, not an empty operat
 <details>
 <summary>展开参考解答</summary>
 
-值得先确认两件事：id 永不复用（因此它在程序运行期间可以唯一指代一个矩形），以及被撤销的操作对 id 计数器
-有什么影响。两者题面都已规定；下面的设计不依赖比这更多的细节。另外还有“批量删除”接收什么：像这里一样的一组 id，
-或者覆盖某个给定格子的所有矩形，Part 5 也一并处理。
+动手前值得和面试官确认三件事。第一，id 是否永不复用；如果是，一个 id 在程序运行期间始终只指代一个矩形。第二，撤销操作会不会影响 id 计数器。这两点题面都已经规定，下面的设计也只依赖这两点。第三，“批量删除”的参数是什么：是这里的一组 id，还是覆盖某个格子的所有矩形。Part 5 两种都会处理。
 
 ### 设计
 
-无论名字是什么，每个操作对画板做的事都一样：拿走一些矩形、放上另一些矩形。把这一对称为一次*变更*
-（change）：由 `(id, 矩形)` 对组成的元组 `added`，以及同样形式的元组 `removed`。于是
+不管叫什么名字，每个操作对画板做的事都一样：拿走一些矩形，再放上另一些矩形。我们把这一拿一放称为一次*变更*（change），它由两个元组组成：`added` 和 `removed`，元素都是 `(id, 矩形)` 对。于是：
 
-- 应用一次变更，就是删除 `removed` 中的 id，再插入 `added` 中的各对；
-- 变更的*逆*把两个元组互换，应用逆变更恰好回退原变更；
-- 历史是变更构成的栈，`undo` 弹出栈顶并应用它的逆。
+- 应用一次变更，就是删掉 `removed` 里的 id，再插入 `added` 里的各对；
+- 变更的*逆*（inverse）就是把两个元组互换，应用逆变更正好撤销原变更；
+- 历史是一个存放变更的栈，`undo` 弹出栈顶的变更并应用它的逆。
 
-画板只通过一个私有函数 `_apply(change)` 修改，公开操作只通过 `_commit(change)`，后者应用变更并记录它。
-这样后面每个部分都只是构造变更的一种新方式，别无其他：`add` 构造 `added=((id, rect),)`，`remove` 构造
-`removed=((id, rect),)`，`remove_at` 先找到 id 再交给 `remove`，批量删除则是 `removed` 里有多对的一次变更，
-所以 `undo` 无需任何额外代码就把它作为一步回退。
+画板只在私有函数 `_apply(change)` 里被修改；公开操作一律经过 `_commit(change)`，它应用变更并把变更记下来。这样，后面每个部分要做的只是用新的方式构造变更：`add` 构造 `added=((id, rect),)`，`remove` 构造 `removed=((id, rect),)`，`remove_at` 先找到 id 再交给 `remove`，批量删除则是一次 `removed` 里有多对的变更。所以 `undo` 不需要任何额外代码，就能把批量删除作为一步回退。
 
-z 序不需要单独的数据结构：它就是 id 序，因为 id 随时间递增。因此重新插入一个被删除的对时，它的 z 位置
-自动恢复，不管字典把它放在哪里；`ids()` 排序后读出 z 序。
+z 序不需要单独的数据结构。id 随时间递增，所以 z 序就是 id 的顺序。因此，把删掉的对重新插回去时，不管字典把它放在什么位置，它的 z 位置都会自动恢复；`ids()` 把 id 排序就得到 z 序。
 
 ### Part 1
 
-`add` 先校验，取下一个 id，再提交一次变更。画板用字典保存 id 到矩形的映射，因此 `add` 和 `get` 是
-$`O(1)`$，`ids` 在画板上有 $`n`$ 个矩形时是 $`O(n \log n)`$。
+`add` 先校验矩形，取下一个 id，再提交一次变更。画板用字典保存从 id 到矩形的映射，所以 `add` 和 `get` 是 $`O(1)`$；画板上有 $`n`$ 个矩形时，`ids` 是 $`O(n \log n)`$。
 
 ```python
 from typing import NamedTuple
@@ -222,7 +215,7 @@ class Board:
 
 ### Part 2
 
-`remove` 在改动任何东西之前先查找该矩形，所以抛出 `KeyError` 时画板保持不变。$`O(1)`$。
+`remove` 在改动任何东西之前先查找矩形，所以抛出 `KeyError` 时画板不变。复杂度 $`O(1)`$。
 
 ```python
 def remove(self, rect_id: int) -> None:
@@ -238,8 +231,7 @@ Board.remove = remove
 
 ### Part 3
 
-只有 `_commit` 需要知道历史：现在它在应用变更之后记录它。`undo` 通过 `_apply` 而不是 `_commit` 应用栈顶变更的
-逆，因此回退本身不会被记录。没有 redo，所以其他地方都不需要入栈。`undo` 的耗时与变更的大小成正比。
+只有 `_commit` 需要知道历史：现在它在应用变更之后，把变更压入历史栈。`undo` 用 `_apply` 而不是 `_commit` 应用栈顶变更的逆，所以回退本身不会被记录。题目没有 redo，所以别处都不需要入栈。`undo` 的耗时与变更的大小成正比。
 
 ```python
 def _commit(self, change: Change) -> None:
@@ -261,12 +253,11 @@ Board._commit = _commit
 Board.undo = undo
 ```
 
-历史里每个操作只存一个小元组，不复制画板，所以内存随操作数增长，而不是随画板大小乘以操作数增长。
+历史里每个操作只存一个小元组，不复制整块画板，所以内存只随操作数增长，而不是随“画板大小 × 操作数”增长。
 
 ### Part 4
 
-扫描所有矩形，在覆盖该格子的矩形里保留最大的 id，再交给 `remove`。每次调用 $`O(n)`$。`ValueError` 的检查放在最前面，
-所以画板之外的格子是错误，而不是“没有矩形覆盖”。
+扫描所有矩形，在覆盖这个格子的矩形里取最大的 id，再交给 `remove`。每次调用 $`O(n)`$。`ValueError` 的检查放在最前面，所以画板外的格子会报错，而不是被当成“没有矩形覆盖”。
 
 ```python
 def remove_at(self, x: int, y: int) -> int | None:
@@ -288,16 +279,11 @@ def remove_at(self, x: int, y: int) -> int | None:
 Board.remove_at = remove_at
 ```
 
-矩形很多时，扫描就是瓶颈。*均匀网格索引*（uniform grid index）可以解决：选一个桶边长 $`s`$，对每个桶（一个
-$`s \times s`$ 的格子块）保存与它相交的矩形 id 的集合。`remove_at` 只读一个桶，在真正覆盖该格子的矩形里取最大 id，
-所以代价是一个桶的占用量，而不是 $`n`$。`add` 和 `remove` 要向矩形触及的每个桶插入或删除，对 $`w \times h`$ 的矩形是
-$`O((w/s + 1)(h/s + 1))`$。由于所有修改都已经经过 `_apply`，索引只需在这一个函数里维护，`undo` 和 `remove_many`
-都不用改。
+矩形很多时，扫描会成为瓶颈，可以用*均匀网格索引*（uniform grid index）解决：选一个桶边长 $`s`$，每个桶是一个 $`s \times s`$ 的格子块，为每个桶保存与它相交的矩形 id 集合。`remove_at` 只读一个桶，在真正覆盖该格子的矩形里取最大 id，代价是这个桶里的矩形数，而不是 $`n`$。`add` 和 `remove` 要在矩形碰到的每个桶里插入或删除，对 $`w \times h`$ 的矩形是 $`O((w/s + 1)(h/s + 1))`$。所有修改本来就都经过 `_apply`，所以索引只需要在这一个函数里维护，`undo` 和 `remove_many` 都不用改。
 
 ### Part 5
 
-先校验整个列表，再提交唯一一次变更，其 `removed` 包含所有的对。校验结束之前不修改任何东西，这保证了调用的
-原子性；变更只记录一次，这保证了 `undo` 把它作为一步回退。$`k`$ 个 id 的代价是 $`O(k)`$。
+先校验整个列表，再提交一次变更，它的 `removed` 包含所有的对。校验结束前不修改任何东西，所以调用是原子的；变更只记录一次，所以 `undo` 把它作为一步回退。$`k`$ 个 id 的代价是 $`O(k)`$。
 
 ```python
 def remove_many(self, rect_ids: list[int]) -> None:
@@ -319,8 +305,7 @@ def remove_many(self, rect_ids: list[int]) -> None:
 Board.remove_many = remove_many
 ```
 
-“批量删除”的另一种理解是删除覆盖某个给定格子的所有矩形，而不是一组 id。这是同一种变更，只是找 id 的方式不同：
-自下而上收集覆盖该格子的 id，交给 `remove_many`，于是整个删除是一次操作、一次 `undo`。
+“批量删除”的另一种理解是：删除覆盖某个格子的所有矩形，而不是删除一组 id。这还是同一种变更，只是找 id 的方式不同：自下而上收集覆盖这个格子的 id，交给 `remove_many`。这样整个删除是一次操作，一次 `undo` 就能回退。
 
 ```python
 def remove_all_at(self, x: int, y: int) -> list[int]:
@@ -343,11 +328,11 @@ Board.remove_all_at = remove_all_at
 
 ### 追问
 
-- 加 `redo`：再用一个栈，`undo` 往里压，任何新操作都清空它；`Change` 已经带有所需的全部信息。
+- 加 `redo`：再用一个栈，`undo` 时把变更压进去，任何新操作都清空它；`Change` 已经带有所需的全部信息。
 - 用 `deque(maxlen=N)` 把历史限制在最近 $`N`$ 个操作。
-- 允许矩形移动或调整 z 序：此时 z 不能再等于 id，需要给每个矩形保存显式的 z 键，移动则是先删再加这一对的一次变更。
-- 用 `begin()` / `end()` 把多次调用合成一个撤销步骤：缓存这些变更，在 `end` 时合并为一个。
-- 用同一个网格索引实现不删除的 `topmost(x, y)` 查询。
+- 允许矩形移动或调整 z 序：这时 z 序不能再用 id 表示，要给每个矩形单独存一个 z 键；一次移动就是先删除再重新添加这一对的一次变更。
+- 用 `begin()` / `end()` 把多次调用合成一个撤销步骤：缓存这些变更，在 `end` 时合并成一个。
+- 用同一个网格索引实现只查询、不删除的 `topmost(x, y)`。
 
 <details>
 <summary>检查（可运行）</summary>

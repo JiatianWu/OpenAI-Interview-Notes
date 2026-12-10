@@ -10,12 +10,9 @@
 
 ## 题目
 
-`X_train` 是形状为 `(n, d)` 的浮点数组，$`n \ge 1`$，它的各行 $x_0, \dots, x_{n-1} \in \mathbb{R}^d$ 是训练点。
-`y_train` 是形状为 `(n,)` 的整数数组，`y_train[i]` 是 $x_i$ 的类别标签，取值为整数 $0, 1, \dots, c - 1$ 之一。
-`X_query` 是形状为 `(m, d)` 的浮点数组，它的各行 $q_0, \dots, q_{m-1}$ 是待分类的查询点。
+`X_train` 是形状为 `(n, d)` 的浮点数组，$`n \ge 1`$。它的各行 $x_0, \dots, x_{n-1} \in \mathbb{R}^d$ 是训练点。`y_train` 是形状为 `(n,)` 的整数数组，`y_train[i]` 是 $x_i$ 的类别标签，取值是整数 $0, 1, \dots, c - 1$ 中的一个。`X_query` 是形状为 `(m, d)` 的浮点数组，它的各行 $q_0, \dots, q_{m-1}$ 是待分类的查询点。
 
-*1-最近邻（1-nearest-neighbour，1-NN）分类*把离查询点 $q$ 最近的那个训练点的标签作为 $q$ 的预测标签。
-远近用*平方欧氏距离*（squared Euclidean distance）衡量：
+*1-最近邻分类*（1-nearest-neighbour classification，1-NN）给查询点 $q$ 赋予离它最近的训练点的标签。远近用*平方欧氏距离*（squared Euclidean distance）衡量：
 
 ```math
 \lVert q - x_i \rVert^2 = \sum_{k=0}^{d-1} (q_k - x_{ik})^2 ,
@@ -27,14 +24,11 @@
 \mathrm{nn}(q) = \text{满足 } \lVert q - x_i \rVert^2 = \min_k \lVert q - x_k \rVert^2 \text{ 的最小下标 } i .
 ```
 
-$q$ 的预测标签是 `y_train[nn(q)]`。Part 1(b) 用另一种距离代替平方欧氏距离，并列时的取法和预测标签的定义不变。
-全程取 $1 \le n, m \le 2000$、$`1 \le d \le 50`$。
-只用 NumPy 完成下面两个部分，不得调用 `scipy.spatial`、`sklearn` 或其他外部的距离/机器学习库。
+$q$ 的预测标签是 `y_train[nn(q)]`。Part 1(b) 会把平方欧氏距离换成另一种距离，并列时的取法和预测标签的定义不变。全题都取 $1 \le n, m \le 2000$、$`1 \le d \le 50`$。下面两个部分只能用 NumPy 实现，不能调用 `scipy.spatial`、`sklearn` 或其他外部的距离库、机器学习库。
 
 ### Part 1 —— 不用 Python 循环的 1-NN
 
-**(a)** 返回全部 $m$ 个查询点的预测标签。代码不得在 Python 层面对训练点、查询点或坐标做迭代：不能用 `for`、`while`、推导式、`map`、
-`np.vectorize`，每一步都是对整个数组的运算。说明每个中间数组的形状。
+**(a)** 返回全部 $m$ 个查询点的预测标签，形状为 `(m,)`。代码不能在 Python 层面遍历训练点、查询点或坐标：不能用 `for` 或 `while`，也不能用推导式、`map` 或 `np.vectorize`。每一步都是对整个数组的运算。说明每个中间数组的形状。
 
 ```py
 def predict_1nn(X_train: np.ndarray, y_train: np.ndarray, X_query: np.ndarray) -> np.ndarray:
@@ -42,7 +36,7 @@ def predict_1nn(X_train: np.ndarray, y_train: np.ndarray, X_query: np.ndarray) -
     Returns the predicted labels, shape (m,)."""
 ```
 
-例子，$`n = 4`$、$`d = 2`$、$`m = 3`$：
+例如 $`n = 4`$、$`d = 2`$、$`m = 3`$ 时：
 
 ```text
 X_train = [[0, 0],        y_train = [2, 0, 0, 1]        X_query = [[1, 0],
@@ -59,14 +53,13 @@ X_train = [[0, 0],        y_train = [2, 0, 0, 1]        X_query = [[1, 0],
 
 函数返回 `[2, 0, 1]`。
 
-**(b)** 用 *L1 距离*（L1 distance，也叫曼哈顿距离 Manhattan distance 或出租车距离 taxicab distance）代替平方欧氏距离：
+**(b)** 用 *L1 距离*（L1 distance）代替平方欧氏距离。L1 距离也叫曼哈顿距离（Manhattan distance）或出租车距离（taxicab distance）：
 
 ```math
 \lVert q - x_i \rVert_1 = \sum_{k=0}^{d-1} \lvert q_k - x_{ik} \rvert .
 ```
 
-循环的限制同 (a)，只有一处例外：允许用一个 `for` 遍历连续的、每块 `block` 个查询点的分块，并且任何数组的元素个数都不得超过 `block * n * d`。
-说明为什么 (a) 的方法在这里不适用。
+循环的限制和 (a) 相同，只有一处例外：允许用一个 `for` 依次遍历查询点的连续分块，每块 `block` 个；同时，任何数组的元素个数都不能超过 `block * n * d`。函数返回形状为 `(m,)` 的预测标签，查询点每次处理 `block` 行。说明为什么 (a) 的方法在这里不适用。
 
 ```py
 def predict_1nn_l1(X_train: np.ndarray, y_train: np.ndarray, X_query: np.ndarray,
@@ -75,7 +68,7 @@ def predict_1nn_l1(X_train: np.ndarray, y_train: np.ndarray, X_query: np.ndarray
     Returns the predicted labels, shape (m,). The queries are processed `block` rows at a time."""
 ```
 
-例子，`X_train` 和 `y_train` 同 (a)，换三个查询点：
+例如，`X_train` 和 `y_train` 与 (a) 相同，换成另外三个查询点：
 
 | 查询点 | 到 $x_0$ 的 L1 距离 | 到 $x_1$ | 到 $x_2$ | 到 $x_3$ | 最近的下标 | 预测标签 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -83,23 +76,19 @@ def predict_1nn_l1(X_train: np.ndarray, y_train: np.ndarray, X_query: np.ndarray
 | $q_1 = (0, 1)$ | 1 | 3 | 1 | 5 | 0（下标 0 与 2 并列） | `y_train[0]` = 2 |
 | $q_2 = (4, 2)$ | 6 | 4 | 4 | 2 | 3 | `y_train[3]` = 1 |
 
-函数返回 `[0, 2, 1]`。若用平方欧氏距离，$`q_0`$ 会选到下标为 3 的训练点，得到标签 1。
+函数返回 `[0, 2, 1]`。如果用平方欧氏距离，$`q_0`$ 会选到下标为 3 的训练点，得到标签 1。
 
 ### Part 2 —— 同样的预测写成一层仿射变换加激活函数
 
-*仿射层*（affine layer）也叫全连接层或线性层，在 PyTorch 里是 `torch.nn.Linear`。它把输入向量 $x \in \mathbb{R}^d$ 映射为 $Wx + b$，
-其中*权重矩阵*（weight matrix） $W$ 和*偏置向量*（bias vector） $b$ 与 $x$ 无关。*激活函数*（activation function）是作用在一层输出上的
-一个固定的非线性函数。这里用的是 *softmax*，它把 $z \in \mathbb{R}^n$ 映射为一个含 $n$ 个概率的向量：
+*仿射层*（affine layer）也叫全连接层或线性层，在 PyTorch 里是 `torch.nn.Linear`。它把输入向量 $x \in \mathbb{R}^d$ 映射为 $Wx + b$。*权重矩阵*（weight matrix） $W$ 和*偏置向量*（bias vector） $b$ 都与 $x$ 无关。*激活函数*（activation function）是作用在一层输出上的固定非线性函数。这里用的是 *softmax*，它把 $z \in \mathbb{R}^n$ 映射为由 $n$ 个概率组成的向量：
 
 ```math
 \mathrm{softmax}(z)_i = \frac{e^{z_i}}{\sum_{k} e^{z_k}} .
 ```
 
-这一问的网络让查询点先经过一个有 $n$ 个输出的仿射层，再经过 softmax，然后取概率最大的下标
-（最大值不止一个时取其中最小的下标，`np.argmax` 正是这样做的），最后用这个下标到 `y_train` 里取标签。
+这一部分的网络让查询点先经过一个有 $n$ 个输出的仿射层，再经过 softmax，然后取概率最大的下标，最后用这个下标到 `y_train` 里取标签。概率最大的下标不止一个时取最小的那个，这也正是 `np.argmax` 的返回值。
 
-**(a)** 把单个查询点 $q \in \mathbb{R}^d$ 写成列向量。找出只由训练集算出的 $W_1 \in \mathbb{R}^{n \times d}$ 和
-$b_1 \in \mathbb{R}^n$，使得对任意 $q$ 都有
+**(a)** 把单个查询点 $q \in \mathbb{R}^d$ 写成列向量。找出 $W_1 \in \mathbb{R}^{n \times d}$ 和 $b_1 \in \mathbb{R}^n$，它们只由训练集算出，并且对任意 $q$ 都有
 
 ```math
 \arg\max_i \mathrm{softmax}(W_1 q + b_1)_i = \mathrm{nn}(q) ,
@@ -107,8 +96,10 @@ $b_1 \in \mathbb{R}^n$，使得对任意 $q$ 都有
 
 并列时的取法也要一致。证明这个等式。
 
-**(b)** 对整批查询点 `X_query`（每行一个查询点）实现前向传播：`logits = X_query @ W + b`，其中 `W` 的形状是 `(d, n)`，
-`b` 的形状是 `(n,)`，然后对每一行做 softmax。`X_query` 只允许出现在这一个表达式里。说明 `W`、`b` 与 $W_1$、$`b_1`$ 的关系。
+**(b)** 对整批查询点 `X_query`（每行是一个查询点）实现前向传播：先算 `logits = X_query @ W + b`，其中 `W` 的形状是 `(d, n)`，`b` 的形状是 `(n,)`；再对每一行做 softmax。`X_query` 只能出现在这一个表达式里。说明 `W` 和 `b` 怎样由 $W_1$ 和 $`b_1`$ 得到。
+
+- `affine_layer(X_train)` 由形状为 `(n, d)` 的 `X_train` 构造这一层，返回形状为 `(d, n)` 的 `W` 和形状为 `(n,)` 的 `b`。
+- `predict_1nn_affine(X_train, y_train, X_query)` 做前向传播，返回 `(probs, labels)`：`probs[j] = softmax(logits[j])`，形状为 `(m, n)`；`labels[j] = y_train[argmax(probs[j])]`，形状为 `(m,)`。对任何输入，`labels` 都必须与 `predict_1nn` 的输出相同。
 
 ```py
 def affine_layer(X_train: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -121,29 +112,30 @@ def predict_1nn_affine(X_train: np.ndarray, y_train: np.ndarray,
 ```
 
 对 Part 1 的数据，`probs` 的形状是 `(3, 4)`，每一行之和为 1，`labels` 仍然是 `[2, 0, 1]`。
-对任何输入，`labels` 都必须与 `predict_1nn` 的输出相同。
 
 ## 参考解答
 
 <details>
 <summary>展开参考解答</summary>
 
-动手之前先向面试官确认：查询点是一个一个给，还是一次给一批 `(m, d)`；“不用循环”是否也排除推导式和 `np.vectorize`（本文按排除处理）；
-用什么距离、并列时怎么取；Part 2 要的是列向量写法 $W_1 q + b_1$，还是按行成批的写法 `X_query @ W + b`。
+动手前先和面试官确认几件事：
+
+- 查询点是一个一个给，还是作为一批 `(m, d)` 一次给出。
+- “不用循环”是否也排除推导式和 `np.vectorize`（这里按排除处理）。
+- 用什么距离，并列时怎么取。
+- Part 2 的层是要写成作用于列向量的 $W_1 q + b_1$，还是作用于一批行向量的 `X_query @ W + b`。
 
 ### Part 1
 
-**(a)** 最直接的无循环写法是用广播（broadcasting）相减：`X_query[:, None, :] - X_train[None, :, :]`，再平方、沿最后一个轴求和。
-结果正确，但要分配一个 `(m, n, d)` 的数组。把平方展开，就可以去掉第三个轴：
+**(a)** 最直接的无循环写法是用广播（broadcasting）相减：`X_query[:, None, :] - X_train[None, :, :]`，然后平方，再沿最后一个轴求和。这样做结果正确，但要分配一个 `(m, n, d)` 的数组。把平方展开，就能去掉第三个轴：
 
 $$\lVert q - x \rVert^2 = (q - x)^\top (q - x) = \lVert q \rVert^2 - 2 q^\top x + \lVert x \rVert^2 .$$
 
 记 $Q$ = `X_query`、$`X`$ = `X_train`，$`m \times n`$ 的平方距离矩阵在 $(j, i)$ 处的元素是
 
-$$D\_{ji} = \lVert q_j \rVert^2 + \lVert x_i \rVert^2 - 2 (Q X^\top)\_{ji} .$$
+$`\displaystyle D_{ji} = \lVert q_j \rVert^2 + \lVert x_i \rVert^2 - 2 (Q X^\top)_{ji} .`$
 
-三项的形状分别是 `(m, 1)`、`(n,)`、`(m, n)`，经广播相加得到 `(m, n)`。开销主要在矩阵乘法上：时间 $O(mnd)$，额外空间 $O(mn)$。
-平方根是增函数，所以欧氏距离本身的 argmin 与平方距离的相同，不需要开方。
+三项的形状分别是 `(m, 1)`、`(n,)` 和 `(m, n)`，广播相加后得到 `(m, n)`。开销主要在矩阵乘法上：时间 $O(mnd)$，额外内存 $O(mn)$。平方根是增函数，所以欧氏距离和平方距离的 argmin 相同，根本不需要算出欧氏距离本身。
 
 ```python
 import numpy as np
@@ -166,13 +158,7 @@ def predict_1nn(X_train: np.ndarray, y_train: np.ndarray, X_query: np.ndarray) -
     return y_train[nearest_idx]  # (m,), warning: we need the label, not the index
 ```
 
-**(b)** L1 距离不能像平方距离那样展开。平方距离的每个坐标有 $(q_k - x_k)^2 = q_k^2 - 2 q_k x_k + x_k^2$：只含 $q$ 的一项、
-只含 $x$ 的一项和一个乘积项，而各坐标的乘积项加起来正好是内积 $q^\top x$，所有点对只需一次矩阵乘法。$`\lvert q_k - x_k \rvert`$
-没有这样的拆分，没有矩阵乘法可以代劳，每个点对的 $d$ 个差值都得算出来。用广播 `X_query[:, None, :] - X_train[None, :, :]` 得到形状为 `(m, n, d)` 的数组，
-再取 `np.abs` 并沿最后一个轴求和，就得到 `(m, n)` 的距离。时间仍是 $O(mnd)$，但做的是逐元素运算而不是矩阵乘法，同样规模下比 (a) 慢得多。
-真正的限制是内存：float64 需要 $8mnd$ 字节，$`m = n = 2000`$、$`d = 50`$ 时是 1.6 GB。`X_query` 的各行互不相关，所以每次只送入 `block` 行，
-峰值降到 $8 \cdot \text{block} \cdot nd$ 字节，`block = 64` 时是 51 MB。另一种写法是对 $d$ 个坐标循环，每次把
-`np.abs(X_query[:, k, None] - X_train[None, :, k])` 加到一个 `(m, n)` 的数组上，只需 $O(mn)$ 内存，但这是对坐标的 Python 循环，题目排除了它。
+**(b)** L1 距离不能像平方距离那样展开。对平方距离，每个坐标给出 $(q_k - x_k)^2 = q_k^2 - 2 q_k x_k + x_k^2$：一项只含 $q$，一项只含 $x$，还有一个乘积项。各坐标的乘积项加起来正好是内积 $q^\top x$，所有点对只需一次矩阵乘法。$`\lvert q_k - x_k \rvert`$ 没有这样的拆分，没有矩阵乘法可以代劳，每个点对的 $d$ 个差值都得算出来。用广播 `X_query[:, None, :] - X_train[None, :, :]` 得到形状为 `(m, n, d)` 的数组，再取 `np.abs` 并沿最后一个轴求和，就得到 `(m, n)` 的距离。时间仍是 $O(mnd)$，但做的是逐元素运算而不是矩阵乘法，所以同样规模下比 (a) 慢得多。真正的限制是内存：float64 需要 $8mnd$ 字节，$`m = n = 2000`$、$`d = 50`$ 时是 1.6 GB。`X_query` 的各行互不相关，所以每次只送入 `block` 行，峰值内存降到 $8 \cdot \text{block} \cdot nd$ 字节，`block = 64` 时是 51 MB。也可以对 $d$ 个坐标循环，每次把 `np.abs(X_query[:, k, None] - X_train[None, :, k])` 加到一个 `(m, n)` 的数组上，这样只需 $O(mn)$ 内存；但这是对坐标的 Python 循环，题目不允许。
 
 ```python
 def predict_1nn_l1(X_train: np.ndarray, y_train: np.ndarray, X_query: np.ndarray,
@@ -191,33 +177,25 @@ def predict_1nn_l1(X_train: np.ndarray, y_train: np.ndarray, X_query: np.ndarray
 
 ### Part 2
 
-**(a)** 固定一个查询点 $q$，看 $D$ 中它对应的那一行。$`\lVert q \rVert^2`$ 这一项对所有 $i$ 都相同，只是把整行平移了一个常数，
-既不改变最小值的位置，也不改变哪些元素并列。去掉它，再取相反数：
+**(a)** 固定一个查询点 $q$，看 $D$ 中它对应的那一行。$`\lVert q \rVert^2`$ 这一项对所有 $i$ 都相同。它只是把整行平移一个常数，所以既不改变最小值的下标，也不改变哪些元素并列。去掉这一项，再取相反数：
 
 $$z_i = 2 x_i^\top q - \lVert x_i \rVert^2 = \lVert q \rVert^2 - \lVert q - x_i \rVert^2 .$$
 
-它是 $q$ 的仿射函数，即 $z = W_1 q + b_1$，其中
+它是 $q$ 的仿射函数，也就是 $z = W_1 q + b_1$，其中
 
-$$W_1 = 2X \in \mathbb{R}^{n \times d} \quad (\text{第 } i \text{ 行是 } 2 x_i^\top), \qquad (b_1)\_i = -\lVert x_i \rVert^2 ,$$
+$`\displaystyle W_1 = 2X \in \mathbb{R}^{n \times d} \quad (\text{第 } i \text{ 行是 } 2 x_i^\top), \qquad (b_1)_i = -\lVert x_i \rVert^2 ,`$
 
-两者都只依赖训练集。$`z_i`$ 等于一个常数减去平方距离，所以距离最小的位置恰好就是 $z$ 最大的位置，
-即 $\arg\max_i z_i = \mathrm{nn}(q)$，并列的情况也完全相同。被去掉的那一项是 $q$ 的二次函数，任何仿射层都算不出它；
-之所以用不着它，只是因为 argmax 不受平移的影响。
+两者都只依赖训练集。$`z_i`$ 等于一个常数减去平方距离，所以 $z$ 最大的位置恰好就是距离最小的位置，于是 $\arg\max_i z_i = \mathrm{nn}(q)$，并列的情况也完全相同。被去掉的那一项是 $q$ 的二次函数，任何仿射层都算不出它。之所以用不着它，只是因为 argmax 不受平移的影响。
 
-softmax 不改变 argmax。所有的 $`p_i = \mathrm{softmax}(z)_i`$ 共用同一个正的分母，而 $t \mapsto e^t$ 严格递增，
-所以 $p_i > p_k$ 当且仅当 $z_i > z_k$，$`p_i = p_k`$ 当且仅当 $z_i = z_k$：大小顺序和并列关系都保持不变。
+softmax 不改变 argmax。所有 $`p_i = \mathrm{softmax}(z)_i`$ 共用同一个正的分母，而 $t \mapsto e^t$ 严格递增，所以 $p_i > p_k$ 当且仅当 $z_i > z_k$，$`p_i = p_k`$ 当且仅当 $z_i = z_k$。大小顺序和并列关系都保持不变。
 
 对 Part 1 的数据和查询点 $q_1 = (2, 1)$，有 $\lVert q_1 \rVert^2 = 5$，并且
 
 $`\displaystyle W_1 = \begin{pmatrix} 0 & 0 \\ 4 & 0 \\ 0 & 4 \\ 6 & 6 \end{pmatrix},\quad b_1 = \begin{pmatrix} 0 \\ -4 \\ -4 \\ -18 \end{pmatrix},\quad z = W_1 q_1 + b_1 = \begin{pmatrix} 0 \\ 4 \\ 0 \\ 0 \end{pmatrix},\quad 5 - z = \begin{pmatrix} 5 \\ 1 \\ 5 \\ 5 \end{pmatrix}`$
 
-最后一个向量就是 Part 1 的表格里 $q_1$ 的那一行。$`(W_1, b_1)`$ 并不唯一：对任意 $c > 0$ 和任意 $t$，
-$(cW_1, cb_1 + t\mathbf{1})$ 的 argmax 都相同，$`c`$ 的作用相当于温度的倒数。取 $c = 1$ 时，softmax 同样会消去 $\lVert q \rVert^2$ 这个平移量，
-所以这些概率就是高斯核权重：$`p_i = e^{-\lVert q - x_i \rVert^2} / \sum_k e^{-\lVert q - x_k \rVert^2}`$。
+最后一个向量就是 Part 1 表格里 $q_1$ 的那一行。$`(W_1, b_1)`$ 并不唯一：对任意 $c > 0$ 和任意 $t$，用 $(cW_1, cb_1 + t\mathbf{1})$ 得到的 argmax 都相同，$`c`$ 的作用相当于温度的倒数。取 $c = 1$ 时，softmax 同样会消去 $\lVert q \rVert^2$ 这个平移量，所以这些概率就是高斯核权重：$`p_i = e^{-\lVert q - x_i \rVert^2} / \sum_k e^{-\lVert q - x_k \rVert^2}`$。
 
-**(b)** `logits` 的第 $j$ 行是单个查询点公式的转置：$`(W_1 q_j + b_1)^\top = q_j^\top W_1^\top + b_1^\top`$。
-把 $m$ 行叠起来得到 $Z = Q W_1^\top + \mathbf{1} b_1^\top$，因此 `W = W_1.T = 2 * X_train.T`，形状为 `(d, n)`；`b = b_1`，由广播加到每一行上。
-`torch.nn.Linear(d, n)` 同时用到了这两种约定：它保存的权重形状是 `(n, d)`，也就是 $W_1$；计算时用的是 `x @ weight.T + bias`。
+**(b)** `logits` 的第 $j$ 行是单个查询点公式的转置：$`(W_1 q_j + b_1)^\top = q_j^\top W_1^\top + b_1^\top`$。把 $m$ 行叠起来得到 $Z = Q W_1^\top + \mathbf{1} b_1^\top$，因此 `W = W_1.T = 2 * X_train.T`，形状为 `(d, n)`；`b = b_1`，由广播加到每一行上。`torch.nn.Linear(d, n)` 同时用到了这两种约定：它保存的权重形状是 `(n, d)`，也就是 $W_1$；计算时用的是 `x @ weight.T + bias`。
 
 ```python
 def affine_layer(X_train: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -251,19 +229,15 @@ def predict_1nn_affine(X_train: np.ndarray, y_train: np.ndarray,
     return probs, y_train[indices]
 ```
 
-这一层给每个训练点配一个输出单元，共 $nd + n$ 个参数，全都不需要训练：网络把训练集原样存进了权重。
+这一层给每个训练点配一个输出单元，共 $nd + n$ 个参数，没有一个需要训练：网络把训练集存进了权重。
 
 ### 追问
 
-- **输出每个类别的得分。** 设 `Y` 是形状为 `(n, c)` 的 one-hot 标签矩阵，则 `probs @ Y` 的形状是 `(m, c)`，相当于第二个线性层。
-  它是全体训练点按上面的核权重做的加权投票，结果可能与 1-NN 不同（例子见验证代码）；要得到 1-NN 的标签，
-  必须先对训练点取 argmax，再到 `y_train` 里取标签。
-- **把 L1 距离写成网络。** Part 1(b) 的方法没有仿射形式：一层仿射加 argmax 无法表示它：使单元 $i$ 取胜的 $q$ 的集合是若干半空间的交集，必为凸集，而 L1 距离下的最近邻区域可以不是凸的。
-  两层就够了：$`nd`$ 个隐藏单元计算 $q_k - x_{ik}$，激活函数取 $\lvert t \rvert$，第二层把每组 $d$ 个单元求和并取负（反例和实现都在验证代码里）。
+- **输出每个类别的得分。** 设 `Y` 是形状为 `(n, c)` 的 one-hot 标签矩阵，那么 `probs @ Y` 的形状是 `(m, c)`，相当于第二个线性层。它是全体训练点按上面的核权重做的投票，结果可能与 1-NN 不同（例子见验证代码）。要得到 1-NN 的标签，必须先对训练点取 argmax，再到 `y_train` 里取标签。
+- **把 L1 距离写成网络。** Part 1(b) 的方法没有仿射形式，一层仿射加 argmax 表示不了它：让单元 $i$ 胜出的 $q$ 组成的集合是若干半空间的交集，因此是凸集；而 L1 距离下的最近邻区域不一定是凸的。两层就够了：第一层有 $`nd`$ 个隐藏单元，计算 $q_k - x_{ik}$，激活函数取 $\lvert t \rvert$；第二层把每组 $d$ 个单元求和再取负（反例和实现都在验证代码里）。
 - **余弦相似度。** 把每个训练点除以它自己的范数，取 $W = \hat{X}^\top$、$`b = 0`$。查询点的范数是它那一行 logits 共有的正因子，不影响 argmax。
-- **$`m \times n`$ 放不进内存。** `W` 和 `b` 只算一次，把 `X_query` 按每块 $B$ 行分块送入。各行互不相关，所以结果完全相同，额外空间是 $O(Bn)$。
-- **复杂度。** 时间 $O(mnd)$，主要花在矩阵乘法上；额外空间 $O(mn)$，而广播相减的写法需要 $O(mnd)$ 的空间。
-  $n$ 非常大时不再做精确搜索，改用近似最近邻索引，例如 HNSW 或 IVF。
+- **$`m \times n`$ 放不进内存。** `W` 和 `b` 只算一次，把 `X_query` 按每块 $B$ 行分块送入。各行互不相关，所以结果完全相同，额外内存是 $O(Bn)$。
+- **复杂度。** 时间 $O(mnd)$，主要花在矩阵乘法上；额外内存 $O(mn)$，而广播相减的写法需要 $O(mnd)$ 内存。如果 $n$ 非常大，就不再做精确搜索，改用近似最近邻索引，例如 HNSW 或 IVF。
 
 <details>
 <summary>验证代码与追问的代码（可运行）</summary>

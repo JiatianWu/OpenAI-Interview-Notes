@@ -249,7 +249,7 @@ rules 2 and 3 of Part 4. An infected cell or a running countdown is a change sti
 them nothing can change again, so the loop stops exactly on the stable day.
 
 A day costs $O(R \cdot C)$. New infections happen on consecutive days (the sparse variant below shows why), at most
-$R \cdot C$ of them, and the last recovery or death comes at most $D + 1$ days later, so the total is
+$R \cdot C$ such days, and the last recovery or death comes at most $D + 1$ days later, so the total is
 $O(R \cdot C \cdot (R \cdot C + D))$. For Part 3 with $T = 1$ there is a closed form: a cell infects all
 its healthy neighbours on the step right after its infection, whatever $D$ is, so the answer is that of
 Part 2 plus $D$ (0 if no cell is infected). With $T \ge 2$ an early recovery can stop the infection, as

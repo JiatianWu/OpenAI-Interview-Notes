@@ -738,7 +738,7 @@ the ready heap. The entry that the ended reservation left in the lease heap need
 `_reclaim_expired` already discards an entry whose task is no longer `reserved` under that token.
 
 The reclaiming pass gets its second step. A due entry moves to the ready heap under the key `(seq, task_id)`,
-the same key as every other return to `ready`, and that key is what "ordered by original enqueue time" asks for;
+the same key as every other return to `ready`, so it is ordered by its submission number, as the statement asks;
 with a FIFO `deque` we would have to search for the insertion point. A preemption costs one push and one pop,
 $O(\log n)$.
 

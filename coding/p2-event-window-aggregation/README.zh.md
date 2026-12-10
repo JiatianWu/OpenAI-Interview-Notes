@@ -10,14 +10,11 @@
 
 ## 题目
 
-一个聊天产品把用户的每个动作都记成一条*事件*（event）。每条事件至少带三个字段：`user_id`、`chat_id`、
-`timestamp`（非负整数，单位为分钟）。`chat_id` 只在同一个 `user_id` 下唯一：不同用户之间的 `chat_id`
-可能重复，因此一个会话真正的标识是 `(user_id, chat_id)` 这一对，不能只用 `chat_id`。
+某个聊天产品把用户的每个动作都记成一条*事件*（event）。每条事件至少带三个字段：`user_id`、`chat_id` 和 `timestamp`，`timestamp` 是非负整数，单位是分钟。`chat_id` 只在同一个 `user_id` 下唯一：两个不同的用户可能各自用到同一个 `chat_id`，所以一个会话真正的标识是 `(user_id, chat_id)` 这一对，而绝不是单独的 `chat_id`。
 
 ### Part 1 —— 近期事件计数
 
-这一部分假设所有用户、所有会话的事件按 `timestamp` 非降序依次到达（Part 3 会去掉这个假设）。实现一个
-tracker，构造时给定一个正整数 `window`（以分钟计的长度，通常是 `15`），支持：
+这一部分假设所有用户、所有会话的事件都按 `timestamp` 非降序到达（Part 3 会去掉这个假设）。实现一个 tracker，构造时给定一个固定的正整数 `window`（以分钟为单位的长度，通常是 `15`），支持下面的方法：
 
 ```py
 class RecentEventCounter:
@@ -26,16 +23,11 @@ class RecentEventCounter:
     def recent_count(self, user_id: str, chat_id: str) -> int: ...
 ```
 
-`record_event` 为该会话记一条事件。`recent_count` 返回该会话迄今记录的事件中，`timestamp` 落在*窗口*内的数量：
-窗口是以 `T` 结尾的 `window` 个整分钟，即闭区间 `[T - window + 1, T]`，其中 `T` 是迄今传给 `record_event` 的最大
-`timestamp`——统计的是全体用户、全体会话中的最大值，不是调用者自己那个会话的最大值，也不是墙上时钟。
-`window = 15` 时窗口是 `[T - 14, T]`：第 `T - 14` 分钟算在内，第 `T - 15` 分钟不算。
+`record_event` 为这个会话记一条事件。`recent_count` 返回这个会话到目前为止记下的事件中，`timestamp` 落在*窗口*（window）内的条数。窗口是以 `T` 结尾的 `window` 个整分钟，也就是闭区间 `[T - window + 1, T]`。`T` 是到目前为止传给 `record_event` 的最大 `timestamp`：这个最大值在所有用户、所有会话的事件里取，而不是只在调用者自己的会话里取；`T` 也不是真实时钟的时间。`window = 15` 时窗口是 `[T - 14, T]`：第 `T - 14` 分钟算在内，第 `T - 15` 分钟不算。
 
-变体（variant）：同一道题也有 5 分钟窗口的版本，除了常数之外什么都不变。
+变体（variant）：这道题也有 5 分钟窗口的版本，除了这个常数，其他都不变。
 
-在调用序列的任意时刻，tracker 内部仍保留状态的 `(user_id, chat_id)` 组合数不能超过当前窗口内至少有一条
-事件的组合数：这个数字绝不能随历史上出现过的会话总数增长，只能随窗口内仍有事件的会话数增长。目标是
-均摊 O(1) 的单次调用时间。
+在调用序列的任何时刻，tracker 里仍保存着状态的 `(user_id, chat_id)` 对的数量，都不能超过当前窗口内至少有一条事件的对的数量。这个数量只能随窗口内仍有事件的会话数增长，绝不能随历史上出现过的会话总数增长。目标是每次调用均摊 O(1) 时间。
 
 例子（`window = 15`）：
 
@@ -44,23 +36,25 @@ record_event('alice', 'a1', 1)
 record_event('alice', 'a1', 1)      # 允许重复的 timestamp
 recent_count('alice', 'a1')  -> 2   # T = 1，窗口 [-13, 1]
 record_event('alice', 'a2', 3)
-recent_count('alice', 'a1')  -> 2   # T 变成 3；那两条 timestamp=1 的事件仍在 [-11, 3] 内
+recent_count('alice', 'a1')  -> 2   # T 变成 3；第 1 分钟的两条事件仍在 [-11, 3] 内
 recent_count('alice', 'a2')  -> 1
 record_event('alice', 'a1', 17)
-recent_count('alice', 'a1')  -> 1   # T = 17，窗口 [3, 17]；a1 在 1 的两条事件已出窗，只剩新事件
-recent_count('alice', 'a2')  -> 1   # a2 在 3 的事件正好在左端点 T - 14 上，仍在窗内
+recent_count('alice', 'a1')  -> 1   # T = 17，窗口 [3, 17]；a1 第 1 分钟的两条事件已移出窗口，只剩新的这条
+recent_count('alice', 'a2')  -> 1   # a2 第 3 分钟的事件正好落在左端点 T - 14 上，仍在窗口内
 record_event('alice', 'a1', 18)
 recent_count('alice', 'a1')  -> 2   # T = 18，窗口 [4, 18]
-recent_count('alice', 'a2')  -> 0   # 3 现在是 T - 15，已在窗外
+recent_count('alice', 'a2')  -> 0   # 第 3 分钟现在是 T - 15，已在窗口外
 ```
 
 ### Part 2 —— 活跃会话数
 
-事件多了第四个字段 `event_type`，取值 `"react"`（用户正在这个会话里互动）、`"end_chat"`（用户显式结束了
-这个会话——可能很久之后才发生，也可能永远不发生）或 `"message"`（用户在这个会话里发了一条消息）。一个会话被认为
-*活跃*（active），当且仅当窗口内有它的一条 `"react"`，且在该会话迄今记录的事件中，这条 `"react"` 之后没有再记录过
-`"end_chat"`——这里的“之后”指在调用序列里更晚；当同一个会话的一条 `"react"` 和一条 `"end_chat"` 的 `timestamp` 相同时，
-以调用序列里更晚记录的那一条为准（timestamp 仍按 Part 1 的假设非降序）。`"message"` 事件从不改变会话是否活跃。
+现在事件多了第四个字段 `event_type`，取值是下面三种之一：
+
+- `"react"`：用户正在这个会话里互动。
+- `"end_chat"`：用户显式结束了这个会话。这可能在很久之后才发生，也可能永远不发生。
+- `"message"`：用户在这个会话里发了一条消息。
+
+一个会话*活跃*（active），当且仅当同时满足两点：窗口内有它的一条 `"react"`；在这个会话到目前为止记下的事件里，这条 `"react"` 之后没有再记录过 `"end_chat"`。这里的“之后”指在调用序列里更晚。同一个会话的 `"react"` 和 `"end_chat"` 的 `timestamp` 相同时，以调用序列里更晚记录的那条为准（和 Part 1 一样，各次调用的 `timestamp` 仍然非降序）。`"message"` 事件从不改变会话是否活跃。
 
 ```py
 class SessionActivityTracker:
@@ -70,10 +64,7 @@ class SessionActivityTracker:
     def message_count(self, user_id: str) -> int: ...
 ```
 
-`active_sessions(user_id)` 返回该用户当前活跃的会话数。`message_count(user_id)` 返回该用户在所有会话里的
-`"message"` 事件中，`timestamp` 落在 `[T - window + 1, T]` 内的条数，`T` 的含义同 Part 1。Part 1 的内存约束仍然适用，
-只是约束对象换成了判定活跃与否所需的状态，以及消息计数；此外，只要一个用户的 `active_sessions` 和 `message_count`
-当前都为 `0`，tracker 里任何只按 `user_id` 索引的状态都不能为他保留条目。
+`active_sessions(user_id)` 返回这个用户当前活跃的会话数。`message_count(user_id)` 返回这个用户的 `"message"` 事件中 `timestamp` 落在 `[T - window + 1, T]` 内的条数，所有会话都算在内，`T` 的含义和 Part 1 相同。Part 1 的内存约束仍然适用，约束对象换成判定是否活跃所需的状态，以及消息计数。此外，如果一个用户的 `active_sessions` 和 `message_count` 当前都是 `0`，tracker 里只以 `user_id` 为 key 的状态就不能再为这个用户保留任何条目。
 
 例子（`window = 15`）：
 
@@ -86,11 +77,11 @@ record('alice', 'a2', 'message', 3)       # 计入消息数，但消息从不改
 active_sessions('alice')  -> 2
 record('alice', 'a1', 'end_chat', 3)
 active_sessions('alice')  -> 1
-record('alice', 'a1', 'message', 4)       # 同样计数，并且不会让已结束的会话 a1 重新活跃
+record('alice', 'a1', 'message', 4)       # 同样计入消息数，也不会让已结束的会话 a1 重新活跃
 message_count('alice')    -> 2
 active_sessions('alice')  -> 1
 record('alice', 'a2', 'react', 5)         # 刷新 a2
-record('bruno', 'b1', 'react', 17)        # T 变成 17；a2 的 react(5) 和两条消息都仍在 [3, 17] 内
+record('bruno', 'b1', 'react', 17)        # T 变成 17；a2 第 5 分钟的 react 和两条消息都仍在 [3, 17] 内
 active_sessions('alice')  -> 1
 message_count('alice')    -> 2
 record('bruno', 'b2', 'react', 20)        # T 变成 20；alice 的所有事件都已经落在 [6, 20] 之外
@@ -100,8 +91,7 @@ message_count('alice')    -> 0
 
 ### Part 3 —— 事件乱序到达
 
-去掉非降序的假设：`record` 现在可以按任意顺序调用，与 `timestamp` 无关。为此，`active_sessions` 和
-`message_count` 多接收一个参数 `now`。
+去掉非降序的假设：现在 `record` 可以按任意顺序调用，调用顺序与 `timestamp` 无关。作为弥补，`active_sessions` 和 `message_count` 多了第二个参数 `now`，由调用方显式传入。
 
 ```py
 class OutOfOrderSessionTracker:
@@ -111,20 +101,11 @@ class OutOfOrderSessionTracker:
     def message_count(self, user_id: str, now: int) -> int: ...
 ```
 
-`message_count(user_id, now)` 返回该用户在所有会话里的 `"message"` 事件中，`timestamp` 落在 `[now - window + 1, now]`
-内的条数。三条规则钉死语义：
+`message_count(user_id, now)` 返回这个用户的 `"message"` 事件中 `timestamp` 落在 `[now - window + 1, now]` 内的条数，所有会话都算在内。下面三条规则确定了语义：
 
-1. `now` 不会小于此前任何一次传给 `record` 的 `timestamp`；在连续多次调用 `active_sessions` 和 `message_count`
-   之间，`now` 也不会变小——它是一直向前走的真实时钟，不是事后选定的值。
-2. 活跃与否由事件携带的*时间戳本身*决定，与到达顺序无关：为每个会话记两个量，`last_react` 与
-   `last_end`，分别是该 `event_type` 迄今见过的最大 `timestamp`（若还没出现过则为 `-∞`）。会话在
-   `now` 时刻活跃，当且仅当 `last_react >= now - window + 1` 且 `last_end <= last_react`（并列同样归
-   `react`）。
-3. 记 $C$ 为迄今传给 `active_sessions` 或 `message_count` 的所有 `now`、以及传给 `record` 的所有 `timestamp`
-   中的最大值；由规则 1，真实时钟已经走到 $C$，而且 $C$ 只会变大。因此 `timestamp <= C - window` 的 `record`
-   调用不可能再改变任何未来查询的答案，它什么都不改变。Part 1、2 的内存约束继续成立，只是把 Part 1
-   里 `T` 的角色换成 $C$：一个会话被记住，仅当它已知的最近一个时间戳（react 或 end_chat）仍在
-   `[C - window + 1, C]` 内，一条消息被记住，仅当它自己的时间戳仍在这个范围内。
+1. `now` 不会小于此前传给 `record` 的任何 `timestamp`；先后多次调用 `active_sessions` 和 `message_count` 时，`now` 也不会变小。`now` 是一直向前走的真实时钟，而不是事后挑选的值。
+2. 会话是否活跃由事件带的*时间戳*决定，与事件到达的顺序无关。为每个会话记录 `last_react` 和 `last_end` 两个值，分别是对应 `event_type` 目前见过的最大 `timestamp`（还没出现过时为 `-∞`）。会话在 `now` 时刻活跃，当且仅当 `last_react >= now - window + 1` 且 `last_end <= last_react`（两者相等时同样判给 `react`）。
+3. 把目前为止传给 `active_sessions` 或 `message_count` 的所有 `now`，以及传给 `record` 的所有 `timestamp`，放在一起取最大值，记为 $C$。由规则 1，真实时钟已经走到 $C$，而且 $C$ 只会变大。因此，`timestamp <= C - window` 的 `record` 调用已经不可能改变任何未来查询的答案，这样的调用什么也不改变。Part 1、2 的内存约束仍然成立，只是由 $C$ 来充当 Part 1 里 `T` 的角色：一个会话只在它已知的最近时间戳（react 或 end_chat）仍在 `[C - window + 1, C]` 内时才被记住；一条消息只在它自己的时间戳仍在这个区间内时才被记住。
 
 例子（`window = 15`）：
 
@@ -140,8 +121,8 @@ active_sessions('alice', 23)  -> 0
 record('alice', 'a1', 'react', 24)         # 一条比 end_chat 更晚的 react -> 重新活跃
 active_sessions('alice', 24)  -> 1
 record('alice', 'a2', 'react', 9)          # C = 24，窗口 [10, 24]；9 <= C - window -> 已过期，直接丢弃
-active_sessions('alice', 24)  -> 1         # 不变：a2 从未真正进入过状态
-record('alice', 'a1', 'message', 10)       # 迟到，但 10 正是左端点 C - 14，所以计数
+active_sessions('alice', 24)  -> 1         # 不变：a2 从未进入状态
+record('alice', 'a1', 'message', 10)       # 迟到了，但 10 正好是左端点 C - 14，所以计入
 message_count('alice', 24)    -> 1
 record('alice', 'a1', 'message', 9)        # 9 < 10 -> 已过期，丢弃
 message_count('alice', 24)    -> 1
@@ -150,29 +131,28 @@ message_count('alice', 25)    -> 0         # 窗口 [11, 25]：10 那条消息�
 
 ### Part 4 —— 扩大规模（只要求口头讨论）
 
-这一部分不要求代码，每个问题口头回答几句话即可。事件量涨到每秒数百万条，分布在许多台机器上，任何一台
-机器都放不下全部状态。
+这一部分不用写代码，每个问题口头回答几句即可。事件量增长到每秒数百万条，分布在许多台机器上，任何一台机器都放不下全部状态。
 
-1. 你会怎样把事件流分区到各台机器，使每台机器上原样跑 Part 3 的算法，机器之间完全不需要通信？
-2. Part 3 假设 `now` 只会前进、事件不会迟到得太离谱。上游的投递系统要保证什么才能让这个假设成立？
-   超出这个界限的事件应该怎么处理？
-3. 某一个 `user_id`（或某一个 `chat_id`）产生的流量远超其他人。这时会出什么问题？分区方式该怎么调整？
-4. 一台机器崩溃重启。它最少需要重放多长的历史才能恢复出正确的状态？Part 1–3 里的内存约束为什么让这个
-   答案很小？
+1. 你会怎样把事件流分区到各台机器上，让每台机器原样运行 Part 3 的算法，并且不需要和其他机器通信？
+2. Part 3 假设 `now` 只会往前走，并且事件不会迟到得太离谱。上游的投递系统要保证什么，这个假设才能成立？违反这个保证的事件应该怎么处理？
+3. 某一个 `user_id`（或某一个 `chat_id`）产生的流量可能远远超过其他的。这时会出什么问题？你会怎样调整分区方式来应对？
+4. 一台机器崩溃后重启。它最少要重放多少历史，才能重建正确的状态？为什么 Part 1–3 的内存约束能让这个量很小？
 
 ## 参考解答
 
 <details>
 <summary>展开参考解答</summary>
 
-动手之前值得确认：`chat_id` 是全局唯一还是只在一个用户内唯一（这里取后者，key 是 `(user_id, chat_id)`）；
-同一 `timestamp` 上 `react`/`end_chat` 谁优先（Part 1、2 按调用顺序，Part 3 里不再重要）；15 分钟的窗口到底覆盖哪些分钟
-（这里是 `[T - 14, T]`，不是 `[T - 15, T]`；这个差一错误会出现在下面每一处比较里）；`message` 是否也算活跃的迹象（这里不算，只有 `react` 算）。
+动手前值得和面试官确认几件事：
+
+- `chat_id` 是全局唯一，还是只在一个用户内唯一。这里是后者，所以每个 key 都是 `(user_id, chat_id)`。
+- 同一 `timestamp` 上的 `react` 和 `end_chat` 谁先谁后。Part 1、2 按调用顺序；Part 3 说明，一旦到达顺序不再起作用，这个问题也就无关紧要了。
+- 15 分钟的窗口具体覆盖哪些分钟。这里是 `[T - 14, T]`，不是 `[T - 15, T]`；这个差一错误会出现在下面的每一处比较里。
+- `message` 是否也算活跃的迹象。这里不算，只有 `react` 算。
 
 ### Part 1
 
-保留一个全局先进先出队列 `_order`（按到达顺序，此处等于时间戳顺序），再给每个 key 配一个 `deque` 存
-它自己的时间戳。两者共用同一种顺序，`_order` 队头淘汰出的时间戳一定也在其 key 自己的 deque 队头。
+维护一个全局 FIFO 队列 `_order`，按到达顺序存放每条事件（这里到达顺序就是时间戳顺序）；另外给每个 key 配一个 `deque`，存这个 key 自己的时间戳。两者的顺序相同，所以从 `_order` 队头淘汰的时间戳，一定也在它所属 key 的 deque 队头。
 
 ```python
 from collections import deque
@@ -205,14 +185,11 @@ class RecentEventCounter:
         return len(self._per_key.get((user_id, chat_id), ()))
 ```
 
-每条事件入 `_order` 一次、最多出队一次，所以 `record_event` 均摊 O(1)；`recent_count` 是一次字典查找
-加一次 `deque` 的 `len`（Python 里 O(1)，不是扫描）。
+每条事件进入 `_order` 一次，最多离开一次，所以 `record_event` 是均摊 O(1)。`recent_count` 是一次字典查找，加上对一个 `deque` 取 `len`（在 Python 里是 O(1)，不需要扫描）。
 
 ### Part 2
 
-沿用同一套“全局 FIFO + 惰性判过期”思路，但只有 `react` 需要排期：`end_chat` 立刻生效。再用一个更粗的、
-按 `user_id` 的计数器 `_active_count`，会话自身的活跃状态一翻转它就恰好变动 1。`message` 从不碰会话状态，它只
-进入第二个 FIFO `_message_queue`，配一个按用户的计数器 `_message_count`，与同龄的其他事件在同一时刻过期。
+沿用同样的“FIFO 队列 + 惰性判断失效”思路，但只有 `react` 需要排队等待过期：`end_chat` 立刻生效。另外按 `user_id` 维护一个粒度更粗的计数器 `_active_count`：某个会话自身的活跃状态每翻转一次，它就加 1 或减 1。`message` 从不碰会话状态，只进入第二个 FIFO 队列 `_message_queue`，这个队列有自己的按用户计数器 `_message_count`；消息和时间戳相同的其他事件在同一时刻离开队列。
 
 ```python
 def bump(counts: dict, user_id: str, delta: int) -> None:
@@ -271,22 +248,13 @@ class SessionActivityTracker:
 
 ### Part 3
 
-“方法刚好处理到的最后一条事件”不再是可靠摘要：调用顺序里一条 `end_chat` 后面完全可能跟着一条迟到的、
-`timestamp` 其实更早的 `react`。改为每个会话记两个只增不减的量，`last_react` 与 `last_end`，天然与
-到达顺序无关；会话活跃当且仅当 `last_react` 在窗口内且 `last_end <= last_react`。
+“方法碰巧最后处理的那条事件”已经不能可靠地概括状态：按调用顺序，一条 `end_chat` 后面可能跟着一条迟到的 `react`，而这条 `react` 自己的 `timestamp` 反而更早。所以改为给每个会话记两个累计最大值 `last_react` 和 `last_end`。两者都只增不减，因此从构造上就与到达顺序无关。会话活跃，当且仅当 `last_react` 在窗口内且 `last_end <= last_react`。
 
-`_clock` 装的就是规则 3 里的 $C$。规则 1 让每条记下的 `timestamp` 都成为真实时钟的下界，所以光是吃进
-事件也能推着 `_clock` 前进——连着一长串 `record`、一次查询都没有时，状态还能有界，靠的正是这一点。
-`max(last_react, last_end) + window <= _clock` 时这个会话就可以彻底遗忘：此后被接受的调用 `timestamp`
-都不小于 `_clock - window + 1`，比两个最大值都大，下一条事件自己就会成为新的最大值，删掉它不会丢掉
-任何还有用的信息。
+`_clock` 保存的就是规则 3 里的 $C$。由规则 1，每条记下的 `timestamp` 都是真实时钟的下界，所以光是接收事件就能推动 `_clock` 前进。连续调用很多次 `record`、中间没有任何查询时，状态仍然有界，靠的正是这一点。一旦 `max(last_react, last_end) + window <= _clock`，这个会话就可以遗忘：此后被接受的每次调用，`timestamp` 都不小于 `_clock - window + 1`，比两个最大值都大，所以下一条被接受的事件自己就会成为新的最大值，删掉这条记录不会丢失任何信息。
 
-一个最小堆按这个“遗忘时刻”作键，兼顾两种职责：react 主导（计入活跃）时键是 `last_react + window`，
-弹出意味着会话转为非活跃；end_chat 主导时键是 `last_end + window`，弹出只是丢掉记录。入堆时带上当时的
-`(last_react, last_end)`，出堆才能分辨它是否已被取代。
+用一个以这个“遗忘时刻”为 key 的最小堆，同时承担两项工作。react 主导（计为活跃）时，key 是 `last_react + window`，弹出它就把会话转为非活跃；end_chat 主导时，key 是 `last_end + window`，弹出它只是删掉这条记录。每次入堆都带上当时的 `(last_react, last_end)`，这样出堆时才能分辨这个条目是当前有效的，还是已经被取代了。
 
-`message` 完全不需要会话状态：它被记到所属用户名下，等它自己的时间戳不超过 `_clock - window` 就被遗忘，用第二个
-由 `(timestamp, user_id)` 组成的最小堆就能找到它们。
+`message` 完全不需要会话状态：它只计入所属用户的消息数，等它自己的时间戳不超过 `_clock - window` 时就被遗忘。要找出这些该遗忘的消息，用第二个存放 `(timestamp, user_id)` 的最小堆即可。
 
 ```python
 import heapq
@@ -359,25 +327,21 @@ class OutOfOrderSessionTracker:
         return self._message_count.get(user_id, 0)
 ```
 
-每次 `record` 入堆一次，每个条目最多出堆一次（无论是否过期），所以入堆与淘汰都是均摊
-$O(\log n)$；`active_sessions` 和 `message_count` 再加一次字典查找。
+每次 `record` 入堆一次，每个条目最多出堆一次（不管它是否已被取代），所以 `record` 和淘汰都是均摊 $O(\log n)$；`active_sessions` 和 `message_count` 另加一次字典查找。
 
 ### Part 4
 
-1. 按 `user_id` 分区：Part 3 的 tracker 在每台机器上原样运行，机器间无需协调。
-2. 上游要承诺一个*水位线*（watermark）：`now` 越过某点之后事件最多还能迟到多久；更晚的事件正好是
-   规则 3 的情形，直接丢弃。
-3. 热点 `user_id` 按 `chat_id` 二次分片，查询时向各分片发请求再求和。
-4. 超过 `window` 的状态已经被遗忘，崩溃后只需重放分区日志最近 `window` 的一段，不需要快照。
+1. 按 `user_id` 分区：Part 3 的 tracker 在每台机器上原样运行，机器之间不需要协调。
+2. 上游系统要承诺一个*水位线*（watermark），也就是 `now` 越过某个时间点之后，事件最多还能迟到多久。比这更晚的事件正好属于规则 3 的情形，直接丢弃，不需要特殊处理。
+3. 热点 `user_id` 需要再按 `chat_id` 拆分一次；查询这个用户时，请求分发到各个分片，再把各分片的部分计数加起来。
+4. 比 `window` 更早的状态已经被遗忘，所以崩溃的机器只需重放所在分区日志中最近 `window` 的一段，不需要快照。
 
 ### 追问
 
-- 计数降到零时忘了删 key，所有功能测试照样通过，却违反了内存约束；Part 1 跑通后第一件该查的就是它。
+- 计数降到零时忘了删除 key，所有功能测试照样能通过，却违反了内存约束。Part 1 跑通之后，第一件该检查的就是这一点。
 
-- 时间戳是整分钟、`window` 固定，所以 Part 3 的堆可以换成 `window` 个按分钟的环形桶（第 `t` 分钟放在槽
-  `t % window`），退回 O(1)。
-- 水位线是投递系统的承诺，Part 3 不检查；调用方给出低于 `_clock` 的 `now`，拿到的答案其实按 `_clock`
-  算，悄无声息——一条断言就能防住。
+- 时间戳都是整分钟，`window` 又是固定的，所以 Part 3 的堆可以换成一个由 `window` 个桶组成的环，每个桶对应一分钟（第 `t` 分钟放在槽 `t % window` 里），每次调用又回到 O(1)。
+- 水位线是投递系统给出的承诺，Part 3 并不检查。调用方传入的 `now` 小于 `_clock` 时，得到的其实是按 `_clock` 算出的答案，而且没有任何提示。值得为此加一条断言。
 
 <details>
 <summary>验证代码（可运行）</summary>

@@ -221,6 +221,41 @@ def scan_forward(W: torch.Tensor) -> tuple[torch.Tensor, list]:
     return X, tape
 ```
 
+The core of each round is the line `Y[stride:] = X[:-stride] @ X[stride:]`. It comes from writing the rule of the
+round as a loop and compressing the loop into one line. Written entry by entry, one round is the first loop
+below; the second loop is what PyTorch computes when `@` gets two stacks of matrices:
+
+```py
+# one round of scan_forward, written as a loop over the entries it updates
+Y = X.clone()  # (N, D, D), entries i < stride keep their values
+for i in range(stride, W.shape[0]):
+    Y[i] = X[i - stride] @ X[i]  # (D, D) @ (D, D) => (D, D), warning: read X, the values from before the round
+
+# what @ does for two stacks of matrices A and B, both of shape (n, D, D)
+C = torch.empty_like(A)  # (n, D, D)
+for k in range(A.shape[0]):
+    C[k] = A[k] @ B[k]  # (D, D) @ (D, D) => (D, D), matrix k times matrix k
+```
+
+In the first loop $i$ runs from $s$ to $N - 1$ and touches three contiguous runs of indices: it writes `Y[i]`,
+which is `Y[s:]`, reads the right factors `X[i]`, which is `X[s:]`, and the left factors `X[i - s]`, which are
+$X_0, \dots, X_{N-1-s}$, that is `X[:-s]`, everything but the last $s$. All three have length $N - s$ and line
+up position by position: iteration $k$, with $i = s + k$, uses entry $k$ of each. For $N = 6$ and $s = 2$:
+
+```text
+iteration k        0     1     2     3
+writes Y[s:][k]    Y2    Y3    Y4    Y5
+left X[:-s][k]     X0    X1    X2    X3
+right X[s:][k]     X2    X3    X4    X5
+```
+
+A tensor of shape `(N - s, D, D)` is a stack of $N - s$ matrices of size $D \times D$. For two such stacks, `@`
+treats the first axis as a batch and multiplies matrix $k$ by matrix $k$, which is the second loop. With
+`A = X[:-s]` and `B = X[s:]` it is the first loop term by term, so the whole loop is one batched matmul. Both
+give the same result. The loop runs one product at a time in Python, while the batched call hands the whole
+round to the backend, where the products of one round can run in parallel. That is why each round has to be a
+single batched matmul.
+
 Backward. Undo the rounds from last to first. One round maps $X$ to $Y$ with $Y_j = X_j$ for $j < s$ and
 $Y_j = X_{j-s} X_j$ for $j \ge s$. Given $H = \partial L / \partial Y$, entry $X_j$ receives one term for
 each place where it is used, by the rule for a single product:

@@ -301,8 +301,8 @@ dying halfway would leave new chunks next to old ones, and `load()` would rebuil
 existed. So every chunk name carries a *generation* number, and a small *manifest* (the metadata file) records which
 generation is current, together with its chunk count. `save()` reads the current generation $g$ from
 the manifest, writes all its chunks under $g + 1$, then writes the manifest, and only then deletes.
-Every call on `fs` is atomic, so a crash falls between two calls, and there are two cases. Before the
-manifest write, the manifest still names generation $g$, whose files this save has not touched:
+Every call `save()` makes on `fs` is atomic, so a crash falls between two calls, and there are two cases.
+Before the manifest write, the manifest still names generation $g$, whose files this save has not touched:
 `load()` returns the previous save. After it, every chunk the new manifest names is already in place:
 `load()` returns the new save, however far the deletions got. The manifest write is the commit point.
 
@@ -427,7 +427,7 @@ the lock is a true snapshot, and the serialization and every `fs` call happen af
 a call on `fs`. `_save_lock` makes `save` and `load` exclusive with each other for the whole sequence of reading
 the manifest, writing the chunks, writing the manifest and cleaning up: the generation number comes from the
 manifest, and the cleanup must not delete what a `load` is reading. The order is fixed, `_save_lock` first and
-`_lock` second, so no thread holds one while waiting for the other and there is no deadlock.
+`_lock` second, so no thread holds `_lock` while waiting for `_save_lock` and there is no deadlock.
 
 ```python
 import threading

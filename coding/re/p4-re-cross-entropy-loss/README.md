@@ -149,7 +149,7 @@ and whether the input is logits, as assumed, or already probabilities.
 If it is a probability array `probs` of shape `(B, T, V)`, there is no maximum to shift: the loss is
 $-\log$ of the entry at the target class, computed as `-np.log(np.clip(chosen, eps, 1.0))` with a small
 `eps` such as `1e-12`: a probability that already rounded to `0` makes `log` return `-inf`, and the clip
-turns that into the finite floor $-\log \varepsilon$ instead of recovering the true value. Log-softmax of
+caps the loss at the finite value $-\log \varepsilon$ instead of recovering the true value. Log-softmax of
 logits (Part 1) never forms a probability, so it stays exact where `probs` would underflow (see the checks).
 
 ### Part 1
@@ -391,7 +391,7 @@ with np.errstate(over="ignore", invalid="ignore"):
     bad = np.exp(big[0, 0]) / np.exp(big[0, 0]).sum()
     assert np.isnan(-np.log(bad[0]))
 
-# probabilities instead of logits: clipping floors the loss at -log(eps), log-softmax of the logits stays exact
+# probabilities instead of logits: clipping caps the loss at -log(eps), log-softmax of the logits stays exact
 def cross_entropy_from_probs(probs, targets, eps=1e-12):
     chosen = np.take_along_axis(probs, targets[..., None], axis=-1)  # (B, T, 1)
     return -np.mean(np.log(np.clip(chosen, eps, 1.0)))

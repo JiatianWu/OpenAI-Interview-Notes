@@ -232,9 +232,9 @@ group this is A1: if any patch is supported, so is the latest one. For a major, 
 the representative of its latest minor group, because tuples compare minor before patch; if some version of
 the major is supported, A1 makes the representative of its minor group `True`, and A2 then makes every later
 minor representative `True`, the major's own included. So a `False` representative means the whole group is
-unsupported. By A3 the majors with a `True` representative form a suffix; bisect for the first of them, $M$.
-Every earlier major is entirely unsupported, so the answer lies in $M$. The same argument with A2 finds the
-first minor group of $M$ whose representative is `True`, and A1 allows a final bisection over its patches.
+unsupported. By A3 the majors with a `True` representative form a suffix; bisect for the first of them, $G$.
+Every earlier major is entirely unsupported, so the answer lies in $G$. The same argument with A2 finds the
+first minor group of $G$ whose representative is `True`, and A1 allows a final bisection over its patches.
 
 Enumerating every support pattern that satisfies A1-A3 on small version sets (up to 12 versions), the result
 always equals that of the full scan. If A1 is violated (`True, False, True` inside one group), the patch
@@ -375,7 +375,7 @@ def resolve(registry: Registry, root: str) -> list[str] | None:
   other but `x@1.0.0` requires nothing, the search rejects the cyclic choice and returns `x@1.0.0`.
 - If the registry accepts concurrent calls, probe all representatives of one level at once: three rounds of
   latency in total, paid for with $O(M + N_{\text{minor}} + P)$ calls instead of a logarithmic number.
-- A pre-release suffix such as `2.1.0-beta` sorts before its release, so parse it into an extra tuple field:
+- A pre-release suffix such as `2.1.0-beta` sorts before its release, so parse it into two extra tuple fields:
   `(2, 1, 0, 0, "beta")` for the pre-release and `(2, 1, 0, 1, "")` for `2.1.0`.
 - If `is_supported` can time out, retry with backoff and never cache a failure as `False`: one wrong `False`
   on a representative sends the bisection into the wrong group.

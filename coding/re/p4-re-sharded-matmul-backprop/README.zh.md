@@ -10,34 +10,25 @@
 
 ## 题目
 
-设 $X$ 形状为 `(B, d_in)`，$`W`$ 形状为 `(d_in, d_out)`，$`Y = XW`$ 形状为 `(B, d_out)`。一个*设备*（device）
-就是 Python 列表里的一个条目，里面存一个 NumPy 数组；整个计算仍然运行在单机上，设备之间的每一次数据交换都要
-经过下面两个显式的函数之一（Part 3 只用第一个）：
+设 $X$ 的形状是 `(B, d_in)`，$`W`$ 的形状是 `(d_in, d_out)`，$`Y = XW`$ 的形状是 `(B, d_out)`。*设备*（device）就是 Python 列表中的一项，这一项存着一个 NumPy 数组。整个计算仍然在一台机器上运行，设备之间的每次数据交换都通过下面两个显式函数之一完成（Part 3 只用第一个）：
 
-- `all_gather(shards, axis)`：`shards[k]` 是设备 $k$ 持有的、沿 `axis` 切出来的那一片。返回一个长度为 $n$
-  的列表，其中每一项都是同一个数组——把所有分片沿 `axis` 拼接起来的结果。
-- `all_reduce(shards)`：`shards[k]` 是设备 $k$ 自己的数组，形状都相同，每个数组是一次求和里的一部分贡献。
-  返回一个长度为 $n$ 的列表，其中每一项都是同一个数组——所有分片按元素求和的结果。
+- `all_gather(shards, axis)`：`shards[k]` 是设备 $k$ 上的那一片；这些分片在逻辑上属于同一个数组，是沿 `axis` 切开的。返回一个长度为 $n$ 的列表，每一项都是同一个数组，也就是所有分片沿 `axis` 拼接起来的结果。
+- `all_reduce(shards)`：`shards[k]` 是设备 $k$ 自己的数组。这些数组形状相同，每个都只是某个总和的一部分。返回一个长度为 $n$ 的列表，每一项都是同一个数组，也就是所有分片逐元素相加的结果。
 
-矩阵的一个*分片*（shard）是沿某个轴的一段连续切片，分配给一个设备。*按列切*（column-parallel）是把 $W$
-沿它的输出轴切分（`axis=1`，大小为 `d_out`）成 $W_0, \dots, W_{n-1}$，每个设备都持有 $X$ 的完整副本。
-*按行切*（row-parallel）是把 $W$ 沿它的输入轴切分（`axis=0`，大小为 `d_in`）成 $W_0, \dots, W_{n-1}$，$`X`$
-也沿它自己的特征轴（大小同样是 `d_in`）做相应切分，于是设备 $k$ 只持有 $X_k$，即与 $W_k$ 的行对应的那些列。
-被切的那个轴的长度不能整除 $n$ 时，余数按每片一个分给前面的分片：`d_out = 7`、$`n = 3`$ 个设备时列宽是
-$3, 2, 2$，设备 0 持有的 $W$ 分片形状是 `(d_in, 3)`，设备 1、2 的形状是 `(d_in, 2)`。这里的规模都很小——
-`B`、`d_in`、`d_out` 最大 50，元素的绝对值不超过 100——而且 $n$ 不超过被切的那个轴的长度，所以不会有设备
-拿到空的分片。
+矩阵的*分片*（shard）是沿某个轴切下的一段连续切片，分配给一个设备。*按列切*（column-parallel）是把 $W$ 沿输出轴（`axis=1`，大小为 `d_out`）切成分片 $W_0, \dots, W_{n-1}$，每个设备上都有一份完整的 $X$。*按行切*（row-parallel）是把 $W$ 沿输入轴（`axis=0`，大小为 `d_in`）切成分片 $W_0, \dots, W_{n-1}$，$`X`$ 也沿自己的特征轴（大小同样是 `d_in`）相应地切开。这样设备 $k$ 只有 $X_k$，也就是 $X$ 中与 $W_k$ 的行对应的那些列。被切的轴的长度不能被 $n$ 整除时，余数一个一个地分给排在前面的分片。例如 `d_out = 7`、$`n = 3`$ 个设备时，列宽依次是 $3, 2, 2$：设备 0 的 $W$ 分片形状是 `(d_in, 3)`，设备 1 和设备 2 的是 `(d_in, 2)`。这里的规模都很小：`B`、`d_in`、`d_out` 最大 50，元素的绝对值不超过 100。而且 $n$ 不超过被切的轴的长度，所以不会有设备分到空的分片。
 
 ### Part 1 —— 手推前向和反向
 
-对**按列切**的情形，写出设备 $k$ 在前向传播里算的是什么，以及如何拼出完整的 $Y$。然后，给定上游梯度
-（upstream gradient）$`\bar Y = \partial L / \partial Y`$（完整的数组，每个设备上都相同），为每个设备推导
-$\bar W_k = \partial L / \partial W_k$ 和 $\bar X = \partial L / \partial X$，并指出哪一步（如果有的话）需要
-通信、是哪一种通信。对**按行切**的情形做同样的事。
+先看**按列切**：写出设备 $k$ 在前向传播中计算什么，以及完整的 $Y$ 怎样拼出来。然后给定上游梯度（upstream gradient）$`\bar Y = \partial L / \partial Y`$（完整的数组，每个设备上都相同），为每个设备推导 $\bar W_k = \partial L / \partial W_k$ 和 $\bar X = \partial L / \partial X$。再说明是否需要通信：如果需要，是在哪一步、需要哪种通信。最后对**按行切**做同样的分析。
 
 ### Part 2 —— 实现分片线性层
 
 实现 `all_gather`、`all_reduce`，以及两种切分方式的前向和反向传播：
+
+- `column_parallel_forward(X, W_shards)`：`X` 的形状是 `(B, d_in)`，每个设备上都有一份完整的副本；`W_shards[k]` 的形状是 `(d_in, d_out_k)`。返回列表 `Y_shards`，其中 `Y_shards[k]` 是设备 $k$ 自己的那片 $Y$，形状为 `(B, d_out_k)`，不做拼接。
+- `column_parallel_backward(X, W_shards, dY_shards)`：`dY_shards[k]` 的形状是 `(B, d_out_k)`，是 $\partial L / \partial Y$ 中属于设备 $k$ 的那些列。返回 `(dW_shards, dX_shards)`。
+- `row_parallel_forward(X_shards, W_shards)`：`X_shards[k]` 的形状是 `(B, d_in_k)`，`W_shards[k]` 的形状是 `(d_in_k, d_out)`。返回列表 `Y_shards`，其中 `Y_shards[k]` 的形状是 `(B, d_out)`，是完整的 $Y$，每个设备上都相同。
+- `row_parallel_backward(X_shards, W_shards, dY)`：`dY` 的形状是 `(B, d_out)`，每个设备上都相同。返回 `(dW_shards, dX_shards)`。
 
 ```py
 def all_gather(shards: list, axis: int) -> list: ...
@@ -59,35 +50,21 @@ def row_parallel_backward(X_shards: list, W_shards: list, dY) -> tuple:
     """dY: (B, d_out), identical on every device. Returns (dW_shards, dX_shards)."""
 ```
 
-用 `np.array_split` 切分 $W$，按行切时对 $X$ 也一样，这样 `d_out` 或 `d_in` 就不必能整除 $n$。在 `float64`
-下，用 `np.allclose` 把两种切分方式的前向和反向都与不分片的 NumPy 参考实现、以及 PyTorch autograd 做对比；
-至少覆盖一种切分不均匀的情形。
+用 `np.array_split` 切分 $W$（按行切时 $X$ 也这样切），这样 `d_out` 或 `d_in` 不必能被 $n$ 整除。在 `float64` 下用 `np.allclose` 验证两种切分方式的前向和反向，既要对照不分片的 NumPy 参考实现，也要对照 PyTorch autograd。测试用例里至少要有一个切分不均匀的情形。
 
 ### Part 3 —— 调试一个分片 MLP
 
-这一部分处理单个输入向量。一层计算 $y = W v$，其中 $W$ 的形状是 `(d_out, d_in)`；按*输出行*（output rows）切分
-$W$，设备 $k$ 就拿到一块连续的行 $W_k$，这就是 Part 1、2 里的按列切，只是换成了转置的写法。带 *ReLU*（逐元素的
-$`\max(z, 0)`$）的两层 MLP 把长度为 `D_IN` 的输入 $x$ 映射为
+这一部分处理单个输入向量。一层计算 $y = W v$，其中 $W$ 的形状是 `(d_out, d_in)`。按*输出行*（output rows）切分 $W$ 时，设备 $k$ 分到由连续若干行组成的一块 $W_k$。这就是 Part 1 和 Part 2 里的按列切，只是写成了转置的形式。带 *ReLU*（逐元素的 $`\max(z, 0)`$）的两层 MLP 把长度为 `D_IN` 的输入 $x$ 映射为
 
 ```math
 z_1 = W_1 x, \qquad h = \max(z_1, 0), \qquad y = W_2 h,
 ```
 
-其中 $W_1$ 的形状是 `(D_HIDDEN, D_IN)`，$`W_2`$ 的形状是 `(D_OUT, D_HIDDEN)`。损失是
-$L = \frac{1}{2} \lVert y - t \rVert^2$，$`t`$ 是目标。两个权重矩阵都按输出行平均切到 $N$ 个设备上（`D_HIDDEN` 和
-`D_OUT` 都能被 $N$ 整除），每个设备都持有 $x$ 和 $t$。唯一的通信是上面的 `all_gather`，它是阻塞调用：等每个设备
-都交出自己的那一片之后才返回，并把拼接的结果交给每个设备。这里没有 `all_reduce`，所以跨设备的求和要靠
-`all_gather` 搭出来：先把各设备的部分向量拼在一起，再在本地相加。
+其中 $W_1$ 的形状是 `(D_HIDDEN, D_IN)`，$`W_2`$ 的形状是 `(D_OUT, D_HIDDEN)`。损失是 $L = \frac{1}{2} \lVert y - t \rVert^2$，$`t`$ 是目标。两个权重矩阵都按输出行平均切到 $N$ 个设备上（`D_HIDDEN` 和 `D_OUT` 都能被 $N$ 整除），每个设备上都有 $x$ 和 $t$。设备之间只通过上面的 `all_gather` 通信。它是阻塞调用：每个设备都交出自己的那一片之后才返回，并把拼接结果交给每个设备。这里没有 `all_reduce`，所以跨设备的求和只能用 `all_gather` 来实现：先把各设备的部分向量拼在一起，再在本地相加。
 
-前向传播在第一层之后拼出 $z_1$，在第二层之后拼出 $y$，这样每一步都从完整的向量出发。`backward` 接收
-`dy` $= \partial L / \partial y$，返回 `dW1_shards` 和 `dW2_shards`（每个设备那一块的梯度）以及
-`dx` $= \partial L / \partial x$。`check_gradients` 把 $y$ 和这三个梯度，与用同一组权重算出的不分片 NumPy 参考
-实现相比较，返回各自的最大绝对误差。
+前向传播在第一层之后拼出 $z_1$，在第二层之后拼出 $y$，这样下一步总是从完整的向量开始。`backward` 接收 `dy` $= \partial L / \partial y$，返回 `dW1_shards`、`dW2_shards`（每个设备那一块的梯度）和 `dx` $= \partial L / \partial x$。`check_gradients` 用同一组权重算出不分片的 NumPy 参考结果，把 $y$ 和这三个梯度分别与参考结果比较，返回每一项的最大绝对误差。
 
-文件里有 5 个 bug，都在 `backward` 里；`forward` 和 `check_gradients` 是对的。这些 bug 相互独立：修好其中一个不需要
-动别的，每一个都对 `check_gradients` 有各自的影响。找出并修复全部 5 个；对每一个，说明它的位置，以及它为什么会产生
-你观察到的现象。全部修好之后，对任意随机种子，`check_gradients()` 对 `y`、`dW1`、`dW2`、`dx` 返回的误差都应低于
-`1e-8`。
+文件里有 5 个 bug，都在 `backward` 里；`forward` 和 `check_gradients` 是对的。这些 bug 互相独立：修好一个不需要改动其他几个，而且每个 bug 对 `check_gradients` 的结果都有各自的影响。找出并修好全部 5 个 bug，对每个 bug 说明它在哪里，以及它为什么会导致你观察到的现象。5 个都修好之后，不管随机种子是多少，`check_gradients()` 返回的 `y`、`dW1`、`dW2`、`dx` 的误差都低于 `1e-8`。
 
 ```python
 import numpy as np
@@ -166,37 +143,31 @@ if __name__ == "__main__":
 <details>
 <summary>展开参考解答</summary>
 
-有几点值得先向面试官确认：先按 $W$ 的哪个轴切，$`X`$ 一开始是已经分片还是完整的副本（下面的推导是对称的，换一种约定
-只需要把转置换到另一边），以及对 Part 3 来说有哪些集合通信操作（这里只有 `all_gather`，所以跨设备的求和要靠它搭出来）。
-把 `all_gather` 和 `all_reduce` 写成独立的函数，让每一次数据交换都只经过它们，这样在 Part 3 里靠打印形状定位 bug 时，
-通信一目了然。
+动手前值得和面试官确认三件事。第一，先切分 $W$ 的哪个轴。第二，$`X`$ 一开始是完整的副本，还是已经分好片；无论哪种情况，下面的推导都是对称的，只是转置换到另一边。第三，Part 3 里有哪些集合通信操作；这里只有 `all_gather`，所以跨设备的求和只能用它来实现。把 `all_gather` 和 `all_reduce` 写成单独的函数，让每次数据交换都经过其中之一、不经过别处，这样在 Part 3 里追踪形状时，所有通信都一目了然。
 
 ### Part 1
 
 对任意数组 $A$，记 $\bar A = \partial L / \partial A$。
 
-**按列切。** 设备 $k$ 持有 $W$ 的第 $k$ 块列 $W_k$，形状 `(d_in, d_out_k)`，以及 $X$ 的完整副本。
+**按列切。** 设备 $k$ 上有 $W$ 的第 $k$ 块列 $W_k$（形状为 `(d_in, d_out_k)`），以及一份完整的 $X$。
 
-$$Y_k = X W_k \quad (B \times d\_{out,k}), \qquad Y = \mathrm{all\\\_gather}\_{\mathrm{axis}=1}(Y_0, \dots, Y\_{n-1}).$$
+$`\displaystyle Y_k = X W_k \quad (B \times d_{out,k}), \qquad Y = \mathrm{all\_gather}_{\mathrm{axis}=1}(Y_0, \dots, Y_{n-1}).`$
 
-算出 $Y_k$ 本身不需要通信；只有当别处需要每个设备上都有完整的 $Y$ 时才用得到这次拼接。把给定的 $\bar Y$
-就地切成 $\bar Y_k$（设备 $k$ 的那些列），对 $Y_k = X W_k$ 应用乘法的链式法则：
+算出 $Y_k$ 本身不需要通信。只有需要每个设备上都有完整的 $Y$ 时，才要做这次拼接。在本地把给定的 $\bar Y$ 切出 $\bar Y_k$（设备 $k$ 的那些列），再对 $Y_k = X W_k$ 用乘积法则：
 
-$$\bar W_k = X^\top \bar Y_k \quad \text{（本地）}, \qquad \bar X = \sum_k \bar Y_k W_k^\top = \mathrm{all\\\_reduce}\bigl(\bar Y_k W_k^\top\bigr).$$
+$`\displaystyle \bar W_k = X^\top \bar Y_k \quad \text{（本地）}, \qquad \bar X = \sum_k \bar Y_k W_k^\top = \mathrm{all\_reduce}\bigl(\bar Y_k W_k^\top\bigr).`$
 
-$X$ 参与了每个设备的本地乘法，所以它的梯度是跨设备的求和——一次 all-reduce。
+每个设备的本地乘积都用到了 $X$，所以 $X$ 的梯度是跨设备的求和，也就是一次 all-reduce。
 
-**按行切。** 设备 $k$ 持有 $W$ 的第 $k$ 块行 $W_k$，形状 `(d_in_k, d_out)`，以及 $X$ 对应的那块列 $X_k$，
-形状 `(B, d_in_k)`。
+**按行切。** 设备 $k$ 上有 $W$ 的第 $k$ 块行 $W_k$（形状为 `(d_in_k, d_out)`），以及 $X$ 中对应的那块列 $X_k$（形状为 `(B, d_in_k)`）。
 
-$$Y_k = X_k W_k \quad \text{（部分和，形状 } B \times d\_{out}\text{）}, \qquad Y = \sum_k Y_k = \mathrm{all\\\_reduce}(Y_0, \dots, Y\_{n-1}).$$
+$`\displaystyle Y_k = X_k W_k \quad \text{（部分和，形状 } B \times d_{out}\text{）}, \qquad Y = \sum_k Y_k = \mathrm{all\_reduce}(Y_0, \dots, Y_{n-1}).`$
 
-这里 $Y_k$ 的形状已经对了，但只是答案的一部分，所以前向传播本身就需要一次 all-reduce。给定完整的 $\bar Y$
-（这次归约做完之后，每个设备上都相同）：
+这里 $Y_k$ 的形状已经对了，但它只是结果的一部分，所以前向传播本身就需要一次 all-reduce。给定完整的 $\bar Y$（做完这次归约之后，它在每个设备上都相同）：
 
 $$\bar W_k = X_k^\top \bar Y \quad \text{（本地）}, \qquad \bar X_k = \bar Y W_k^\top \quad \text{（本地；设备 } k\text{ 自己那块 } \bar X\text{）}.$$
 
-两个梯度都是本地的：$`X_k`$ 和 $W_k$ 各自只被一个设备用到，不需要合并。
+两个梯度都是本地的：$`X_k`$ 和 $W_k$ 都只有一个设备用到，所以不需要合并。
 
 ### Part 2
 
@@ -252,50 +223,32 @@ def row_parallel_backward(X_shards: list, W_shards: list, dY) -> tuple:
     return dW_shards, dX_shards
 ```
 
-用 `np.array_split(A, n, axis=...)` 做切分，它会把不能整除的大小尽量分均匀（`d_out = 7`、$`n = 3`$ 时宽度是
-$3, 2, 2$）；按行切时对 $X$ 的特征轴用同样的 $n$ 调用它，能保证 $X_k$ 和 $W_k$ 在 `d_in_k` 上一致。末尾的
-验证代码在 `float64` 下，对整除和不整除两种情形，都对照不分片的参考实现和 `torch.autograd` 做了检查。
+切分用的是 `np.array_split(A, n, axis=...)`，遇到不能被 $n$ 整除的大小，它会分得尽量均匀（`d_out = 7`、$`n = 3`$ 时宽度是 $3, 2, 2$）。按行切时，用同样的 $n$ 沿 $X$ 的特征轴调用它，就能保证 $X_k$ 和 $W_k$ 的 `d_in_k` 一致。末尾的验证代码在 `float64` 下，把两种切分方式都与不分片的参考实现、`torch.autograd` 做了对照，切分均匀和不均匀的情形都包括在内。
 
 ### Part 3
 
-这就是 Part 1 的按列切在向量输入上的写法：设备 $k$ 算 $y_k = W_k v$，再用 `all_gather` 拼出 $y$。反向传播里
-$\bar W_k = \bar y_k v^\top$ 是本地的，而 $\bar v = \sum_k W_k^\top \bar y_k$ 是跨设备的求和，Part 1 里用的是
-`all_reduce`。只有 `all_gather` 时，每个长度为 $d$ 的部分向量 $W_k^\top \bar y_k$ 被一个设备接一个设备地拼成
-一个长度为 $n d$ 的向量，再用 `.reshape(n, d).sum(axis=0)` 把它们加起来。第二层用这个求和得到 $\bar h$，第一层用它
-得到 $\bar x$；前向传播每层需要一次拼接。
+这就是 Part 1 的按列切，只是输入换成了向量：设备 $k$ 计算 $y_k = W_k v$，再用 `all_gather` 拼出 $y$。反向传播里 $\bar W_k = \bar y_k v^\top$ 是本地的，而 $\bar v = \sum_k W_k^\top \bar y_k$ 是跨设备的求和，Part 1 用 `all_reduce` 算这个和。只有 `all_gather` 时，先把各设备的部分向量 $W_k^\top \bar y_k$（长度都是 $d$）按设备顺序拼成一个长度为 $n d$ 的向量，再用 `.reshape(n, d).sum(axis=0)` 把它们加起来。第二层用这个求和算出 $\bar h$，第一层用它算出 $\bar x$；前向传播每层需要一次拼接。
 
-各行按 bug 暴露的先后顺序排列：每一行的输出，都是把它上面各行的 bug 修好之后运行 `check_gradients()` 得到的。
+下表各行按 bug 暴露的先后排列：修好上面各行指出的 bug 之后，`check_gradients()` 打印的就是这一行的输出。
 
 | 已修好 | `check_gradients()` 的输出 | 指向 |
 | --- | --- | --- |
-| 无 | `ValueError: matmul: ... (size 3 is different from 2)`，出自 `backward` 里的 `dh_partials` | `dy` 被切成了大小不对的块 |
-| bug 1 | `ValueError: operands could not be broadcast together with shapes (10,3) (6,5)`，出自比较 `dW1` 的地方 | `dW1` 背后的外积把两个操作数写反了 |
-| bug 1–2 | `y` 精确；`dW1` 0.50，`dW2` 3.52，`dx` 21.6 | `dy` 是对的而 `dW2` 是错的：问题就在它自己那一行 |
-| bug 1–3 | `y`、`dW2` 精确；`dW1` 0.50，`dx` 21.6 | 同时供给 `dW1` 和 `dx` 的量：ReLU 的导数 |
+| 无 | `ValueError: matmul: ... (size 3 is different from 2)`，在 `backward` 里的 `dh_partials` 处抛出 | `dy` 切出的块大小不对 |
+| bug 1 | `ValueError: operands could not be broadcast together with shapes (10,3) (6,5)`，在比较 `dW1` 的地方抛出 | 计算 `dW1` 的外积把两个操作数写反了 |
+| bug 1–2 | `y` 精确；`dW1` 0.50，`dW2` 3.52，`dx` 21.6 | `dy` 是对的，`dW2` 却错了：问题在 `dW2` 自己那一行 |
+| bug 1–3 | `y`、`dW2` 精确；`dW1` 0.50，`dx` 21.6 | `dW1` 和 `dx` 共同依赖的量：ReLU 的导数 |
 | bug 1–4 | `y`、`dW1`、`dW2` 精确；`dx` 20.6 | 只有 `dx` 错了：最后那次求和 |
 | 全部 5 个 | 四项误差都低于 `1e-12` | — |
 
-**`dy` 的分块大小不对。** `rows(n_rows, k)` 是设备 $k$ 在 `n_rows` 行里分到的那一块。第二层要切的是 `D_OUT` 行，
-这一行却照搬了第一层的 `D_HIDDEN`：$`N = 2`$ 时，设备 0 拿到 `dy[0:3]` 这三个元素，而 `W2_0` 只有两行，
-`W2_k.T @ dy_k` 因维度不匹配而失败。
+**`dy` 的分块大小不对。** `rows(n_rows, k)` 是设备 $k$ 在 `n_rows` 行里分到的那一块。第二层要切的是 `D_OUT` 行，这里的切片却照搬了第一层的 `D_HIDDEN`：$`N = 2`$ 时，设备 0 拿到 `dy[0:3]` 这三个元素，而 `W2_0` 只有两行，所以 `W2_k.T @ dy_k` 因维度不匹配而报错。
 
-**外积转置了。** 对 $y = W v$ 有 $\bar W = \bar y v^\top$，而梯度的形状和它所对应的参数一样：`np.outer(dz1_k, x)` 的形状
-是 `(D_HIDDEN // N, D_IN)`，正是 `W1_k` 的形状。出 bug 的 `np.outer(x, dz1_k)` 是它的转置，形状
-`(D_IN, D_HIDDEN // N)`；两块这样的结果沿 axis 0 拼接，形状是 `(10, 3)`，而参考实现是 `(6, 5)`，所以直到
-`check_gradients` 把它们相减的地方才报错。
+**外积转置了。** 对 $y = W v$ 有 $\bar W = \bar y v^\top$，并且梯度的形状和对应参数的形状相同：`np.outer(dz1_k, x)` 的形状是 `(D_HIDDEN // N, D_IN)`，正是 `W1_k` 的形状。有 bug 的 `np.outer(x, dz1_k)` 是它的转置，形状为 `(D_IN, D_HIDDEN // N)`。两块这样的结果沿 axis 0 拼接后形状是 `(10, 3)`，而参考结果是 `(6, 5)`，所以直到 `check_gradients` 把两者相减时才报错。
 
-**`dW2` 用了预激活值。** $W_2$ 乘的是 $h = \max(z_1, 0)$，所以 $\bar W_{2,k} = \bar y_k h^\top$。`z1` 就在作用域里，
-因为前向传播把它拼出来了，而 `np.outer(dy_k, z1)` 的形状也是对的：它恰好在 $z_1 < 0$、$`h = 0`$ 的那些列上算错。
-没有别的量读 `dW2_shards`，所以 `y`、`dW1` 和 `dx` 仍然精确。
+**`dW2` 用了预激活值。** $W_2$ 乘的是 $h = \max(z_1, 0)$，所以 $\bar W_{2,k} = \bar y_k h^\top$。前向传播拼出了 `z1`，所以它就在作用域里，而且 `np.outer(dy_k, z1)` 的形状也是对的：错的恰好是 $z_1 < 0$、$`h = 0`$ 的那些列。没有别的地方读 `dW2_shards`，所以 `y`、`dW1` 和 `dx` 仍然精确。
 
-**ReLU 的导数被写成了 ReLU 本身。** $\bar z_1 = \bar h \odot \mathrm{ReLU}'(z_1)$，其中 $z > 0$ 时
-$\mathrm{ReLU}'(z) = 1$，否则为 $0$。`np.maximum(z1, 0)` 在导数为零的地方也是零，但在导数为一的地方等于 $z_1$，
-于是它是在缩放梯度，而不是让梯度通过。`dW1` 和 `dx` 都是从 `dz1` 算出来的，所以两个都错，而 `y` 和 `dW2` 不依赖它。
+**ReLU 的导数写成了 ReLU 本身。** $\bar z_1 = \bar h \odot \mathrm{ReLU}'(z_1)$，其中 $z > 0$ 时 $\mathrm{ReLU}'(z) = 1$，否则为 $0$。`np.maximum(z1, 0)` 在导数为零的地方也是零，但在导数为一的地方等于 $z_1$，所以它会缩放梯度，而不是让梯度原样通过。`dW1` 和 `dx` 都由 `dz1` 算出，所以两者都错，而 `y` 和 `dW2` 不依赖 `dz1`。
 
-**设备轴不在最前面。** 拼出来的部分向量是一个设备接着一个设备排的，`[partial_0, partial_1]`，所以正确的视图是
-`(N, D_IN)`，对 axis 0 求和。`reshape(D_IN, N)` 的元素个数一样，所以不会报错，但它把扁平向量里相邻的元素配成
-一对，对 axis 1 求和加起来的就是这些相邻元素。第二层用的是正确的视图，这也是第一层里这份拷贝不容易被发现的原因。
-没有别的量读 `dx`，所以它是唯一出错的输出。
+**设备轴不在最前面。** 拼接后的部分向量按设备依次排列：`[partial_0, partial_1]`，所以正确的视图是 `(N, D_IN)`，并对 axis 0 求和。`reshape(D_IN, N)` 的元素个数相同，所以不会报错，但它把扁平向量里相邻的元素配成一对，对 axis 1 求和加起来的正是这些相邻元素。第二层用的是正确的视图，所以第一层里照着它写的那一行很容易被看漏。没有别的地方读 `dx`，所以 `dx` 是唯一出错的输出。
 
 ```python
 def backward(x, W1_shards, W2_shards, z1, h, dy):
@@ -315,13 +268,10 @@ def backward(x, W1_shards, W2_shards, z1, h, dy):
 
 ### 追问
 
-- 第一层按输出行切、第二层按输入列切，也就是 Part 1 的那一对组合时，第一层的输出已经是第二层需要的切法：两层
-  之间不需要拼接，前向传播只要一次归约，而不是两次拼接。
-- 用 `all_gather` 做求和时，每个设备要接收 $(n-1)d$ 个数，而环形 `all_reduce` 约传 $2(n-1)d/n$ 个，所以通信量
-  大约是后者的 $n/2$ 倍。
+- 如果第一层按输出行切、第二层按输入列切（正是 Part 1 的那两种切法），第一层的输出本来就是第二层需要的切法：两层之间不需要拼接，前向传播只要一次归约，而不是两次拼接。
+- 用 `all_gather` 求和时，每个设备要接收 $(n-1)d$ 个数，而环形 `all_reduce` 大约只传 $2(n-1)d/n$ 个，所以通信量大约是后者的 $n/2$ 倍。
 - 偏置 $b$ 和 $W$ 一样按输出行切分，它的梯度 $\bar b_k = \bar y_k$ 是本地的。
-- 这个文件把 $z_1$ 拼出来之后在每个设备上做 ReLU，所以换成不是逐元素的激活函数（比如沿 `D_HIDDEN` 做 softmax）也
-  不用改；如果先在本地做 ReLU 再拼 $h$，就不行了。
+- 这份代码先拼出 $z_1$，再在每个设备上做 ReLU，所以换成非逐元素的激活函数（比如沿 `D_HIDDEN` 做 softmax）也不用改；如果先在本地做 ReLU 再拼出 $h$，就不行了。
 
 <details>
 <summary>验证代码（可运行）</summary>

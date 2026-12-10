@@ -224,8 +224,8 @@ call 4: 2001:db8::1:1
 
 ### Part 7 — Covering a range with CIDR blocks (optional)
 
-Given a start address and a count `n`, cover the `n` consecutive addresses `start`, `start + 1`, ...,
-`start + n - 1` exactly by CIDR blocks: the union of the blocks is those `n` addresses and no others.
+Given a start address `ip` and a count `n`, cover the `n` consecutive addresses `ip`, `ip + 1`, ...,
+`ip + n - 1` exactly by CIDR blocks: the union of the blocks is those `n` addresses and no others.
 Each block is written `"network_address/prefix"`, where the address is the block's own network address
 (its low `32 - prefix` bits are `0`). Return the fewest blocks that do it, in increasing order of address.
 `n` must be at least `1` and the last address must not exceed `255.255.255.255`; otherwise, or if `ip` is
@@ -622,11 +622,11 @@ must bound the walk with `next_batch` or `islice`.
 
 ### Part 7
 
-Cover the range from its left end. The block that contains `start` cannot begin before it, so it begins
-exactly at `start`, and its size $2^k$ is limited twice: it must be aligned, which means $2^k$ divides the
+Cover the range from its left end. The block that contains `ip` cannot begin before it, so it begins
+exactly at `ip`, and its size $2^k$ is limited twice: it must be aligned, which means $2^k$ divides the
 address, and it must fit in the addresses still uncovered. Let $S$ be the largest size meeting both limits.
 Taking $S$ is always right. If an optimal cover used a smaller first block, every block that starts
-among the $S$ addresses from `start` would lie inside them (two aligned blocks are either nested or
+among the $S$ addresses from `ip` would lie inside them (two aligned blocks are either nested or
 disjoint, and a block larger than $S$ would break one of the two limits), so at least two blocks would tile
 those $S$ addresses, and a single block could replace them. Repeating the choice from the end of the block
 gives the greedy loop below. The same argument shows that the cover with the fewest blocks is unique.

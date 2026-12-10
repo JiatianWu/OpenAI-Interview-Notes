@@ -36,9 +36,10 @@ for a long time, until enough new grants have activated to clear it.
 the calls were actually made in — keeping only those whose `timestamp` is at most the one being
 queried. Calls that carry the same `timestamp` are replayed in this order: every `add_credit` first, then
 every `subtract`, and within each of the two kinds in the order the calls were made. So a grant is
-already active for a `subtract` at its own `timestamp`, and when debt is outstanding, the grant whose
-call came first repays it first. Let $v$ be the sum of the remaining credit of every grant valid at that
-instant, minus the debt outstanding at that instant. `get_balance` returns `None` when $v$ is negative, and returns $v$
+already active for a `subtract` at its own `timestamp`, and when debt is outstanding, among grants
+with the same `timestamp`, the one whose call came first repays it first. Let $v$ be the sum of the
+remaining credit of every grant valid at that instant, minus the debt outstanding at that instant.
+`get_balance` returns `None` when $v$ is negative, and returns $v$
 itself otherwise. In particular, when no grant is valid and no debt is outstanding — before the first
 grant activates, or after the last one has expired — $v = 0$ and the return value is the integer `0`,
 not `None`.

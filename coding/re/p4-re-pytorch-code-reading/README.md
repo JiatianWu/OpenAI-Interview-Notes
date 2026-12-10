@@ -279,9 +279,11 @@ On the trained `crowd` of the problem statement, `crowd.reliability()` is about
 `[0.94, 0.82, 0.58, 0.31, 0.26]`, against the ground truth `RELIABILITY = [0.95, 0.8, 0.6, 0.4, 0.15]`:
 the ranking matches, `least_reliable` returns `4`, and the same holds for three more seeds trained for
 fewer epochs. The last two estimates (0.31 and 0.26) lie closer together than the true values (0.4 and
-0.15) — an annotator who rarely labels and reports close to uniformly gives the
-corresponding row of $M_a$ little evidence to learn from — but the ordering `least_reliable` needs is
-preserved.
+0.15), but the ordering `least_reliable` needs is preserved. Part of the narrowing is already in the labels:
+the raw accuracies `run` prints for those two annotators are 0.33 and 0.18. The rest comes from stopping
+after 25 epochs: every learned confusion matrix starts with 0.71 on its diagonal (`CrowdLayer` initializes
+its logits to `2.0` times the identity), annotator 4's true reliability is the farthest from that start,
+and its estimate is still falling at epoch 25; trained longer, it settles near 0.17.
 
 ### Part 3
 
@@ -306,8 +308,9 @@ def nll_vectorized(p: torch.Tensor, M: torch.Tensor, Y: torch.Tensor) -> torch.T
 `(P, C, C)`; `torch.bmm` treats the leading dimension as a batch of $P$ independent `(1, C) @ (C, C)`
 products; `gather` reads off, from each of the $P$ rows of `q`, the probability of the label that
 annotator actually reported. The asymptotic time is the same $O(PC^2)$ as `nll_loop`'s tight bound — the
-multiply-add count has not changed — and its intermediate tensors are $O(PC)$, not the $O(NAC)$ of Part
-1's question 6, because `nonzero` selects the $P$ pairs before any arithmetic runs. What changes is that
+multiply-add count has not changed — and its intermediate tensors are $O(PC^2)$, dominated by
+`M[annotator_idx]`: they grow with $P$ rather than with $N \cdot A$ like the $O(NAC)$ grid of Part 1's
+question 6, because `nonzero` selects the $P$ pairs before any arithmetic runs. What changes is that
 those $P$ products are now one call into `torch.bmm` instead of $P$ Python-level calls. Checked against
 `nll_loop` on the trained `p`, `M`, `Y` of the problem statement, the two agree to floating-point
 tolerance, and so do their gradients with respect to `p` and `M`. Timed over 30 repetitions after a
@@ -321,7 +324,7 @@ from Part 1's question 7, not a difference in algorithm.
    since each head's $QK^\top$ and (weights) $\times V$ cost $O(L^2 \cdot d/h)$ and there are $h$ of
    them; the four projections ($Q$, $K$, $V$, output) each cost $O(Ld^2)$ regardless of $h$. Memory to
    run backward is dominated by $O(hL^2)$: the post-softmax attention weights of every head have to be
-   kept for softmax's backward pass, and unlike the time cost, this grows linearly with $h$, not only
+   kept for softmax's backward pass, and unlike the time cost, this grows linearly with $h$, not
    with $d$. This is exactly the tensor that fused kernels such as FlashAttention avoid materializing,
    recomputing it during backward instead to bring memory down to $O(Ld)$.
 2. Time $O(B \cdot C_{in} \cdot C_{out} \cdot k^2 \cdot H_{out} \cdot W_{out})$: every one of the

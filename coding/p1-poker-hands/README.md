@@ -102,7 +102,7 @@ order they will be drawn. Dealing proceeds in three passes; each pass visits pla
   dealt a third card as usual.
 
 There are exactly `3 * N` deals-or-folds in total, `N` per pass. Once pass 3 has visited every player
-the round is over, and the result is decided:
+the round is over (from then on `is_over()` is `True`), and the result is decided:
 
 - If every player folded, there is no winner.
 - If exactly one player never folded, that player wins outright.
@@ -114,6 +114,8 @@ Three fold rules:
 - **Never fold.**
 - **Fold unless the first two cards are a pair** (same rank).
 - **Fold unless the first two cards are a flush draw** (same suit).
+
+Each rule returns `True` if the player should fold and `False` if they should stay in.
 
 ```py
 def never_fold(first_two: list[str]) -> bool: ...

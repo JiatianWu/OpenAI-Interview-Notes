@@ -10,11 +10,7 @@
 
 ## 题目
 
-一个编程 agent 产品同时运行多个 *agent*，每个 agent 跑在自己的线程上。agent 通过发起*工具调用*（tool call）
-来干活——改文件、跑测试、跑 lint——一个工具调用可以*依赖*（depend on）同一个 agent 先前发起的若干工具调用：
-它们每一个都完成之前，它不能开始。agent 和工具之间有一个*调度器*（dispatcher）。它把每个工具调用作为一个请求
-接收下来，立刻交回一个 `concurrent.futures.Future[str]`——一个占位对象，稍后装着这次调用的结果；调用本身在后台、
-在调度器自己选定的线程上执行。只能使用 Python 标准库。
+一个编程 agent 产品同时运行多个 *agent*，每个 agent 在自己的线程上运行。agent 靠发起*工具调用*（tool call）来干活，比如改文件、跑测试、跑 lint。一个工具调用可以*依赖*（depend on）同一个 agent 之前发起的若干工具调用：这些调用全部完成之前，它不能开始。agent 和工具之间有一个*调度器*（dispatcher）。调度器把每个工具调用作为一个请求接收下来，并立刻返回一个 `concurrent.futures.Future[str]`。这是一个占位对象，之后会存放这次调用的结果。调用本身在后台运行，用哪个线程由调度器决定。只能使用 Python 标准库。
 
 ```py
 from concurrent.futures import Future
@@ -29,12 +25,11 @@ class DependencyError(Exception):
     """A dependency failed or was cancelled, so this call never ran."""
 ```
 
-工具本身是一个阻塞函数 `run_tool(request) -> str`，传给调度器的构造函数；它可能耗时任意长，也可能抛异常。
-下面的例子里，`run_tool` 返回 `f"agent {agent_id} call {call_id} done"`。
+工具本身是一个阻塞函数 `run_tool(request) -> str`，通过构造函数传给调度器。它可能运行任意长的时间，也可能抛出异常。下面的例子里，`run_tool` 返回 `f"agent {agent_id} call {call_id} done"`。
 
 ### Part 1 —— 单个 agent
 
-为单个 agent 实现 `ToolDispatcher`，这个 agent 从一个线程提交它的调用。
+为单个 agent 实现 `ToolDispatcher`：这个 agent 只从一个线程提交调用。
 
 ```py
 class ToolDispatcher:
@@ -43,20 +38,17 @@ class ToolDispatcher:
         """Returns at once; the Future resolves to run_tool(request) once every dependency has completed."""
 ```
 
-1. `process_request` 从不等待这次调用或它的依赖执行。
-2. 一次调用在调用方以外的某个线程上执行 `run_tool(request)`，并且只在它每个依赖的 Future 都带着结果完成之后
-   才执行。随后它的 Future 装着 `run_tool` 的返回值，或者 `run_tool` 抛出的异常。
-3. 依赖全部完成的调用立刻开始；它从不等待无关的调用，所以互相独立的调用同时运行。
-4. 如果某个依赖抛了异常或被取消，这次调用永远不会执行，它的 Future 抛出 `DependencyError`。调用方可以在调用
-   还在等依赖时取消它的 Future（`Future.cancel()`），这次调用随之永远不会执行。
-5. 对这个 agent 已经提交过的 `call_id`，或者依赖里出现了尚未提交的 `call_id`，`process_request` 抛出
-   `ValueError`。因此依赖关系永远不会成环。
+1. `process_request` 不会等这次调用执行，也不会等它的依赖执行。
+2. 调用在调用方以外的线程上执行 `run_tool(request)`，并且只有在每个依赖的 Future 都已完成并有了结果之后，才会执行。之后，这次调用的 Future 里存着 `run_tool` 的返回值，或者 `run_tool` 抛出的异常。
+3. 调用的依赖全部完成后，它立刻开始，不会等待无关的调用，所以互相独立的调用会同时运行。
+4. 如果某个依赖抛出了异常或被取消，这次调用就永远不会执行，它的 Future 抛出 `DependencyError`。调用还在等依赖时，调用方可以取消它的 Future（`Future.cancel()`），这样这次调用也永远不会执行。
+5. 如果这个 agent 已经提交过同一个 `call_id`，或者某个依赖指向还没有提交的 `call_id`，`process_request` 抛出 `ValueError`。因此依赖关系不会成环。
 
-例子，调用 0 和 1 各要跑一阵子：
+例如，调用 0 和调用 1 都要运行一段时间：
 
 ```text
 f0 = d.process_request(ToolRequest(0, 0))                # 立即返回；调用 0 开始
-f1 = d.process_request(ToolRequest(0, 1))                # 立即返回；调用 1 与调用 0 并行
+f1 = d.process_request(ToolRequest(0, 1))                # 立即返回；调用 1 与调用 0 同时运行
 f2 = d.process_request(ToolRequest(0, 2, deps=(0, 1)))   # 立即返回；调用 2 等待
 # 调用 0 完成：f0.result() == 'agent 0 call 0 done'；调用 2 仍在等调用 1
 # 调用 1 完成：调用 2 开始
@@ -65,14 +57,12 @@ f2.result()  ->  'agent 0 call 2 done'
 
 ### Part 2 —— 多个 agent，各自独立
 
-现在多个 agent 共用一个调度器，各自在自己的线程上调用 `process_request`，与其他 agent 同时进行。一次调用由
-`(agent_id, call_id)` 这一对标识：两个 agent 里相同的 `call_id` 指两次不同的调用，`deps` 总是指请求所属 agent
-自己的调用。Part 1 的规则对每个 agent 分别成立，此外：
+现在多个 agent 共用一个调度器，每个 agent 都在自己的线程上调用 `process_request`，和其他 agent 同时进行。一次调用由 `(agent_id, call_id)` 这一对值标识：两个 agent 里相同的 `call_id` 是两次不同的调用；`deps` 总是指请求所属 agent 自己的调用。Part 1 的规则对每个 agent 分别成立，此外：
 
-1. agent 之间互不影响：一个 agent 的调用慢、阻塞或失败，都不会延迟另一个 agent 的任何调用。
-2. 并发的 `process_request` 调用不能互相干扰：每次被接受的调用恰好执行一次，每个 Future 最终都会完成。
+1. agent 之间互相独立：一个 agent 的调用无论是慢、阻塞还是失败，都不会延迟另一个 agent 的任何调用。
+2. 并发的 `process_request` 调用不能互相干扰：调度器接受的每个调用都恰好执行一次，每个 Future 最终都会完成。
 
-例子：
+例如：
 
 ```text
 slow = d.process_request(ToolRequest(0, 0))                # agent 0 的线程；这个工具调用要阻塞好几分钟
@@ -83,23 +73,20 @@ b.result()  ->  'agent 1 call 1 done'                      # 此时 slow 仍在�
 
 ### Part 3 —— 全局并发上限
 
-实现 `LimitedToolDispatcher`：行为同 Part 2，外加一条规则——任意时刻，所有 agent 加在一起，最多只能有
-`max_concurrency` 个工具调用在运行。一次调用的依赖全部完成后，它就*就绪*（ready）了。只要正在运行的调用少于
-`max_concurrency` 个，就绪的调用立刻开始；等待空闲槽位（slot）的就绪调用按它们变为就绪的先后顺序开始。尚未
-就绪的调用不能占用槽位。
+实现 `LimitedToolDispatcher`。它的行为和 Part 2 相同，只多一条规则：任何时刻，所有 agent 加在一起，最多只能有 `max_concurrency` 个工具调用在运行。调用的依赖全部完成后，它就*就绪*（ready）了。只要正在运行的调用少于 `max_concurrency` 个，就绪的调用就立刻开始；多个就绪调用在等空闲槽位（slot）时，按变为就绪的先后顺序开始。还没就绪的调用不能占用槽位。
 
 ```py
 class LimitedToolDispatcher(ToolDispatcher):
     def __init__(self, run_tool: Callable[[ToolRequest], str], max_concurrency: int): ...
 ```
 
-例子（`max_concurrency = 2`）：
+例如，`max_concurrency = 2` 时：
 
 ```text
 a = d.process_request(ToolRequest(0, 0))                # 开始：2 个槽位占用 1 个
 b = d.process_request(ToolRequest(0, 1, deps=(0,)))     # 未就绪；等待，不占槽位
 c = d.process_request(ToolRequest(1, 0))                # 开始：2 个槽位全部占用
-e = d.process_request(ToolRequest(2, 0))                # 已就绪，但没有空槽位：等待
+e = d.process_request(ToolRequest(2, 0))                # 已就绪，但没有空闲槽位：等一个槽位空出来
 # (0, 0) 完成：(0, 1) 变为就绪，但 (2, 0) 就绪得更早，拿到这个槽位
 # (1, 0) 完成：(0, 1) 拿到槽位
 ```
@@ -109,20 +96,13 @@ e = d.process_request(ToolRequest(2, 0))                # 已就绪，但没有�
 <details>
 <summary>展开参考解答</summary>
 
-动手之前值得确认：调度器能不能每次调用开一个线程，还是必须用线程池（Part 3 用固定大小的池解决了这个问题）；
-依赖失败对后继意味着什么（这里后继不执行，直接以 `DependencyError` 失败）。
+写代码前值得和面试官确认两件事。第一，调度器能不能为每次调用开一个线程，还是必须用线程池；Part 3 用固定大小的线程池解决了这个问题。第二，依赖失败时，依赖它的调用该怎么办；这里它们不执行，直接以 `DependencyError` 失败。
 
 ### Part 1
 
-陷阱是最直接的设计：每个请求一来就提交给线程池，让任务在 worker 里等待依赖的 Future。这会让一个线程白白
-用来等待，而一旦有上限，它还占着一个本可以给就绪调用的槽位。我们改为只在调用就绪时才启动它。每个等待中的
-调用记着自己还没完成的依赖数；对每个依赖调用 `Future.add_done_callback`，回调把计数减一，把它减到零的那个
-回调启动这次调用。于是不管是谁完成了一个依赖——worker 线程，还是取消它的调用方——都会推动它的后继前进，
-没有任何地方需要轮询。
+最容易想到的设计恰恰是陷阱：每个请求一来就提交给线程池，让任务在 worker 里等待依赖的 Future。这样会有线程白白耗在等待上；一旦有并发上限，它还占着一个本可以给就绪调用用的槽位。所以我们改成只在调用就绪时才启动它。每个等待中的调用记着自己还有几个依赖没完成。每个依赖上用 `Future.add_done_callback` 挂一个回调，依赖完成时回调把计数减一，把计数减到零的那个回调负责启动这次调用。因此，不管是 worker 线程完成了一个依赖，还是调用方取消了这个依赖，完成它的一方都会推动依赖它的调用往前走，任何地方都不需要轮询。
 
-一把锁保护调度器的 Future 表和这些计数器。两条规则保证不死锁：持锁时绝不调用 `add_done_callback`，因为对
-已经完成的 Future，回调会在当前线程里立即执行，而回调自己也要拿这把锁；启动调用也放在锁外。这样普通的
-`Lock` 就够了，不需要 `RLock`。
+一把锁保护调度器的 Future 表和这些计数器。有两条规则保证不会死锁。第一，持有锁时绝不调用 `add_done_callback`：如果 Future 已经完成，回调会立刻在当前线程里执行，而回调自己也要拿这把锁。第二，启动调用也放在锁外。这样普通的 `Lock` 就够了，不需要 `RLock`。
 
 ```python
 import threading
@@ -200,22 +180,15 @@ class ToolDispatcher:
             future.set_result(result)  # this runs the done-callbacks, which launch the dependents
 ```
 
-每个请求为它的 $d$ 个依赖做 $O(d)$ 的工作，外加启动一个线程；每条依赖边恰好触发一次回调。
+有 $d$ 个依赖的请求要做 $O(d)$ 的工作，外加启动一个线程；每条依赖边恰好触发一次回调。
 
 ### Part 2
 
-Part 1 的调度器已经就是答案。所有东西都以 `(agent_id, call_id)` 为键；登记调用与查找依赖在同一把锁下完成，
-所以并发的 `process_request` 既不会丢条目，也看不到登记到一半的状态；就绪的调用有自己的线程，从不排在任何
-东西后面，所以一个 agent 的慢调用延迟不了别人。计数器要在锁下更新，因为不同依赖的回调跑在不同的 worker
-线程上，可能同时触发：不加保护的 `n_left -= 1` 可能丢掉一次递减，这次调用就永远不会启动。
+Part 1 的调度器已经是这一部分的答案。它的所有数据都以 `(agent_id, call_id)` 为键。登记调用和查找依赖在同一把锁下完成，所以并发的 `process_request` 既不会丢失条目，也不会看到登记到一半的状态。就绪的调用有自己的线程，从不排在任何东西后面，所以一个 agent 的慢调用不会延迟其他 agent 的调用。计数器要在锁内更新，因为不同依赖的回调在不同的 worker 线程上运行，可能在同一时刻触发：不加保护的 `n_left -= 1` 可能少减一次，这次调用就永远不会启动。
 
 ### Part 3
 
-`ThreadPoolExecutor(max_workers=max_concurrency)` 正好就是这个上限：最多这么多 worker，所以所有 agent 加起来
-最多这么多工具调用同时运行。调用只在就绪后才进入线程池，所以没有 worker 会守着一个依赖空等；而线程池内部的
-队列是 FIFO，正好给出“按变为就绪的先后顺序”。只需要改 `_launch`；在 Part 1 每次调用一个线程的方案里，给
-`run_tool` 外面套一个 `threading.Semaphore(max_concurrency)` 也能限制运行中的调用数，但每个等待的调用都会
-留下一个停着的线程。
+`ThreadPoolExecutor(max_workers=max_concurrency)` 本身就是这个上限：worker 最多这么多个，所以所有 agent 加起来，同时运行的工具调用也最多这么多个。调用只在就绪后才进入线程池，所以没有 worker 会守着某个依赖空等。线程池内部的队列是 FIFO，正好保证就绪调用“按变为就绪的先后顺序”开始。只需要改 `_launch`。如果在 Part 1 每次调用一个线程的方案里，用 `threading.Semaphore(max_concurrency)` 把 `run_tool` 包起来，也能限制运行中的调用数，但每个等待中的调用都会留下一个干等着的线程。
 
 ```python
 from concurrent.futures import ThreadPoolExecutor
@@ -236,16 +209,12 @@ class LimitedToolDispatcher(ToolDispatcher):
 
 ### 追问
 
-- 在全局上限之上再加每个 agent 自己的上限：每个 agent 一个就绪调用的 FIFO，外加一个运行中调用的计数；空闲的
-  worker 在还没到自己上限的 agent 里轮转（round-robin）挑下一个。
-- 关闭（shutdown）：拒绝新请求，然后 `self._pool.shutdown(wait=True)`；Part 1 的方案得把线程存进列表再逐个 join。
-- `future.result(timeout=...)` 只是让调用方不再等待；要停下正在运行的工具需要它配合，比如让它在步骤之间检查一个
-  `threading.Event`。
-- 内存：`_futures` 永远保留每一次调用。当调用的 Future 已完成、且 agent 保证不再引用它时，或者 agent 的会话结束时，
-  就可以删掉它的条目。
+- 在全局上限之外，再给每个 agent 加一个上限：每个 agent 维护一个就绪调用的 FIFO 队列和一个运行中调用的计数；空闲的 worker 按轮转（round-robin）顺序，从还没达到自身上限的 agent 中选下一个。
+- 关闭（shutdown）：先拒绝新请求，再调用 `self._pool.shutdown(wait=True)`；Part 1 的方案则要把线程存进列表，再逐个 join。
+- `future.result(timeout=...)` 只能让调用方不再等待；要停下正在运行的工具，需要工具自己配合，比如在步骤之间检查一个 `threading.Event`。
+- 内存：`_futures` 会一直保留每次调用。调用的 Future 已完成、并且 agent 保证不再引用这次调用时，就可以删掉它的条目；agent 的会话结束时也可以删。
 - 跨 agent 的依赖：`deps` 改用 `(agent_id, call_id)` 对作键，其他都不用变。
-- 不用线程的变体：给定每次调用的耗时，离线算出每次调用的开始时刻。这是一个事件驱动的模拟：一个按并列规则
-  排序的就绪调用堆，一个按完成时刻排序的运行中调用堆，从一个完成时刻直接跳到下一个。
+- 不用线程的变体：已知每次调用的耗时，离线算出每次调用的开始时刻。这是一个事件驱动的模拟，用两个堆：就绪调用按并列规则排序，运行中的调用按完成时刻排序；模拟从一个完成时刻直接跳到下一个完成时刻。
 
 <details>
 <summary>验证代码（可运行）</summary>

@@ -10,18 +10,15 @@
 
 ## 题目
 
-实现一个 `Database` 类，把表保存在内存里，所有查询都通过直接的方法调用完成：这道题里没有任何 SQL 文本需要解析，
-参数直接传给 Python 方法。一张*表*（table）有一份固定的、有先后顺序的列名列表，在用 `create_table` 建表时一次性定好；
-之后插入的每一行都是一个 Python `dict`，键恰好是这些列名；行里每个值要么是 `int`，要么是 `str`，要么是 `None`
-（表示“这一行在这一列没有值”）。
+实现一个 `Database` 类，它把表保存在内存里，每个查询都通过直接调用方法来完成。这道题里没有任何需要解析的 SQL 文本，参数直接传给 Python 方法。一张*表*（table）有一组固定的、有顺序的列名，在用 `create_table` 建表时一次定好。之后插入这张表的每一行都是一个 Python `dict`，键恰好是这些列名；行里的每个值是 Python 的 `int`、`str` 或 `None`（`None` 表示“这一行在这一列没有值”）。
 
-下面任何一个方法，只要参数里的表名或列名不存在，就抛出 `KeyError`；这包括 `select` 的 `columns`、`where`、
-`order_by` 里出现的列名，哪怕表是空的也一样。`create_table` 在表名已经存在时也抛出 `KeyError`。`insert`
-按下面的顺序检查 `row` 参数：先检查 `row` 的每个键是不是表的某一列（不是就抛 `KeyError`），再检查表的每一列
-是不是都在 `row` 的键里（不是就抛 `ValueError`）——因此一行如果既缺了一列、又带了一个不认识的列，抛出的是
-`KeyError`，不是 `ValueError`。
+下面凡是接收表名或列名的方法，只要这张表不存在，或者这张表没有这一列，都抛出 `KeyError`。这也适用于 `select` 的 `columns`、`where`、`order_by` 里出现的列名，即使表是空的也一样。`create_table` 遇到同名的表已经存在时，也抛出 `KeyError`。`insert` 按下面的顺序检查参数 `row`：先检查 `row` 的每个键是不是表里的列，不是就抛出 `KeyError`；再检查表的每一列是不是都是 `row` 的键，不是就抛出 `ValueError`。所以，如果一行既缺了一列，又带了一个不认识的列，抛出的是 `KeyError`，而不是 `ValueError`。
 
 ### Part 1 —— 建表、插入、投影
+
+- `create_table(table, columns)` 新建一张空表，列名和列的顺序都与 `columns` 一致。
+- `insert(table, row)` 把 `row` 的一份拷贝追加到表里。
+- `select(table, columns)` 返回表里的每一行，结果是 dict 的列表，按行的插入顺序排列。每行只保留 `columns` 里的列；`columns` 为 `None` 时保留表的所有列，按建表时定下的列顺序排列。
 
 ```py
 class Database:
@@ -60,12 +57,11 @@ db.select("employees", ["id", "name"])
 
 ### Part 2 —— 用 WHERE 过滤
 
-`select` 增加一个 `where` 参数：一份 `(column, operator, value)` 条件的列表，全部条件都成立才算匹配（用 AND
-连接）。`operator` 是 `"="`、`"!="`、`"<"`、`"<="`、`">"`、`">="` 之一。只要这一行在 `column` 上的值、或者
-`value` 本身是 `None`，这个条件就为假——对每一种运算符都成立，包括 `"="`，所以一行如果在某一列上没有值，
-它在这一列上的任何条件都不会匹配，包括 `("salary", "!=", 60000)`。两边都不是 `None` 时，同类型的两个值
-按 Python 的规则比较；`int` 与 `str` 永远不相等，并且任何 `int` 都小于任何 `str`（所以对 salary 是 `int`
-的每一行，`("salary", "<", "0")` 都成立）。
+`select` 增加一个 `where` 参数，它是由 `(column, operator, value)` 条件组成的列表，`operator` 是 `"="`、`"!="`、`"<"`、`"<="`、`">"`、`">="` 之一。规则如下：
+
+- 只保留所有条件都成立的行（条件之间是 AND 关系）；`where` 为 `None` 或 `[]` 时不过滤。
+- 只要这一行在 `column` 上的值是 `None`，或者 `value` 本身是 `None`，这个条件就为假。这对每种运算符都成立，包括 `"="`；所以一行在某一列上没有值时，关于这一列的任何条件都不会匹配，连 `("salary", "!=", 60000)` 也不匹配。
+- 两边都不是 `None` 时，同类型的两个值按 Python 的规则比较；不同类型时，`int` 永远不等于 `str`，并且任何 `int` 都小于任何 `str`。所以对 salary 是 `int` 的每一行，`("salary", "<", "0")` 都成立。
 
 ```py
 def select(self, table: str, columns: list[str] | None = None,
@@ -81,14 +77,16 @@ db.select("employees", ["name"], where=[("dept", "=", "eng"), ("salary", ">=", 9
 # [{"name": "Ana"}]
 
 db.select("employees", ["name"], where=[("salary", "<", 70000)])
-# [{"name": "Dee"}]   -- Gia 和 Hu 的 salary 是 None，"<" 对他们永远不会匹配
+# [{"name": "Dee"}]：Gia 和 Hu 的 salary 是 None，"<" 对他们永远不会匹配
 ```
 
 ### Part 3 —— 用 ORDER BY 排序
 
-`select` 增加一个 `order_by` 参数：一份 `(column, ascending)` 的列表，最重要的列排在最前面。如果两行在
-`order_by` 的每一列上都打平，就保持它们原来的插入顺序。在同一列内，值按 Part 2 的规则排序，`None` 算作
-比任何 `int` 和任何 `str` 都小，结合这一列的方向，就是：这一列升序时 `None` 排在最前面，降序时排在最后面。
+`select` 增加一个 `order_by` 参数，它是由 `(column, ascending)` 对组成的列表，最重要的列排在最前面。规则如下：
+
+- `ascending` 为 `True` 表示这一列升序，为 `False` 表示降序；`order_by` 为 `None` 或 `[]` 时保持插入顺序。
+- 在 `order_by` 的每一列上都打平的行，保持它们之间原来的插入顺序。
+- 在同一列内，值按 Part 2 的比较规则排序，`None` 算作比任何 `int` 和任何 `str` 都小。结合这一列的方向，就是：这一列升序时 `None` 排在最前面，降序时排在最后面。
 
 ```py
 def select(self, table, columns=None, where=None,
@@ -101,7 +99,7 @@ def select(self, table, columns=None, where=None,
 
 ```text
 [r["name"] for r in db.select("employees", order_by=[("salary", True)])]
-# ["Gia", "Hu", "Dee", "Bo", "Fo", "Cy", "Eli", "Ana"]     -- None 排最前，升序
+# ["Gia", "Hu", "Dee", "Bo", "Fo", "Cy", "Eli", "Ana"]：None 排在最前，升序
 ```
 
 再按部门升序，同一部门内再按薪水降序：
@@ -116,11 +114,9 @@ def select(self, table, columns=None, where=None,
 
 ### Part 4 —— 索引
 
-`create_index(table, column, kind)` 在 `column` 上建一个索引，用 `table` 里已有的行构建；之后每次 `insert`
-都会让这张表的每个索引保持最新。`kind` 是 `"hash"`，服务于 `"="` 条件；或者是 `"sorted"`，服务于 `"<"`、
-`"<="`、`">"`、`">="` 条件。不管有没有匹配的索引，`select` 返回的行都一样，顺序也一样——变化的只是要做
-多少工作：如果 `where` 里至少有一个条件的列上建有与其运算符相应的索引，`select` 就不能扫描整张表，哪怕同一个
-`where` 里的其他条件都没有索引可用。`"!="` 条件，以及列上没有相应索引的条件，始终逐行检查。
+`create_index(table, column, kind)` 用 `table` 里已有的行，在 `column` 上建一个索引；之后每次 `insert` 都要让这张表的所有索引保持最新。`kind` 有两种：`"hash"` 用于 `"="` 条件，`"sorted"` 用于 `"<"`、`"<="`、`">"` 和 `">="` 条件。如果这张表在这一列上已经有同一 `kind` 的索引，`create_index` 就重建它。
+
+不管有没有匹配的索引，`select` 返回的行都一样，顺序也一样，变化的只是工作量。只要 `where` 里有一个条件能用上索引（它的列上有与它的运算符匹配的索引），`select` 就不能扫描表里的每一行，即使同一个 `where` 里的其他条件都没有索引可用。`"!="` 条件，以及列上没有匹配索引的条件，总是逐行检查。
 
 ```py
 def create_index(self, table: str, column: str, kind: str) -> None:
@@ -132,7 +128,7 @@ db.create_index("employees", "dept", "hash")
 db.create_index("employees", "salary", "sorted")
 
 db.select("employees", ["name"], where=[("dept", "=", "eng")])
-# [{"name": "Ana"}, {"name": "Cy"}, {"name": "Eli"}]     -- 与 create_index 之前是同一批行
+# [{"name": "Ana"}, {"name": "Cy"}, {"name": "Eli"}]：和 create_index 之前返回的行相同
 ```
 
 ## 参考解答
@@ -140,13 +136,11 @@ db.select("employees", ["name"], where=[("dept", "=", "eng")])
 <details>
 <summary>展开参考解答</summary>
 
-值得先确认两件事：`where` 用结构化条件还是任意的回调函数（这里用前者，因为 Part 4 要看条件用的是哪一列、
-哪个运算符）；缺失值、以及 `int` 与 `str` 之间的比较应当怎样处理。
+动手前值得和面试官确认两件事。第一，`where` 是结构化的条件，还是任意的回调函数：这里假设是前者，因为 Part 4 需要查看一个条件用的是哪一列、哪个运算符。第二，缺失值应该怎样处理，`int` 和 `str` 比较时又该怎样处理。
 
 ### Part 1
 
-`create_table` 记下 schema 和空的行列表；`insert` 按顺序校验 `row`，存入它的一份拷贝；`select` 是每行
-一次字典推导。`_check_names` 只写一次，之后 `where`、`order_by` 和 `create_index` 也用它检查列名。
+`create_table` 记下 schema 和一个空的行列表；`insert` 按题面规定的顺序用 schema 校验 `row`，然后存入它的一份拷贝；`select` 对每一行做一次字典推导。`_check_names` 在这里写一次，后面 `where`、`order_by` 和 `create_index` 都复用它。
 
 ```python
 from typing import Any
@@ -198,11 +192,7 @@ def _check_names(schema: list[str], table: str, names: list[str]) -> None:
 
 ### Part 2-3
 
-`_sort_key` 把值映射成元组，编码了题面规定的整个顺序：`None` 最小，其次是所有 `int`，最后是所有 `str`。
-元组里的 `isinstance` 标志先把 `int` 和 `str` 分开，这两个值本身永远不会被直接比较，所以不会抛 `TypeError`。
-`_matches` 在任一边是 `None` 时返回 `False`，否则对两个键应用运算符，于是 `5 = "5"` 为假、`5 != "5"` 为真。
-多列排序做 $o$ 次稳定排序，一列一次，从**最不重要**的列排到**最重要**的列：`sorted` 是稳定的，后一轮不会打乱
-前一轮定下的相对顺序，所有列都打平的行保持插入顺序。
+`_sort_key` 把一个值映射成元组，这个元组编码了题面规定的整个顺序：`None` 最小，其次是所有 `int`，最后是所有 `str`。元组里的 `isinstance` 标志先把 `int` 和 `str` 分开，所以这两个值本身永远不会直接比较，也就不会抛出 `TypeError`。`_matches` 在任一边是 `None` 时返回 `False`，否则对两个键应用运算符，所以 `5 = "5"` 为假，`5 != "5"` 为真。多列排序就是做 $o$ 次稳定排序，每个 `order_by` 列一次，从**最不重要**的列排到**最重要**的列。`sorted` 是稳定的，所以后一轮不会打乱前一轮定下的相对顺序，在所有列上都打平的行保持插入顺序。
 
 ```python
 import operator
@@ -256,17 +246,11 @@ Database._filtered_rows = _filtered_rows
 Database.select = select
 ```
 
-不用索引时，过滤是 $O(n \cdot w)$（$`w`$ 是条件数），每次排序是 $O(m \log m)$（$`m`$ 是剩下的行数），共 $o$
-次：合起来 $O(n \cdot w + m \log m \cdot o)$。
+不用索引时，有 $w$ 个条件的过滤是 $O(n \cdot w)$；排序共 $o$ 轮，每轮对剩下的 $m$ 行排序，是 $O(m \log m)$。合起来是 $O(n \cdot w + m \log m \cdot o)$。
 
 ### Part 4
 
-索引放在 `_rows` 之外，由 `create_index` 建立、`insert` 维护。`"hash"` 索引是从值到行位置列表的 `dict`，
-列表按插入顺序排列；`"sorted"` 索引是用 `bisect.insort` 保持有序的 `(_sort_key(value), position)` 列表
-（标准库没有平衡树），每次插入都要把后面的元素逐个后移，是 $O(n)$。存键而不存原值，一个索引里就能同时放
-`int` 和 `str`；`None` 不满足任何范围运算符，不进索引。改写后的 `_filtered_rows` 遇到拿 `None` 作比较的条件
-就直接返回 `[]`；否则取 `where` 里第一个能用索引的条件，从索引读出行位置，排序以恢复插入顺序（`sorted` 索引
-的一段按值有序），再只在这些行上检查其余条件。`select` 本来就调用 `self._filtered_rows`，不用改。
+索引和 `_rows` 放在一起，由 `create_index` 建立，由 `insert` 保持最新。`"hash"` 索引是一个 `dict`，把每个值映射到具有这个值的行位置，行位置按插入顺序排列。`"sorted"` 索引是由 `(_sort_key(value), position)` 对组成的列表，用 `bisect.insort` 保持有序（标准库没有平衡树）；`insort` 要把后面的每个元素都后移一位，所以每次插入是 $O(n)$。这个索引存的是键而不是原值，所以同一个索引里可以同时放 `int` 和 `str`；`None` 不满足任何范围运算符，不放进这个索引。改写后的 `_filtered_rows` 只要发现有条件拿 `None` 作比较，就直接返回 `[]`。否则，它取 `where` 里第一个能用索引的条件，从索引里读出匹配的行位置，把它们排序，恢复插入顺序（`"sorted"` 索引的一段是按值排序的），然后只在这些行上检查其他条件。`select` 本来就调用 `self._filtered_rows`，所以不用改。
 
 ```python
 import bisect
@@ -332,17 +316,12 @@ Database.create_index = create_index
 Database._filtered_rows = _filtered_rows
 ```
 
-命中 `"hash"` 索引的 `"="`，代价是平均 $O(1)$ 加上 $k$ 个匹配行的 $O(k)$，而不是 $O(n)$；命中 `"sorted"`
-索引的范围条件，代价是 $O(\log n)$ 加上收集并重排匹配行的 $O(k \log k)$。两万行的表上实测：索引等值查询比
-全扫描快三个数量级以上，匹配 100 行的范围查询快约两个数量级；往带两个索引的表里 `insert`，比不带索引的表
-慢几倍。
+用 `"hash"` 索引处理 `"="` 条件，平均代价是 $O(1)$，再加上 $k$ 个匹配行的 $O(k)$，而不是 $O(n)$。用 `"sorted"` 索引处理范围条件，代价是 $O(\log n)$，再加上收集并重新排序匹配行的 $O(k \log k)$。在两万行的表上实测：走索引的等值查询比全表扫描快三个数量级以上；匹配 100 行的范围查询走索引，快约两个数量级；往带两个索引的表里 `insert`，比往不带索引的表里插入慢几倍。
 
 ### 追问
 
-- `where` 只支持 AND；OR 和括号需要把条件列表换成表达式树。顶层 AND 里的任何一项仍然可以走索引；
-  OR 则要每个分支都能走索引，再取行位置的并集。
-- 真正的查询规划器会估计每个条件保留多少行，即*选择率*（selectivity），优先用排除行数最多的索引；
-  `_filtered_rows` 则总是取 `where` 里第一个能用索引的条件。
+- `where` 只能用 AND 组合条件；要支持 OR 和括号，就要把扁平的条件列表换成表达式树。顶层 AND 里的任何一项仍然可以走索引；OR 只有在每个分支都能走索引时才能用索引，做法是取各分支行位置的并集。
+- 真正的查询规划器会估计每个条件会保留多少行，也就是条件的*选择率*（selectivity），并优先使用能排除最多行的索引；而 `_filtered_rows` 总是取它在 `where` 里找到的第一个能用索引的条件。
 
 <details>
 <summary>验证代码（可运行）</summary>

@@ -181,7 +181,7 @@ minute check's append has already happened by the time the hour check reads the 
 then rejects, that append is never undone, and a request that was refused has still cost the user
 budget. With `minute_rule=(4, 60)` and `hour_rule=(2, 3600)` that is the third row: the first request is
 admitted and recorded twice, and the second — which should still fit, one real success so far against an
-hourly cap of 2 — is rejected by a list this same call had already pushed to length 2. Splitting the call
+hourly cap of 2 — is rejected by a list this same call had already pushed to length 3. Splitting the call
 into a decide phase and a record phase is what fixes both halves at once: per-rule storage stops one
 rule's record from counting against another, and recording only after all three have said yes means a
 rejected request leaves nothing behind.

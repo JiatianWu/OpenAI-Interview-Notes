@@ -10,10 +10,16 @@
 
 ## 题目
 
-分四步搭建一个文本编辑器的后端，每一步都给同一个 `TextBuffer` 类加方法。位置始终是缓冲区里的字符偏移
-（从 0 开始计数）；区间 `[start, end)` 是左闭右开（含 `start`、不含 `end`），与切片的习惯一致。
+本题分四步搭建一个文本编辑器的后端：Part 1 到 Part 3 给同一个 `TextBuffer` 类添加方法，Part 4 引入单独的 `CRDTDoc` 类。位置一律是缓冲区里的字符偏移，从 0 开始计数。区间 `[start, end)` 是左闭右开的（包含 `start`，不包含 `end`），和切片的惯例一致。
 
 ### Part 1 —— 缓冲区：插入、删除、读取
+
+- `TextBuffer(text="")` 创建缓冲区，初始内容是 `text`。
+- `__len__()` 返回当前长度，以字符计。
+- `text()` 返回全部内容，等价于 `read(0, len(self))`。
+- `insert(pos, text)` 插入 `text`，使它的第一个字符落在偏移 `pos` 处；原来位于 `pos` 及其后的每个字符都向右移动 `len(text)` 位。要求 `0 <= pos <= len(self)`，否则抛出 `IndexError`。
+- `delete(start, end)` 删除区间 `[start, end)`，并返回被删除的文本；`start == end` 时返回 `""`。要求 `0 <= start <= end <= len(self)`，否则抛出 `IndexError`。
+- `read(start, end)` 返回区间 `[start, end)` 的内容，不修改缓冲区；对边界的要求和 `delete` 相同。
 
 ```py
 class TextBuffer:
@@ -52,16 +58,17 @@ buf.delete(5, 11)             # " short"
 buf.text()                    # "draft notes"
 
 buf.insert(100, "x")          # IndexError
-buf.delete(3, 1)              # IndexError，因为 start > end
+buf.delete(3, 1)              # IndexError：start > end
 ```
 
 ### Part 2 —— 撤销与重做
 
-`TextBuffer` 增加 `undo` 和 `redo`，由两个栈支撑。每一次真正改变了缓冲区内容的 `insert` 或 `delete`
-调用（`text` 非空，或 `[start, end)` 非空）算作一次可撤销的操作；什么都没改变的调用不会被记录，也不
-会影响任何一个栈。`undo` 撤销最近记录的那次操作并返回 `True`；如果没有操作可撤销，缓冲区保持不变，
-返回 `False`。`redo` 重新应用最近一次被撤销的操作并返回 `True`；如果没有操作可重做，返回 `False`。
-记录一次新的操作（真正的 `insert` 或 `delete`，`undo`、`redo` 本身不算）会清空重做栈。
+`TextBuffer` 增加 `undo` 和 `redo`，用两个栈实现。每次真正改变了缓冲区的 `insert` 或 `delete` 调用（`text` 非空，或 `[start, end)` 非空）都算一次可撤销的操作；什么也没改变的调用不会被记录，也不影响任何一个栈。
+
+- `undo()` 撤销最近记录的那次操作，并返回 `True`；没有可撤销的操作时，缓冲区不变，返回 `False`。
+- `redo()` 重新执行最近一次被撤销的操作，并返回 `True`；没有可重做的操作时，返回 `False`。
+
+记录一次新的操作（真正的 `insert` 或 `delete`，`undo` 和 `redo` 本身不算）会清空重做栈。
 
 ```py
 def undo(self) -> bool:
@@ -80,20 +87,21 @@ buf.insert(0, "wild")         # "wildcats"
 buf.undo()                    # True  -> "cats"
 buf.undo()                    # True  -> "cat"
 buf.redo()                    # True  -> "cats"
-buf.insert(4, "!")            # "cats!"，新的编辑，待重做的 "wild" 被丢弃
-buf.redo()                    # False，没有可重做的了
+buf.insert(4, "!")            # "cats!"：这是新的编辑，所以待重做的 "wild" 被丢弃
+buf.redo()                    # False：没有可重做的操作了
 buf.undo(); buf.undo()        # -> "cats" -> "cat"
-buf.undo()                    # False，没有可撤销的了
+buf.undo()                    # False：没有可撤销的操作了
 ```
 
 ### Part 3 —— 自动补全
 
-`TextBuffer` 增加 `suggest`，由一棵带词频的前缀树（trie）支撑。*单词*是由字母 `A`–`Z`、`a`–`z`
-组成的最长连续片段（大小写敏感，`"The"` 和 `"the"` 是两个不同的词）。词表恰好是缓冲区当前内容里出现
-的那些词：一个词的频次是它当前出现的次数，删掉它唯一的那次出现，就会把它从词表里去掉。
-`suggest(prefix, k)` 返回最多 `k` 个以 `prefix` 开头的词，按频次从高到低排列；频次相同的按字符串
-比较排序，大写字母排在小写字母前面（`"Zoo"` 在 `"apple"` 之前）。`prefix = ""` 匹配所有词；匹配到
-的词不足 `k` 个时全部返回。`k = 0` 返回 `[]`，`k < 0` 抛出 `ValueError`。
+`TextBuffer` 增加 `suggest`，用一棵带词频的前缀树（trie）实现。*单词*（word）是由字母 `A`–`Z` 和 `a`–`z` 组成的最长连续片段。单词区分大小写，所以 `"The"` 和 `"the"` 是两个不同的单词。词表就是缓冲区当前内容里出现的所有单词：一个单词的频次是它当前出现的次数；把它唯一的一次出现删掉，它就从词表里去掉了。
+
+`suggest(prefix, k)` 返回最多 `k` 个以 `prefix` 开头的单词：
+
+- 按频次从高到低排列；频次相同时按字符串比较排序，大写字母排在小写字母前面（`"Zoo"` 在 `"apple"` 之前）；
+- `prefix = ""` 匹配所有单词；匹配到的单词不足 `k` 个时，全部返回；
+- `k = 0` 返回 `[]`，`k < 0` 抛出 `ValueError`。
 
 ```py
 def suggest(self, prefix: str, k: int) -> list[str]:
@@ -108,15 +116,21 @@ buf = TextBuffer("")
 buf.insert(0, "the cat sat on the mat")
 buf.suggest("ca", 5)          # ["cat"]
 buf.suggest("t", 5)           # ["the"]
-buf.suggest("", 3)            # ["the", "cat", "mat"]，"the" 出现两次；只出现一次的四个词
-                              #   ("cat"、"mat"、"on"、"sat") 按字符串顺序排在后面
-buf.delete(4, 8)              # 删掉 "cat "，"cat" 唯一的一次出现
+buf.suggest("", 3)            # ["the", "cat", "mat"]："the" 出现两次；只出现一次的四个单词
+                              #   （"cat"、"mat"、"on"、"sat"）按字符串顺序排在后面
+buf.delete(4, 8)              # 删掉 "cat "，这是 "cat" 唯一的一次出现
 buf.suggest("ca", 5)          # []
 ```
 
 ### Part 4 —— 多人协同编辑
 
-多个副本同时编辑同一份文档，每个副本有唯一的 `site_id`。一个副本对外暴露：
+多个副本同时编辑同一份文档，每个副本用唯一的 `site_id` 标识。每个副本提供下面这些方法：
+
+- `CRDTDoc(site_id)` 创建一个副本，文档初始为空。
+- `text()` 返回这个副本当前可见的文档。
+- `local_insert(index, ch)` 作为本地编辑，在可见下标 `index` 处插入一个字符 `ch`，并返回一个要广播给其他所有副本的操作。要求 `len(ch) == 1`，`0 <= index <= len(text())`。
+- `local_delete(index)` 作为本地编辑，删除可见下标 `index` 处的字符，并返回一个要广播出去的操作。要求 `0 <= index < len(text())`。
+- `apply(op)` 应用某个副本（也可以是这个副本自己）的 `local_insert` 或 `local_delete` 返回的操作。`apply` 是幂等的：同一个操作应用第二次，不会再有任何效果。
 
 ```py
 class CRDTDoc:
@@ -139,18 +153,13 @@ class CRDTDoc:
         this one). apply is idempotent: applying the same operation twice has no further effect."""
 ```
 
-多字符的编辑就是多次 `local_insert` 调用。一个副本产生的操作最终都会经 `apply` 送达其余每个副本；
-从某一个特定副本发出的操作，送达另一个副本时保持它自己产生的先后顺序（就像一条可靠的点对点连接）。
-除此之外没有任何顺序保证：不同副本上产生的操作、以及接收方自己的本地编辑，可以任意交错，所以一条
-删除可能先于它要删掉的那个字符送达某个副本，同一个操作也可能被送达不止一次。操作、字符以及位置怎样
-表示，都由你自己决定。唯一的要求是：两个副本一旦应用过同一组操作，`text()` 就必须相同，不管这些
-操作送达的顺序在中途是怎样交错的。
+多字符的编辑就是多次 `local_insert` 调用。一个副本返回的操作，最终都会通过 `apply` 送达其他每个副本。从某个副本发往另一个副本的操作，会按发出方产生它们的先后顺序送达，就像一条可靠的点对点连接那样。除此之外没有任何顺序保证：不同副本产生的操作，以及接收方自己的本地编辑，可以任意交错。所以，一条删除操作可能在某个副本还没见过要删的字符时就送达了，同一个操作也可能被送达不止一次。操作、字符和字符的位置怎么表示，都由你决定。唯一的要求是：两个副本只要应用过同一组操作，它们的 `text()` 就必须相同，不管途中各次送达是怎样交错的。
 
 ```text
 a, b = CRDTDoc("A"), CRDTDoc("B")     # 两个副本都从空文档开始
-op1 = a.local_insert(0, "H")          # 副本 A 本地是 "H"，b 还没看到
-op2 = b.local_insert(0, "i")          # 与此同时，副本 B 本地是 "i"，a 还没看到
-b.apply(op1)                          # 两个操作以任意先后送达
+op1 = a.local_insert(0, "H")          # 副本 A 本地是 "H"：b 还没看到这次编辑
+op2 = b.local_insert(0, "i")          # 副本 B 本地是 "i"：与此同时，a 还没看到这次编辑
+b.apply(op1)                          # 两个操作按任意顺序送达
 a.apply(op2)
 assert a.text() == b.text()           # 两边最后必须得到同一份文档
 ```
@@ -160,12 +169,11 @@ assert a.text() == b.text()           # 两边最后必须得到同一份文档
 <details>
 <summary>展开参考解答</summary>
 
-值得先确认两件事：位置用字符偏移而不是（行，列）；Part 4 用一个小型 CRDT 而不是操作变换（OT）。
+动手前值得和面试官确认两件事：位置用字符偏移，而不是（行，列）；Part 4 用一个小型 CRDT，而不是操作变换（OT）。
 
 ### Part 1
 
-缓冲区是一个 Python `list`（字符列表），不是 `str`；`insert` 和 `delete` 都靠切片赋值完成移动，
-各自是 $O(n)$（$`n`$ 是需要移动的字符数）。
+缓冲区用 Python 的字符 `list` 表示，而不是 `str`。`insert` 和 `delete` 都靠切片赋值来移动字符，复杂度都是 $O(n)$，$`n`$ 是需要移动的字符数。
 
 ```python
 class TextBuffer:
@@ -207,9 +215,7 @@ class TextBuffer:
 
 ### Part 2
 
-`insert` 和 `delete` 被重新定义后再挂回 `TextBuffer`，让每个 Part 保持独立；`_stacks` 惰性建立两个栈，
-因为 Part 1 的 `__init__` 并不知道它们。`undo`/`redo` 都通过*原始*的 `insert`/`delete` 重放，所以
-撤销本身不会被记成新的一次操作。
+这里重新定义 `insert` 和 `delete`，再把它们挂回 `TextBuffer`，让每个 Part 都各自独立。Part 1 的 `__init__` 不知道这两个栈，所以由 `_stacks` 在第一次用到时创建它们。`undo`/`redo` 都通过*原始*的 `insert`/`delete` 重放，所以撤销本身永远不会被记录下来。
 
 ```python
 # we keep the Part 1 methods: undo and redo replay through them, so reversing an edit is never recorded
@@ -279,10 +285,7 @@ TextBuffer.redo = redo
 
 ### Part 3
 
-`suggest` 每次调用都把 trie 完全重建：对当前文本分词，用 `Counter` 计数，再把每个词逐字母插入，在
-最后一个节点上记下频次。查询先走到 `prefix` 对应的节点（$`O(\lvert \text{prefix} \rvert)`$），对这棵
-子树做深度优先收集，再把收集到的 $m$ 个词排序：缓冲区有 $n$ 个字符时一次查询是 $O(n + m \log m)$。
-查询频繁的话就把 trie 留下来，在 `insert`/`delete` 里增量更新。
+`suggest` 每次调用都从头重建 trie：先对当前文本分词，用 `Counter` 计数，再把每个单词逐个字母插入 trie，并在最后一个节点上记下它的频次。查询先走到 `prefix` 对应的节点（$`O(\lvert \text{prefix} \rvert)`$），用深度优先搜索收集这棵子树里的单词，再把找到的 $m$ 个单词排序。缓冲区有 $n$ 个字符时，一次查询是 $O(n + m \log m)$。如果查询很频繁，就在调用之间保留 trie，改为在 `insert`/`delete` 里更新它。
 
 ```python
 import re
@@ -340,13 +343,7 @@ TextBuffer.suggest = suggest
 
 ### Part 4
 
-每个字符都带一个绝对、自足的位置：一个 `Fraction`，严格落在它被敲下时两个可见邻居的位置之间
-（0 和 1 是文档固定的两端），再配上 `(site_id, 一个本地计数器)` 保证唯一。位置从不引用别的操作——
-不像靠 id 指名左邻居的方案（RGA、WOOT）——所以一个副本的全部状态就是两个集合：已经应用过的插入，
-以及任何副本删除掉的字符 id。`text()` 把前者按 `(pos, site, seq)` 排序、把后者藏起来，于是它只
-取决于已应用操作的*集合*，与到达顺序无关：重复的投递、比自己要删的字符还先到的删除，最后都落到
-同一份文档上。空隙里取**随机**点而不是中点，这样两个副本填同一个空隙会得到不同的位置，之后再往
-这两个字符之间插入才有容身之处。
+每个字符都带有一个绝对、自足的位置。这个位置是一个 `Fraction`：在字符被输入的那一刻，它严格位于左右两个可见邻居的位置之间（0 和 1 是文档固定的两端）。位置还附带 `(site_id, 一个本地计数器)`，以保证唯一。位置从不引用别的操作，这一点和用 id 指明左邻居的方案（RGA、WOOT）不同。所以一个副本的全部状态就是两个集合：它已经应用过的插入，以及在任何副本上被删除的字符 id。`text()` 把前者按 `(pos, site, seq)` 排序，把后者隐藏起来，所以它只取决于已应用操作的*集合*，与到达顺序无关：重复送达的操作，或者比它要删的字符先到的删除，最后都得到同一份文档。在空隙里取的是**随机**点而不是中点，这样两个副本填同一个空隙时会得到不同的位置，之后再往这两个字符之间插入，仍然有空间。
 
 ```python
 import bisect
@@ -417,17 +414,13 @@ class CRDTDoc:
             self._deleted.add((site, seq))
 ```
 
-两个副本只要应用过同一组操作，两个集合就相同，排出来的条目和藏起来的 id 也相同，文档自然一致。
-上面例子的一次运行中，两个副本都收敛到 `text() == "iH"`。
+两个副本只要应用过同一组操作，它们的两个集合就相同，排序的条目和隐藏的 id 也都相同：不管操作是怎样送达的，两份文档都一致。在上面例子的一次运行中，两个副本都收敛到 `text() == "iH"`。
 
 ### 追问
 
-- 两个随机分数理论上可能碰撞：两个副本仍然一致，但之后要插到这对字符中间的字符没法严格落在两者
-  之间，可能跑到其中一个的另一侧。Logoot 和 LSEQ 把位置做成多级的列表，空隙用完就加一级。
-- 两个 id 集合会一直随文档增长；回收它们要先确认每个副本都应用过某个操作，这正是副本之间交换
-  版本向量（version vector）的用途。
-- `local_insert` 只接受一个字符，让每个操作正好对应一个 id，代价是并发编辑可能插进一次多字符粘贴
-  的中间——RGA、WOOT 同样要面对这个权衡。按范围删除也是一个字符一次操作，实际实现会合并成一条消息。
+- 两个随机分数理论上可能取到同一个值：各副本仍然一致，但之后插到这两个字符中间的字符，无法严格落在它们之间，可能落在其中一个字符的错误一侧。Logoot 和 LSEQ 把位置表示成多级的列表，空隙用完时就加一级。
+- 两个 id 集合在文档的整个生命周期里会一直增长。要回收它们，需要每个副本都确认自己已经应用过某个操作；副本之间交换的版本向量（version vector）就是用来做这件事的。
+- `local_insert` 只接受一个字符，这样每个操作正好对应一个 id；代价是并发的编辑可能落进一次多字符粘贴的中间，RGA 和 WOOT 也做了同样的取舍。删除一个范围时，每个字符都要一次操作，实际的实现会把它们合并成一条网络消息。
 
 <details>
 <summary>验证代码（可运行）</summary>

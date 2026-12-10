@@ -170,8 +170,8 @@ $$H(p) = \log s - \frac{u}{s}.$$
 
 $s$ and $u$ are both sums over $i$ and can be accumulated block by block once $m$ is known. A first pass
 over the blocks gets $m$; a second accumulates $s$ and $u$ together — no third pass is needed, since
-$u/s$ already gives the probability-weighted average of the logits without ever forming an individual
-$p_i$.
+$u/s$ already gives the probability-weighted average of the centered logits $x_i - m$ without ever
+forming an individual $p_i$.
 
 ```python
 def _chunks(x, block_size):

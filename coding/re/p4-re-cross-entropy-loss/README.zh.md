@@ -10,11 +10,7 @@
 
 ## 题目
 
-`logits` 是形状为 `(B, T, V)` 的浮点数组：对 `B` 个序列中的每一个、序列里 `T` 个位置中的每一个，
-它给出语言模型在 `V` 个词表类别上的未归一化得分。`targets` 是形状为 `(B, T)` 的整数数组，
-`targets[b, t]` 是该位置正确类别的下标，是 $[0, V)$ 内的整数。
-记 $z = \text{logits}[b, t] \in \mathbb{R}^V$，$`\mathrm{softmax}(z)_i = e^{z_i} / \sum_k e^{z_k}`$。
-一个位置上的*交叉熵损失*（cross-entropy loss）是模型分配给正确类别的负对数概率：
+`logits` 是形状为 `(B, T, V)` 的浮点数组：对 `B` 个序列中每个序列的 `T` 个位置，它给出语言模型在 `V` 个词表类别上的未归一化得分。`targets` 是形状为 `(B, T)` 的整数数组，`targets[b, t]` 是该位置正确类别的下标，取值是 $[0, V)$ 内的整数。记 $z = \text{logits}[b, t] \in \mathbb{R}^V$，$`\mathrm{softmax}(z)_i = e^{z_i} / \sum_k e^{z_k}`$。一个位置上的*交叉熵损失*（cross-entropy loss）是模型分配给正确类别的负对数概率：
 
 ```math
 \ell(b, t) = -\log \mathrm{softmax}(z)_{y}, \qquad y = \text{targets}[b, t].
@@ -24,8 +20,7 @@
 
 ### Part 1 —— 数值稳定的交叉熵
 
-实现 `cross_entropy(logits, targets)`，返回 $\ell(b, t)$ 在全部 $B \times T$ 个位置上的均值。
-对大小达到 `1000.0` 的 logits，函数也必须返回有限且正确的值。从下面的骨架开始写：
+实现 `cross_entropy(logits, targets)`，返回 $\ell(b, t)$ 在全部 $B \times T$ 个位置上的均值。logits 大到 `1000.0` 时，函数也必须返回有限且正确的值。从下面的骨架开始写：
 
 ```python
 import numpy as np
@@ -38,7 +33,7 @@ def cross_entropy(logits: np.ndarray, targets: np.ndarray) -> float:
     raise NotImplementedError
 ```
 
-例子，取 $B = 1$、$`T = 2`$、$`V = 3`$：
+例如，取 $B = 1$、$`T = 2`$、$`V = 3`$：
 
 ```text
 logits  = [[[2.0, 1.0, 0.1],
@@ -50,10 +45,7 @@ targets = [[0, 2]]
 
 ### Part 2 —— 用 mask 排除部分位置
 
-`mask` 是形状为 `(B, T)` 的数组，元素是 `0`/`1` 整数或布尔值；`mask[b, t] == 0` 标记一个不参与损失计算的位置——
-例如批次里较短序列末尾的 padding。在这样的位置上，`targets[b, t]` 可以是任意整数，包括 $[0, V)$ 之外的值，
-且不能被读取。实现 `cross_entropy_masked(logits, targets, mask)`：$`\ell(b, t)`$ 的均值现在只除以 `mask == 1`
-的位置个数，而不是 $B \times T$。如果全部位置都被 mask，返回 `0.0`。
+`mask` 是形状为 `(B, T)` 的数组，元素是 `0`/`1` 整数或布尔值。`mask[b, t] == 0` 表示这个位置不能计入损失，例如 batch 里较短序列末尾的 padding。在这样的位置上，`targets[b, t]` 可以是任意整数，包括 $[0, V)$ 之外的值，而且不能读取它。实现 `cross_entropy_masked(logits, targets, mask)`：现在求 $`\ell(b, t)`$ 的均值时，只除以 `mask == 1` 的位置个数，而不是 $B \times T$。如果所有位置都被 mask，返回 `0.0`。
 
 ```py
 def cross_entropy_masked(logits: np.ndarray, targets: np.ndarray, mask: np.ndarray) -> float:
@@ -62,7 +54,7 @@ def cross_entropy_masked(logits: np.ndarray, targets: np.ndarray, mask: np.ndarr
     integer, including a value outside [0, V). Returns 0.0 when every position is masked."""
 ```
 
-例子，在 Part 1 的例子上扩展出第三个位置，把它 mask 掉，并故意让它的 target 越界：
+例如，在 Part 1 的例子后面加上第三个位置，它被 mask 掉，target 故意越界：
 
 ```text
 logits  = [[[2.0, 1.0, 0.1],
@@ -76,17 +68,13 @@ mask    = [[1, 1, 0]]
 
 ### Part 3 —— 标签平滑
 
-有了*标签平滑*（label smoothing）之后，未被 mask 的位置上使用的目标分布不再是集中在 `targets[b, t]` 上的
-one-hot 分布（把全部概率质量放在类别 $y$ 上的分布），而是
+使用*标签平滑*（label smoothing）时，未被 mask 的位置所用的目标分布不再是集中在 `targets[b, t]` 上的 one-hot 分布（全部概率质量都在类别 $y$ 上），而是
 
 ```math
 p = (1 - \varepsilon) \cdot \text{one-hot}(y) + \frac{\varepsilon}{V} \mathbf{1}, \qquad y = \text{targets}[b, t],
 ```
 
-其中 $\varepsilon \in [0, 1)$ 就是 `label_smoothing`，$`\mathbf{1} \in \mathbb{R}^V`$ 是全 1 向量。
-该位置上的损失从 $`-\log \mathrm{softmax}(z)_y`$ 变为 $`-\sum_v p_v \log \mathrm{softmax}(z)_v`$。
-实现 `cross_entropy_smoothed(logits, targets, mask, label_smoothing)`，mask 的约定与 Part 2 相同；
-`label_smoothing = 0.0` 时必须与 `cross_entropy_masked` 的结果完全一致。
+其中 $\varepsilon \in [0, 1)$ 就是 `label_smoothing`，$`\mathbf{1} \in \mathbb{R}^V`$ 是全 1 向量。这个位置上的损失从 $`-\log \mathrm{softmax}(z)_y`$ 变成 $`-\sum_v p_v \log \mathrm{softmax}(z)_v`$。实现 `cross_entropy_smoothed(logits, targets, mask, label_smoothing)`，mask 的约定与 Part 2 相同；`label_smoothing = 0.0` 时，结果必须与 `cross_entropy_masked` 完全一致。
 
 ```py
 def cross_entropy_smoothed(logits: np.ndarray, targets: np.ndarray, mask: np.ndarray,
@@ -95,23 +83,17 @@ def cross_entropy_smoothed(logits: np.ndarray, targets: np.ndarray, mask: np.nda
     the target distribution at an unmasked position is (1 - eps) * one_hot(targets[b, t]) + eps / V."""
 ```
 
-对 Part 2 的例子取 `label_smoothing = 0.2`，`cross_entropy_smoothed` 返回约 `0.6452`。
+在 Part 2 的例子上取 `label_smoothing = 0.2`，`cross_entropy_smoothed` 返回约 `0.6452`。
 
 ### Part 4 —— 交叉熵、KL 散度与梯度
 
-固定一个位置 $(b, t)$，记 $p$ 为该处使用的目标分布（Part 1–2 里是 one-hot，Part 3 里是平滑后的分布），
-$q = \mathrm{softmax}(z)$ 为模型的预测分布，于是 $\ell(b, t) = H(p, q) = -\sum_v p_v \log q_v$。
+固定一个位置 $(b, t)$，记 $p$ 为这个位置使用的目标分布（Part 1–2 里是 one-hot，Part 3 里是平滑后的分布），记 $q = \mathrm{softmax}(z)$ 为模型的预测分布，于是 $\ell(b, t) = H(p, q) = -\sum_v p_v \log q_v$。
 
-**(a)** 推导 $H(p, q) = H(p) + \mathrm{KL}(p \Vert q)$，其中 $H(p) = -\sum_v p_v \log p_v$ 是 $p$ 的熵，
-$\mathrm{KL}(p \Vert q) = \sum_v p_v \log(p_v / q_v)$ 是 KL 散度。用这个恒等式说明：当目标是 one-hot 时，
-对 `logits` 最小化损失，等价于恰好在最小化 $\mathrm{KL}(p \Vert q)$。
+**(a)** 推导 $H(p, q) = H(p) + \mathrm{KL}(p \Vert q)$，其中 $p$ 的熵是 $H(p) = -\sum_v p_v \log p_v$，KL 散度是 $\mathrm{KL}(p \Vert q) = \sum_v p_v \log(p_v / q_v)$。用这个恒等式解释：为什么目标是 one-hot 时，对 `logits` 最小化损失就是在最小化 $\mathrm{KL}(p \Vert q)$。
 
-**(b)** 加入标签平滑（$`\varepsilon > 0`$）之后，给出 $H(p)$ 的闭式表达式，并说明该位置上 Part 3 的
-损失无论 `logits` 怎么取都不可能低于哪个值。用数值核对这个下界。
+**(b)** 加入标签平滑（$`\varepsilon > 0`$）后，给出 $H(p)$ 的闭式表达式，并指出：无论 `logits` 怎么取，Part 3 的损失在这个位置上都不可能低于哪个值。用数值验证这个下界。
 
-**(c)** 对 Part 3 的损失推导 $\partial \ell(b, t) / \partial z$（当 `label_smoothing = 0` 且没有位置被 mask 时，
-它就退化为 Part 1 的梯度），并实现 `cross_entropy_grad`，返回均值损失对 `logits` 每个元素的梯度，
-包括 mask 和除以未屏蔽位置数带来的影响。
+**(c)** 对 Part 3 的损失推导 $\partial \ell(b, t) / \partial z$（`label_smoothing = 0` 且所有位置都未被 mask 时，这个损失退化为 Part 1 的损失）。然后实现 `cross_entropy_grad`：返回均值损失对 `logits` 每个元素的梯度，形状为 `(B, T, V)`，要计入 mask 以及除以未被 mask 的位置数带来的影响；被 mask 的位置上，梯度那一行全为 0。
 
 ```py
 def cross_entropy_grad(logits: np.ndarray, targets: np.ndarray, mask: np.ndarray,
@@ -120,33 +102,24 @@ def cross_entropy_grad(logits: np.ndarray, targets: np.ndarray, mask: np.ndarray
     logits, shape (B, T, V). The gradient row at a masked position is all zero."""
 ```
 
-用中心有限差分和自动微分两种方式核对结果。
+分别用中心有限差分和自动微分验证结果。
 
 ## 参考解答
 
 <details>
 <summary>展开参考解答</summary>
 
-动手之前有三点值得确认：全部位置都被 mask 时返回 `0.0` 是一个选择——
-`torch.nn.functional.cross_entropy(..., reduction='mean')` 在同样的情况下返回 `nan`（`0 / 0`）；
-标签平滑把 $\varepsilon$ 均匀分给全部 $V$ 个类别（含目标类自己），
-而非只分给其余 $V - 1$ 个类别——PyTorch 的 `label_smoothing` 参数用的是前一种约定；
-输入是 logits（本文的假设），还是已经归一化的概率。
+动手前值得和面试官确认三点。第一，所有位置都被 mask 时返回 `0.0` 是一种选择：同样的情况下，`torch.nn.functional.cross_entropy(..., reduction='mean')` 返回 `nan`（`0 / 0`）。第二，这里的标签平滑把 $\varepsilon$ 均匀分给全部 $V$ 个类别，包括目标类别自己，而不是只分给其余 $V - 1$ 个类别。两种做法都可以，PyTorch 的 `label_smoothing` 参数用的是前一种。第三，输入是 logits（本文的假设），还是已经归一化的概率。
 
-如果输入是形状为 `(B, T, V)` 的概率数组 `probs`，就没有最大值可减：损失是目标类那一项的 $-\log$，写成
-`-np.log(np.clip(chosen, eps, 1.0))`，`eps` 取 `1e-12` 之类的小数。已经舍入为 `0` 的概率会让 `log` 返回 `-inf`，
-clip 把它变成有限的下界 $-\log \varepsilon$，但真实的值已经找不回来。logits 上的 log-softmax（Part 1）
-从头到尾不构造概率，所以在 `probs` 会下溢的地方仍然精确（见验证代码）。
+如果输入是形状为 `(B, T, V)` 的概率数组 `probs`，就没有最大值可以减：损失是目标类别那一项的 $-\log$，写成 `-np.log(np.clip(chosen, eps, 1.0))`，其中 `eps` 取 `1e-12` 这样的小数。已经舍入成 `0` 的概率会让 `log` 返回 `-inf`；clip 把损失封顶在有限值 $-\log \varepsilon$，但真实的值已经找不回来了。对 logits 做 log-softmax（Part 1）全程不会构造概率，所以在 `probs` 会下溢的地方，它仍然是精确的（见验证代码）。
 
 ### Part 1
 
-记 $z = \text{logits}[b, t]$、$`y = \text{targets}[b, t]`$、$`m = \max_v z_v`$。由 $e^{z_v} = e^m e^{z_v - m}$，
+记 $z = \text{logits}[b, t]$、$`y = \text{targets}[b, t]`$、$`m = \max_v z_v`$。因为 $e^{z_v} = e^m e^{z_v - m}$，所以
 
 $$\log \sum_v e^{z_v} = m + \log \sum_v e^{z_v - m}.$$
 
-每个指数 $z_v - m$ 都 $\le 0$，取最大值的那一项恰好为 $0$，右边的和因此总落在 $[1, V]$ 内，
-不论 $z$ 的量级：既不会溢出，也不会下溢为零。$`\ell = -(z_y - m) + \log \sum_v e^{z_v - m}`$，
-从头到尾没有对一个概率调用 `log`，只对这个有界的和取了一次对数。
+每个指数 $z_v - m$ 都 $\le 0$，并且取最大值的那一项正好是 $0$，所以不论 $z$ 的量级多大，右边的和总在 $[1, V]$ 之内：既不会溢出，也不会下溢成零。损失是 $`\ell = -(z_y - m) + \log \sum_v e^{z_v - m}`$，它从不对概率调用 `log`，只对这个有界的和调用。
 
 ```python
 import numpy as np
@@ -172,9 +145,7 @@ def cross_entropy(logits: np.ndarray, targets: np.ndarray) -> float:
 
 ### Part 2
 
-在 Part 1 的基础上有两处变化。第一，`mask == 0` 的位置要从求和与均值的分母里一起去掉，分母是
-`mask == 1` 的位置个数，没有这样的位置时结果取 `0.0`。第二，被 mask 位置的 target 不会用于索引：gather 前先换成
-一个无害的占位类别，之后统一把这些位置的损失乘以 `0`。
+在 Part 1 的基础上有两处改动。第一，`mask == 0` 的位置既不计入求和，也不计入求均值时的分母：分母是 `mask == 1` 的位置个数，没有这样的位置时结果为 `0.0`。第二，被 mask 的位置上的 target 从不用于索引：gather 之前先把它换成一个无害的占位类别，之后不管这个位置算出的损失是多少，都乘以 `0`。
 
 ```python
 def cross_entropy_masked(logits: np.ndarray, targets: np.ndarray, mask: np.ndarray) -> float:
@@ -198,14 +169,11 @@ def cross_entropy_masked(logits: np.ndarray, targets: np.ndarray, mask: np.ndarr
 
 ### Part 3
 
-记 $`q_v = \mathrm{softmax}(z)_v`$，把 $`p = (1 - \varepsilon)\,\text{one-hot}(y) + (\varepsilon / V)\mathbf{1}`$
-代入 $-\sum_v p_v \log q_v$，得到
+记 $`q_v = \mathrm{softmax}(z)_v`$，把 $`p = (1 - \varepsilon)\,\text{one-hot}(y) + (\varepsilon / V)\mathbf{1}`$ 代入 $-\sum_v p_v \log q_v$，得到
 
 $$-\sum_v p_v \log q_v = -(1 - \varepsilon) \log q_y - \frac{\varepsilon}{V} \sum_v \log q_v = -(1 - \varepsilon) \log q_y - \varepsilon \cdot \overline{\log q},$$
 
-其中 $\overline{\log q} = \frac{1}{V}\sum_v \log q_v$ 是 $\log q_v$ 在整个词表上的均值。
-两项都来自 Part 1 已经算出的 `log_prob`：$`\log q_y`$ 就是 `chosen`，$`\overline{\log q}`$ 是沿最后一个轴
-再求一次均值；全程没有构造任何 $(B, T, V)$ 的目标张量。
+其中 $\overline{\log q} = \frac{1}{V}\sum_v \log q_v$ 是 $\log q_v$ 在整个词表上的简单平均。两项都来自 Part 1 已经算出的 `log_prob`：$`\log q_y`$ 就是 `chosen`，$`\overline{\log q}`$ 只要沿 `log_prob` 的最后一个轴再求一次均值。全程不会构造 $(B, T, V)$ 的目标张量。
 
 ```python
 def cross_entropy_smoothed(logits: np.ndarray, targets: np.ndarray, mask: np.ndarray,
@@ -234,36 +202,27 @@ def cross_entropy_smoothed(logits: np.ndarray, targets: np.ndarray, mask: np.nda
     return np.sum(loss * mask) / np.sum(mask)
 ```
 
-在随机批次上，结果与 `torch.nn.functional.cross_entropy(..., ignore_index=-100, label_smoothing=eps, reduction='mean')`
-一致（被 mask 的位置用 `ignore_index` 标记）。可见 PyTorch 的分母同样是未被忽略的位置个数，而不是 $B \times T$。
+在随机生成的 batch 上，结果与 `torch.nn.functional.cross_entropy(..., ignore_index=-100, label_smoothing=eps, reduction='mean')` 一致，其中被 mask 的位置用 `ignore_index` 标记。所以 PyTorch 的分母同样是未被忽略的位置个数，而不是 $B \times T$。
 
 ### Part 4
 
-**(a)** 由 $-\log q_v = -\log p_v + \log(p_v / q_v)$，两边乘以 $p_v$ 再对 $v$ 求和，得到
+**(a)** 因为 $-\log q_v = -\log p_v + \log(p_v / q_v)$，两边乘以 $p_v$ 再对 $v$ 求和，得到
 
 $$H(p, q) = -\sum_v p_v \log q_v = -\sum_v p_v \log p_v + \sum_v p_v \log \frac{p_v}{q_v} = H(p) + \mathrm{KL}(p \Vert q).$$
 
-对 one-hot 的 $p$，$`H(p)`$ 恒为 $0$：$`v = y`$ 那一项是 $-1 \cdot \log 1 = 0$，其余每一项 $p_v = 0$。
-$H(p)$ 不依赖 `logits`——只有 $q$ 依赖——所以 $\ell(b, t)$ 与 $\mathrm{KL}(p \Vert q)$ 其实是 `logits`
-的同一个函数，只差常数 $0$。对 `logits` 最小化损失，就是在最小化 $\mathrm{KL}(p \Vert q)$。
+对 one-hot 的 $p$，$`H(p)`$ 恒为 $0$：$`v = y`$ 那一项是 $-1 \cdot \log 1 = 0$，其余每一项都有 $p_v = 0$。$`H(p)`$ 完全不依赖 `logits`，依赖 `logits` 的只有 $q$，所以 $\ell(b, t) = H(p, q)$ 和 $\mathrm{KL}(p \Vert q)$ 其实是 `logits` 的同一个函数，只差常数 $0$。对 `logits` 最小化损失，就是在最小化 $\mathrm{KL}(p \Vert q)$。
 
-**(b)** 加入标签平滑后，Part 3 的目标分布 $p$ 同样不依赖 `logits`，所以 $H(p)$ 仍是一个
-不随 `logits` 变化的常数，只是这次是正的：
+**(b)** 加入标签平滑后，Part 3 的目标分布 $p$ 同样不依赖 `logits`，所以 $H(p)$ 仍是一个与 `logits` 无关的常数，只是这次是正数：
 
 $$H(p) = -\Bigl[(1 - \varepsilon) + \tfrac{\varepsilon}{V}\Bigr] \log\Bigl[(1 - \varepsilon) + \tfrac{\varepsilon}{V}\Bigr] - (V - 1) \cdot \frac{\varepsilon}{V} \log \frac{\varepsilon}{V}.$$
 
-$\mathrm{KL}(p \Vert q) \ge 0$，等号当且仅当 $q = p$，而这是可以达到的：softmax 能取到任何全部为正的分布
-（取 `logits = log(p)`，加任意常数不影响 softmax）。所以 $H(p)$ 恰好是该位置损失的下确界：one-hot 目标下
-损失可以趋近但不会低于 `0`；加了平滑后不会低于 $H(p) > 0$。以 Part 3 的例子为例（$`V = 3`$、$`\varepsilon = 0.2`$、
-目标类别 $0$），$`H(p) \approx 0.4851`$，低于 Part 3 例子里那组 `logits` 算出的 `0.6452`。
+$\mathrm{KL}(p \Vert q) \ge 0$，当且仅当 $q = p$ 时取等号。这个等号可以取到，因为 softmax 能等于任何各分量都严格为正的分布（取 `logits = log(p)` 即可；`logits` 加上任意常数都不影响 softmax）。所以 $H(p)$ 正是这个位置上损失的下确界：目标是 one-hot 时，损失可以趋近 `0`，但不会低于 `0`；加了平滑之后，损失不会低于 $H(p) > 0$。以 Part 3 的例子来说（$`V = 3`$、$`\varepsilon = 0.2`$、目标类别 $0$），$`H(p) \approx 0.4851`$，低于 Part 3 的例子在某一组具体 `logits` 下算出的 `0.6452`。
 
 **(c)** 由 $\log q_j = z_j - \log \sum_k e^{z_k}$ 得 $\partial \log q_j / \partial z_i = \delta_{ij} - q_i$，于是
 
-$$\frac{\partial H(p, q)}{\partial z_i} = -\sum_j p_j \frac{\partial \log q_j}{\partial z_i} = -\sum_j p_j(\delta\_{ij} - q_i) = -p_i + q_i \sum_j p_j = q_i - p_i,$$
+$`\displaystyle \frac{\partial H(p, q)}{\partial z_i} = -\sum_j p_j \frac{\partial \log q_j}{\partial z_i} = -\sum_j p_j(\delta_{ij} - q_i) = -p_i + q_i \sum_j p_j = q_i - p_i,`$
 
-这里用到 $\sum_j p_j = 1$。对 $N$ 个未被 mask 的位置取平均，会把每个位置的梯度都缩放 $1/N$；
-被 mask 的位置贡献的是零向量。下面的代码把两个字母对调了，代码上方的注释写明了这一点：代码里
-`p` 是 softmax，`q` 是目标分布，所以梯度写成 `p - q`。
+这里用到了 $\sum_j p_j = 1$。对 $N$ 个未被 mask 的位置取平均，会把这些位置的梯度都乘以 $1/N$；被 mask 的位置贡献零向量。下面的代码把两个字母对调了，代码上方的注释也说明了这一点：代码里 `p` 是 softmax，`q` 是目标分布，所以梯度写成 `p - q`。
 
 ```python
 # p = softmax(z) is the predicted distribution, q is the target distribution
@@ -302,19 +261,11 @@ def cross_entropy_grad(logits: np.ndarray, targets: np.ndarray, mask: np.ndarray
 
 ### 追问
 
-- **为什么不是“乘 0 后除以 `B * T`”。** 两种做法只在没有位置被 mask 时相同；批次间 padding 比例不同时，
-  除以 `B * T` 会让 padding 更多的批次有效梯度更小，而除以未屏蔽位置数能让每个真实 token 的贡献与旁边
-  padding 多少无关。
-- **按 token 平均与按序列平均。** 对全部未屏蔽 token 取平均，会让更长的序列占更大权重；先对每个序列分别
-  求平均、再对这 $B$ 个数取平均，则每个序列权重相同，与长度无关。
-- **`float16` 下的 log-sum-exp。** 减去最大值之后不再溢出（不减时 `float16` 的 `exp` 在 $z \approx 11.09$ 以上就溢出），
-  但 $e^{z_v - m} < 6 \times 10^{-8}$ 的项会直接变成 `0`，12 附近相邻两个可表示的数相差约 `0.008`。
-  所以混合精度训练里这一步通常转成 `float32` 计算。
-- **标签平滑对校准的影响。** 损失下界从 `0` 变成 $H(p) > 0$ 后，训练不再需要把 `logits` 推向
-  $\pm\infty$ 来让目标类别概率逼近 `1`，模型的置信度往往因此更贴近实际准确率。
-- **与 `log_softmax` + `nll_loss` 的关系。** PyTorch 把 `nn.CrossEntropyLoss` 描述成 `LogSoftmax` 接
-  `NLLLoss`；数值上 `cross_entropy(logits, y)` 与 `nll_loss(log_softmax(logits, dim=-1), y)` 在浮点
-  精度内完全一致。
+- **为什么不是“乘 0 后除以 `B * T`”。** 两种做法只在没有位置被 mask 时结果相同。一旦不同 batch 里被 mask 的位置比例不同（padding 多少不一样），除以 `B * T` 会让 padding 多的 batch 有效梯度变小；而除以未被 mask 的位置数，每个真实 token 的贡献大小都一样，不受旁边有多少 padding 影响。
+- **按 token 平均与按序列平均。** 像上面那样对所有未被 mask 的 token 取平均，较长的序列在损失里的总权重更大；先对每个序列分别求平均，再对这 $B$ 个数取平均，则每个序列权重相同，与长度无关。
+- **`float16` 下的 log-sum-exp。** 减去最大值就不会溢出（`float16` 的 `exp` 在 $z \approx 11.09$ 以上会溢出），但 $e^{z_v - m} < 6 \times 10^{-8}$ 的项会变成 `0`，而且 12 附近相邻两个可表示的数相差约 `0.008`。所以混合精度训练通常用 `float32` 计算这一步。
+- **标签平滑对校准的影响。** 因为损失的下界是 $H(p) > 0$ 而不是 `0`，训练不再把 `logits` 推向 $\pm\infty$ 来让目标类别的预测概率趋近 `1`，这往往会让模型的置信度更贴近它的准确率。
+- **与 `log_softmax` + `nll_loss` 的关系。** PyTorch 文档把 `nn.CrossEntropyLoss` 描述为一步完成的 `LogSoftmax` 加 `NLLLoss`；`cross_entropy(logits, y)` 与 `nll_loss(log_softmax(logits, dim=-1), y)` 在浮点精度内一致。
 
 <details>
 <summary>验证代码（可运行）</summary>
@@ -365,7 +316,7 @@ with np.errstate(over="ignore", invalid="ignore"):
     bad = np.exp(big[0, 0]) / np.exp(big[0, 0]).sum()
     assert np.isnan(-np.log(bad[0]))
 
-# probabilities instead of logits: clipping floors the loss at -log(eps), log-softmax of the logits stays exact
+# probabilities instead of logits: clipping caps the loss at -log(eps), log-softmax of the logits stays exact
 def cross_entropy_from_probs(probs, targets, eps=1e-12):
     chosen = np.take_along_axis(probs, targets[..., None], axis=-1)  # (B, T, 1)
     return -np.mean(np.log(np.clip(chosen, eps, 1.0)))

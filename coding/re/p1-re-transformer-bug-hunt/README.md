@@ -394,7 +394,7 @@ This is why every chunk is compared, one-token chunks included.
 - `float("-inf")` rather than `-1e9`: in float16, `scores.masked_fill(mask, -1e9)` raises
   `RuntimeError: value cannot be converted to type c10::Half without overflow`. In exchange, a fully
   masked row, which padding masks can produce, becomes NaN under softmax.
-- Two more planted bugs of the same kind. An output projection built as `nn.Linear(self.d_head, d_model)`
+- Three more planted bugs of the same kind. An output projection built as `nn.Linear(self.d_head, d_model)`
   fails at once with `RuntimeError: mat1 and mat2 shapes cannot be multiplied (768x64 and 16x64)`: after
   the heads are merged it receives `n_head * d_head = d_model` features. A missing `loss.backward()` raises
   nothing: `opt.step()` reads `.grad`, which stays `None`, Adam skips such parameters silently, and the

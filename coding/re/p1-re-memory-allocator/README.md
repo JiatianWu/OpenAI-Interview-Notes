@@ -232,7 +232,7 @@ class BestFitAllocator:
 Complexity. `bisect_left` finds a position in $O(\log n)$, so the *search* in both operations is
 $O(\log n)$. A Python list is an array, though: `insort` and `del` at that position shift every later
 element, so each update is $O(n)$ in the worst case — a fast memory move in practice, well within
-budget for $2 \times 10^5$ calls, but not $O(\log n)$. Each call makes at most three removals and one
+budget for $2 \times 10^5$ calls, but not $O(\log n)$. Each call makes at most two removals and one
 insertion per index. With `sortedcontainers.SortedList` in place of both lists (`add` and `remove` in
 place of `insort` and `del`), updates drop to amortized $O(\log n)$; a balanced binary search tree gives
 worst-case $O(\log n)$. Space is $O(n + m)$ for $n$ free and $m$ allocated blocks.

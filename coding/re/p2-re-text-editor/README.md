@@ -10,9 +10,10 @@
 
 ## Problem
 
-Build up a text editor's backend in four stages, each adding methods to the same `TextBuffer`
-class. Positions are always character offsets into the buffer, counted from 0; a range `[start, end)`
-is half-open (`start` included, `end` excluded), following the usual slicing convention.
+Build up a text editor's backend in four stages: Parts 1 to 3 add methods to the same `TextBuffer`
+class, and Part 4 introduces a separate `CRDTDoc` class. Positions are always character offsets into
+the buffer, counted from 0; a range `[start, end)` is half-open (`start` included, `end` excluded),
+following the usual slicing convention.
 
 ### Part 1 — Buffer: insert, delete, read
 

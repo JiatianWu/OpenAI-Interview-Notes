@@ -10,23 +10,21 @@
 
 ## 题目
 
-一个社交网络维护一组*用户*（user），每个用户由一个字符串 id 标识，以及用户之间有方向的*关注*（follow）
-关系：一条*边*（edge）`(u, v)` 表示 `u` 关注 `v`，并不意味着 `(v, u)`。关注关系通过 `follow` 和
-`unfollow` 调用改变；其中不是空操作（no-op）的调用称为一次*变更*（change）。*快照*（snapshot）记录它被
-创建那一刻已注册的用户和全部边，由一个整数*快照 id*（snapshot id）标识；每个查询都要指明针对哪个快照。
-完成下面四个部分。
+社交网络里有一组*用户*（user），每个用户用一个字符串 id 标识。用户之间有方向的*关注*（follow）关系：*边*（edge）`(u, v)` 表示 `u` 关注 `v`，但不代表 `(v, u)` 也是边。关注关系通过 `follow` 和 `unfollow` 调用改变；这样的调用只要不是空操作（no-op），就称为一次*变更*（change）。*快照*（snapshot）记录创建它那一刻已注册的用户和所有边，用一个整数*快照 id*（snapshot id）标识。每个查询都要指明查的是哪个快照。完成下面四个部分。
 
-所有例子都用同一个网络：在其他任何调用之前，先注册 `alice`、`bob`、`carol`、`dave`、`erin` 和 `frank`；
-每个部分的例子都接着上一个部分的调用继续。
+所有例子都用同一个网络：在任何其他调用之前，先注册 `alice`、`bob`、`carol`、`dave`、`erin` 和 `frank`。每个部分的例子都接着上一部分的调用继续。
 
 ### Part 1 —— 关注、取消关注与快照
 
-`snapshot()` 第一次调用返回 0，之后每次调用比上一次多 1。一个快照包含它之前的所有变更，不包含它之后的
-任何变更；如果一条边在两个快照之间变了好几次，只有后一个快照被创建那一刻的状态算数。
+`snapshot()` 第一次调用返回 0，之后每次调用的返回值比上一次大 1。快照包含在它之前做的所有变更，不包含在它之后做的任何变更。如果一条边在两个快照之间变了好几次，只看它在后一个快照创建那一刻的状态。
 
-`snapshot()` 必须在 O(1) 时间内完成，并且不能拷贝整张图：既不能拷贝边的集合，也不能拷贝任何一个用户的
-关注集合。`add_user`、`follow` 和 `unfollow` 的期望时间（expected time）是 O(1)，`is_following` 是
-O(log h)，其中 h 是这一对用户的变更次数；每次调用最多增加 O(1) 的内存。
+`snapshot()` 必须在 O(1) 时间内完成，并且不能拷贝图：边的集合不能拷贝，任何用户的关注集合也不能拷贝。`add_user`、`follow` 和 `unfollow` 的期望时间（expected time）是 O(1)；`is_following` 是 O(log h)，h 是这一对用户的变更次数。每次调用最多增加 O(1) 的内存。
+
+- `add_user(user_id)` 注册新用户；`user_id` 已经存在时抛出 `ValueError`。
+- `follow(follower, followee)` 让 `follower` 开始关注 `followee`。`follower` 或 `followee` 不是已注册用户时抛出 `ValueError`。`follower == followee` 时是空操作；`follower` 已经关注 `followee` 时也是空操作。
+- `unfollow(follower, followee)` 让 `follower` 取消关注 `followee`。`follower` 或 `followee` 不是已注册用户时抛出 `ValueError`。`follower` 本来就没有关注 `followee` 时是空操作。
+- `snapshot()` 记录当前的用户和边，返回新快照的 id。之后的调用不会改变已有快照的内容。
+- `is_following(follower, followee, snapshot_id)` 返回在快照 `snapshot_id` 上 `follower` 是否关注 `followee`。`snapshot()` 没有返回过 `snapshot_id`，或者 `follower`、`followee` 在这个快照创建时还没注册，都抛出 `ValueError`。
 
 ```py
 class SocialNetwork:
@@ -71,7 +69,7 @@ is_following("alice", "bob", 0)     # -> True
 is_following("alice", "bob", 1)     # -> False   （快照 1 之前已取消关注）
 is_following("alice", "bob", 2)     # -> True    （快照 2 之前又重新关注）
 is_following("bob", "dave", 0)      # -> False   （快照 0 之后才关注）
-is_following("carol", "erin", 2)    # -> False   （只看快照 2 被创建那一刻的状态）
+is_following("carol", "erin", 2)    # -> False   （只看创建快照 2 那一刻的状态）
 is_following("alice", "bob", 3)     # 抛出 ValueError：还没有创建快照 3
 add_user("grace")
 is_following("grace", "alice", 2)   # 抛出 ValueError：grace 在快照 2 之后才注册
@@ -79,7 +77,12 @@ is_following("grace", "alice", 2)   # 抛出 ValueError：grace 在快照 2 之�
 
 ### Part 2 —— 关注列表与粉丝列表
 
-Part 1 的要求仍然成立；此外，列表查询不能扫描网络中的所有用户或所有边。
+Part 1 的要求仍然适用。此外，列表查询不能扫描网络里的所有用户或所有边。
+
+- `get_following(user_id, snapshot_id)` 返回快照 `snapshot_id` 上 `user_id` 关注的用户，按用户 id 升序排列。
+- `get_followers(user_id, snapshot_id)` 返回快照 `snapshot_id` 上关注 `user_id` 的用户，按用户 id 升序排列。
+
+两个方法抛出 `ValueError` 的条件都和 `is_following()` 相同：`snapshot()` 没有返回过 `snapshot_id`，或者 `user_id` 在这个快照创建时还没注册。
 
 ```py
 class SocialNetwork:
@@ -111,9 +114,9 @@ get_following("carol", 2)           # -> []                 （carol -> erin 不
 
 ### Part 3 —— 两跳推荐
 
-在快照 `s` 上，`user_id` 的一个*候选人*（candidate）是指：在 `s` 上被 `user_id` 的某个关注对象所关注的
-任意用户，但要排除 `user_id` 自己，以及在 `s` 上 `user_id` 已经关注的人。候选人的*得分*（score）是在 `s`
-上关注它的、`user_id` 的不同关注对象的个数。
+以下定义都针对快照 `s`，关注关系都按 `s` 上的状态计算。`user_id` 的关注对象所关注的用户，都是 `user_id` 的*候选人*（candidate），但 `user_id` 自己和 `user_id` 已经关注的人除外。候选人的*得分*（score）是：`user_id` 的关注对象里，有多少个不同的人关注了这个候选人。
+
+`recommend(user_id, snapshot_id, k)` 返回快照 `snapshot_id` 上 `user_id` 排名前 k 的候选人：按得分从高到低排列，得分相同时按用户 id 升序排列。候选人不足 k 个时，返回的列表也不足 k 个。抛出 `ValueError` 的条件和 `is_following()` 相同。
 
 ```py
 class SocialNetwork:
@@ -123,18 +126,13 @@ class SocialNetwork:
         candidates exist. Raises ValueError under the same conditions as is_following()."""
 ```
 
-例子：在快照 3 上，`alice` 关注 `bob` 和 `carol`，`bob` 关注 `dave` 和 `erin`，`carol` 关注 `alice`、
-`bob`、`dave` 和 `frank`。`recommend("alice", 3, 2)` 是 `["dave", "erin"]`：`dave` 同时被 `bob` 和
-`carol` 关注（得分 2），`erin` 只被 `bob` 关注（得分 1，与同为得分 1 的 `frank` 相比，按用户 id 排在前面）。
-`carol` 也关注了 `bob`，但 `alice` 已经关注 `bob`，所以 `bob` 被排除。`recommend("alice", 3, 5)` 是
-`["dave", "erin", "frank"]`，因为候选人一共只有三个。在快照 2 上，`alice` 关注 `bob` 和 `carol`，`bob`
-只关注 `dave`，`carol` 谁也没有关注，所以 `recommend("alice", 2, 5)` 是 `["dave"]`。
+例子：在快照 3 上，`alice` 关注 `bob` 和 `carol`，`bob` 关注 `dave` 和 `erin`，`carol` 关注 `alice`、`bob`、`dave` 和 `frank`。`recommend("alice", 3, 2)` 返回 `["dave", "erin"]`：`bob` 和 `carol` 都关注 `dave`（得分 2），只有 `bob` 关注 `erin`（得分 1）。`frank` 也是 1 分，但 `erin` 的用户 id 更小，排在 `frank` 前面。`carol` 也关注了 `bob`，但 `alice` 已经关注 `bob`，所以 `bob` 不是候选人。候选人一共只有三个，所以 `recommend("alice", 3, 5)` 返回 `["dave", "erin", "frank"]`。在快照 2 上，`alice` 关注 `bob` 和 `carol`，`bob` 只关注 `dave`，`carol` 谁也没关注，所以 `recommend("alice", 2, 5)` 返回 `["dave"]`。
 
 ### Part 4 —— 比较两个快照
 
-`snapshot_a` 可以小于、等于或大于 `snapshot_b`。只比较两个快照上的状态：在两者之间被删除又重新加回的边
-不出现在任何一个列表里。Part 1 的要求仍然成立；`diff` 的开销不能随图的大小增长，只能取决于两个快照之间
-的变更次数和结果的长度。
+`diff(snapshot_a, snapshot_b)` 返回两个列表 `(added, removed)`：`added` 是在 `snapshot_b` 上存在、在 `snapshot_a` 上不存在的边，`removed` 是在 `snapshot_a` 上存在、在 `snapshot_b` 上不存在的边。每条边写成 `(follower, followee)` 对，两个列表都按升序排列。`snapshot()` 没有返回过 `snapshot_a` 或 `snapshot_b` 时抛出 `ValueError`。
+
+`snapshot_a` 可以小于、等于或大于 `snapshot_b`。只比较两个快照上的状态：在两个快照之间删除后又加回来的边，不出现在任何一个列表里。Part 1 的要求仍然适用。`diff` 的开销不能随图的规模增长，只能随两个快照之间的变更次数和结果的长度增长。
 
 ```py
 class SocialNetwork:
@@ -145,13 +143,13 @@ class SocialNetwork:
         or snapshot_b."""
 ```
 
-例子，用 Part 1 和 Part 2 中的快照：
+例子（用的是 Part 1 和 Part 2 创建的快照）：
 
 ```text
 diff(0, 1)    # -> ([("bob", "dave")], [("alice", "bob")])
 diff(1, 0)    # -> ([("alice", "bob")], [("bob", "dave")])
-diff(1, 2)    # -> ([("alice", "bob")], [])     （carol -> erin 在两者之间出现又消失）
-diff(0, 2)    # -> ([("bob", "dave")], [])      （alice -> bob 被删除后又恢复）
+diff(1, 2)    # -> ([("alice", "bob")], [])     （carol -> erin 在两个快照之间出现又消失）
+diff(0, 2)    # -> ([("bob", "dave")], [])      （alice -> bob 删除后又恢复了）
 diff(2, 3)    # -> ([("bob", "erin"), ("carol", "alice"), ("carol", "bob"), ("carol", "dave"),
               #     ("carol", "frank")], [])
 diff(3, 3)    # -> ([], [])
@@ -162,9 +160,7 @@ diff(3, 3)    # -> ([], [])
 <details>
 <summary>展开参考解答</summary>
 
-动手之前值得确认：查询一个还没创建的快照，或者查询在该快照时还没注册的用户，应该报错还是回答“没有这条
-边”（本文选择报错，与 `follow()` 遇到未知用户时一致）；以及比较结果的输出格式（本文返回两个排好序的列表，
-只根据两个快照上的状态计算）。
+动手前值得和面试官确认两件事。第一，查询还没创建的快照，或者查询在那个快照上还没注册的用户时，应该报错，还是回答“没有这条边”。这里选择报错，和 `follow()` 遇到未知用户时的做法一致。第二，比较两个快照时输出什么。这里输出两个排好序的列表，并且只根据两个快照上的状态计算。
 
 ### Part 1
 
@@ -176,16 +172,9 @@ def snapshot(self) -> int:
     return len(self._snapshots) - 1
 ```
 
-这样查询是 O(1)，但对 n 个用户、m 条边的图，每个快照都要花 O(n + m) 的时间和内存；一张几乎不变的图取
-s 个快照，就要占 O(s (n + m)) 的内存——这正是题目禁止的整图拷贝。（只拷贝外层字典甚至是错的：里面的
-set 仍然是实时状态里的那些对象。）
+这样查询是 O(1)，但图有 n 个用户、m 条边时，每个快照都要花 O(n + m) 的时间和内存。对一张几乎不变的图创建 s 个快照，就要占用 O(s (n + m)) 的内存，这正是题目禁止的那种拷贝。（只拷贝外层字典甚至是错的：字典里的集合仍然是实时状态里的那些对象。）
 
-这份拷贝的大部分内容都和上一份重复，因为两个快照之间只有少数几条边会变。所以我们存变更，而不存状态。
-一次变更的*版本*（version）定义为它之前已经创建的快照个数；于是快照 `s` 恰好包含版本不超过 `s` 的那些
-变更，一条边在快照 `s` 上的状态，就是它最后一次版本不超过 `s` 的变更所设置的状态（没有这样的变更：不是
-边）。对每一对曾经成为过边的用户，我们记录它每次变更的版本以及变更后的状态。版本只会按非降序追加，所以
-每个列表天然有序，`bisect_right` 能在 O(log h) 内找到那最后一次变更。`snapshot()` 只需要把版本计数器加一。
-每个用户只需要一个数：它注册时的版本；这个数不超过 `s` 时，它属于快照 `s`。
+这份拷贝的大部分内容都和上一份重复，因为两个快照之间只有少数几条边会变。所以我们不存状态，而是存变更。一次变更的*版本*（version）是在它之前已经创建的快照个数。于是快照 `s` 包含的正好是版本不超过 `s` 的那些变更。要知道一条边在快照 `s` 上的状态，就找它版本不超过 `s` 的最后一次变更，取那次变更设置的状态；没有这样的变更，就不是边。对每个曾经是边的用户对，我们记下它每次变更的版本，以及每次变更后的状态。版本只会按非降序追加，所以每个列表天然有序，`bisect_right` 能在 O(log h) 内找到那最后一次变更。`snapshot()` 只需要把版本计数器加一。每个用户只需要记一个数：它注册时的版本。这个数不超过 `s` 时，这个用户属于快照 `s`。
 
 ```python
 import bisect
@@ -259,11 +248,7 @@ class SocialNetwork:
 
 ### Part 2
 
-列表查询需要找出在快照 `s` 上可能是边的那些用户对，而不去看网络的其余部分。我们为每个用户建两个索引：
-它曾经关注过的所有人，以及曾经关注过它的所有人；每次变更以 O(1) 往两个索引里添加，取消关注时不删除，
-因为更早的快照可能还包含这条边。`get_following(u, s)` 用 Part 1 的二分查找（binary search）逐个检查 `u`
-的索引中每一对在 `s` 上的状态，再把留下的排序。从这里开始，每个部分都用同一个名字 `SocialNetwork`
-继承上一个部分的类。
+列表查询需要在不查看网络其余部分的前提下，找出在快照 `s` 上可能是边的用户对。我们为每个用户建两个索引：它曾经关注过的所有人，以及曾经关注过它的所有人。每次变更用 O(1) 时间往两个索引里各加一项；取消关注时什么也不删，因为更早的快照里可能还有这条边。`get_following(u, s)` 用 Part 1 的二分查找（binary search）逐个检查 `u` 的索引里每一对在 `s` 上的状态，再把通过检查的用户排序。从这里开始，每个部分都写一个子类，继承上一个部分的类，类名仍然是 `SocialNetwork`。
 
 ```python
 from collections import defaultdict
@@ -298,10 +283,7 @@ class SocialNetwork(SocialNetwork):
 
 ### Part 3
 
-在快照 `s` 上，`user_id` 的每个关注对象 `f` 的每个关注对象 `c` 都得一分。`f` 的关注列表里 `c` 最多出现
-一次，所以 `c` 的总分恰好是关注它的不同 `f` 的个数，也就是它的得分。用键 `(-score, user id)` 调用
-`heapq.nsmallest`，可以在 O(C log k) 内从 C 个候选人中取出最好的 k 个，不必把全部候选人排序；k 不小于 C
-时就返回全部候选人。
+在快照 `s` 上，对 `user_id` 的每个关注对象 `f`，`f` 关注的每个用户 `c` 都得一分。`c` 在 `f` 的关注列表里最多出现一次，所以 `c` 的总分正好等于关注它的不同 `f` 的个数，也就是它的得分。以 `(-score, user id)` 为键调用 `heapq.nsmallest`，可以在 O(C log k) 时间内从 C 个候选人里取出排名前 k 的，不必把所有候选人排序；k 不小于 C 时返回全部候选人。
 
 ```python
 import heapq
@@ -327,10 +309,7 @@ class SocialNetwork(SocialNetwork):
 
 ### Part 4
 
-只有在两个快照之间变更过的边才可能不同。设 `lo < hi`，这些变更的版本落在 `(lo, hi]` 内，也就是快照 `lo`
-创建之后、快照 `hi` 创建之前的那些调用。我们把每次变更的用户对追加到一个全局日志里，并在每次创建快照时
-记下当时日志的长度；要找的变更就正好是日志的一段切片。切片中每个不同的用户对，再用 Part 1 的二分查找
-分别求出它在两个快照上的状态。`snapshot()` 仍然是 O(1)：只多追加一个整数。
+只有在两个快照之间变更过的边，状态才可能不同。设 `lo < hi`，这些变更的版本落在 `(lo, hi]` 内，也就是快照 `lo` 创建之后、快照 `hi` 创建之前做的那些调用。我们把每次变更的用户对追加到一个全局日志里，并在每次创建快照时记下日志当时的长度，这样要找的变更正好是日志里的一个切片。对切片里每个不同的用户对，再用 Part 1 的二分查找分别求出它在两个快照上的状态。`snapshot()` 仍然是 O(1)：它只多追加一个整数。
 
 ```python
 class SocialNetwork(SocialNetwork):
@@ -369,8 +348,7 @@ class SocialNetwork(SocialNetwork):
         return sorted(added), sorted(removed)  # warning: set order depends on the hash seed, we sort
 ```
 
-各方法的开销如下。其中 h 是一对用户的变更次数，D(u) 是 `u` 曾经关注过的用户数（对 `get_followers` 而言
-是曾经关注过 `u` 的用户数），r 是结果的长度，C 是候选人个数，c 是两个快照之间的变更次数：
+各方法的开销见下表。表中 h 是一对用户的变更次数；D(u) 是 `u` 曾经关注过的用户数（对 `get_followers` 来说，是曾经关注过 `u` 的用户数）；r 是结果的长度；C 是候选人个数；c 是两个快照之间的变更次数。
 
 | 方法 | 时间 |
 | --- | --- |
@@ -380,24 +358,16 @@ class SocialNetwork(SocialNetwork):
 | `recommend(u, s, k)` | O((D(u) + 所有关注对象 f 的 D(f) 之和) log h + C log k) |
 | `diff(a, b)` | O(c log h + r log r) |
 
-每次调用增加 O(1) 内存，所以总内存与调用次数成线性关系。
+每次调用增加 O(1) 内存，所以总内存随调用次数线性增长。
 
 ### 追问
 
-- 用写时复制（copy-on-write）代替每条边的历史：各个快照共享每个用户的关注集合，快照之后对某个集合的第一
-  次写入只拷贝这一个集合（从用户到集合的映射用持久化映射（persistent map）实现，外层映射也就不必拷贝）；
-  列表查询于是可以直接读现成的集合，代价是那一次拷贝。
-- 并发：查询只读，所以读写锁（read-write lock）可以让查询并行，`follow`、`unfollow` 和 `snapshot` 独占
-  这把锁；一个已经创建的快照只依赖之后再也不会改变的条目，所以只要列表和索引都是只追加、并能安全发布
-  自身长度的结构，读者完全不需要加锁。
-- 按时间点查询：如果每次 `follow`/`unfollow` 都带一个非降序的时间戳 `t`，而查询可以问任意 `t`，就把 `t`
-  当作版本；同样的历史和 `bisect_right` 就能回答，并且同一个 `t` 上的两次调用由后一次决定，和这里同一
-  版本内的多次变更一样。
-- 一个关注又取关过很多账号的用户，会让 `get_following` 检查许多已经失效的用户对；为每个用户维护一份变更
-  日志，并每隔若干次变更存一份完整列表，可以限制这部分开销。
-- 同样的“每个 key 一份历史”的做法，也能实现带版本的集合（`add`、`remove`、`snapshot`、查询某个快照上
-  的成员），或带版本的键值存储（`set`，以及按快照 id 的 `get`）。
-- `recommend` 可以给每个中间人加权，比如按关注它的时间远近，或者把计数步骤再重复一次，得到三跳推荐。
+- 用写时复制（copy-on-write）代替每条边的历史：各个快照共享每个用户的关注集合；创建快照之后，第一次写某个集合时只拷贝这一个集合。从用户到集合的映射用持久化映射（persistent map）实现，外层映射也就不用拷贝。这样列表查询可以直接读现成的集合，代价是那次拷贝。
+- 并发：查询只读，所以可以用读写锁（read-write lock）让查询同时进行，`follow`、`unfollow` 和 `snapshot` 则独占这把锁。已经创建好的快照只依赖之后不会再改变的条目，所以如果列表和索引都只追加，并且能安全地发布自己的长度，读者完全不需要加锁。
+- 按时间点查询：如果每次 `follow`/`unfollow` 都带一个非降序的时间戳 `t`，而且查询可以问任意 `t`，就把 `t` 当作版本，用同样的历史和 `bisect_right` 回答。同一个 `t` 上的两次调用以后一次为准，和这里同一版本内的两次变更一样。
+- 如果一个用户对很多账号先关注、后取消关注，`get_following` 就要检查许多已经失效的用户对。为每个用户维护一份变更日志，每隔若干次变更存一份完整列表，可以限制这部分开销。
+- 同样的“每个 key 一份历史”也能实现带版本的集合（`add`、`remove`、`snapshot`，以及查询某个快照上的成员），或者带版本的键值存储（`set`，以及按快照 id 查询的 `get`）。
+- `recommend` 可以给每个中间人加权，比如按关注它的时间远近；也可以把计数步骤再做一次，得到三跳推荐。
 
 <details>
 <summary>验证代码（可运行）</summary>

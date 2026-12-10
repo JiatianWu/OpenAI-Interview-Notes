@@ -10,38 +10,29 @@
 
 ## 题目
 
-一个 *GPU 额度账本*（GPU credit ledger）以*授予*（grant）的形式发放额度，额度随时间被消耗。
+*GPU 额度账本*（GPU credit ledger）以*额度包*（grant）为单位发放额度，并随着时间消耗这些额度。
 
-`add_credit(credit_id, amount, timestamp, expiration)` 发放一笔新的授予，数量为 `amount`，用 `credit_id`
-标识（在所有发放过的授予中唯一）。`expiration` 是一个时长，不是绝对时刻：这笔授予在闭区间
-`[timestamp, timestamp + expiration]` 内有效，两端都包含在内。
+`add_credit(credit_id, amount, timestamp, expiration)` 发放一笔新的额度包，额度为 `amount`，用 `credit_id` 标识；`credit_id` 在所有发放过的额度包中唯一。`expiration` 是时长，不是绝对时刻：这笔额度包在闭区间 `[timestamp, timestamp + expiration]` 内有效，两个端点都包含在内。
 
-`subtract(amount, timestamp)` 在时刻 `timestamp` 消耗 `amount` 数量的额度。它从在 `timestamp` 时刻有效的
-授予中扣减，先扣 `timestamp + expiration` 最小的那一笔——也就是最快过期的那一笔——扣完之后再扣下一笔，
-所以一次调用可能跨越多笔授予。一笔授予被这样扣掉的额度不会再恢复。
+`subtract(amount, timestamp)` 在 `timestamp` 时刻消耗 `amount` 个额度。它从 `timestamp` 时刻有效的额度包里扣：按过期时刻 `timestamp + expiration` 从早到晚依次扣，最快过期的那笔扣完，再扣下一笔。所以一次调用可能扣到不止一笔额度包。这样扣掉的额度不会再恢复。
 
-如果 `amount` 超过 `timestamp` 时刻所有有效授予的剩余额度之和，`subtract` 仍然不会报错，也不会拒绝执行：它
-扣空所有有效授予，差额——`amount` 减去这个总和——计入一笔未偿还的*欠额*（debt）。欠额不附着在任何一笔具体的授予上，而是由 `timestamp` 更晚的授予偿还：一笔授予生效时，它的
-`amount` 首先用于偿还尚未清偿的欠额，偿还之后还有剩余，剩余部分才成为这笔授予的额度，供之后的 `subtract`
-扣减。用于偿还的部分和被 `subtract` 扣掉的额度一样，花掉就不再恢复：这笔授予过期时，它还掉的欠额不会重新
-出现。因此账本可能长时间处于欠额状态，直到后续生效的授予累计足以补上为止。
+如果 `amount` 超过 `timestamp` 时刻所有有效额度包的剩余额度之和，`subtract` 仍然不会报错，也不会拒绝执行：它把所有有效额度包都扣空，差额（`amount` 减去这个总和）计入未偿还的*欠额*（debt）。欠额不属于任何一笔额度包，而是由 `timestamp` 更晚的额度包偿还：额度包生效时，它的 `amount` 先用来偿还尚未还清的欠额；还完之后如果还有剩余，剩下的部分才成为这笔额度包的额度，供之后的 `subtract` 扣减。还给欠额的部分和 `subtract` 扣掉的额度一样，花掉就不会再恢复：这笔额度包过期时，它还掉的欠额不会重新出现。因此，账本可能长时间处于欠额状态，直到后来生效的额度包足以还清欠额。
 
-`get_balance(timestamp)` 报告账本在 `timestamp` 时刻的状态。这个状态的定义是：把迄今为止的所有
-`add_credit` 和 `subtract` 调用按各自 `timestamp` 从小到大的顺序（而不是调用实际发生的顺序）重放一遍，
-其中只重放 `timestamp` 不超过被查询时刻的那些调用。`timestamp` 相同的调用按如下顺序重放：先重放全部
-`add_credit`，再重放全部 `subtract`，两类各自内部按调用的先后顺序。所以一笔授予对它自己 `timestamp` 上的
-`subtract` 已经有效；存在欠额时，先被调用的授予先偿还欠额。设 $v$ 为该时刻所有有效授予的剩余额度之和，减去该时刻
-尚未偿还的欠额。`get_balance` 在 $v$ 为负时返回 `None`，否则返回 $v$ 本身。特别地，当没有任何有效授予、
-也没有欠额时——第一笔授予生效之前，或者最后一笔授予过期之后——$`v = 0`$，返回值是整数 `0`，而不是 `None`。
+`get_balance(timestamp)` 给出账本在 `timestamp` 时刻的状态。取到目前为止的所有 `add_credit` 和 `subtract` 调用，只保留 `timestamp` 不超过查询时刻的那些，按下面的顺序重放一遍，得到的就是这个状态：
 
-数量、时间戳和时长都是非负整数。整个调用序列中，$`U`$（`add_credit`/`subtract` 调用次数）和 $Q$
-（`get_balance` 调用次数）各自最多 $2 \times 10^4$；`timestamp`、`expiration` 都不超过 $10^9$，`amount`
-在 $1$ 到 $10^9$ 之间，累计总额可能超出 32 位整数的范围。
+- 按各自的 `timestamp` 从小到大重放，而不是按调用实际发生的顺序；
+- `timestamp` 相同的调用，先重放所有 `add_credit`，再重放所有 `subtract`；
+- 同一类调用之间，按调用的先后顺序重放。
+
+所以，额度包在它自己的 `timestamp` 上就已经生效，同一时刻的 `subtract` 可以扣它的额度；有欠额时，同一时刻的额度包里先调用的那笔先偿还。
+
+设 $v$ 为这一时刻所有有效额度包的剩余额度之和，减去这一时刻尚未还清的欠额。如果 $v$ 为负，`get_balance` 返回 `None`；否则返回 $v$ 本身。特别地，没有任何有效额度包、也没有欠额时（第一笔额度包生效之前，或者最后一笔额度包过期之后），$`v = 0`$，返回值是整数 `0`，而不是 `None`。
+
+数量、时间戳和时长都是非负整数。在整个调用序列中，`add_credit`/`subtract` 的调用次数 $`U`$ 和 `get_balance` 的调用次数 $Q$ 都不超过 $2 \times 10^4$。每个 `timestamp` 和 `expiration` 都不超过 $10^9$，`amount` 在 $1$ 到 $10^9$ 之间，累计总额可能超出 32 位整数的范围。
 
 ### Part 1 —— 按时间顺序到达
 
-在这一部分中，`add_credit`、`subtract` 和 `get_balance` 总是按 `timestamp` 非降序被调用，并且在 `timestamp`
-相同的调用中，所有 `add_credit` 都排在所有 `subtract` 之前：调用序列恰好就是重放顺序。
+这一部分里，`add_credit`、`subtract` 和 `get_balance` 总是按 `timestamp` 非降序调用；`timestamp` 相同的调用中，所有 `add_credit` 都排在所有 `subtract` 之前。也就是说，调用顺序和重放顺序完全一致。
 
 ```py
 class GPUCreditLedger:
@@ -64,15 +55,12 @@ get_balance(20)  -> 3         # 20 是 r2 的区间 [14, 20] 的最后一刻，�
 add_credit('r4', 2, 24, 4)    # 在 [24, 28] 内有效
 get_balance(28)  -> 5         # r1（3）和 r4（2）都还有效
 get_balance(29)  -> 3         # r4 的区间 [24, 28] 刚刚结束，只剩 r1
-get_balance(31)  -> 0         # r1 的区间 [10, 30] 也结束了：没有任何有效授予，答案是 0
+get_balance(31)  -> 0         # r1 的区间 [10, 30] 也结束了：没有任何有效的额度包，答案是 0
 ```
 
 ### Part 2 —— 乱序到达
 
-现实中的调用方无法保证这一点：`add_credit` 和 `subtract` 现在可以按任意顺序被调用，与它们各自的
-`timestamp` 无关——一个 `timestamp = 42` 的 `subtract` 可能在为它提供额度的 `timestamp = 35` 的
-`add_credit` 之前就被调用。`get_balance(timestamp)` 的定义不变：仍然是把迄今为止的所有调用按 `timestamp`
-从小到大重放一遍所得到的结果。
+现实中的调用方无法保证这种顺序。现在 `add_credit` 和 `subtract` 可以按任意顺序调用，与各自的 `timestamp` 无关。比如，`timestamp = 35` 的 `add_credit` 本该为 `timestamp = 42` 的 `subtract` 提供额度，但 `subtract` 可能比它先调用。`get_balance(timestamp)` 的行为仍然必须和上面的定义完全一致，就像把到目前为止的所有调用按 `timestamp` 从小到大重放了一遍。
 
 ```py
 class GPUCreditLedgerAnyOrder:
@@ -81,7 +69,7 @@ class GPUCreditLedgerAnyOrder:
     def get_balance(self, timestamp: int) -> int | None: ...
 ```
 
-例子（下面按调用发生的先后顺序列出，这个顺序并不是各自 `timestamp` 的顺序）：
+例子（按调用的先后顺序列出，这不是各次调用 `timestamp` 的顺序）：
 
 ```text
 subtract(5, 42)                 # 此时还没有调用过任何 add_credit
@@ -97,19 +85,15 @@ add_credit('s3', 3, 57, 10)     # 在 [57, 67] 内有效；正好还清剩下的
 get_balance(57) -> 0            # v = 0 - 0，返回整数 0，而不是 None
 get_balance(70) -> 0            # s2 和 s3 都已过期；它们还掉的欠额不会重新出现
 add_credit('s4', 6, 75, 20)     # 在 [75, 95] 内有效
-subtract(5, 80)                 # 先于下面那个 timestamp 相同的 add_credit 被调用
-add_credit('s5', 4, 80, 5)      # 在 [80, 85] 内有效；80 时刻重放时，授予排在 subtract 之前
+subtract(5, 80)                 # 比下面那个 timestamp 相同的 add_credit 先调用
+add_credit('s5', 4, 80, 5)      # 在 [80, 85] 内有效；80 时刻重放时，额度包排在 subtract 之前
 get_balance(80) -> 5            # 有效额度 10，花掉 5：先扣 s5（4），再从 s4 扣 1
 get_balance(86) -> 5            # s5 已过期；s4 还剩 5（如果 subtract 先重放，s4 只会剩 1）
 ```
 
 ### Part 3 —— 快速回答大量查询
 
-实现 `GPUCreditLedgerFast`，行为与 `GPUCreditLedgerAnyOrder` 相同，但要让一段以 `get_balance` 为主的长
-调用序列跑得快。当 $Q$ 次 `get_balance` 调用的时间戳非降序，且每次查询都发生在所有 `timestamp` 不超过它的
-`add_credit`/`subtract` 之后时，全部 $Q$ 次调用合计耗时必须是 $O(U \log U + Q)$——而每次查询都从头重放
-全部调用要花 $O(Q \cdot U \log U)$。其他到达方式（查询不满足上述顺序，或者有 `add_credit`/`subtract`
-落在某个已经查询过的时间戳上或它之前）可以退化到较慢的路径，但 `get_balance` 仍必须返回上面定义的那个值。
+实现 `GPUCreditLedgerFast`，行为与 `GPUCreditLedgerAnyOrder` 相同，但要在以 `get_balance` 为主的长调用序列上跑得快。假设 $Q$ 次 `get_balance` 调用的时间戳非降序，并且在每次查询之前，`timestamp` 不超过这次查询的 `add_credit`/`subtract` 都已经调用过。这时，花在这 $Q$ 次调用里的总时间必须是 $O(U \log U + Q)$。相比之下，每次查询都从头重放所有调用要花 $O(Q \cdot U \log U)$。其他到达方式是指：查询不满足上述顺序，或者某个 `add_credit`/`subtract` 的时间戳不晚于某个已经查询过的时间戳。这些情况可以退回到较慢的做法，但 `get_balance` 仍然必须返回上面定义的值。
 
 ```py
 class GPUCreditLedgerFast:
@@ -123,31 +107,19 @@ class GPUCreditLedgerFast:
 <details>
 <summary>展开参考解答</summary>
 
-动手之前值得确认三条规则，因为合理的账本在这几处做法不一。还要问清调用能否保证按时间戳顺序到达：能的话，
-Part 1 就已经是最终答案。
+动手前值得和面试官确认三条规则，因为合理的账本在这几点上做法各不相同。还要问清楚调用是否保证按时间戳顺序到达：如果保证，Part 1 就已经是最终答案。
 
-- 没有任何有效授予时 `get_balance` 返回什么：这里返回 `0`，`None` 只留给 $v$ 为负的情形。
-- 超支怎么处理。这里差额记为欠额，由之后的授予偿还，还掉就不再恢复。另外两种规则也常见：
-  - 整笔拒绝。`amount` 超过有效额度时，这次调用什么都不改变，不产生欠额，`get_balance` 也永远不会返回
-    `None`。在 `_LedgerState.apply` 里只是丢弃过期授予之后加一个判断（`if amount > self.total: return`）。
-    一次 `subtract` 是否被接受取决于它之前重放过的授予，所以迟到的 `add_credit` 可能让先前被拒绝的
-    `subtract` 变成被接受，并改变之后所有的状态；Part 2 的重放本来就会把这些全部重算一遍。
-  - 永久失败状态。第一次超出有效额度的 `subtract` 让账本从它的时间戳起失效：此后任何不早于该时间戳的
-    `get_balance` 都返回 `None`，之后无论来多少授予都不会恢复；早于它的查询不受影响。`_LedgerState` 用一个
-    `failed` 标志代替 `debt`，置位之后 `balance` 返回 `None`。
-- 同一时间戳上的多个事件谁先谁后。这里授予先于 `subtract`，同类调用保持调用顺序。先 `subtract` 也自洽，
-  但这样同一时间戳的授予无法为这次 `subtract` 提供额度，被扣的就成了另一笔授予。
+- 没有任何有效额度包时，`get_balance` 返回什么：这里返回 `0`，`None` 只留给 $v$ 为负的情况。
+- 透支怎么处理。这里差额记为欠额，由之后的额度包偿还，还掉的额度不会再恢复。另外两种规则也很常见：
+  - 整笔拒绝。`amount` 超过有效额度时，这次调用什么都不改变，账本不会产生欠额，`get_balance` 也永远不会返回 `None`。在 `_LedgerState.apply` 里，这只是丢弃过期额度包之后的一个判断（`if amount > self.total: return`）。这样一来，一次 `subtract` 被接受还是被拒绝，取决于在它之前重放了哪些额度包；所以迟到的 `add_credit` 可能把先前的拒绝变成接受，并改变之后的所有状态。Part 2 的重放本来就会把这些全部重新算一遍。
+  - 永久失败状态。第一次超出有效额度的 `subtract` 让账本从它的时间戳起失效：不早于这个时间戳的 `get_balance` 一律返回 `None`，之后再来什么额度包都不会改变；早于它的查询不受影响。`_LedgerState` 用 `failed` 标志代替 `debt`，标志置位后 `balance` 返回 `None`。
+- 同一时间戳上的多个事件谁先谁后。这里额度包排在 `subtract` 之前，同类调用保持调用顺序。先处理 `subtract` 也能自洽，但这样同一时间戳的额度包就无法为这次 `subtract` 提供额度，扣的会是另一笔额度包。
 
 ### Part 1
 
-用一个按 `timestamp + expiration` 排序的小根堆保存当前有效的授予，堆顶永远是最快过期的那一笔；再记两个数：
-堆中剩余额度之和 `total`，以及累计的 `debt`。`add_credit` 先用新授予的额度偿还 `debt`，剩下的部分再入堆。
-`subtract` 在它自己的时间戳上，先丢弃堆里已经过期的授予，再反复从堆顶扣减，直到扣满所需数量或堆变空为止，
-扣不掉的部分计入 `debt`。`get_balance` 用同样的方式丢弃过期的授予，然后返回 `total - debt`，为负时返回
-`None`。欠额只在堆被扣空之后才会产生，新授予也要等欠额还清才会入堆，所以返回 `None` 正好等价于 `debt > 0`。
+用一个以 `timestamp + expiration` 为键的小根堆保存当前有效的额度包，这样最快过期的那笔总在堆顶。另外记两个数：堆里剩余额度之和 `total`，以及累计的 `debt`。`add_credit` 先用新额度包的额度偿还 `debt`，剩下的部分再入堆。`subtract` 在它自己的时间戳上先丢掉堆里已经过期的额度包，再反复从堆顶扣，直到扣够所需数量或者堆变空，扣不到的部分计入 `debt`。`get_balance` 用同样的方式丢掉过期的额度包，然后返回 `total - debt`，这个值为负时返回 `None`。欠额只在堆扣空之后才会产生，新额度包也要等欠额还清才会入堆，所以返回 `None` 正好等价于 `debt > 0`。
 
-Part 2 和 Part 3 都要通过同一套逻辑重放事件，所以把它写成一个小的状态类，每个事件用一个元组表示；Part 1
-的账本只是它外面薄薄的一层：
+Part 2 和 Part 3 都要用同一套逻辑重放事件，所以把这套逻辑放进一个小的状态类，每个事件以元组的形式传给它；Part 1 的账本只是在它外面包了薄薄一层：
 
 ```python
 import heapq
@@ -211,17 +183,11 @@ class GPUCreditLedger:  # Part 1 is a thin wrapper around the state
         return self._state.balance(timestamp)
 ```
 
-一次 `subtract` 可能从堆里弹出好几笔授予，但每笔授予一生中只入堆一次、最多出堆一次，所以 $n$ 次调用的
-总代价是 $O(n \log n)$。
+一次 `subtract` 可能从堆里弹出好几笔额度包，但每笔额度包在整个生命周期里只入堆一次、最多出堆一次，所以 $n$ 次调用的总代价是 $O(n \log n)$。
 
 ### Part 2
 
-一旦调用可以乱序到达，堆就不能再实时更新了：如果 `timestamp = 42` 的 `subtract` 已经处理完，
-`timestamp = 35` 的 `add_credit` 才被调用，它就得插进一个已经越过这个时刻的堆里。`GPUCreditLedgerAnyOrder`
-转而把每次调用按调用顺序追加到一份日志里，每次查询都从头重建状态：把日志按 `timestamp`（而不是调用顺序）
-排序，只保留不晚于查询时刻的事件，依次交给一个全新的 `_LedgerState`。`timestamp` 相同的调用按题面规定的顺序重放，所以每条日志是一个元组
-`(timestamp, is_subtract, seq, event)`，`seq` 是调用的编号：元组的自然顺序恰好就是重放顺序，并且 `seq` 唯一，
-两个事件本身永远不会被拿来比较。
+调用一旦可以乱序到达，堆就不能再实时更新了：如果 `timestamp = 42` 的 `subtract` 已经处理完，才调用 `timestamp = 35` 的 `add_credit`，这个 `add_credit` 就得插进一个已经越过这个时刻的堆里。所以 `GPUCreditLedgerAnyOrder` 改用一份普通的只追加日志，按调用顺序记下每次调用，每次查询都从头重建状态：把日志按 `timestamp`（而不是调用顺序）排序，只保留不晚于查询时刻的事件，依次交给一个新的 `_LedgerState`。`timestamp` 相同的调用要按题面规定的顺序重放，所以每条日志是一个元组 `(timestamp, is_subtract, seq, event)`，`seq` 是调用的编号。这样，元组的比较顺序正好就是重放顺序；又因为 `seq` 唯一，排序时永远不会比较到两个事件本身。
 
 ```python
 def _log_entry(seq: int, timestamp: int, event: tuple) -> tuple:
@@ -248,23 +214,17 @@ class GPUCreditLedgerAnyOrder:
         return state.balance(timestamp)
 ```
 
-这对任意到达顺序都是正确的，但每次 `get_balance` 都要把相关的整段日志重新排序、重放一遍：对不晚于查询
-时刻的 $n$ 次调用，每次都是 $O(n \log n)$。
+这对任意到达顺序都正确，但每次 `get_balance` 都要把相关的整段日志重新排序、重放一遍：设不晚于查询时刻的调用有 $n$ 次，每次查询都要 $O(n \log n)$。
 
 ### Part 3
 
-面对大量查询时，Part 2 慢在两处：每次调用都要重新排序日志；即便这一次查询的时间戳与上一次几乎相同，也要
-从头重放一遍。`GPUCreditLedgerFast` 把这两处都解决掉，但只在题目指定的那种到达方式下才快：
+查询很多时，Part 2 慢在两个地方：每次调用都要重新排序日志；即使这次查询的时间戳和上一次几乎相同，也要从头重放所有事件。`GPUCreditLedgerFast` 把这两处都解决了，但只在题目针对的那种到达方式下才快：
 
-- 用 `bisect.insort` 让日志始终按重放顺序有序，条目沿用 Part 2 的格式，而不是每次查询都重新排序。
-- 维护一个*游标*（cursor）：把不晚于“迄今查询过的最大时间戳”的全部事件都应用之后得到的 `_LedgerState`。
-  不早于游标的查询只需应用两者之间的事件。
-- 早于游标的查询是在问过去。游标处的状态已经包含了更晚的事件，无法倒退，所以这种查询退回到和 Part 2
-  一样的完整重放，不动游标。
-- 落在游标上或游标之前的 `add_credit`/`subtract` 会使游标失效：那份状态是在没有这个事件时算出来的。于是
-  丢弃游标，等下一次查询再重建。
-- 答案按时间戳缓存，重复查询同一个时间戳只是一次字典查找。缓存里的时间戳都不晚于游标，所以游标之后的新事件
-  改变不了任何已缓存的答案；迟到的事件则连同游标一起清空缓存。
+- 用 `bisect.insort` 增量维护日志的重放顺序，条目沿用 Part 2 的格式，不再每次查询都从头排序。
+- 维护一个*游标*（cursor），它是一个 `_LedgerState`：时间戳不晚于“迄今查询过的最大时间戳”的已存事件，都已经应用到它上面。时间戳不早于游标的查询，只需再应用两者之间的事件。
+- 早于游标的查询是在问过去。游标的状态已经包含了更晚的事件，没法倒回去，所以这种查询退回到和 Part 2 一样的一次完整重放，并且不动游标。
+- 时间戳不晚于游标的 `add_credit`/`subtract` 会让游标失效：游标的状态是在没有这个事件时算出来的。所以丢弃游标，等下一次查询时再重建。
+- 答案按时间戳缓存，再次查询同一个时间戳只需一次字典查找。缓存里的时间戳都不晚于游标，所以晚于游标的事件改变不了任何已缓存的答案；迟到的事件则会把缓存和游标一起清掉。
 
 ```python
 import bisect
@@ -312,23 +272,14 @@ class GPUCreditLedgerFast:
         return self._cache[timestamp]
 ```
 
-只要游标一直在推进——查询非降序、没有迟到的事件——账本整个生命周期里每个事件只被应用一次，每笔授予最多
-入堆、出堆各一次，合计 $O(U \log U)$；除此之外每次查询只是一次字典查找加一次减法，总共
-$O(U \log U + Q)$。`bisect.insort` 每次调用仍要花 $O(n)$ 移动列表；如果 `add_credit`/`subtract`
-也很频繁，就把列表换成一棵按时间戳排序的平衡树，例如[内存分配器](../re/p1-re-memory-allocator/README.zh.md)里的
-树堆。先乱序调用 2000 次 `add_credit`/`subtract`、再做 20000 次非降序查询，这个实现回答查询比 Part 2
-快两个数量级以上。
+只要游标一直向前推进（查询非降序，也没有迟到的事件），在账本的整个生命周期里，每个已存事件只应用一次，每笔额度包最多入堆、出堆各一次，合计 $O(U \log U)$。除此之外，每次查询只是一次字典查找加一次减法，总共 $O(U \log U + Q)$。`bisect.insort` 每次调用仍要花 $O(n)$ 移动列表元素；如果 `add_credit`/`subtract` 调用也很频繁，就把列表换成以时间戳为键的平衡树，例如[内存分配器](../re/p1-re-memory-allocator/README.zh.md)里的树堆（treap）。先乱序调用 2000 次 `add_credit`/`subtract`，再做 20000 次非降序查询：这个实现回答查询的速度比 Part 2 快了远不止两个数量级。
 
 ### 追问
 
-- 生产环境里的额度控制：执行请求所代表的昂贵工作之前先查 `get_balance`，余额够付预估成本才放行，做完再按
-  实际成本 `subtract`。让 `subtract` 永远成功、任由欠额累积，是记账方式，不是消费策略。
-- 迟到的事件很频繁：每隔若干个事件给状态存一份快照，迟到的事件只需退回到它之前最近的快照，而不是从头重建；
-  日志持久化之后，同一批快照也就是恢复用的检查点。
-- 撤销一次 `subtract`：正确的退款要记住这次扣减动用了哪些授予、各扣了多少，才能原样补回；改为补发一笔新的
-  授予，额度的过期时间就变了。
-- 拒绝迟到的 `add_credit`，而不是照单全收：记住 `get_balance` 已经回答过的最大时间戳，任何落在它之前或
-  之上的 `add_credit`/`subtract` 都直接报错。
+- 在生产环境中落实额度限制：开始执行请求对应的昂贵工作之前，先查 `get_balance`，余额够付预估成本才放行，做完之后再按实际成本 `subtract`。让 `subtract` 永远成功、任由欠额累积，只是记账上的选择，不是消费策略。
+- 迟到的事件很频繁：每隔若干个事件给状态存一份快照，这样迟到的事件只需退回到它之前最近的那份快照，而不必从头开始；日志持久化之后，这些快照也就是恢复用的检查点。
+- 撤销一次 `subtract`：正确的退款要记住这次调用扣了哪些额度包、各扣了多少，才能把这些额度原样补回去；如果改为补发一笔新的额度包，额度的过期时间就变了。
+- 拒绝迟到的 `add_credit`，而不是照单全收：记下 `get_balance` 已经回答过的最大时间戳，任何时间戳不晚于它的 `add_credit`/`subtract` 都直接抛出异常。
 
 <details>
 <summary>验证代码（可运行）</summary>

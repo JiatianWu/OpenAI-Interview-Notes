@@ -10,30 +10,21 @@
 
 ## 题目
 
-队伍 `A` 和队伍 `B` 各自维护一个非空的、有序的怪兽列表。每个怪兽初始时都有一个正整数的 HP 和一个正整数的攻击力。
-完成下面三个部分。
+队伍 `A` 和队伍 `B` 各有一个非空、有序的怪兽列表。每个怪兽开始时的 HP 和攻击力都是正整数。完成下面三个部分。
 
 ### Part 1 —— 攻击与反击
 
-一个怪兽在 HP 大于 0 时是*存活*（alive）的，HP 降到 0 或以下就被*淘汰*（eliminated）；HP 不做截断，可以变成负数。
-一个队伍在它列表里的全部怪兽都被淘汰后就是*落败*（defeated）的。怪兽 `x` 对怪兽 `y` 的一次*命中*（hit）
-会让 `y` 的 HP 恰好减少 `x` 的攻击力。
+怪兽的 HP 大于 0 时是*存活*（alive）的，HP 降到 0 或以下就被*淘汰*（eliminated）。HP 不设下限，可以变成负数。队伍列表里的怪兽全部被淘汰后，这个队伍就*落败*（defeated）了。怪兽 `x` 对怪兽 `y` 的一次*命中*（hit）让 `y` 的 HP 减去 `x` 的攻击力。
 
-整场战斗是一串*回合*（round）。每个回合里：
+战斗由一系列*回合*（round）组成。每个回合的流程如下：
 
-1. *攻击者*（attacker）是队伍 `A` 列表里第一个存活的怪兽（下标 0 优先），*防御者*（defender）是队伍 `B`
-   列表里第一个存活的怪兽。
-2. 攻击者命中防御者：这是*先手攻击*（strike）。
-3. 如果防御者仍然存活，它会反过来命中攻击者：这是*反击*（counterattack）。被先手攻击淘汰的防御者不会反击，
-   只有一个例外：如果攻击者是队伍 `A` 最后一个存活的怪兽，同时防御者是队伍 `B` 最后一个存活的怪兽，
-   防御者即使已被淘汰也会反击一次。
+1. *攻击者*（attacker）是队伍 `A` 列表里第一个存活的怪兽（从下标 0 开始找），*防御者*（defender）是队伍 `B` 列表里第一个存活的怪兽。
+2. 攻击者命中防御者，这次命中叫作*先手攻击*（strike）。
+3. 如果防御者还活着，它会回头命中攻击者，这次命中叫作*反击*（counterattack）。先手攻击淘汰了防御者时，防御者不反击。只有一个例外：如果攻击者是队伍 `A` 最后一个存活的怪兽，防御者也是队伍 `B` 最后一个存活的怪兽，那么防御者即使已经被淘汰，也会反击一次。
 
-每个回合都由队伍 `A` 先手，包括攻击者刚被上一回合的反击淘汰之后的那个回合。在第一个让某个队伍落败的回合结束后，
-战斗结束。另一个队伍获胜；如果两个队伍同时落败，则是*平局*（draw），当且仅当双方最后一个存活的怪兽在同一回合里
-互相淘汰对方时才会发生。
+每个回合都由队伍 `A` 先手攻击，上一回合 `A` 的攻击者被反击淘汰时也一样。某个回合结束后，只要有队伍落败，战斗就结束，另一个队伍获胜。如果两个队伍都落败，战斗就是*平局*（draw）。平局当且仅当双方最后一个存活的怪兽在同一回合里互相淘汰时出现。
 
-为每一次命中记录一行文本，按命中发生的顺序排列，其中 `hitter` 是出手的怪兽，`target` 是被命中的怪兽，
-格式必须与下面完全一致（`damage.` 之后接哪一句，取决于被命中者是否还活着），最后再加一行结果：
+每次命中记录一行，按命中发生的顺序排列，最后再加一行结果。`hitter` 是出手的怪兽，`target` 是被命中的怪兽；`damage.` 后面接哪一句，取决于被命中的怪兽是否还活着。格式必须和下面完全一致：
 
 ```text
 Match start: {A.name} takes on {B.name}
@@ -42,6 +33,8 @@ Match start: {A.name} takes on {B.name}
 Match over: {winner.name} wins!
 Match over: draw!
 ```
+
+`run_battle(team_a, team_b)` 模拟整场战斗，返回事件日志，每行一个字符串。
 
 ```py
 class Monster:
@@ -65,8 +58,7 @@ def run_battle(team_a: Team, team_b: Team) -> list[str]:
     """Simulates the battle and returns the event log, one string per line."""
 ```
 
-例子：队伍 `Vanguard` 只有一个怪兽 `Talonis`（hp 25，攻击力 14）；队伍 `Marsh` 依次是 `Sable`
-（hp 10，攻击力 5）和 `Thornback`（hp 20，攻击力 6）。`run_battle` 返回：
+例如，队伍 `Vanguard` 只有一个怪兽 `Talonis`（hp 25，攻击力 14），队伍 `Marsh` 依次是 `Sable`（hp 10，攻击力 5）和 `Thornback`（hp 20，攻击力 6）。`run_battle` 返回：
 
 ```text
 Match start: Vanguard takes on Marsh
@@ -78,11 +70,9 @@ Thornback hits Talonis for 6 damage. Talonis has 13 HP left.
 Match over: Vanguard wins!
 ```
 
-第 1 回合没有反击，因为 `Marsh` 队里还有活着的 `Thornback`；第 3 回合里 `Talonis` 和 `Thornback`
-都是各自队伍最后一个存活的怪兽，所以 `Thornback` 即使被淘汰也反击了。
+第 1 回合没有反击，因为 `Marsh` 队里还有活着的 `Thornback`。第 3 回合里，`Talonis` 和 `Thornback` 都是各自队伍最后一个存活的怪兽，所以 `Thornback` 虽然被淘汰了，还是反击了一次。
 
-平局的例子：队伍 `Tidewall` 依次是 `Brine`（hp 6，攻击力 5）和 `Coral`（hp 7，攻击力 8）；
-队伍 `Gale` 依次是 `Zephyr`（hp 5，攻击力 4）和 `Squall`（hp 8，攻击力 7）。
+平局的例子：队伍 `Tidewall` 依次是 `Brine`（hp 6，攻击力 5）和 `Coral`（hp 7，攻击力 8），队伍 `Gale` 依次是 `Zephyr`（hp 5，攻击力 4）和 `Squall`（hp 8，攻击力 7）。
 
 ```text
 Match start: Tidewall takes on Gale
@@ -96,10 +86,7 @@ Match over: draw!
 
 ### Part 2 —— 元素属性
 
-每个怪兽现在还有一个*元素*（element）：`Ember`、`Tide`、`Bramble`、`Spark` 四者之一。这四种元素构成一个
-克制的环：`Ember` 克制 `Bramble`，`Bramble` 克制 `Tide`，`Tide` 克制 `Spark`，`Spark` 克制 `Ember`。
-克制对方时造成双倍伤害（`2x`）；被克制的一方朝反方向打则只造成一半伤害（`0.5x`）。其余所有有序组合——
-包括一个怪兽对同种元素——都是中性的（`1x`）。完整的表如下，行是攻击方的元素，列是防守方的元素：
+现在每个怪兽还有一种*元素*（element），是 `Ember`、`Tide`、`Bramble`、`Spark` 之一。四种元素构成一个克制环：`Ember` 克制 `Bramble`，`Bramble` 克制 `Tide`，`Tide` 克制 `Spark`，`Spark` 克制 `Ember`。克制方打被克制方，伤害加倍（`2x`）；反过来，被克制方打克制方，伤害减半（`0.5x`）。其余所有有序组合都是中性的（`1x`），同种元素之间也是。完整的倍率表如下，行是攻击方的元素，列是防御方的元素：
 
 | | Ember | Tide | Bramble | Spark |
 | --- | --- | --- | --- | --- |
@@ -108,15 +95,14 @@ Match over: draw!
 | Bramble | 0.5x | 2x | 1x | 1x |
 | Spark | 2x | 0.5x | 1x | 1x |
 
-`x` 对 `y` 的一次命中现在让 `y` 的 HP 减少 $\lfloor \text{attack} \times \text{multiplier} \rfloor$，其中倍率是表里
-`x` 的元素对 `y` 的元素那一格；如果这个值小于 1，伤害就取 1。回合、攻击者、防御者、先手攻击和反击的规则与
-Part 1 完全相同，反击用同一条伤害规则，由反击的怪兽充当出手方。每一条命中记录现在还要标出生效的倍率，
-写法是去掉多余的 `.0`（`2x`、`0.5x`、`1x`）：
+现在 `x` 对 `y` 的一次命中让 `y` 的 HP 减少 $\lfloor \text{attack} \times \text{multiplier} \rfloor$，其中倍率是表里 `x` 的元素对 `y` 的元素那一格；这个值小于 1 时，伤害取 1。回合、攻击者、防御者、先手攻击和反击都和 Part 1 完全相同。反击也用这条伤害规则，出手方是反击的怪兽。每条命中记录现在还要写出生效的倍率，倍率末尾不写 `.0`（`2x`、`0.5x`、`1x`）：
 
 ```text
 {hitter.name} hits {target.name} for {damage} damage ({multiplier}). {target.name} has {target.hp} HP left.
 {hitter.name} hits {target.name} for {damage} damage ({multiplier}). {target.name} is defeated!
 ```
+
+`calculate_damage(defender)` 返回这个怪兽对 `defender` 造成的伤害，按上面的倍率表和取整规则计算。
 
 ```py
 class ElementType(Enum):
@@ -132,8 +118,7 @@ class Monster:
         """Damage this monster deals to defender, after the type chart and the rounding rule above."""
 ```
 
-例子：队伍 `Wildfire` 有 `Cinder`（hp 30，攻击力 9，`Ember`）；队伍 `Thicket` 有 `Mossken`
-（hp 26，攻击力 7，`Bramble`）。
+例如，队伍 `Wildfire` 有 `Cinder`（hp 30，攻击力 9，`Ember`），队伍 `Thicket` 有 `Mossken`（hp 26，攻击力 7，`Bramble`）。
 
 ```text
 Match start: Wildfire takes on Thicket
@@ -146,10 +131,9 @@ Match over: Wildfire wins!
 
 ### Part 3 —— 更聪明的出手选择
 
-队伍 `A` 不再总是让第一个存活的怪兽先手攻击。它会在自己全部存活的怪兽里，挑选对当前防御者 `calculate_damage`
-最高的那一个先手攻击；如果有并列最高的，由列表里排在更前面的那个出手。防御者的选取方式和 Part 1、Part 2 完全
-相同：始终是队伍 `B` 列表里第一个存活的怪兽。反击打的是发起先手攻击的那个怪兽，它不一定是队伍 `A`
-里第一个存活的怪兽。
+队伍 `A` 不再总是让第一个存活的怪兽先手攻击，而是从所有存活的怪兽里，挑出对当前防御者 `calculate_damage` 最高的那个来攻击；有几个并列最高时，挑其中在列表里最靠前的那个。防御者的选法和 Part 1、Part 2 一样，仍是队伍 `B` 列表里第一个存活的怪兽。反击打的是这次先手攻击的怪兽，它不一定是队伍 `A` 第一个存活的怪兽。
+
+`best_attacker_against(defender)` 按这条规则从本队挑出攻击 `defender` 的怪兽，并返回它。
 
 ```py
 class Team:
@@ -158,8 +142,7 @@ class Team:
         ties go to whichever of them appears first in the list."""
 ```
 
-例子：队伍 `Skyfleet` 依次是 `Talos`（hp 20，攻击力 10，`Spark`）和 `Draketh`
-（hp 25，攻击力 12，`Ember`）；队伍 `Depths` 有 `Coraline`（hp 22，攻击力 8，`Tide`）。
+例如，队伍 `Skyfleet` 依次是 `Talos`（hp 20，攻击力 10，`Spark`）和 `Draketh`（hp 25，攻击力 12，`Ember`），队伍 `Depths` 有 `Coraline`（hp 22，攻击力 8，`Tide`）。
 
 ```text
 Match start: Skyfleet takes on Depths
@@ -174,24 +157,13 @@ Match over: Skyfleet wins!
 <details>
 <summary>展开参考解答</summary>
 
-先向面试官确认两条规则。第一，回合的结构：是双方逐次交替单次攻击，还是一个回合由一次先手攻击加一次反击组成，
-以及被先手攻击淘汰的怪兽是否还能反击。下面用的规则是：只有它和攻击者都是各自队伍最后一个存活的怪兽时才能反击，
-这也是唯一能出现平局的情形。第二，Part 3 具体指哪一种规则：选 `calculate_damage` 对当前防御者算出的伤害最高的那个
-（下面用的规则），还是不看伤害数值、只选属性克制防御者的那个——当一个 `1x` 攻击者的攻击力高到能压过 `2x` 攻击者时，
-两种规则会给出不同答案，例如攻击力 `10`、`1x`（伤害 `10`）对上攻击力 `3`、`2x`（伤害 `6`）：伤害最高规则选前者，
-属性克制规则选后者。
+先和面试官确认两条规则。第一，回合的结构：是双方轮流各攻击一次，还是每个回合由一次先手攻击加一次反击组成；还有，先手攻击淘汰的怪兽还能不能反击。下面采用的规则是：只有它和攻击者都是各自队伍最后一个存活的怪兽时，它才能反击，这也是出现平局的唯一途径。第二，Part 3 指的是哪条规则：是让 `calculate_damage` 对当前防御者最高的怪兽攻击（下面采用这条），还是不看伤害数值，让属性克制防御者的怪兽攻击。只要某个 `1x` 攻击者的攻击力高到伤害超过 `2x` 攻击者，两条规则就会选出不同的怪兽。例如攻击力 `10`、倍率 `1x`（伤害 `10`）对比攻击力 `3`、倍率 `2x`（伤害 `6`）：下面的伤害最高规则选前者，属性克制规则选后者。
 
-先把 `Monster` 和 `Team` 写好，再把“谁来先手攻击”和“日志里要不要给这次命中加说明”做成两个可替换的钩子，
-各自用最简单的默认实现；Part 2 只需要提供一个新的命中说明，Part 3 只需要提供一个新的攻击者选择，
-`run_battle` 本身此后再也不用改动。
+先写好 `Monster` 和 `Team`，再把“谁来先手攻击”和“命中记录里怎么描述这次命中”做成两个可替换的钩子，各配一个最简单的默认实现。这样 Part 2 只需要提供新的命中描述，Part 3 只需要提供新的攻击者选法，`run_battle` 本身以后都不用再改。
 
 ### Part 1
 
-一个回合就是同一个辅助函数 `hit` 的两次调用：先手攻击，以及双方角色对调的反击。唯一要判断的是反击是否发生，
-即 `defender.is_alive() or is_final_pair`，而且“最后一对”必须在先手攻击之前读出来，因为先手攻击可能把防御者淘汰。
-`choose_attacker` 用来挑选队伍 `A` 的先手攻击者，它接收当前防御者作为参数，尽管 Part 1 的默认实现根本不看这个参数——
-正是这一点让 Part 3 之后可以插入一个会看防御者的策略，而不用改动 `run_battle`。`describe_hit`
-同样先做成空操作，日志里暂时不会带任何倍率说明。
+一个回合就是调用两次同一个辅助函数 `hit`：一次是先手攻击，一次是双方角色对调后的反击。唯一要判断的是反击是否发生，条件是 `defender.is_alive() or is_final_pair`。“是不是最后一对”必须在先手攻击之前判断，因为先手攻击可能淘汰防御者。`choose_attacker` 负责挑选队伍 `A` 的攻击者，它接收当前防御者作为参数，虽然 Part 1 的默认实现用不到这个参数。正因为有这个参数，Part 3 以后才能换上一个考虑防御者的策略，而不用改 `run_battle`。`describe_hit` 也一样先做成空操作，所以日志里暂时没有倍率标记。
 
 ```python
 class Monster:
@@ -269,10 +241,7 @@ def run_battle(team_a: Team, team_b: Team, choose_attacker=default_choose_attack
 
 ### Part 2
 
-四种元素只构成一个环，所以表里只需要写四条“克制”和它们反过来的四条；`TYPE_CHART` 里查不到的组合
-（同一种元素，或者环上互不相邻的那两个）默认是 `1.0`。`Monster.__init__` 和 `calculate_damage`
-是加到 Part 1 的 `Monster` 类上的两个新实现，`is_alive`、`take_damage` 都不用重写。反击就是角色对调后的同一个
-`hit`，所以属性倍率对反击也自动生效，不需要额外的代码。
+四种元素只构成一个克制环，所以表里只需要四条“克制”，再加上它们反过来的四条。`TYPE_CHART` 里查不到的组合（同一种元素，或者互不克制的两种元素）默认是 `1.0`。`Monster.__init__` 和 `calculate_damage` 挂到 Part 1 的 `Monster` 类上，不用重写 `is_alive` 和 `take_damage`。反击就是角色对调后的同一个 `hit`，所以倍率表对反击同样生效，不需要额外代码。
 
 ```python
 from enum import Enum
@@ -331,13 +300,11 @@ Monster.__init__ = _init_with_element
 Monster.calculate_damage = calculate_damage_by_type
 ```
 
-调用 `run_battle(wildfire, thicket, describe_hit=type_effect_tag)` 就能得到 Part 2 的例子。
+调用 `run_battle(wildfire, thicket, describe_hit=type_effect_tag)` 就能复现 Part 2 的例子。
 
 ### Part 3
 
-`best_attacker_against` 加在 Part 1 的 `Team` 类上。Python 的 `max` 在多个元素并列最大值时，返回的
-是先出现的那一个，正好就是题目要求的并列规则。反击本来就打向 `choose_attacker` 返回的那个 `attacker`，
-而不是 `first_alive()`，所以 `run_battle` 不用动。
+`best_attacker_against` 挂到 Part 1 的 `Team` 类上。多个元素的键并列最大时，Python 的 `max` 返回其中最先出现的那个，这正是题目要求的并列规则。反击本来就打向 `choose_attacker` 返回的 `attacker`，而不是 `first_alive()`，所以 `run_battle` 不用改。
 
 ```python
 def best_attacker_against(self, defender: Monster) -> "Monster | None":
@@ -355,25 +322,15 @@ def smart_choose_attacker(attacking_team: Team, defender: Monster) -> Monster:
     return attacking_team.best_attacker_against(defender)
 ```
 
-调用 `run_battle(skyfleet, depths, choose_attacker=smart_choose_attacker, describe_hit=type_effect_tag)`
-就能得到 Part 3 的例子；这里的 `run_battle` 就是 Part 1 那一个，一个字都没改。
+调用 `run_battle(skyfleet, depths, choose_attacker=smart_choose_attacker, describe_hit=type_effect_tag)` 就能复现 Part 3 的例子。这里的 `run_battle` 正是 Part 1 的那个函数，一个字都没改。
 
 ### 追问
 
-- 一个决定每个回合哪一方先手攻击的 `speed` 字段可以做成第三个钩子（哪个队伍是先手方）；
-  回合的主体——先手攻击加反击——不需要再改。
-- 群体攻击或状态效果（中毒、眩晕）需要在照常先手攻击之前先加一个“结算已有效果”的阶段，
-  和逐天模拟网格类问题里那种“先结算、再行动”的结构是一样的。
-- 元素种类变多之后，大多数组合仍然是中性的，所以只在字典里存例外仍然划算；如果查表成了热点，
-  给每种元素编一个小整数、用二维表存倍率，会比用 `Enum` 元组当键的字典快好几倍——字典慢在给两个 `Enum`
-  成员组成的元组算哈希，和表的大小无关。
-- 贪心选攻击者只是启发式，并不保证最优：先手攻击的伤害落在防御者身上，反击却落在先手攻击者身上，
-  所以一个攻击力低但耐打的怪兽反而可能是更好的先手人选。设所有怪兽都是 `Ember`，队伍 `A` 有 `Shard`
-  （hp 2，攻击力 3）和 `Slab`（hp 5，攻击力 1），对手有 `Maul`（hp 5，攻击力 3）和 `Nib`（hp 2，攻击力 1）：
-  贪心规则让 `Shard` 先手，它被反击淘汰，战斗以平局收场；让 `Slab` 一直先手到倒下，`Shard` 就能一击打死 `Maul`，
-  最后以 1 点 HP 获胜。最优选择需要对队伍 `A` 的各种选法做搜索，见下面的验证代码。
-- 一旦引入随机性（暴击、命中率），逐字比对日志就不再适用；应该固定随机种子让单次结果可复现，
-  再退化为检查不变量——双方合计 HP 只会减少，战斗仍然会终止。
+- 如果用 `speed` 字段决定每个回合哪一方先手攻击，它就是第三个钩子（由哪个队伍先手攻击）；回合的主体（先手攻击，然后反击）不用改。
+- 群体攻击或状态效果（中毒、眩晕）需要一个新阶段：在照常的先手攻击之前，先结算已有的效果。逐天推进的网格模拟用的也是这种“先结算、再行动”的结构。
+- 元素种类多得多时，大多数组合仍然是中性的，所以字典里只存例外，开销依然很小。如果查表成了热点循环，可以给每种元素编一个小整数，用二维表存倍率，这比以 `Enum` 元组为键的字典快好几倍。这个字典的开销在于给两个 `Enum` 成员组成的元组算哈希，而不在于字典的大小。
+- 贪心选攻击者只是一种启发式，不保证最优。先手攻击的伤害落在防御者身上，反击的伤害却落在攻击者身上，所以攻击力低但耐打的怪兽反而可能更适合当攻击者。例如所有怪兽都是 `Ember`，队伍 `A` 有 `Shard`（hp 2，攻击力 3）和 `Slab`（hp 5，攻击力 1），对手有 `Maul`（hp 5，攻击力 3）和 `Nib`（hp 2，攻击力 1）。贪心规则派 `Shard` 先手攻击，它被反击淘汰，战斗以平局结束；如果一直派 `Slab` 先手攻击直到它倒下，`Shard` 就能一击打倒 `Maul`，最后剩 1 点 HP 获胜。要找最优选法，需要搜索队伍 `A` 的所有选择，见下面的验证代码。
+- 一旦某个机制引入随机性（暴击、命中率），逐字比对日志就行不通了。这时应该固定随机种子，让每次运行都可以复现，并改为检查不变量：双方 HP 总和从不增加，战斗仍然会结束。
 
 <details>
 <summary>验证代码（可运行）</summary>

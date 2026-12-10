@@ -15,8 +15,8 @@ labelers, indexed $0, \dots, h-1$. Labeling a task means showing a human labeler
 that task and asking for a rating. An *assignment* is a triple $(\mathrm{task}, \mathrm{model},
 \mathrm{human})$ recording one such review. A *schedule* is an ordered list $S = (a_0, a_1, \dots,
 a_{L-1})$ of assignments, $`a_j = (\mathrm{task}_j, \mathrm{model}_j, \mathrm{human}_j)`$, in the order the
-platform hands them out. The order matters: every rule below is stated for each *prefix* of $S$ — for
-$0 \le p \le L$, the prefix of length $p$ is $S[:p] = (a_0, \dots, a_{p-1})$.
+platform hands them out. The order matters: the balance conditions in Parts 2 and 3 are stated for
+each *prefix* of $S$ — for $0 \le p \le L$, the prefix of length $p$ is $S[:p] = (a_0, \dots, a_{p-1})$.
 
 An integer $k \ge 0$ is also given. Every part below shares two base rules:
 
@@ -239,7 +239,7 @@ parameters a schedule that is balanced by task and by human does exist (it is ch
 ### Follow-ups
 
 - Swapping the priority (a human's own counts first, a task's counts second) is symmetric: it certifies
-  balance by human instead, at the cost of the same kind of failure on the task axis.
+  balance by human instead, at the cost of allowing the same kind of failure on the task axis.
 - If tasks stream in day by day instead of arriving all at once, keep `task_count`, `human_count` and
   each human's running total across days instead of rebuilding them, and cap every human to one
   assignment per day as an extra rule layered on the same balance requirements.

@@ -128,179 +128,168 @@ the delay disappears and plain binary search is enough.
 ### Part 1
 
 Because the argument passed to call $i$ is fixed before call $i$'s own return value exists, you
-never know the comparison for the guess you *just* made — only for the one before it. The sequence
-of calls therefore has to alternate two roles: a *real* probe, the midpoint of the current
-`[lo, hi]`, and a *filler*, whose only job is to make the next call happen so the real probe's
-comparison comes back. Whichever value the filler takes becomes the *next* pending guess, so
-its own comparison is processed on equal footing with a real probe's. The very first filler has no
-choice but to land inside `[lo, hi]`, since nothing has been ruled out yet; later ones go to the
-untouched ends of `[1, n]`, where the answer is already known. Either way the loop narrows on
-whatever comes back and needs no special case.
+never know the comparison for the guess you *just* made — only for the one before it. The key fact
+is that a guess leaves `[lo, hi]` as soon as its comparison comes back: too small moves `lo` past
+it, too large moves `hi` below it, and equal ends the search. So the only value inside `[lo, hi]`
+that may already have been used is the previous guess `prev`, whose comparison is still on its
+way. Every call therefore guesses the midpoint of the current `[lo, hi]`, or the number just right
+of it when the midpoint is `prev`; that value always lies in `[1, n]` and has never been used, so
+nothing needs to remember which values were spent. Every comparison that comes back narrows the
+range, and the loop stops the moment `[lo, hi]` collapses to one value, so no call is made once
+the secret is pinned down. The call that sent `prev` also brought back the comparison before it,
+so `[lo, hi]` may already have moved past `prev`; narrowing uses `max` and `min` so that `prev`'s
+comparison never widens it again.
 
 ```python
-def delayed_search(n: int, check_batch, n_points: int) -> int:
-    """The engine of Parts 1 and 2. check_batch has Part 2's contract; a real round submits up to
-    n_points guesses (1 bisects [lo, hi], 2 cuts it into thirds)."""
-    # we never know the comparison of the guess we just made, only of the one before it
-    # so the calls alternate two roles: a real round that probes [lo, hi],
-    # and a filler whose only job is to make the next call happen, so the real round's comparison comes back
-    # a filler goes to the untouched ends of [1, n], where the answer is already known
-    if n == 1:
-        return 1  # only one candidate: nothing to compare
-    lo, hi = 1, n
-    used = set()
-    right_scan, left_scan = n, 1  # frontiers for filler values outside [lo, hi]
-
-    def nudge(target, avoid):
-        # warning: we nudge off the target if a stray filler already used it
-        for delta in range(hi - lo + 1):
-            for cand in (target - delta, target + delta):
-                if lo <= cand <= hi and cand not in used and cand not in avoid:
-                    return cand
-        return None
-
-    def real_points():
-        if n_points == 1 or hi - lo + 1 <= 2:
-            # warning: one point already settles two candidates, and for tiny n it leaves the filler a value to use
-            mid = nudge((lo + hi) // 2, set())
-            return [mid] if mid is not None else []
-        third = nudge(lo + (hi - lo) // 3, set())
-        two_thirds = nudge(lo + 2 * (hi - lo) // 3, {third})
-        return [p for p in (third, two_thirds) if p is not None]
-
-    def filler():
-        nonlocal right_scan, left_scan
-        while right_scan > hi:  # first values above hi, they are provably irrelevant
-            cand, right_scan = right_scan, right_scan - 1
-            if cand not in used:
-                return cand
-        while left_scan < lo:  # then values below lo
-            cand, left_scan = left_scan, left_scan + 1
-            if cand not in used:
-                return cand
-        # warning: the first filler always lands here (nothing is outside [lo, hi] yet),
-        # and so do fillers once [1, n] runs dry
-        for x in range(lo, hi + 1):
-            if x not in used:
-                return x
-
-    def narrow(guesses, results):
-        # warning: we narrow on ANY revealed comparison, real or filler;
-        # a filler forced inside [lo, hi] (only for tiny n) is still honest information about secret
-        nonlocal lo, hi
-        found = None
-        for x, r in zip(guesses, results):
-            if r == -1:
-                lo = max(lo, x + 1)
-            elif r == 1:
-                hi = min(hi, x - 1)
-            else:
-                found = x
-        return found
-
-    # first a real round; its comparisons come back with the next call
-    pending = real_points()
-    used.update(pending)
-    check_batch(pending)
-    is_real = True  # role of pending: was it a real round?
-
-    while lo != hi:
-        nxt = [filler()] if is_real else real_points()
-        used.update(nxt)
-        found = narrow(pending, check_batch(nxt))
-        if found is not None:
-            return found
-        pending, is_real = nxt, not is_real
-    return lo
-
-
 def find_secret(n: int, check) -> int:
     """Returns secret, calling check at most 2 * ceil(log2(n)) + 1 times."""
-    def check_batch(guesses):
-        r = check(guesses[0])  # a Part 1 round always holds exactly one guess
-        return None if r is None else [r]
-
-    return delayed_search(n, check_batch, n_points=1)
+    # we cut every guess out of [lo, hi] as soon as its comparison comes back,
+    # so the only guess that can still sit inside [lo, hi] is prev, whose comparison is on its way
+    # so we guess the midpoint, or the number right of it when the midpoint is prev
+    lo, hi, prev = 1, n, None
+    while lo < hi:
+        x = (lo + hi) // 2
+        if x == prev:
+            x += 1  # lo < hi, so the midpoint is below hi and x + 1 is still in range
+        r = check(x)  # warning: r compares prev with secret, not x
+        if r == 0:
+            return prev
+        # warning: prev may already lie outside [lo, hi], so its comparison must never widen it again
+        if r == -1:
+            lo = max(lo, prev + 1)
+        elif r == 1:
+            hi = min(hi, prev - 1)
+        prev = x
+    return lo
 ```
 
-Real probes land on calls $1, 3, 5, \dots$ and each is revealed by the filler right after it, on
-calls $2, 4, 6, \dots$. So after $2k$ calls, exactly $k$ real probes have been revealed, and each
-one either finds `secret` exactly or halves `[lo, hi]`; $k = \lceil \log_2 n \rceil$ of them
-therefore leave at most one candidate, which fits in $2\lceil \log_2 n \rceil$ calls. A probe
-nudged off the midpoint because a filler already took that value cuts a little less, so the checks
-below measure the count directly — every secret for every $n$ below 400, then 54 sizes up to
-$10^9$ — and it never exceeds $2\lceil \log_2 n \rceil$: the call the signature allows for
-retrieving a pending comparison is never spent.
+For example, `n = 7` and `secret = 5` take only three calls:
+
+```text
+check(4) -> None    # the midpoint of [1, 7]
+check(5) -> -1      # the midpoint 4 is prev, so guess 5; the reply is about 4: 4 < 5, so [lo, hi] = [5, 7]
+check(6) -> 0       # the midpoint of [5, 7]; the reply is about 5: 5 is the secret
+```
+
+The calls pair up on their own. Right after `[lo, hi]` shrinks, a call guesses the new midpoint;
+on the next call that midpoint's comparison has not come back yet, `[lo, hi]` is unchanged and its
+midpoint is `prev`, so the call guesses the number right of it. That second call is a *filler*:
+its job is to make the next call happen so the midpoint's comparison comes back, and because it
+sits right next to the midpoint, its own comparison often rules out one more candidate. Every two
+calls a midpoint's comparison halves `[lo, hi]`, so $\lceil \log_2 n \rceil$ halvings leave at
+most one candidate within $2\lceil \log_2 n \rceil$ calls. The checks below measure the count
+directly — every secret for every $n$ below 400, then 54 sizes up to $10^9$ — and it never
+exceeds $2\lceil \log_2 n \rceil$: the call the signature allows for retrieving a pending
+comparison is never spent.
 
 ### Part 2
 
-The same alternation works with a batch of two: submitting the two points that cut `[lo, hi]`
-into thirds, `lo + (hi - lo)//3` and `lo + 2*(hi - lo)//3`, and reading their comparisons back one
-round later narrows to whichever third contains `secret`, instead of whichever half. Once at most
-two candidates are left a single probe already settles them, so a real round there submits one
-point — exactly Part 1's bisection — which is also what keeps a value free for the next filler
-when `n` itself is as small as 2.
+With a batch of two the same approach carries over directly: every call submits the two points
+that cut `[lo, hi]` into thirds, `lo + (hi - lo)//3` and `lo + 2*(hi - lo)//3`, stepping right off
+any guess still pending, and reading their comparisons back one call later narrows to whichever third
+contains `secret`, instead of whichever half. As in Part 1 the calls pair up: the call right after
+a fresh pair of points still sees the same `[lo, hi]`, so its points can only step aside, and it
+plays the filler. Once at most two candidates are left a single point already settles them, so
+the call sends one point — exactly Part 1's bisection.
+
+One case has no counterpart in Part 1. With two points per call, `[lo, hi]` can shrink to exactly
+the two pending guesses: say three values are left, a call takes two of them, and the comparison
+that comes back rules out the third. Nothing inside `[lo, hi]` is left to guess, so the call sends
+any unused value outside it, purely to fetch those two comparisons — the extra call the rules
+allow — and the `used` set exists to find that value.
 
 ```python
 def find_secret_batched(n: int, check_batch) -> int:
     """Returns secret, calling check_batch at most 2 * ceil(log(n, 3)) + 1 times."""
-    return delayed_search(n, check_batch, n_points=2)  # Part 2 is the engine with two points per real round
+    # as in Part 1, every guess whose comparison has come back is already cut out of [lo, hi],
+    # so the only used values that can still sit inside [lo, hi] are the pending guesses
+    # so every call sends the two points that cut [lo, hi] into thirds, stepping off any pending guess
+    lo, hi, pending, used = 1, n, [], set()
+
+    while lo < hi:
+        if hi - lo + 1 > 2:
+            targets = [lo + (hi - lo) // 3, lo + 2 * (hi - lo) // 3]
+        else:
+            targets = [(lo + hi) // 2]  # one point already settles two candidates
+        guesses = []
+        for x in targets:
+            while x in used:  # warning: a pending guess may already hold x, so we step right off it
+                x += 1
+            if x <= hi:
+                guesses.append(x)
+                used.add(x)
+        if not guesses:
+            # warning: every value in [lo, hi] is pending, so any unused value just fetches their comparisons
+            x = next(v for v in range(1, n + 1) if v not in used)
+            guesses.append(x)
+            used.add(x)
+        results = check_batch(guesses)  # warning: these compare the pending guesses, not the ones just sent
+        # warning: a pending guess may already lie outside [lo, hi], so its comparison must never widen it
+        for x, r in zip(pending, results or []):
+            if r == 0:
+                return x
+            if r == -1:
+                lo = max(lo, x + 1)
+            elif r == 1:
+                hi = min(hi, x - 1)
+        pending = guesses
+    return lo
 ```
 
-The same accounting applies with 3 in place of 2: $k = \lceil \log_3 n \rceil$ revealed real
-rounds always leave at most one candidate, so at most $2\lceil \log_3 n \rceil$ calls. Since
-$\lceil \log_3 n \rceil \le \lceil \log_2 n \rceil$ for every $n$, this never loses to Part 1, and
-the two pull apart by the factor $\log_2 3 \approx 1.58$ as $n$ grows: at $n = 10^9$ the checks
-below measure 38 calls against Part 1's 58.
+Every two calls a pair of third points comes back and cuts `[lo, hi]` to a third, so
+$k = \lceil \log_3 n \rceil$ cuts leave at most one candidate within $2\lceil \log_3 n \rceil$
+calls. Points that step aside and the occasional fetch-only call make the real count drift from
+this estimate, so the checks below again measure it directly, and it never exceeds
+$2\lceil \log_3 n \rceil$. Since $\lceil \log_3 n \rceil \le \lceil \log_2 n \rceil$ for every
+$n$, this never loses to Part 1, and the two pull apart by the factor $\log_2 3 \approx 1.58$ as
+$n$ grows: at $n = 10^9$ the checks below measure 38 calls against Part 1's 58.
 
 ### Part 3
 
-With several games sharing the channel, a round no longer needs an artificial filler value at
-all: submit every still-unsolved game's own midpoint in one round, then submit nothing (an empty
-dict) the round after, purely to let that round's comparisons come back. Every game rides the same
-two-round rhythm and drops out of the dict the moment its own `[lo, hi]` collapses, so the number
-of rounds is fixed only by whichever game needs the most halvings -- exactly Part 1's bound
-applied to the largest `n[g]`; every smaller game finishes for free along the way.
+With several games sharing the channel, every game simply runs Part 1's rule, all of them in the
+same rounds: each round submits every still-unsolved game's own midpoint, or the number right of
+it when that midpoint is the game's own guess from the round before. `check_round` returns every
+id of the previous round whatever the current round contains, so each game takes exactly the steps
+Part 1 would take on it alone, and it drops out of the dict the moment its own `[lo, hi]`
+collapses. The number of rounds is therefore exactly the most calls Part 1 needs on any single
+game: it is fixed only by the slowest game, and every smaller game finishes for free along the
+way.
 
 ```python
 def solve_games(bounds: dict[str, int], check_round) -> dict[str, int]:
     """Returns every game's secret. Calls check_round at most
     2 * ceil(log2(max(bounds.values()))) + 1 times, regardless of how many games there are."""
-    # we need no filler value: a real round submits every unsolved game's midpoint,
-    # and the round after submits an empty dict, only to let those comparisons come back
+    # every game runs Part 1 in the same rounds: each unsolved game guesses its midpoint,
+    # or the number right of it when the midpoint is its own pending guess
     lo = {g: 1 for g in bounds}
     hi = dict(bounds)
-    solved = {g: lo[g] == hi[g] for g in bounds}  # n[g] == 1: nothing to ask
-
-    def narrow(guesses, results):
-        if not results:
-            return
+    prev = {}  # what each game guessed last round; those comparisons come back this round
+    while any(lo[g] < hi[g] for g in bounds):
+        guesses = {}
+        for g in bounds:
+            if lo[g] < hi[g]:  # warning: a solved game must not be asked again
+                x = (lo[g] + hi[g]) // 2
+                guesses[g] = x + 1 if x == prev.get(g) else x
+        results = check_round(guesses) or {}
+        # warning: prev[g] may already lie outside [lo, hi], so its comparison must never widen it
         for g, r in results.items():
-            x = guesses[g]
-            if r == -1:
-                lo[g] = max(lo[g], x + 1)
-            elif r == 1:
-                hi[g] = min(hi[g], x - 1)
-            else:
+            x = prev[g]
+            if r == 0:
                 lo[g] = hi[g] = x
-            solved[g] = lo[g] == hi[g]
-
-    pending, is_real = {}, True
-    while not all(solved.values()):
-        # warning: recomputed fresh every real round, so a game that just finished simply drops out
-        guesses = {g: (lo[g] + hi[g]) // 2 for g in bounds if not solved[g]} if is_real else {}
-        results = check_round(guesses)
-        narrow(pending, results)
-        pending, is_real = guesses, not is_real
-    return {g: lo[g] for g in bounds}
+            elif r == -1:
+                lo[g] = max(lo[g], x + 1)
+            else:
+                hi[g] = min(hi[g], x - 1)
+        prev = guesses
+    return dict(lo)
 ```
 
-Let $k = \lceil \log_2(\max_g n[g]) \rceil$. The largest game alone costs Part 1's $2k$ calls, and
-`solve_games` spends exactly those $2k$ rounds however many games ride along. No protocol can beat
+Let $k = \lceil \log_2(\max_g n[g]) \rceil$. Part 1 needs at most $2k$ calls on any one game, so
+`solve_games` needs at most $2k$ rounds however many games ride along. No protocol can beat
 $\lceil \log_2(n + 1) \rceil$ rounds on a game of size $n$: after $r$ rounds at most $r - 1$ of its
 comparisons have come back, and $c$ three-way comparisons separate at most $2^{c+1} - 1$ values, so
 $n \le 2^r - 1$. The checks below put numbers on both ends: 30 games with $n$ up to $10^9$ finish
-together in 58 rounds against that floor of 30, versus 1694 calls solving them one at a time.
+together in 58 rounds against that floor of 30, versus 1648 calls solving them one at a time.
 
 ### Follow-ups
 
@@ -310,10 +299,10 @@ together in 58 rounds against that floor of 30, versus 1694 calls solving them o
   revealed round; push $b$ too far and the batch size itself, not the round count, becomes the
   bottleneck.
 - A Fibonacci/golden-ratio strategy can in principle approach $1.44 \log_2 n$ calls for Part 1 by
-  letting a probe's role depend on a ratio of consecutive Fibonacci numbers instead of the exact
-  midpoint; constructing and proving it correct under this exact delay is considerably more
+  letting a probe cut `[lo, hi]` in a ratio of consecutive Fibonacci numbers instead of at the
+  exact midpoint; constructing and proving it correct under this exact delay is considerably more
   involved than the bound above.
-- Part 3's lockstep round can also submit Part 2's ternary points per game instead of a single
+- Each of Part 3's rounds can also submit Part 2's ternary points per game instead of a single
   midpoint, combining both speedups into about $2\lceil \log_3(\max_g n[g]) \rceil$ rounds.
 - A network failure that silently drops one call has no signal in this protocol; the two-role
   alternation would need a sequence number or a timeout-and-retry rule bolted onto `check`.
@@ -372,10 +361,11 @@ class Judge:
 
 
 class BatchJudge:
-    """Strictly enforces Part 2's protocol against the real secret, recording every batch size."""
+    """Strictly enforces Part 2's protocol against the real secret, counting the calls that only
+    fetch the last batch: every guess lies outside the candidates still left."""
     def __init__(self, n, secret):
         self.n, self.secret = n, secret
-        self.used, self.pending, self.sizes = set(), None, []
+        self.used, self.pending, self.fetches = set(), None, 0
         self.lo, self.hi, self.calls = 1, n, 0
 
     def check_batch(self, xs):
@@ -392,7 +382,7 @@ class BatchJudge:
         if self.lo == self.hi:
             raise ValueError("secret is already determined; no further guesses allowed")
         self.calls += 1
-        self.sizes.append(len(xs))
+        self.fetches += all(not self.lo <= x <= self.hi for x in xs)
         self.used |= seen
         if self.pending is None:
             result = None
@@ -504,15 +494,14 @@ for _ in range(400):
     assert fast == secret == lin
 print("Part 1: naive linear-scan cross-check agrees on 400 random cases")
 
-# --- Part 2: same structure, base 3; the batch sizes show when the one-point fallback fires ---
-n_fallback = 0
+# --- Part 2: same structure, base 3; the judge counts the calls that only fetch the last batch ---
+n_fetch = 0
 for n in range(1, 350):
     for secret in range(1, n + 1):
         j = BatchJudge(n, secret)
         assert find_secret_batched(n, j.check_batch) == secret
         assert j.calls <= 2 * ceil_log(n, 3)
-        # a filler is always one guess, so two one-guess calls in a row means a real round fell back
-        n_fallback += any(a == b == 1 for a, b in zip(j.sizes, j.sizes[1:]))
+        n_fetch += j.fetches > 0  # [lo, hi] shrank to the pending pair, so one call only fetched it
 
 rng = random.Random(2)
 for n in sizes:
@@ -520,9 +509,9 @@ for n in sizes:
         j = BatchJudge(n, secret)
         assert find_secret_batched(n, j.check_batch) == secret
         assert j.calls <= 2 * ceil_log(n, 3)
-print(f"Part 2: exhaustive for n < 350 ({n_fallback} of them fell back to a one-point batch) plus the "
+print(f"Part 2: exhaustive for n < 350 ({n_fetch} of them spent a call only fetching the last batch) plus the "
       f"same sizes up to 1e9 -- never above 2*ceil(log3 n) calls")
-assert n_fallback > 5000
+assert n_fetch > 5000
 
 n, rng = 10 ** 9, random.Random(6)
 worst_1, worst_3 = 0, 0

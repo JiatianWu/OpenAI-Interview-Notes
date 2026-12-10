@@ -152,7 +152,7 @@ batch, because `b` is already queued behind it; `c` waits its own turn behind `b
 row, all three `"infer"` arrivals queue up while `"train"` is held, then all three become holders
 together the instant `a` releases.
 
-A third mode makes the "no cutting in line" rule visible with modes on both sides of the queue at once.
+A third mode makes the "no cutting in line" rule visible with the same mode at both ends of the queue at once.
 With a fresh `FairModalLock`: `a` requests `"train"` (granted); `b` requests `"infer"` (queues); `c`
 requests `"export"` (queues); `d` requests `"infer"` (queues -- the queue's last batch is `c`'s
 `"export"` batch, so `d` cannot join `b`); `a` releases (`b`'s batch runs, holders `{b}`); `e` requests
