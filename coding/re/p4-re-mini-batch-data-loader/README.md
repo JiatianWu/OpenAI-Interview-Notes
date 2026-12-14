@@ -277,6 +277,11 @@ the eight broken loaders with a different message (see the checks). It takes abo
 - **Data larger than memory.** A permutation needs random access to the whole set. A streaming loader
   shuffles approximately with a buffer of `k` examples: it yields a random example of the buffer and
   refills it from the stream, so an example comes out at most `k - 1` places earlier than it went in.
+- **When the order is drawn.** An `__iter__` written as a generator function, with `yield` in its body,
+  runs nothing until the first `next`, so its epoch draws the order then rather than at `iter(loader)`.
+  The suite above cannot tell, because it reads every epoch right after starting it. A test that can:
+  start two epochs with `first, second = iter(loader), iter(loader)`, read `second` first, and check that
+  it follows the generator's second permutation.
 
 <details>
 <summary>Checks (runnable)</summary>

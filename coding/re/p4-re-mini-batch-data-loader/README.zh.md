@@ -360,6 +360,7 @@ the eight broken loaders with a different message (see the checks). It takes abo
 - **崩溃后恢复。** 在每个 epoch 开始时保存 `rng.bit_generator.state`，同时记下已经用掉的 batch 数。恢复这个状态会重新抽出同一个排列；跳过用掉的那些 batch，就能接着产出和不中断时完全相同的序列。
 - **worker 进程。** 在 fork 出来的 worker 进程里构造 batch 时，每个 worker 都从同一份生成器状态的副本开始，所以随机数据增强会在 worker 之间重复。每个 worker 需要自己的随机数流，例如用 `np.random.SeedSequence(seed).spawn(n_workers)` 生成。
 - **数据放不进内存。** 排列需要随机访问整个训练集。流式加载器用一个能放 `k` 个样本的缓冲区做近似洗牌：从缓冲区里随机取一个样本产出，再从数据流读入一个补上。所以一个样本最多比它进入时提前 `k - 1` 个位置产出。
+- **什么时候抽顺序。** 把 `__iter__` 写成生成器函数（函数体里有 `yield`）时，调用 `iter(loader)` 什么都不执行，顺序要等第一次 `next` 才抽。上面的测试套件看不出这个差别，因为它每开始一个 epoch 就立刻读。能看出来的测试：先用 `first, second = iter(loader), iter(loader)` 开始两个 epoch，先读 `second`，检查它用的是生成器的第二个排列。
 
 <details>
 <summary>English Original</summary>
@@ -377,6 +378,11 @@ the eight broken loaders with a different message (see the checks). It takes abo
 - **Data larger than memory.** A permutation needs random access to the whole set. A streaming loader
   shuffles approximately with a buffer of `k` examples: it yields a random example of the buffer and
   refills it from the stream, so an example comes out at most `k - 1` places earlier than it went in.
+- **When the order is drawn.** An `__iter__` written as a generator function, with `yield` in its body,
+  runs nothing until the first `next`, so its epoch draws the order then rather than at `iter(loader)`.
+  The suite above cannot tell, because it reads every epoch right after starting it. A test that can:
+  start two epochs with `first, second = iter(loader), iter(loader)`, read `second` first, and check that
+  it follows the generator's second permutation.
 
 </details>
 
