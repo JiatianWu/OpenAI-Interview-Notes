@@ -346,6 +346,113 @@ A `ThreadPoolExecutor(max_workers=max_concurrency)` is exactly the limit: at mos
 
 </details>
 
+### 变体：按轮同步调度
+
+这次所有工具调用任务都预先给出：列表 `requests` 按提交顺序存放题目中的 `ToolRequest`。每个任务恰好占用一*轮*（round）。轮次从 1 开始编号，各轮同步推进：同一轮的任务都在这一轮开始时启动，都在这一轮结束时完成。任务不会失败。Part 1–3 的规则变为：
+
+1. 在某一轮开始时，还没运行的任务只要所有依赖都在之前的轮次运行过，就是就绪的。所以任务永远不会和它的依赖在同一轮运行。
+2. 每一轮最多运行 `max_concurrency` 个任务，所有 agent 合计；只要还有就绪任务在等，就不能空着槽位。就绪任务多于槽位时，按变为就绪的先后拿槽位：从更早的轮次起就绪的任务先拿；在同一轮开始时变为就绪的任务，按它们在 `requests` 中的顺序拿。
+3. 出现下面任一情况时，`schedule_rounds` 抛出 `ValueError`：`max_concurrency < 1`；同一个 `(agent_id, call_id)` 出现两次；某个依赖所指的同一个 agent 的任务，没有在 `requests` 中更早出现。因此依赖关系不会成环。同一个依赖可以列出两次，效果和列一次相同。
+
+返回值每轮一个列表，一直列到最后一个任务运行的那一轮。每个列表按拿到槽位的顺序，存放这一轮各任务的 `(agent_id, call_id)`。`requests` 为空时返回 `[]`。
+
+```py
+def schedule_rounds(requests: Sequence[ToolRequest], max_concurrency: int) -> list[list[tuple[int, int]]]:
+    """Every call takes one round and at most max_concurrency calls run in a round.
+    Returns the (agent_id, call_id) of the calls run in each round, in the order they take their slots."""
+```
+
+例如，`max_concurrency = 2` 时，每一行列出这一轮开始时就绪的任务（按拿槽位的顺序）和这一轮运行的任务：
+
+```text
+requests = [ToolRequest(0, 0), ToolRequest(0, 1, deps=(0,)), ToolRequest(0, 2, deps=(0,)),
+            ToolRequest(1, 0), ToolRequest(1, 1), ToolRequest(1, 2, deps=(0, 1))]
+
+round 1: ready (0, 0) (1, 0) (1, 1)  ->  runs (0, 0) (1, 0)    # 三个任务都已就绪；(1, 1) 没拿到槽位
+round 2: ready (1, 1) (0, 1) (0, 2)  ->  runs (1, 1) (0, 1)    # (1, 1) 从第 1 轮起就在等
+round 3: ready (0, 2) (1, 2)         ->  runs (0, 2) (1, 2)    # (1, 0) 和 (1, 1) 都运行过之后，(1, 2) 才就绪
+
+schedule_rounds(requests, 2)  ->  [[(0, 0), (1, 0)], [(1, 1), (0, 1)], [(0, 2), (1, 2)]]
+```
+
+所有任务都预先已知，各轮又同步推进，所以一遍就能算出调度表，不需要线程。做法是用 FIFO 队列实现 *Kahn 拓扑排序*（Kahn's algorithm），再切成每轮最多 `max_concurrency` 个任务。队列里存放已就绪、还没运行的任务，等得最久的排在最前面；每一轮从队首取任务。这些任务在这一轮结束时一起完成，所以要到这时，等待它们的任务才把未完成依赖的计数减一。计数减到零的任务按在 `requests` 中的顺序排到队尾。没拿到槽位的任务仍然排在它们前面，这正是规则 2 的顺序，也是 Part 3 中 FIFO 线程池按轮推进的形式。唯一的陷阱在顺序上：每一轮把就绪任务按在 `requests` 中的位置排序，看起来一样，但在例子里会让 `(0, 1)` 和 `(0, 2)` 先于 `(1, 1)` 运行，并且需要第四轮。
+
+```python
+from collections import deque
+
+
+def schedule_rounds(requests: Sequence[ToolRequest], max_concurrency: int) -> list[list[tuple[int, int]]]:
+    """Every call takes one round and at most max_concurrency calls run in a round.
+    Returns the (agent_id, call_id) of the calls run in each round, in the order they take their slots."""
+    # everything is known up front and the rounds run in lockstep, so one pass computes the schedule:
+    # Kahn's topological sort with a FIFO queue of ready calls, cut into rounds of at most max_concurrency
+    # a ready call left without a slot keeps its place, ahead of every call that becomes ready after it
+    if max_concurrency < 1:
+        raise ValueError("max_concurrency must be at least 1")
+    # first we index the calls and check every dependency, as process_request does
+    keys = [(request.agent_id, request.call_id) for request in requests]  # warning: call_id is unique per agent only
+    index_of: dict[tuple[int, int], int] = {}  # (agent_id, call_id) -> its index in requests
+    dependents: list[list[int]] = [[] for _ in requests]  # index -> indices of the calls that wait for it
+    n_unfinished_deps = []
+    for i, request in enumerate(requests):
+        if keys[i] in index_of:
+            raise ValueError(f"call {keys[i]} appears twice")
+        for dep in request.deps:
+            dep_key = (request.agent_id, dep)
+            if dep_key not in index_of:
+                raise ValueError(f"call {keys[i]} depends on {dep_key}, which does not come before it")
+            dependents[index_of[dep_key]].append(i)
+        n_unfinished_deps.append(len(request.deps))  # a dependency listed twice is counted, and counted down, twice
+        index_of[keys[i]] = i
+    # then every round takes the calls at the front of the queue, the longest-waiting first
+    ready = deque(i for i in range(len(requests)) if n_unfinished_deps[i] == 0)
+    rounds = []
+    while ready:
+        running = [ready.popleft() for _ in range(min(max_concurrency, len(ready)))]
+        rounds.append([keys[i] for i in running])
+        # they all finish at the end of the round, and the calls waiting for them count down
+        newly_ready = []
+        for i in running:
+            for j in dependents[i]:
+                n_unfinished_deps[j] -= 1  # warning: not before the round is filled, or j could join it
+                if n_unfinished_deps[j] == 0:
+                    newly_ready.append(j)
+        ready.extend(sorted(newly_ready))  # warning: behind the calls that already wait, then in list order
+    return rounds
+```
+
+不会出现空轮：`requests` 中第一个还没运行的任务只依赖排在它前面的任务，而这些任务都已经运行过。所以 $n$ 个任务最多需要 $n$ 轮。每个任务进出队列各一次，每条依赖只减一次计数；再加上每轮对新就绪任务的排序，总时间是 $O(n \log n + e)$，其中 $e$ 是依赖的总数。如果所有耗时都为 1，最后一条追问里的离线模拟就退化成这个做法：运行中的任务都在这一轮结束时完成，后就绪的任务总排在先就绪的任务后面，所以那里的两个堆分别变成一个列表和一个队列。
+
+<details>
+<summary>English Original</summary>
+
+All tool calls are now known up front: a list `requests` holds the `ToolRequest`s of the problem statement in the order in which they were submitted. Every call takes exactly one *round*. Rounds are numbered from 1 and run in lockstep: the calls of a round all start when it begins and all finish when it ends, and no call fails. The rules of Parts 1–3 become:
+
+1. A call that has not run is ready at the start of a round once each of its dependencies ran in an earlier round, so it never runs in the same round as one of them.
+2. At most `max_concurrency` calls run in a round, over all agents together, and no slot stays free while a ready call waits. When more calls are ready, they take the slots in the order in which they became ready: a call ready since an earlier round goes first, and calls that became ready at the start of the same round go in their order in `requests`.
+3. `schedule_rounds` raises `ValueError` if `max_concurrency < 1`, if the same `(agent_id, call_id)` appears twice, or if a dependency does not name a call of the same agent earlier in `requests`; the dependencies therefore never form a cycle. A dependency may be listed twice, which changes nothing.
+
+The result has one list per round, up to the round in which the last call runs. Each list holds the `(agent_id, call_id)` of the round's calls in the order in which they took their slots. An empty `requests` gives `[]`.
+
+Example, with `max_concurrency = 2`. Each line lists the calls ready at the start of the round, in the order in which they take slots, and the calls that run:
+
+```text
+requests = [ToolRequest(0, 0), ToolRequest(0, 1, deps=(0,)), ToolRequest(0, 2, deps=(0,)),
+            ToolRequest(1, 0), ToolRequest(1, 1), ToolRequest(1, 2, deps=(0, 1))]
+
+round 1: ready (0, 0) (1, 0) (1, 1)  ->  runs (0, 0) (1, 0)    # all three are ready; (1, 1) gets no slot
+round 2: ready (1, 1) (0, 1) (0, 2)  ->  runs (1, 1) (0, 1)    # (1, 1) has waited since round 1
+round 3: ready (0, 2) (1, 2)         ->  runs (0, 2) (1, 2)    # (1, 2) is ready once (1, 0) and (1, 1) ran
+
+schedule_rounds(requests, 2)  ->  [[(0, 0), (1, 0)], [(1, 1), (0, 1)], [(0, 2), (1, 2)]]
+```
+
+All calls are known up front and the rounds run in lockstep, so one pass computes the schedule, with no threads: Kahn's topological sort with a FIFO queue, cut into rounds of at most `max_concurrency` calls. The queue holds the ready calls that have not run yet, the longest-waiting first, and each round takes the calls at its front. They all finish at the end of the round, so only then do the calls waiting for them count down their unfinished dependencies; those that reach zero join the back of the queue in their order in `requests`. A call that found no free slot stays ahead of them, which is the order of rule 2 and the round-by-round form of Part 3's FIFO pool. The order is the one trap: sorting the ready calls of every round by position in `requests` looks the same, but in the example it runs `(0, 1)` and `(0, 2)` before `(1, 1)` and needs a fourth round.
+
+No round is empty: the first call in `requests` that has not run yet depends only on calls earlier in the list, and those have all run. So $n$ calls take at most $n$ rounds. Every call enters and leaves the queue once and every dependency is counted down once; with the sort of the calls freed in each round, the schedule takes $O(n \log n + e)$ time for $e$ dependencies in total. It is also the offline simulation of the last follow-up with every duration equal to one: the running calls all finish at the end of the round, and a call freed later always queues behind those freed earlier, so its two heaps become a list and a queue.
+
+</details>
+
 ### 追问
 
 - 在全局上限之外，再为每个 agent 增加独立上限：每个 agent 各自维护一个就绪任务的 FIFO 队列和一个运行中任务计数；空闲的 worker 按轮转（round-robin）顺序，从尚未达到自身上限的 agent 中选取下一个任务。
@@ -604,6 +711,81 @@ for fut in (fb, fc, fe):  # all fail immediately without waiting for blocker to 
 assert not blocker.done() and not tool.started((0, 1)) and not tool.started((1, 1))
 tool.release((9, 0))
 assert blocker.result(timeout=5) == done(9, 0)
+
+# --- variant: the statement's example, with one, two and three slots ---
+example = [ToolRequest(0, 0), ToolRequest(0, 1, deps=(0,)), ToolRequest(0, 2, deps=(0,)),
+           ToolRequest(1, 0), ToolRequest(1, 1), ToolRequest(1, 2, deps=(0, 1))]
+assert schedule_rounds(example, 2) == [[(0, 0), (1, 0)], [(1, 1), (0, 1)], [(0, 2), (1, 2)]]
+assert schedule_rounds(example, 1) == [[(0, 0)], [(1, 0)], [(1, 1)], [(0, 1)], [(0, 2)], [(1, 2)]]
+assert schedule_rounds(example, 3) == [[(0, 0), (1, 0), (1, 1)], [(0, 1), (0, 2), (1, 2)]]
+
+# --- variant: calls freed in the same round go in list order, behind the calls that already wait ---
+freed = [ToolRequest(0, 0), ToolRequest(1, 0), ToolRequest(1, 1, deps=(0,)), ToolRequest(0, 1, deps=(0,))]
+assert schedule_rounds(freed, 2) == [[(0, 0), (1, 0)], [(1, 1), (0, 1)]]
+assert schedule_rounds(freed, 1) == [[(0, 0)], [(1, 0)], [(0, 1)], [(1, 1)]]
+
+# --- variant: edge cases and rejected input ---
+assert schedule_rounds([], 3) == []
+repeated = [ToolRequest(5, 7), ToolRequest(5, 4, deps=(7,)), ToolRequest(5, 3, deps=(7, 7, 4))]
+assert schedule_rounds(repeated, 2) == [[(5, 7)], [(5, 4)], [(5, 3)]]  # (5, 3) still waits for (5, 4)
+assert schedule_rounds([ToolRequest(0, 0), ToolRequest(1, 0)], 4) == [[(0, 0), (1, 0)]]  # same call_id, two agents
+for bad, limit in (([ToolRequest(0, 0), ToolRequest(0, 0)], 1),            # the same call twice
+                   ([ToolRequest(0, 1, deps=(0,)), ToolRequest(0, 0)], 1),  # a dependency that comes later
+                   ([ToolRequest(0, 0), ToolRequest(1, 1, deps=(0,))], 1),  # agent 1 has no call 0
+                   ([ToolRequest(0, 0, deps=(0,))], 1),                     # a call that depends on itself
+                   ([], 0), ([ToolRequest(0, 0)], 0)):                      # no slot at all
+    try:
+        schedule_rounds(bad, limit)
+        assert False, f"expected ValueError for {bad} with {limit} slot(s)"
+    except ValueError:
+        pass
+
+
+# --- variant: random plans against a simulation written from the rules alone ---
+def rounds_by_definition(requests, max_concurrency, fifo=True):
+    # every round recomputes which calls are ready and remembers the round in which each one became ready
+    keys = [(q.agent_id, q.call_id) for q in requests]
+    ran_in, ready_since, rounds = {}, {}, []
+    while len(ran_in) < len(requests):
+        now = len(rounds) + 1
+        for key, q in zip(keys, requests):
+            if key not in ready_since and all((q.agent_id, dep) in ran_in for dep in q.deps):
+                ready_since[key] = now
+        waiting = [(ready_since[key] if fifo else 0, i) for i, key in enumerate(keys)
+                   if key in ready_since and key not in ran_in]
+        chosen = [keys[i] for _, i in sorted(waiting)[:max_concurrency]]
+        assert chosen, "a round in which nothing runs"
+        for key in chosen:
+            ran_in[key] = now
+        rounds.append(chosen)
+    return rounds
+
+
+def random_round_plan(rng):
+    # 1 to 3 agents with distinct, unsorted call_ids; a call depends on up to 3 earlier calls of its agent,
+    # sometimes twice on the same one, and the agents' requests are interleaved at random
+    plans = []
+    for agent_id in range(rng.randint(1, 3)):
+        call_ids = rng.sample(range(50), rng.randint(0, 7))
+        plans.append([ToolRequest(agent_id, call_id, tuple(rng.choices(call_ids[:k], k=rng.randint(0, min(3, k)))))
+                      for k, call_id in enumerate(call_ids)])
+    requests = []
+    while any(plans):
+        requests.append(rng.choice([plan for plan in plans if plan]).pop(0))
+    return requests
+
+
+assert rounds_by_definition(example, 2) == schedule_rounds(example, 2)
+assert len(rounds_by_definition(example, 2, fifo=False)) == 4  # ordering by position alone needs a fourth round
+rng = random.Random(2026)
+for trial in range(500):
+    requests = random_round_plan(rng)
+    for limit in (1, 2, 3):
+        assert schedule_rounds(requests, limit) == rounds_by_definition(requests, limit), (requests, limit)
+    # with a slot for every call, a call runs in the round right after its last dependency
+    ran_in = {key: r for r, calls in enumerate(schedule_rounds(requests, len(requests) + 1), 1) for key in calls}
+    for q in requests:
+        assert ran_in[(q.agent_id, q.call_id)] == 1 + max((ran_in[(q.agent_id, dep)] for dep in q.deps), default=0)
 print("all checks passed")
 ```
 
