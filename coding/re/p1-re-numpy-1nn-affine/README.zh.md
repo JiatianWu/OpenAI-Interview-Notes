@@ -169,7 +169,7 @@ with index 3 and give the label 1.
 **(b)** 对整批查询点 `X_query`（每行是一个查询点）实现前向传播：先算 `logits = X_query @ W + b`，其中 `W` 的形状是 `(d, n)`，`b` 的形状是 `(n,)`；再对每一行做 softmax。`X_query` 只能出现在这一个表达式里。说明 `W` 和 `b` 怎样由 $W_1$ 和 $`b_1`$ 得到。
 
 - `affine_layer(X_train)` 由形状为 `(n, d)` 的 `X_train` 构造这一层，返回形状为 `(d, n)` 的 `W` 和形状为 `(n,)` 的 `b`。
-- `predict_1nn_affine(X_train, y_train, X_query)` 做前向传播，返回 `(probs, labels)`：`probs[j] = softmax(logits[j])`，形状为 `(m, n)`；`labels[j] = y_train[argmax(probs[j])]`，形状为 `(m,)`。对任何输入，`labels` 都必须与 `predict_1nn` 的输出相同。
+- `predict_1nn_affine(X_train, y_train, X_query)` 做前向传播，返回 `(probs, labels)`：`probs[j] = softmax(logits[j])`，形状为 `(m, n)`；`labels[j] = y_train[argmax(logits[j])]`，形状为 `(m,)`，也就是概率最大的下标。对任何输入，`labels` 都必须与 `predict_1nn` 的输出相同。
 
 ```py
 def affine_layer(X_train: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -178,7 +178,7 @@ def affine_layer(X_train: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 def predict_1nn_affine(X_train: np.ndarray, y_train: np.ndarray,
                        X_query: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Forward pass. Returns (probs, labels): probs[j] = softmax(logits[j]), shape (m, n),
-    and labels[j] = y_train[argmax(probs[j])], shape (m,)."""
+    and labels[j] = y_train[argmax(logits[j])], shape (m,): the index of the largest probability."""
 ```
 
 对 Part 1 的数据，`probs` 的形状是 `(3, 4)`，每一行之和为 1，`labels` 仍然是 `[2, 0, 1]`。
@@ -289,6 +289,7 @@ def predict_1nn_l1(X_train: np.ndarray, y_train: np.ndarray, X_query: np.ndarray
         diff = X_query[start:end, None, :] - X_train[None, :, :]  # (B, 1, d) - (1, n, d) => (B, n, d)
         np.abs(diff, out=diff)  # in-place abs avoids holding two (B, n, d) arrays at once
         dist_l1 = diff.sum(axis=2)  # (B, n, d) => (B, n), warning: abs before the sum, |sum| is not sum of |.|
+        del diff  # warning: free this block now, or the next one is allocated while it is still alive
         nearest_idx[start:end] = np.argmin(dist_l1, axis=1)  # (B,), the first minimum is the tie rule
     return y_train[nearest_idx]  # (m,), warning: we need the label, not the index
 ```
@@ -337,7 +338,7 @@ $`\displaystyle W_1 = 2X \in \mathbb{R}^{n \times d} \quad (\text{第 } i \text{
 
 两者都只依赖训练集。$`z_i`$ 等于一个常数减去平方距离，所以 $z$ 最大的位置恰好就是距离最小的位置，于是 $\arg\max_i z_i = \mathrm{nn}(q)$，并列的情况也完全相同。被去掉的那一项是 $q$ 的二次函数，任何仿射层都算不出它。之所以用不着它，只是因为 argmax 不受平移的影响。
 
-softmax 不改变 argmax。所有 $`p_i = \mathrm{softmax}(z)_i`$ 共用同一个正的分母，而 $t \mapsto e^t$ 严格递增，所以 $p_i > p_k$ 当且仅当 $z_i > z_k$，$`p_i = p_k`$ 当且仅当 $z_i = z_k$。大小顺序和并列关系都保持不变。
+softmax 不改变 argmax。所有 $`p_i = \mathrm{softmax}(z)_i`$ 共用同一个正的分母，而 $t \mapsto e^t$ 严格递增，所以 $p_i > p_k$ 当且仅当 $z_i > z_k$，$`p_i = p_k`$ 当且仅当 $z_i = z_k$。大小顺序和并列关系都保持不变。不过在浮点运算里，softmax 仍可能把两个不同的 logits 舍入成同一个概率，所以代码对 logits 取 argmax，它和精确运算下概率最大的下标是同一个。
 
 对 Part 1 的数据和查询点 $q_1 = (2, 1)$，有 $\lVert q_1 \rVert^2 = 5$，并且
 
@@ -365,13 +366,13 @@ def softmax(logits: np.ndarray) -> np.ndarray:
 def predict_1nn_affine(X_train: np.ndarray, y_train: np.ndarray,
                        X_query: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Forward pass. Returns (probs, labels): probs[j] = softmax(logits[j]), shape (m, n),
-    and labels[j] = y_train[argmax(probs[j])], shape (m,)."""
+    and labels[j] = y_train[argmax(logits[j])], shape (m,): the index of the largest probability."""
     W, b = affine_layer(X_train)
     logits = X_query @ W + b  # (m, d) @ (d, n) + (n,) => (m, n)
     probs = softmax(logits)  # (m, n)
-    indices = np.argmax(probs, axis=1)  # (m,)
-    # warning: softmax can turn two distinct logits into a tie: softmax([[-1e-17, 0.]]) is [[0.5, 0.5]],
-    # and the argmax moves from 1 to 0; np.argmax(logits, axis=1) avoids this
+    # warning: the argmax of the logits, not of probs: softmax keeps their order, but rounding can turn two
+    # distinct logits into a tie, softmax([[-1e-17, 0.]]) is [[0.5, 0.5]], and the argmax would move from 1 to 0
+    indices = np.argmax(logits, axis=1)  # (m,)
 
     return probs, y_train[indices]
 ```
@@ -398,7 +399,9 @@ only because the argmax ignores a shift.
 
 The softmax does not change the argmax. All $`p_i = \mathrm{softmax}(z)_i`$ share one positive
 denominator and $t \mapsto e^t$ is strictly increasing, so $p_i > p_k$ if and only if $z_i > z_k$, and
-$p_i = p_k$ if and only if $z_i = z_k$. Order and ties are preserved.
+$p_i = p_k$ if and only if $z_i = z_k$. Order and ties are preserved. In floating point the softmax can still
+round two distinct logits to the same probability, so the code takes the argmax of the logits, the same index
+in exact arithmetic.
 
 For the data of Part 1 and the query $q_1 = (2, 1)$ with $\lVert q_1 \rVert^2 = 5$:
 
@@ -550,11 +553,13 @@ predict_1nn_l1(big_train, np.arange(500), big_query, block=8)
 assert tracemalloc.get_traced_memory()[1] < 4e6
 tracemalloc.stop()
 
-# Softmax: large logits stay finite (1D and 2D); two distinct logits can become a tie
+# Softmax: large logits stay finite (1D and 2D); two distinct logits can become a tie, the labels must not
 assert np.allclose(softmax(np.array([1872., 1873.])), [0.26894142, 0.73105858])
 assert np.allclose(softmax(np.array([[1872., 1873.]])), [[0.26894142, 0.73105858]])
 tiny = np.array([[-1e-17, 0.0]])
 assert np.argmax(tiny, axis=1)[0] == 1 and softmax(tiny).tolist() == [[0.5, 0.5]]
+X_tie, y_tie, origin = np.array([[1e-9, 0.0], [0.0, 0.0]]), np.array([5, 7]), np.array([[0.0, 0.0]])
+assert predict_1nn_affine(X_tie, y_tie, origin)[1].tolist() == predict_1nn(X_tie, y_tie, origin).tolist() == [7]
 
 # Follow-up: the soft vote disagrees with 1-NN. The nearest point has class 0, class 1 gets 0.64 of the vote
 X1, y1 = np.array([[0.0], [1.1], [1.1]]), np.array([0, 1, 1])

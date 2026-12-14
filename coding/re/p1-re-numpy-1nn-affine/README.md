@@ -128,7 +128,7 @@ def affine_layer(X_train: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 def predict_1nn_affine(X_train: np.ndarray, y_train: np.ndarray,
                        X_query: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Forward pass. Returns (probs, labels): probs[j] = softmax(logits[j]), shape (m, n),
-    and labels[j] = y_train[argmax(probs[j])], shape (m,)."""
+    and labels[j] = y_train[argmax(logits[j])], shape (m,): the index of the largest probability."""
 ```
 
 For the data of Part 1, `probs` has shape `(3, 4)`, each of its rows sums to 1, and `labels` is again
@@ -207,6 +207,7 @@ def predict_1nn_l1(X_train: np.ndarray, y_train: np.ndarray, X_query: np.ndarray
         diff = X_query[start:end, None, :] - X_train[None, :, :]  # (B, 1, d) - (1, n, d) => (B, n, d)
         np.abs(diff, out=diff)  # in-place abs avoids holding two (B, n, d) arrays at once
         dist_l1 = diff.sum(axis=2)  # (B, n, d) => (B, n), warning: abs before the sum, |sum| is not sum of |.|
+        del diff  # warning: free this block now, or the next one is allocated while it is still alive
         nearest_idx[start:end] = np.argmin(dist_l1, axis=1)  # (B,), the first minimum is the tie rule
     return y_train[nearest_idx]  # (m,), warning: we need the label, not the index
 ```
@@ -230,7 +231,9 @@ only because the argmax ignores a shift.
 
 The softmax does not change the argmax. All $`p_i = \mathrm{softmax}(z)_i`$ share one positive
 denominator and $t \mapsto e^t$ is strictly increasing, so $p_i > p_k$ if and only if $z_i > z_k$, and
-$p_i = p_k$ if and only if $z_i = z_k$. Order and ties are preserved.
+$p_i = p_k$ if and only if $z_i = z_k$. Order and ties are preserved. In floating point the softmax can still
+round two distinct logits to the same probability, so the code takes the argmax of the logits, the same index
+in exact arithmetic.
 
 For the data of Part 1 and the query $q_1 = (2, 1)$ with $\lVert q_1 \rVert^2 = 5$:
 
@@ -265,13 +268,13 @@ def softmax(logits: np.ndarray) -> np.ndarray:
 def predict_1nn_affine(X_train: np.ndarray, y_train: np.ndarray,
                        X_query: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Forward pass. Returns (probs, labels): probs[j] = softmax(logits[j]), shape (m, n),
-    and labels[j] = y_train[argmax(probs[j])], shape (m,)."""
+    and labels[j] = y_train[argmax(logits[j])], shape (m,): the index of the largest probability."""
     W, b = affine_layer(X_train)
     logits = X_query @ W + b  # (m, d) @ (d, n) + (n,) => (m, n)
     probs = softmax(logits)  # (m, n)
-    indices = np.argmax(probs, axis=1)  # (m,)
-    # warning: softmax can turn two distinct logits into a tie: softmax([[-1e-17, 0.]]) is [[0.5, 0.5]],
-    # and the argmax moves from 1 to 0; np.argmax(logits, axis=1) avoids this
+    # warning: the argmax of the logits, not of probs: softmax keeps their order, but rounding can turn two
+    # distinct logits into a tie, softmax([[-1e-17, 0.]]) is [[0.5, 0.5]], and the argmax would move from 1 to 0
+    indices = np.argmax(logits, axis=1)  # (m,)
 
     return probs, y_train[indices]
 ```
@@ -398,11 +401,13 @@ predict_1nn_l1(big_train, np.arange(500), big_query, block=8)
 assert tracemalloc.get_traced_memory()[1] < 4e6
 tracemalloc.stop()
 
-# Softmax: large logits stay finite (1D and 2D); two distinct logits can become a tie
+# Softmax: large logits stay finite (1D and 2D); two distinct logits can become a tie, the labels must not
 assert np.allclose(softmax(np.array([1872., 1873.])), [0.26894142, 0.73105858])
 assert np.allclose(softmax(np.array([[1872., 1873.]])), [[0.26894142, 0.73105858]])
 tiny = np.array([[-1e-17, 0.0]])
 assert np.argmax(tiny, axis=1)[0] == 1 and softmax(tiny).tolist() == [[0.5, 0.5]]
+X_tie, y_tie, origin = np.array([[1e-9, 0.0], [0.0, 0.0]]), np.array([5, 7]), np.array([[0.0, 0.0]])
+assert predict_1nn_affine(X_tie, y_tie, origin)[1].tolist() == predict_1nn(X_tie, y_tie, origin).tolist() == [7]
 
 # Follow-up: the soft vote disagrees with 1-NN. The nearest point has class 0, class 1 gets 0.64 of the vote
 X1, y1 = np.array([[0.0], [1.1], [1.1]]), np.array([0, 1, 1])
