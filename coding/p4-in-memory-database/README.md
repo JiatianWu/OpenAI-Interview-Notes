@@ -413,8 +413,8 @@ A `"="` served by a `"hash"` index costs $O(1)$ average plus $O(k)$ for the $k$ 
 $O(n)$; a range served by a `"sorted"` index costs $O(\log n)$ plus $O(k \log k)$ to gather and re-sort
 the matches. On a table of 20,000 rows, an indexed equality lookup measured more than three orders of
 magnitude faster than a full scan, and an indexed range lookup that matches 100 rows about two orders
-of magnitude faster; an `insert` into the table with both indexes measured several times slower than
-into the table without them.
+of magnitude faster; an `insert` into the table with both indexes measured roughly an order of magnitude
+slower than into the table without them.
 
 ### Follow-ups
 

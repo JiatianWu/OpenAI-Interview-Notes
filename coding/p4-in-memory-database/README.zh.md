@@ -541,7 +541,7 @@ class Database:
         return [{col: row[col] for col in columns} for row in rows]  # warning: project after filter and sort
 ```
 
-用 `"hash"` 索引处理 `"="` 条件，平均代价为 $O(1) + O(k)$（$`k`$ 为匹配行数），而非全表扫描的 $O(n)$；用 `"sorted"` 索引处理范围查询，代价为 $O(\log n) + O(k \log k)$（二分定位加恢复插入顺序）。在 20,000 行的表上实测：带哈希索引的等值查询比全表扫描快三个数量级以上；匹配 100 行的范围查询走有序索引快约两个数量级；同时维护两个索引时，`insert` 耗时比无索引表慢数倍。
+用 `"hash"` 索引处理 `"="` 条件，平均代价为 $O(1) + O(k)$（$`k`$ 为匹配行数），而非全表扫描的 $O(n)$；用 `"sorted"` 索引处理范围查询，代价为 $O(\log n) + O(k \log k)$（二分定位加恢复插入顺序）。在 20,000 行的表上实测：带哈希索引的等值查询比全表扫描快三个数量级以上；匹配 100 行的范围查询走有序索引快约两个数量级；同时维护两个索引时，`insert` 比无索引表慢一个数量级左右。
 
 <details>
 <summary>English Original</summary>
@@ -562,8 +562,8 @@ A `"="` served by a `"hash"` index costs $O(1)$ average plus $O(k)$ for the $k$ 
 $O(n)$; a range served by a `"sorted"` index costs $O(\log n)$ plus $O(k \log k)$ to gather and re-sort
 the matches. On a table of 20,000 rows, an indexed equality lookup measured more than three orders of
 magnitude faster than a full scan, and an indexed range lookup that matches 100 rows about two orders
-of magnitude faster; an `insert` into the table with both indexes measured several times slower than
-into the table without them.
+of magnitude faster; an `insert` into the table with both indexes measured roughly an order of magnitude
+slower than into the table without them.
 
 </details>
 
