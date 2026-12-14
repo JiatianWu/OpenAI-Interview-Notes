@@ -111,6 +111,8 @@ price is recursion depth: three Python frames per cell of the longest chain, so 
 cells exhausts the default limit of 1000.
 
 ```python
+from __future__ import annotations  # warning: keeps set[str] from naming the class's set() method
+
 import re
 
 
@@ -217,6 +219,8 @@ wrong for a cell that already existed. Once accepted, `affected` is recomputed i
 a diamond-shaped dependency is visited once, not once per path into it.
 
 ```python
+from __future__ import annotations  # warning: keeps set[str] from naming the class's set() method
+
 from collections import deque
 
 

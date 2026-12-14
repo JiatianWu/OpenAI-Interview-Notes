@@ -166,6 +166,8 @@ only once it is actually read (assumed immediately, in both `set` and `get`).
 **递归求值与判环**：`get` 递归展开引用图，用 `visiting` 集合记录当前递归栈路径以捕捉回边（与有向图 DFS 判环思路完全相同）。由于 Part 1 不维护反向依赖图，跨 `get` 调用持久化缓存会在任意上游单元格被重新 `set` 后立刻失效；而仅在单次 `get` 调用内生效的局部 `memo` 无需缓存失效逻辑，且能保证共享子单元格每次调用只算一次，对 $N$ 个单元格达到 $O(N)$ 时间复杂度。其代价是递归深度：最长依赖链上每个单元格约占 3 层 Python 栈帧，因此约 330 个单元格的长链就会触及默认的 1000 层递归上限。
 
 ```python
+from __future__ import annotations  # warning: keeps set[str] from naming the class's set() method
+
 import re
 
 
@@ -281,6 +283,8 @@ cells exhausts the default limit of 1000.
 在修改任何状态*之前*，从 `name` 沿 `dependents` 遍历一次即可同时完成两件事：一是判环（检查 `refs` 与可达集合是否有交集），二是收集所有受影响的单元格 `affected`（因为下游集合不受本次修改的入边影响）。由于校验先于写入，拒绝成环写入时直接抛异常即可，无需回滚——相比“先改再判环回滚”要小心恢复旧公式（而非简单清空），这种写法更不易出错。通过校验后，用 Kahn 算法对 `affected` 子图做拓扑排序并依次重算，保证菱形依赖中的每个节点恰好只重算一次。
 
 ```python
+from __future__ import annotations  # warning: keeps set[str] from naming the class's set() method
+
 from collections import deque
 
 
