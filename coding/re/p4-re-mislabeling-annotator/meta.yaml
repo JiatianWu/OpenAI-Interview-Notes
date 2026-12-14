@@ -1,0 +1,14 @@
+title: Ranking Annotators by Label Quality
+title_zh: 按标注质量给标注者排名
+summary: Clean a messy pandas table of text labels (stray whitespace, letter case, blank and repeated submissions), rank the annotators by a smoothed mismatch rate against the trusted labels of some items, then rank them with no trusted label at all by their disagreement with the most common label among their peers.
+summary_zh: 清洗 pandas 表里杂乱的文本标签（多余空白、大小写、空白提交和重复提交），对照部分样本的可信标签，按平滑后的不一致率给标注者排名；再在完全没有可信标签时，按与同伴最常见标签的不一致给标注者排名。
+category: coding
+kind: ML data analysis · pandas
+kind_zh: ML 数据分析 · pandas
+roles: [MLE, RE]
+topics: [pandas, data-cleaning, groupby, label-noise, ranking]
+difficulty: medium
+frequency: rare
+stage: [onsite]
+format: 2 parts
+order: 62

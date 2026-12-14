@@ -1,0 +1,14 @@
+title: Notification Send Limiter
+title_zh: 通知发送限流器
+summary: A notification service with a daily cap per user and a cap per user and promotion, built up in four parts - the two fixed limits over a rolling day, a configurable list of limits, the earliest time a refused notification could go out, and withdrawing a sent notification in constant time per limit.
+summary_zh: 分四步实现一个带限额的通知服务：先是滚动一天内每个用户的上限和每个推广的上限，再把限额改成可配置的列表，然后算出被拒绝的通知最早什么时候能发出，最后支持撤回已发出的通知，每个限额只花常数时间。
+category: coding
+kind: Coding
+kind_zh: 编程
+roles: [SWE]
+topics: [sliding-window, rate-limiting, hash-table, data-structure]
+difficulty: medium
+frequency: medium
+stage: [phone-screen]
+format: 4 parts
+order: 66

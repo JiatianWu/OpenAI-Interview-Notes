@@ -1,0 +1,770 @@
+# Rectangle Coverage Counts
+
+[English](README.md) · [中文](README.zh.md)
+
+<!-- meta:begin -->
+| Type | Priority | Difficulty | Roles | Topics | Format | Round |
+| --- | --- | --- | --- | --- | --- | --- |
+| Coding | ★★★★☆ | Medium | SWE · RE | data-structure, hash-map, grid, undo | 5 parts | Phone screen · Onsite |
+<!-- meta:end -->
+
+## Problem
+
+A *grid* has `rows` × `cols` cells. Cell `(r, c)` lies in row `r` and column `c`, with `0 <= r < rows` and
+`0 <= c < cols`. A *rectangle* is given by four integers `(r1, c1, r2, c2)` and covers the cells `(r, c)` with
+`r1 <= r < r2` and `c1 <= c < c2`: rows `r1` to `r2 - 1` and columns `c1` to `c2 - 1`, the cells of the NumPy
+slice `a[r1:r2, c1:c2]`. It is *valid* when `0 <= r1 < r2 <= rows` and `0 <= c1 < c2 <= cols`, so it lies inside
+the grid and covers at least one cell. Its *area* is the number of cells it covers, `(r2 - r1) * (c2 - c1)`.
+
+Every rectangle on the grid is named by an *id*, a string chosen by the caller. An id names at most one rectangle,
+and ids are compared exactly, so `"a"` and `"A"` are two ids. Rectangles may overlap. The *coverage* of a cell is
+the number of rectangles on the grid that cover it. Queries far outnumber updates: in every part `count` takes
+$O(1)$ time, whatever the number and the size of the rectangles, while a call that changes the grid may take time
+proportional to the area it changes. Build the grid in five parts, each extending the same `CoverageGrid` class.
+
+### Part 1 — Add and count
+
+`add` puts a rectangle on the grid under an id. In this part every id passed to `add` is new: no rectangle on the
+grid has it yet. `add` may take time proportional to the area of the rectangle; `count` returns the coverage of a
+cell in $O(1)$ time.
+
+```py
+class CoverageGrid:
+    def __init__(self, rows: int, cols: int) -> None:
+        """An empty grid of rows x cols cells. Raises ValueError unless rows >= 1 and cols >= 1."""
+
+    def add(self, rect_id: str, r1: int, c1: int, r2: int, c2: int) -> None:
+        """Puts the rectangle (r1, c1, r2, c2) on the grid under rect_id, which is not on the grid yet.
+        O(area). Raises ValueError if the rectangle is not valid; the grid is unchanged then."""
+
+    def get(self, rect_id: str) -> tuple[int, int, int, int] | None:
+        """The rectangle (r1, c1, r2, c2) named rect_id, or None if no rectangle on the grid has this id."""
+
+    def count(self, r: int, c: int) -> int:
+        """The coverage of cell (r, c): how many rectangles on the grid cover it. O(1).
+        Raises ValueError if (r, c) is not a cell of the grid."""
+```
+
+For example:
+
+```text
+g = CoverageGrid(5, 4)
+g.add("red", 0, 1, 3, 3)       # rows 0-2, columns 1-2
+g.add("blue", 2, 0, 5, 2)      # rows 2-4, columns 0-1
+# coverage now:
+#          c=0 c=1 c=2 c=3
+#   r=0     0   1   1   0
+#   r=1     0   1   1   0
+#   r=2     1   2   1   0
+#   r=3     1   1   0   0
+#   r=4     1   1   0   0
+g.count(2, 1)                  # 2
+g.count(3, 2)                  # 0 -- "red" stops at row 2, "blue" at column 1
+g.count(4, 1)                  # 1 -- the last cell of "blue"
+g.get("red")                   # (0, 1, 3, 3)
+g.get("green")                 # None
+g.count(5, 0)                  # ValueError -- there is no row 5
+g.add("green", 1, 3, 4, 3)     # ValueError -- c1 == c2, no cell covered
+```
+
+### Part 2 — Replace
+
+From this part on, `add` may also name an id that is already on the grid. Such a call *replaces* the rectangle of
+that id: the coverage of every cell of the old rectangle goes down by one, that of every cell of the new rectangle
+goes up by one, and from then on `get` returns the new rectangle. `add` takes time proportional to the area of the
+old rectangle plus the area of the new one. If the new rectangle is not valid, `add` raises `ValueError` and the
+old rectangle stays as it was.
+
+```py
+def add(self, rect_id: str, r1: int, c1: int, r2: int, c2: int) -> None:
+    """Puts the rectangle (r1, c1, r2, c2) on the grid under rect_id, replacing the rectangle rect_id
+    named before, if any. O(area of the old and the new rectangle). Raises ValueError if the new
+    rectangle is not valid; the grid is unchanged then."""
+```
+
+For example, continuing the grid above:
+
+```text
+g.add("red", 1, 0, 3, 4)       # "red" now covers rows 1-2, columns 0-3
+g.count(0, 1)                  # 0 -- the old "red" covers nothing any more
+g.count(2, 0)                  # 2 -- the new "red" and "blue"
+g.get("red")                   # (1, 0, 3, 4)
+g.add("red", 3, 2, 6, 4)       # ValueError -- r2 = 6 > rows; "red" keeps (1, 0, 3, 4)
+g.count(1, 3)                  # 1
+```
+
+### Part 3 — Remove
+
+`remove` takes a rectangle off the grid by its id, in time proportional to its area. The id is free afterwards,
+and a later `add` with it puts a new rectangle on the grid.
+
+```py
+def remove(self, rect_id: str) -> None:
+    """Takes the rectangle named rect_id off the grid. O(area). Raises KeyError if no rectangle on the
+    grid has this id; the grid is unchanged then."""
+```
+
+For example, continuing the grid above:
+
+```text
+g.remove("blue")
+g.count(2, 0)                  # 1 -- only "red" is left there
+g.remove("blue")               # KeyError -- no rectangle has the id "blue" now
+g.add("blue", 4, 3, 5, 4)      # a free id can be used again
+g.count(4, 3)                  # 1
+```
+
+### Part 4 — Undo
+
+The grid keeps a *history* of the calls that changed it. A call is a *change*, and is pushed onto the history,
+when it alters the mapping from ids to rectangles. A call that raises leaves that mapping as it was, and so do
+an `add` that gives an id the very rectangle it names already and, from Part 5 on, a `remove_all_at` at a cell
+that no rectangle covers: none of these is a change. Every other `add`, `remove` and `remove_all_at` is one.
+
+`undo` pops the latest change off the history and restores the mapping from just before that change. Each id
+then names what it named at that point, a rectangle or nothing, which gives a replaced id its earlier rectangle
+again and every cell its earlier coverage. Successive calls of `undo` therefore revert the changes in the reverse
+of the order in which they were made. An `undo` is never recorded in the history, so there is nothing that could
+revert it. Its cost is proportional to the area of the rectangles that the reverted change put on or took off
+the grid.
+
+```py
+def undo(self) -> bool:
+    """Pops the latest change off the history and reverts it, returning True; returns False and does
+    nothing if the history is empty. O(area of the rectangles that change put on or took off the grid)."""
+```
+
+For example, on a new grid:
+
+```text
+g = CoverageGrid(3, 3)
+g.add("p", 0, 0, 3, 3)     # change 1
+g.add("q", 0, 0, 1, 1)     # change 2: count(0, 0) == 2
+g.add("p", 1, 1, 2, 2)     # change 3, a replacement: count(2, 2) == 0
+g.remove("q")              # change 4: count(0, 0) == 0
+g.add("p", 1, 1, 2, 2)     # not a change: "p" names this rectangle already
+g.remove("q")              # KeyError, not a change
+g.undo()                   # True  -- reverts change 4: "q" is back, count(0, 0) == 1
+g.undo()                   # True  -- reverts change 3: "p" is (0, 0, 3, 3) again, count(2, 2) == 1
+g.undo()                   # True  -- reverts change 2: "q" is gone, count(0, 0) == 1
+g.undo()                   # True  -- reverts change 1: the grid is empty
+g.undo()                   # False -- nothing left to revert
+```
+
+### Part 5 — Remove everything at a cell
+
+`remove_all_at` takes every rectangle that covers a given cell off the grid in one change and returns their ids in
+sorted order. A single `undo` reverts the whole call: every removed id names its rectangle again. A cell that no
+rectangle covers gives an empty list, and the call is not a change. The cost must not depend on the rectangles
+that do not cover the cell: for $k$ removed rectangles of total area $A$ the call takes $O(A + k \log k)$ time,
+the $k \log k$ for sorting the ids. `count` stays $O(1)$, and `add` and `remove` keep their cost.
+
+```py
+def remove_all_at(self, r: int, c: int) -> list[str]:
+    """Takes every rectangle that covers cell (r, c) off the grid as one change and returns their ids,
+    sorted; returns [] (grid unchanged, not a change) if none covers it. O(A + k log k) for k removed
+    rectangles of total area A. Raises ValueError if (r, c) is not a cell of the grid."""
+```
+
+For example, on a new grid:
+
+```text
+g = CoverageGrid(5, 4)
+g.add("red", 0, 1, 3, 3)
+g.add("blue", 2, 0, 5, 2)
+g.add("green", 4, 0, 5, 4)      # the whole bottom row
+g.remove_all_at(2, 1)           # ["blue", "red"] -- both cover (2, 1), "green" does not
+g.count(4, 1)                   # 1 -- only "green" is left
+g.remove_all_at(0, 0)           # [] -- nothing covers (0, 0): not a change
+g.undo()                        # True -- a single undo restores "red" and "blue" together
+g.count(2, 1), g.count(4, 1)    # (2, 2)
+g.undo()                        # True -- reverts the add of "green"
+g.remove_all_at(5, 0)           # ValueError -- (5, 0) is not a cell
+```
+
+## Reference solution
+
+<details>
+<summary>Show the reference solution</summary>
+
+Worth confirming up front: the mix of reads and writes, because it decides the design (here reads dominate, so
+`count` is $O(1)$ and every write pays per cell; the first follow-up takes the other side), and what one undo step
+is (here a replacement is a single step whose undo restores the replaced rectangle, and a call that changes
+nothing is no step).
+
+### Part 1
+
+`count` may not look at the rectangles, so the answer has to be waiting in the cell: a table `counts` of `rows` ×
+`cols` integers, `counts[r][c]` being the coverage of cell `(r, c)`. `add` adds 1 to every cell of the rectangle,
+as many steps as its area, and `count` reads one entry. A dict from id to rectangle serves `get` and, from Part 2
+on, tells which cells an id covers. Memory is one integer per cell plus one entry per rectangle. With NumPy the
+table is an integer array and `add` is the slice update `counts[r1:r2, c1:c2] += 1`, still proportional to the
+area but vectorised.
+
+```python
+class CoverageGrid:
+    # count may not look at the rectangles, so every cell stores its coverage
+    # and add pays for it: +1 on each cell of the rectangle, O(area)
+
+    def __init__(self, rows: int, cols: int) -> None:
+        """An empty grid of rows x cols cells. Raises ValueError unless rows >= 1 and cols >= 1."""
+        if rows < 1 or cols < 1:
+            raise ValueError("the grid needs at least one cell")
+        self.rows, self.cols = rows, cols
+        self._counts = [[0] * cols for _ in range(rows)]  # warning: not [[0] * cols] * rows, one row repeated
+        self._rects: dict[str, tuple[int, int, int, int]] = {}  # id -> (r1, c1, r2, c2)
+
+    def add(self, rect_id: str, r1: int, c1: int, r2: int, c2: int) -> None:
+        """Puts the rectangle (r1, c1, r2, c2) on the grid under rect_id, which is not on the grid yet.
+        O(area). Raises ValueError if the rectangle is not valid; the grid is unchanged then."""
+        if not (0 <= r1 < r2 <= self.rows and 0 <= c1 < c2 <= self.cols):
+            raise ValueError(f"invalid rectangle {(r1, c1, r2, c2)}")
+        self._rects[rect_id] = (r1, c1, r2, c2)
+        for r in range(r1, r2):
+            row = self._counts[r]
+            for c in range(c1, c2):
+                row[c] += 1
+
+    def get(self, rect_id: str) -> tuple[int, int, int, int] | None:
+        """The rectangle (r1, c1, r2, c2) named rect_id, or None if no rectangle on the grid has this id."""
+        return self._rects.get(rect_id)
+
+    def count(self, r: int, c: int) -> int:
+        """The coverage of cell (r, c): how many rectangles on the grid cover it. O(1).
+        Raises ValueError if (r, c) is not a cell of the grid."""
+        if not (0 <= r < self.rows and 0 <= c < self.cols):  # warning: else a negative r or c reads the far end
+            raise ValueError(f"cell {(r, c)} is outside the grid")
+        return self._counts[r][c]
+```
+
+### Part 2
+
+A replacement is a removal of the old rectangle followed by an add of the new one: −1 on every old cell, +1 on
+every new cell. A cell inside both gets −1 and +1 and keeps its coverage, as it should, so overlapping rectangles
+need no special case. Both loops become one function, `_paint(rect, delta)`. The validity check comes before
+anything changes, so a `ValueError` leaves the old rectangle in place. The cost is the old area plus the new area.
+
+```python
+class CoverageGrid:
+    # a replacement takes the old rectangle off (-1 on its cells) and puts the new one on (+1 on its cells)
+    # a cell inside both gets -1 and +1, so its coverage stays as it was
+
+    def __init__(self, rows: int, cols: int) -> None:
+        """An empty grid of rows x cols cells. Raises ValueError unless rows >= 1 and cols >= 1."""
+        if rows < 1 or cols < 1:
+            raise ValueError("the grid needs at least one cell")
+        self.rows, self.cols = rows, cols
+        self._counts = [[0] * cols for _ in range(rows)]  # warning: not [[0] * cols] * rows, one row repeated
+        self._rects: dict[str, tuple[int, int, int, int]] = {}  # id -> (r1, c1, r2, c2)
+
+    def _paint(self, rect: tuple[int, int, int, int], delta: int) -> None:
+        r1, c1, r2, c2 = rect
+        for r in range(r1, r2):
+            row = self._counts[r]
+            for c in range(c1, c2):
+                row[c] += delta
+
+    def add(self, rect_id: str, r1: int, c1: int, r2: int, c2: int) -> None:
+        """Puts the rectangle (r1, c1, r2, c2) on the grid under rect_id, replacing the rectangle rect_id
+        named before, if any. O(area of the old and the new rectangle). Raises ValueError if the new
+        rectangle is not valid; the grid is unchanged then."""
+        # warning: validate before the old rectangle comes off, or a bad replacement loses it
+        if not (0 <= r1 < r2 <= self.rows and 0 <= c1 < c2 <= self.cols):
+            raise ValueError(f"invalid rectangle {(r1, c1, r2, c2)}")
+        old = self._rects.get(rect_id)
+        if old is not None:
+            self._paint(old, -1)
+        self._rects[rect_id] = (r1, c1, r2, c2)
+        self._paint((r1, c1, r2, c2), 1)
+
+    def get(self, rect_id: str) -> tuple[int, int, int, int] | None:
+        """The rectangle (r1, c1, r2, c2) named rect_id, or None if no rectangle on the grid has this id."""
+        return self._rects.get(rect_id)
+
+    def count(self, r: int, c: int) -> int:
+        """The coverage of cell (r, c): how many rectangles on the grid cover it. O(1).
+        Raises ValueError if (r, c) is not a cell of the grid."""
+        if not (0 <= r < self.rows and 0 <= c < self.cols):  # warning: else a negative r or c reads the far end
+            raise ValueError(f"cell {(r, c)} is outside the grid")
+        return self._counts[r][c]
+```
+
+### Part 3
+
+`remove` is the first half of a replacement. Since `add`, a replacement and `remove` all make an id name a new
+rectangle or nothing, one function `_set(rect_id, rect)` does all three, with `None` for nothing. `remove` checks
+that the id is on the grid before it calls `_set`, so a `KeyError` leaves the grid unchanged. From now on `_set`
+is the only place that changes the grid, which Part 4 relies on.
+
+```python
+class CoverageGrid:
+    # add, a replacement and remove all make an id name a new rectangle or nothing, so one function _set
+    # does all three: the old rectangle comes off (-1 on its cells) and the new one goes on (+1)
+
+    def __init__(self, rows: int, cols: int) -> None:
+        """An empty grid of rows x cols cells. Raises ValueError unless rows >= 1 and cols >= 1."""
+        if rows < 1 or cols < 1:
+            raise ValueError("the grid needs at least one cell")
+        self.rows, self.cols = rows, cols
+        self._counts = [[0] * cols for _ in range(rows)]  # warning: not [[0] * cols] * rows, one row repeated
+        self._rects: dict[str, tuple[int, int, int, int]] = {}  # id -> (r1, c1, r2, c2)
+
+    def _paint(self, rect: tuple[int, int, int, int], delta: int) -> None:
+        r1, c1, r2, c2 = rect
+        for r in range(r1, r2):
+            row = self._counts[r]
+            for c in range(c1, c2):
+                row[c] += delta
+
+    def _set(self, rect_id: str, rect: tuple[int, int, int, int] | None) -> None:
+        # afterwards rect_id names rect, or nothing if rect is None
+        old = self._rects.pop(rect_id, None)
+        if old is not None:
+            self._paint(old, -1)
+        if rect is not None:
+            self._rects[rect_id] = rect
+            self._paint(rect, 1)
+
+    def add(self, rect_id: str, r1: int, c1: int, r2: int, c2: int) -> None:
+        """Puts the rectangle (r1, c1, r2, c2) on the grid under rect_id, replacing the rectangle rect_id
+        named before, if any. O(area of the old and the new rectangle). Raises ValueError if the new
+        rectangle is not valid; the grid is unchanged then."""
+        if not (0 <= r1 < r2 <= self.rows and 0 <= c1 < c2 <= self.cols):
+            raise ValueError(f"invalid rectangle {(r1, c1, r2, c2)}")
+        self._set(rect_id, (r1, c1, r2, c2))
+
+    def get(self, rect_id: str) -> tuple[int, int, int, int] | None:
+        """The rectangle (r1, c1, r2, c2) named rect_id, or None if no rectangle on the grid has this id."""
+        return self._rects.get(rect_id)
+
+    def count(self, r: int, c: int) -> int:
+        """The coverage of cell (r, c): how many rectangles on the grid cover it. O(1).
+        Raises ValueError if (r, c) is not a cell of the grid."""
+        if not (0 <= r < self.rows and 0 <= c < self.cols):  # warning: else a negative r or c reads the far end
+            raise ValueError(f"cell {(r, c)} is outside the grid")
+        return self._counts[r][c]
+
+    def remove(self, rect_id: str) -> None:
+        """Takes the rectangle named rect_id off the grid. O(area). Raises KeyError if no rectangle on the
+        grid has this id; the grid is unchanged then."""
+        if rect_id not in self._rects:
+            raise KeyError(rect_id)
+        self._set(rect_id, None)
+```
+
+### Part 4
+
+A change touches one id, or a few in Part 5, so undo needs no copy of the grid, which would cost `rows` × `cols`
+per change. It is enough to note, for each id a change touches, the rectangle that id named before (`None` if it
+named none): handing these pairs back to `_set` restores the grid exactly, coverage included, because `_set` is
+the only place that changes it. `_commit(edits)` takes the note, applies the edits through `_set` and pushes the
+note onto `_history`. `undo` pops the newest note and hands it to `_set` directly, so an undo is never recorded
+and there is nothing to redo. A replacement needs no code of its own: its note holds the old rectangle, which its
+undo puts back. An `add` of the same rectangle under the same id returns before `_commit`, so it leaves no note.
+An undo costs what the change cost, and the history holds one small tuple per change.
+
+```python
+class CoverageGrid:
+    # a change touches a few ids, so undo needs no copy of the grid: for each id the change touched we note
+    # the rectangle it named before (None for nothing), and undo hands these pairs back to _set
+    # _set stays the only place that changes the grid, so the counts follow by themselves
+
+    def __init__(self, rows: int, cols: int) -> None:
+        """An empty grid of rows x cols cells. Raises ValueError unless rows >= 1 and cols >= 1."""
+        if rows < 1 or cols < 1:
+            raise ValueError("the grid needs at least one cell")
+        self.rows, self.cols = rows, cols
+        self._counts = [[0] * cols for _ in range(rows)]  # warning: not [[0] * cols] * rows, one row repeated
+        self._rects: dict[str, tuple[int, int, int, int]] = {}  # id -> (r1, c1, r2, c2)
+        self._history: list[tuple] = []  # one entry per change: ((id, rectangle before or None), ...)
+
+    def _paint(self, rect: tuple[int, int, int, int], delta: int) -> None:
+        r1, c1, r2, c2 = rect
+        for r in range(r1, r2):
+            row = self._counts[r]
+            for c in range(c1, c2):
+                row[c] += delta
+
+    def _set(self, rect_id: str, rect: tuple[int, int, int, int] | None) -> None:
+        # afterwards rect_id names rect, or nothing if rect is None
+        old = self._rects.pop(rect_id, None)
+        if old is not None:
+            self._paint(old, -1)
+        if rect is not None:
+            self._rects[rect_id] = rect
+            self._paint(rect, 1)
+
+    def _commit(self, edits: list[tuple[str, tuple[int, int, int, int] | None]]) -> None:
+        # first we note what every edited id names now, then we apply the edits, then we record the note
+        before = tuple((rect_id, self._rects.get(rect_id)) for rect_id, _ in edits)
+        for rect_id, rect in edits:
+            self._set(rect_id, rect)
+        self._history.append(before)
+
+    def add(self, rect_id: str, r1: int, c1: int, r2: int, c2: int) -> None:
+        """Puts the rectangle (r1, c1, r2, c2) on the grid under rect_id, replacing the rectangle rect_id
+        named before, if any. O(area of the old and the new rectangle). Raises ValueError if the new
+        rectangle is not valid; the grid is unchanged then."""
+        if not (0 <= r1 < r2 <= self.rows and 0 <= c1 < c2 <= self.cols):
+            raise ValueError(f"invalid rectangle {(r1, c1, r2, c2)}")
+        if self._rects.get(rect_id) == (r1, c1, r2, c2):
+            return  # warning: the same rectangle again changes nothing, so it must not use up an undo
+        self._commit([(rect_id, (r1, c1, r2, c2))])
+
+    def get(self, rect_id: str) -> tuple[int, int, int, int] | None:
+        """The rectangle (r1, c1, r2, c2) named rect_id, or None if no rectangle on the grid has this id."""
+        return self._rects.get(rect_id)
+
+    def count(self, r: int, c: int) -> int:
+        """The coverage of cell (r, c): how many rectangles on the grid cover it. O(1).
+        Raises ValueError if (r, c) is not a cell of the grid."""
+        if not (0 <= r < self.rows and 0 <= c < self.cols):  # warning: else a negative r or c reads the far end
+            raise ValueError(f"cell {(r, c)} is outside the grid")
+        return self._counts[r][c]
+
+    def remove(self, rect_id: str) -> None:
+        """Takes the rectangle named rect_id off the grid. O(area). Raises KeyError if no rectangle on the
+        grid has this id; the grid is unchanged then."""
+        if rect_id not in self._rects:
+            raise KeyError(rect_id)
+        self._commit([(rect_id, None)])
+
+    def undo(self) -> bool:
+        """Pops the latest change off the history and reverts it, returning True; returns False and does
+        nothing if the history is empty. O(area of the rectangles that change put on or took off the grid)."""
+        if not self._history:
+            return False
+        for rect_id, rect in self._history.pop():
+            self._set(rect_id, rect)  # warning: _set, not _commit, or the undo would be recorded as a change
+        return True
+```
+
+### Part 5
+
+The counts say how many rectangles cover a cell but not which ones, so with the data of Part 4 `remove_all_at`
+would scan all $n$ rectangles: $O(n)$ even when one rectangle, or none, covers the cell. So each cell keeps the
+set of ids that cover it instead of their number. `count` is the size of that set, still $O(1)$, and painting adds
+or discards an id where it added or subtracted 1, still $O(1)$ per cell. Only `_paint` and `count` change;
+`_set`, `_commit` and `undo` are those of Part 4. `remove_all_at` copies the set of the cell into a sorted list
+and commits one change with an edit `(id, None)` for each of its $k$ ids, which costs $O(A + k \log k)$. One undo
+hands all $k$ noted pairs back to `_set` and needs no code of its own. The sets live in a dict keyed by cell, and
+a set that becomes empty is dropped, so memory follows the total area of the rectangles on the grid instead of
+`rows` × `cols`.
+
+```python
+class CoverageGrid:
+    # a count says how many rectangles cover a cell, not which ones, and scanning all of them is O(n)
+    # so each cell keeps the set of ids covering it: count is the size of the set, still O(1),
+    # and _paint adds or discards an id where it added +1 or -1, still O(1) per cell
+    # _set, _commit and undo do not change, and one change that removes k ids is undone in one step
+
+    def __init__(self, rows: int, cols: int) -> None:
+        """An empty grid of rows x cols cells. Raises ValueError unless rows >= 1 and cols >= 1."""
+        if rows < 1 or cols < 1:
+            raise ValueError("the grid needs at least one cell")
+        self.rows, self.cols = rows, cols
+        self._cover: dict[tuple[int, int], set[str]] = {}  # (r, c) -> ids covering it; no empty sets
+        self._rects: dict[str, tuple[int, int, int, int]] = {}  # id -> (r1, c1, r2, c2)
+        self._history: list[tuple] = []  # one entry per change: ((id, rectangle before or None), ...)
+
+    def _check_cell(self, r: int, c: int) -> None:
+        if not (0 <= r < self.rows and 0 <= c < self.cols):  # warning: a cell off the grid is an error, not 0
+            raise ValueError(f"cell {(r, c)} is outside the grid")
+
+    def _paint(self, rect_id: str, rect: tuple[int, int, int, int], covered: bool) -> None:
+        r1, c1, r2, c2 = rect
+        for r in range(r1, r2):
+            for c in range(c1, c2):
+                if covered:
+                    self._cover.setdefault((r, c), set()).add(rect_id)
+                else:
+                    ids = self._cover[(r, c)]
+                    ids.discard(rect_id)
+                    if not ids:
+                        del self._cover[(r, c)]  # so memory follows the area on the grid, not rows * cols
+
+    def _set(self, rect_id: str, rect: tuple[int, int, int, int] | None) -> None:
+        # afterwards rect_id names rect, or nothing if rect is None
+        old = self._rects.pop(rect_id, None)
+        if old is not None:
+            self._paint(rect_id, old, False)
+        if rect is not None:
+            self._rects[rect_id] = rect
+            self._paint(rect_id, rect, True)
+
+    def _commit(self, edits: list[tuple[str, tuple[int, int, int, int] | None]]) -> None:
+        # first we note what every edited id names now, then we apply the edits, then we record the note
+        before = tuple((rect_id, self._rects.get(rect_id)) for rect_id, _ in edits)
+        for rect_id, rect in edits:
+            self._set(rect_id, rect)
+        self._history.append(before)
+
+    def add(self, rect_id: str, r1: int, c1: int, r2: int, c2: int) -> None:
+        """Puts the rectangle (r1, c1, r2, c2) on the grid under rect_id, replacing the rectangle rect_id
+        named before, if any. O(area of the old and the new rectangle). Raises ValueError if the new
+        rectangle is not valid; the grid is unchanged then."""
+        if not (0 <= r1 < r2 <= self.rows and 0 <= c1 < c2 <= self.cols):
+            raise ValueError(f"invalid rectangle {(r1, c1, r2, c2)}")
+        if self._rects.get(rect_id) == (r1, c1, r2, c2):
+            return  # warning: the same rectangle again changes nothing, so it must not use up an undo
+        self._commit([(rect_id, (r1, c1, r2, c2))])
+
+    def get(self, rect_id: str) -> tuple[int, int, int, int] | None:
+        """The rectangle (r1, c1, r2, c2) named rect_id, or None if no rectangle on the grid has this id."""
+        return self._rects.get(rect_id)
+
+    def count(self, r: int, c: int) -> int:
+        """The coverage of cell (r, c): how many rectangles on the grid cover it. O(1).
+        Raises ValueError if (r, c) is not a cell of the grid."""
+        self._check_cell(r, c)
+        return len(self._cover.get((r, c), ()))
+
+    def remove(self, rect_id: str) -> None:
+        """Takes the rectangle named rect_id off the grid. O(area). Raises KeyError if no rectangle on the
+        grid has this id; the grid is unchanged then."""
+        if rect_id not in self._rects:
+            raise KeyError(rect_id)
+        self._commit([(rect_id, None)])
+
+    def undo(self) -> bool:
+        """Pops the latest change off the history and reverts it, returning True; returns False and does
+        nothing if the history is empty. O(area of the rectangles that change put on or took off the grid)."""
+        if not self._history:
+            return False
+        for rect_id, rect in self._history.pop():
+            self._set(rect_id, rect)  # warning: _set, not _commit, or the undo would be recorded as a change
+        return True
+
+    def remove_all_at(self, r: int, c: int) -> list[str]:
+        """Takes every rectangle that covers cell (r, c) off the grid as one change and returns their ids,
+        sorted; returns [] (grid unchanged, not a change) if none covers it. O(A + k log k) for k removed
+        rectangles of total area A. Raises ValueError if (r, c) is not a cell of the grid."""
+        self._check_cell(r, c)
+        # warning: a sorted copy, a set iterates in no fixed order and removing the ids empties this very set
+        ids = sorted(self._cover.get((r, c), ()))
+        if ids:  # warning: no empty change, it would use up an undo that reverts nothing
+            self._commit([(rect_id, None) for rect_id in ids])
+        return ids
+```
+
+### Follow-ups
+
+- Far more writes than reads, or a grid too large for a table (say $10^9 \times 10^9$) that holds few rectangles:
+  the opposite trade-off. Keep only the dict from id to rectangle, so that `add`, a replacement and `remove` are
+  $O(1)$ hash-table operations, while `count` and `remove_all_at` check every rectangle in $O(n)$. Undo is unchanged.
+- Fast reads and fast writes at once: a 2D Fenwick tree over a difference array. A rectangle adds 1 at `(r1, c1)`
+  and `(r2, c2)` and subtracts 1 at `(r1, c2)` and `(r2, c1)`, and the coverage of a cell is the prefix sum up to
+  it, so both take $O(\log R \cdot \log C)$ on an $R \times C$ grid, whatever the area.
+- A replacement can touch only the cells whose coverage changes: those of the old rectangle outside the new one,
+  and the other way round, which is far less than both areas when a large rectangle moves by one cell.
+- Redo: before `undo` hands a note back to `_set`, it notes what those ids name now and pushes that onto a redo
+  stack; every new change clears the redo stack.
+- The number of covered cells, those with coverage at least 1, in $O(1)$: a counter that `_paint` updates when a
+  cell goes from 0 to 1 or from 1 to 0.
+- Stacking order instead of coverage, with ids issued by the board, removing the topmost rectangle at a cell and
+  removing a list of ids as one step: [Rectangle Board with Undo](../../p3-rectangle-board/README.md).
+
+<details>
+<summary>Checks (runnable)</summary>
+
+```python
+import random
+
+
+def attempt(fn, *args):
+    try:
+        return ("ok", fn(*args))
+    except (ValueError, KeyError) as exc:
+        return ("err", type(exc))
+
+
+def coverage(grid):
+    return [[grid.count(r, c) for c in range(grid.cols)] for r in range(grid.rows)]
+
+
+# Part 1: the example as written, then cells that must not wrap around, bad rectangles and bad sizes
+g = CoverageGrid(5, 4)
+g.add("red", 0, 1, 3, 3)
+g.add("blue", 2, 0, 5, 2)
+assert coverage(g) == [[0, 1, 1, 0],
+                       [0, 1, 1, 0],
+                       [1, 2, 1, 0],
+                       [1, 1, 0, 0],
+                       [1, 1, 0, 0]]
+assert g.count(2, 1) == 2 and g.count(3, 2) == 0 and g.count(4, 1) == 1
+assert g.get("red") == (0, 1, 3, 3) and g.get("green") is None
+assert attempt(g.count, 5, 0) == ("err", ValueError)
+assert attempt(g.add, "green", 1, 3, 4, 3) == ("err", ValueError)
+assert all(attempt(g.count, *cell) == ("err", ValueError) for cell in [(-1, 0), (0, -1), (0, 4), (-5, -4)])
+bad_rects = [(-1, 0, 1, 1), (0, 0, 6, 1), (0, 0, 1, 5), (3, 1, 2, 2), (0, 2, 1, 2)]
+assert all(attempt(g.add, "green", *rect) == ("err", ValueError) for rect in bad_rects)
+assert g.get("green") is None and coverage(g)[2] == [1, 2, 1, 0]
+assert attempt(CoverageGrid, 0, 3) == ("err", ValueError) and attempt(CoverageGrid, 3, 0) == ("err", ValueError)
+one = CoverageGrid(1, 1)
+one.add("x", 0, 0, 1, 1)
+assert one.count(0, 0) == 1 and one.get("x") == (0, 0, 1, 1)
+
+# Part 2: the example, on the same grid
+g.add("red", 1, 0, 3, 4)
+assert g.count(0, 1) == 0 and g.count(2, 0) == 2 and g.get("red") == (1, 0, 3, 4)
+assert attempt(g.add, "red", 3, 2, 6, 4) == ("err", ValueError) and g.get("red") == (1, 0, 3, 4)
+assert g.count(1, 3) == 1
+assert coverage(g) == [[0, 0, 0, 0],
+                       [1, 1, 1, 1],
+                       [2, 2, 1, 1],
+                       [1, 1, 0, 0],
+                       [1, 1, 0, 0]]
+
+# Part 3: the example, on the same grid
+g.remove("blue")
+assert g.count(2, 0) == 1 and attempt(g.remove, "blue") == ("err", KeyError)
+g.add("blue", 4, 3, 5, 4)
+assert g.count(4, 3) == 1
+
+# Part 4: the example as written
+g = CoverageGrid(3, 3)
+g.add("p", 0, 0, 3, 3)
+g.add("q", 0, 0, 1, 1)
+assert g.count(0, 0) == 2
+g.add("p", 1, 1, 2, 2)
+assert g.count(2, 2) == 0
+g.remove("q")
+assert g.count(0, 0) == 0
+g.add("p", 1, 1, 2, 2)                                    # the same rectangle again: not a change
+assert attempt(g.remove, "q") == ("err", KeyError)
+assert g.undo() and g.get("q") == (0, 0, 1, 1) and g.count(0, 0) == 1
+assert g.undo() and g.get("p") == (0, 0, 3, 3) and g.count(2, 2) == 1
+assert g.undo() and g.get("q") is None and g.count(0, 0) == 1
+assert g.undo() and g.get("p") is None and coverage(g) == [[0, 0, 0]] * 3
+assert g.undo() is False
+
+# Part 5: the example as written
+g = CoverageGrid(5, 4)
+g.add("red", 0, 1, 3, 3)
+g.add("blue", 2, 0, 5, 2)
+g.add("green", 4, 0, 5, 4)
+assert g.remove_all_at(2, 1) == ["blue", "red"] and g.count(4, 1) == 1
+assert g.remove_all_at(0, 0) == []
+assert g.undo() and (g.count(2, 1), g.count(4, 1)) == (2, 2)
+assert g.undo() and g.get("green") is None and g.count(4, 1) == 1
+assert attempt(g.remove_all_at, 5, 0) == ("err", ValueError)
+assert attempt(g.remove_all_at, -1, 2) == ("err", ValueError)
+
+# one undo restores the whole group, a replaced rectangle in its latest form; ids sort as strings
+g = CoverageGrid(2, 3)
+g.add("Q", 0, 0, 2, 3)
+g.add("d", 0, 2, 1, 3)
+g.add("d", 0, 1, 2, 2)
+g.add("P", 1, 1, 2, 3)
+assert g.remove_all_at(1, 1) == ["P", "Q", "d"] and coverage(g) == [[0, 0, 0], [0, 0, 0]]
+assert g.undo() and g.get("d") == (0, 1, 2, 2) and coverage(g) == [[1, 2, 1], [1, 3, 2]]
+assert g.undo() and g.get("P") is None                    # then the add of "P"
+assert g.undo() and g.get("d") == (0, 2, 1, 3)            # then the replacement
+
+
+class Model:
+    """From the statement alone: a dict id -> rectangle, a full copy of it per change, and every count
+    found by looking at the cells of every rectangle."""
+
+    def __init__(self, rows, cols):
+        self.rows, self.cols = rows, cols
+        self.rects, self.snaps = {}, []
+
+    def cells(self, rect):
+        r1, c1, r2, c2 = rect
+        return {(r, c) for r in range(r1, r2) for c in range(c1, c2)}
+
+    def change(self, rects):
+        if rects != self.rects:                           # a call that leaves the grid as it was is no change
+            self.snaps.append(self.rects)
+            self.rects = rects
+
+    def add(self, rect_id, r1, c1, r2, c2):
+        if not (0 <= r1 < r2 <= self.rows and 0 <= c1 < c2 <= self.cols):
+            raise ValueError
+        self.change({**self.rects, rect_id: (r1, c1, r2, c2)})
+
+    def remove(self, rect_id):
+        if rect_id not in self.rects:
+            raise KeyError
+        self.change({i: rect for i, rect in self.rects.items() if i != rect_id})
+
+    def count(self, r, c):
+        if (r, c) not in self.cells((0, 0, self.rows, self.cols)):
+            raise ValueError
+        return sum((r, c) in self.cells(rect) for rect in self.rects.values())
+
+    def remove_all_at(self, r, c):
+        if (r, c) not in self.cells((0, 0, self.rows, self.cols)):
+            raise ValueError
+        hit = sorted(i for i, rect in self.rects.items() if (r, c) in self.cells(rect))
+        self.change({i: rect for i, rect in self.rects.items() if i not in hit})
+        return hit
+
+    def undo(self):
+        if not self.snaps:
+            return False
+        self.rects = self.snaps.pop()
+        return True
+
+
+def one_trial(seed, steps=60):
+    rng = random.Random(seed)
+    rows, cols = rng.randint(1, 5), rng.randint(1, 6)
+    real, model = CoverageGrid(rows, cols), Model(rows, cols)
+    pool = ["a", "b", "c", "A", "b2"][:rng.randint(2, 5)]
+    seen = dict(replace=0, same=0, bad_add=0, bad_remove=0, group=0, empty_group=0, undo_empty=0, deep=0)
+    for _ in range(steps):
+        op = rng.choice(["add", "add", "add", "remove", "undo", "undo", "count", "all", "all"])
+        if op == "add":
+            rect_id = rng.choice(pool)
+            if rect_id in model.rects and rng.random() < 0.2:
+                rect = model.rects[rect_id]
+            elif rng.random() < 0.85:
+                r1, c1 = rng.randint(0, rows - 1), rng.randint(0, cols - 1)
+                rect = (r1, c1, rng.randint(r1 + 1, rows), rng.randint(c1 + 1, cols))
+            else:
+                r1, c1 = rng.randint(-1, rows), rng.randint(-1, cols)
+                rect = (r1, c1, r1 + rng.randint(-1, 2), c1 + rng.randint(-1, 2))
+            seen["same"] += model.rects.get(rect_id) == rect
+            out = attempt(real.add, rect_id, *rect), attempt(model.add, rect_id, *rect)
+            seen["replace"] += rect_id in model.rects and out[1][0] == "ok"
+            seen["bad_add"] += out[1][0] == "err"
+        elif op == "remove":
+            rect_id = rng.choice(pool)
+            out = attempt(real.remove, rect_id), attempt(model.remove, rect_id)
+            seen["bad_remove"] += out[1][0] == "err"
+        elif op == "undo":
+            out = real.undo(), model.undo()
+            seen["undo_empty"] += not out[1]
+        else:
+            r, c = rng.randint(-1, rows), rng.randint(-1, cols)
+            if model.rects and rng.random() < 0.5:            # a cell inside some rectangle, to hit groups
+                r1, c1, r2, c2 = model.rects[rng.choice(sorted(model.rects))]
+                r, c = rng.randrange(r1, r2), rng.randrange(c1, c2)
+            fn = (real.count, model.count) if op == "count" else (real.remove_all_at, model.remove_all_at)
+            out = attempt(fn[0], r, c), attempt(fn[1], r, c)
+            if op == "all" and out[1][0] == "ok":
+                seen["group"] += len(out[1][1]) > 1
+                seen["empty_group"] += not out[1][1]
+        assert out[0] == out[1], (seed, op, out)
+        assert coverage(real) == [[model.count(r, c) for c in range(cols)] for r in range(rows)], (seed, op)
+        assert all(real.get(i) == model.rects.get(i) for i in pool), (seed, op)
+        seen["deep"] += len(model.snaps) > 4
+    while model.undo():
+        assert real.undo() and coverage(real) == [[model.count(r, c) for c in range(cols)] for r in range(rows)]
+    assert real.undo() is False and coverage(real) == [[0] * cols for _ in range(rows)]
+    return seen
+
+
+totals = {}
+for seed in range(400):
+    for key, val in one_trial(seed).items():
+        totals[key] = totals.get(key, 0) + val
+print("400 random runs agree with the brute force:", totals)
+assert min(totals.values()) > 200, totals
+```
+
+</details>
+
+</details>

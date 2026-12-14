@@ -1,0 +1,14 @@
+title: On-Call Routing
+title_zh: 值班告警路由
+summary: Route an alert to whoever a team's rotation puts on call at a given minute, then layer time-boxed overrides on top and list the resulting timeline, then page up an escalation chain, one level per timeout, until the alert is acknowledged.
+summary_zh: 先按团队的值班轮转把告警路由给某一时刻的值班人，再在轮转之上叠加按时间段生效的临时替班并列出值班时间线，最后让告警在无人确认时按超时沿升级链逐级呼叫，直到被确认。
+category: coding
+kind: Coding
+kind_zh: 编程
+roles: [SWE]
+topics: [intervals, binary-search, heap, simulation]
+difficulty: medium
+frequency: low
+stage: [phone-screen]
+format: 3 parts
+order: 66

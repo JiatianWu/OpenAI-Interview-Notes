@@ -1,0 +1,14 @@
+title: Adaptive Calibration Error
+title_zh: 自适应校准误差
+summary: Calibration metrics for a 10-class MNIST classifier in plain Python, first the top-label expected calibration error with equal-width bins, then the classwise adaptive calibration error with equal-count bins and exact rules for ties and remainders, then temperature scaling fitted on held-out logits and what it does to both metrics.
+summary_zh: 用纯 Python 计算十类 MNIST 分类器的校准指标：先是等宽分桶的 top-label 期望校准误差，再是按类别、等数量分桶的自适应校准误差（并列值和除不尽都有明确规则），最后在留出集的 logits 上拟合温度缩放，看它对两个指标的影响。
+category: coding
+kind: Coding with derivation · Python
+kind_zh: 编程（含数学推导）· Python
+roles: [RS, RE, MLE]
+topics: [calibration, metrics, sorting, temperature-scaling]
+difficulty: medium
+frequency: low
+stage: [phone-screen]
+format: 3 parts
+order: 61

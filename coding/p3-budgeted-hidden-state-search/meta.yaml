@@ -1,0 +1,14 @@
+title: Budgeted Hidden-State Search
+title_zh: 预算有限的隐藏状态搜索
+summary: A service is in one of several candidate states, and the response of every probe in every state is known. Identify the state by calling probes, first one call at a time with a worst-case choice rule, then with a call budget, responses that arrive late and out of order, timeouts and retries.
+summary_zh: 服务处在若干候选状态之一，每个探测在每个状态下的响应都事先已知。通过调用探测找出这个状态：先一次一个调用、按最坏情况选择探测，再加上调用预算、迟到且乱序的响应、超时和重试。
+category: coding
+kind: Coding
+kind_zh: 编程
+roles: [SWE]
+topics: [hash-table, minimax, async-events, simulation]
+difficulty: hard
+frequency: low
+stage: [onsite]
+format: 2 parts
+order: 62

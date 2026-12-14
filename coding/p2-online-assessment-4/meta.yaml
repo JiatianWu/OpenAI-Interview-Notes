@@ -1,0 +1,14 @@
+title: Online Assessment 4
+title_zh: 在线测评（OA）4
+summary: 'Five independent auto-graded problems: the directions of the gears in a train driven by one gear, the first common term of two digit-sum sequences, the fewest turns of a lazy Susan to eat three courses in order, the leaves left on a lawn after a series of gusts, and a password recovered from positional clues spread over several files.'
+summary_zh: 五道相互独立的自动评测题：由一个齿轮带动的齿轮系中各齿轮的转向、两条数位和序列的第一个公共项、按顺序吃完三道菜所需的最少转盘转动次数、一串阵风过后草坪上剩下的落叶数，以及根据分散在多个文件里的按位置线索恢复密码。
+category: coding
+kind: Online assessment
+kind_zh: 在线测评
+roles: [SWE]
+topics: [bfs, two-pointers, dp, grid, parsing]
+difficulty: medium
+frequency: medium
+format: 5 independent parts
+format_zh: 5 个独立部分
+order: 62

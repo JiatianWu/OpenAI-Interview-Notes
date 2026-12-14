@@ -36,6 +36,7 @@ tracks:
       - name: 3 · Frequent, research-tagged
         name_zh: 3 · 高频且面向研究岗
         items:
+          - coding/re/p1-re-rectangle-coverage-counts
           - coding/re/p1-re-noisy-annotators
           - coding/re/p1-re-labeling-task-scheduler
           - coding/re/p2-re-type-inference
@@ -48,14 +49,30 @@ tracks:
           - coding/re/p1-re-streaming-entropy
           - coding/math/p2-re-restart-strategy-math
           - coding/re/p2-re-version-dependency
+          - coding/re/p2-re-text-editor
       - name: 5 · Less common, same fundamentals
         name_zh: 5 · 较少见，但考的是同一套基本功
+        note: Most of these reuse the stage 1 skills. Lighthouse, Light Source and Restart Cutoff are probability problems, like the restart question in stage 4.
+        note_zh: 这一组大多复用第 1 阶段的基本功。灯塔、点光源和重启截断阈值三题是概率题，和第 4 阶段的重启策略题同类。
         items:
+          - coding/re/p3-re-adaptive-calibration-error
+          - coding/math/p4-re-cauchy-lighthouse
+          - coding/re/p3-re-light-source-mle
           - coding/re/p4-re-cross-entropy-loss
           - coding/re/p4-re-sharded-matmul-backprop
           - coding/re/p4-re-pytorch-code-reading
-      - name: 6 · ML design, deep dive and behavioral
-        name_zh: 6 · ML 设计、技术深挖与行为面
+          - coding/re/p4-re-rl-training-debug
+          - coding/re/p4-re-mislabeling-annotator
+          - coding/re/p4-re-multi-head-attention
+          - coding/re/p4-re-restart-cutoff-from-samples
+          - coding/re/p4-re-mini-batch-data-loader
+      - name: 6 · Less common general coding
+        name_zh: 6 · 较少见的通用编程题
+        items:
+          - coding/re/p3-re-guess-number-delayed
+          - coding/re/p3-re-agent-tool-scheduler
+      - name: 7 · ML design, deep dive and behavioral
+        name_zh: 7 · ML 设计、技术深挖与行为面
         note: Start the deep dive and the hiring-manager round early. Both are ★★★★★, and a story that survives follow-up questions takes longer to prepare than a coding problem.
         note_zh: 技术深挖和用人经理面要尽早准备。两者都是 ★★★★★，而一个经得起追问的故事，准备起来比一道编程题花的时间更长。
         items:

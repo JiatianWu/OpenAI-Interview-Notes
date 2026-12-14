@@ -1,0 +1,14 @@
+title: Rectangle Coverage Counts
+title_zh: 矩形覆盖计数
+summary: A grid of named rectangles that answers in O(1) how many rectangles cover a cell, built up in five parts - add, replace by id, remove, undo of the latest change, and removing every rectangle at a cell as one change that a single undo brings back - with every update costing the area it touches.
+summary_zh: 在网格上维护带 id 的矩形，用 O(1) 时间回答某个格子被多少个矩形覆盖。分五步搭建：添加、按 id 替换、删除、撤销最近一次修改，以及把覆盖某个格子的全部矩形作为一次修改删除，一次撤销整体恢复；每次更新的代价与它涉及的面积成正比。
+category: coding
+kind: Coding
+kind_zh: 编程
+roles: [SWE, RE]
+topics: [data-structure, hash-map, grid, undo]
+difficulty: medium
+frequency: high
+stage: [phone-screen, onsite]
+format: 5 parts
+order: 61

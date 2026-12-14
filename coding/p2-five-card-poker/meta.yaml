@@ -1,0 +1,14 @@
+title: "Five-Card Poker: Deal, Showdown, Log"
+title_zh: 五张牌扑克：发牌、比牌与日志
+summary: Rank five-card poker hands by category and deciding ranks with the ace-low straight included, deal five cards to each player one seat at a time and report every tied winner, write the game as a structured event log, then give each player two hole cards and five shared cards and play the best five of seven.
+summary_zh: 按牌型和决胜点数比较五张牌的扑克手牌（包括 A 当 1 的最小顺子），按座位顺序一张一张地给每位玩家发五张牌并报告所有并列的赢家，把整局写成结构化的事件日志，最后改成每人两张底牌加五张公共牌，从七张牌里选出最好的五张。
+category: coding
+kind: Coding
+kind_zh: 编程
+roles: [SWE]
+topics: [simulation, sorting, hash-table, logging]
+difficulty: hard
+frequency: medium
+stage: [phone-screen]
+format: 4 parts
+order: 61

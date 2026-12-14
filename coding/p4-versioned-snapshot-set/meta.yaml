@@ -1,0 +1,14 @@
+title: Set with Snapshots
+title_zh: 带快照的集合
+summary: A set of integers that freezes its contents into numbered snapshots and returns any snapshot later, first by copying the set at every snapshot, then with snapshots that take O(1) and copy nothing, answered from a per-value history of changes by binary search.
+summary_zh: 实现一个整数集合，可以把当前内容冻结成编号的快照，之后随时取回任意一个快照：先在每次拍快照时复制整个集合，再改成 O(1) 完成、不复制任何内容的快照，用每个值的变更历史和二分查找回答查询。
+category: coding
+kind: Coding
+kind_zh: 编程
+roles: [SWE]
+topics: [data-structure, hashmap, snapshot, binary-search]
+difficulty: medium
+frequency: rare
+stage: [phone-screen]
+format: 2 parts
+order: 64

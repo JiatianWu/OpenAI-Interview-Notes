@@ -1,0 +1,14 @@
+title: Alien Dictionary
+title_zh: 外星词典
+summary: Recover the letter order of an unknown alphabet from a list of words sorted under it, with a fixed rule for ties, then report why no order exists (a word after its own prefix, or a cycle of forced letters) and whether the order is unique.
+summary_zh: 从按未知字母表排好序的单词列表恢复字母顺序，并列时按固定规则选择；再报告不存在字母表的原因（单词排在自己的前缀之后，或被强制的字母成环），并判断顺序是否唯一。
+category: coding
+kind: Coding
+kind_zh: 编程
+roles: [SWE]
+topics: [graph, topological-sort, string]
+difficulty: hard
+frequency: rare
+stage: [phone-screen]
+format: 2 parts
+order: 65

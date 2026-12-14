@@ -1,0 +1,14 @@
+title: Machine Message Router
+title_zh: 机器消息路由
+summary: An in-memory router that delivers string messages to the inboxes of registered machines and reads them back in send order, then sends one template, filled in with each machine's own fields, to several machines at once and all or nothing.
+summary_zh: 一个内存中的消息路由器：把字符串消息投递到已注册机器的收件箱，并按发送顺序读出；然后把一个模板按每台机器自己的字段填好，一次发给多台机器，要么全部投递，要么一条都不投递。
+category: coding
+kind: Coding
+kind_zh: 编程
+roles: [SWE]
+topics: [hash-table, queue, parsing, design]
+difficulty: medium
+frequency: rare
+stage: [phone-screen]
+format: 2 parts
+order: 61

@@ -1,0 +1,14 @@
+title: Mini-Batch Data Loader
+title_zh: 小批量数据加载器
+summary: A mini-batch loader over NumPy arrays that cuts every epoch into batches, shuffles reproducibly with one injected random generator that keeps running across epochs and can drop a short last batch, then a deterministic test suite that passes every correct loader and rejects common broken ones.
+summary_zh: 在 NumPy 数组上实现小批量数据加载器：每个 epoch 切成若干批，用注入的同一个随机数生成器跨 epoch 连续洗牌，保证可复现，还可以丢弃不足一批的尾部；再写一套确定的测试，让所有正确的加载器通过，并拒绝常见的错误版本。
+category: coding
+kind: Coding · Python
+kind_zh: 编程 · Python
+roles: [RE, MLE]
+topics: [data-loading, shuffling, reproducibility, testing, numpy]
+difficulty: easy
+frequency: rare
+stage: [phone-screen]
+format: 2 parts
+order: 67

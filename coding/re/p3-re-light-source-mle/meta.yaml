@@ -1,0 +1,14 @@
+title: 'Point Light Source: Sample, Test, Fit'
+title_zh: 点光源：采样、检验与拟合
+summary: A point source above a line emits photons in random directions; simulate where they land, test the simulated hits against the theoretical Cauchy law with a Kolmogorov–Smirnov statistic and a hand-computed p-value, then recover the source position and height from observed hits by maximum likelihood with a safeguarded Newton iteration.
+summary_zh: 直线上方的点光源向随机方向发射光子：先模拟光子的落点，再用 Kolmogorov–Smirnov 统计量和自己算的 p 值检验模拟结果是否服从理论上的柯西分布，最后用带保护措施的牛顿迭代，从观测到的落点按最大似然反推光源的位置和高度。
+category: coding
+kind: Coding with derivation · NumPy
+kind_zh: 编程（含数学推导）· NumPy
+roles: [RS, RE, MLE]
+topics: [sampling, goodness-of-fit, maximum-likelihood, newton-method, heavy-tails]
+difficulty: hard
+frequency: low
+stage: [phone-screen]
+format: 3 parts
+order: 64

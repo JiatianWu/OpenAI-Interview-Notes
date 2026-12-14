@@ -1,0 +1,14 @@
+title: Elevator Scheduling
+title_zh: 电梯调度
+summary: A tick-by-tick simulation of elevator cars serving passengers - first one car sweeping between the end floors, then one that turns as soon as no work lies ahead, then a capacity limit, then several cars with a rule that assigns each new passenger to one of them.
+summary_zh: 按 tick 逐步模拟电梯接送乘客：先是一部在底层和顶层之间来回扫描的电梯，再改成前方没有需求就调头，然后加上载客量上限，最后是多部电梯，并按规则把每位新乘客分配给其中一部。
+category: coding
+kind: Coding
+kind_zh: 编程
+roles: [SWE]
+topics: [simulation, scheduling, queue]
+difficulty: medium
+frequency: medium
+stage: [phone-screen]
+format: 4 parts
+order: 64

@@ -1,0 +1,14 @@
+title: Chess Move Validation
+title_zh: 国际象棋走子校验
+summary: Validate chess move attempts from the initial position in three parts - the moves and captures of every piece, then the rule that a king may not be left in check together with checkmate and stalemate, then castling and en passant.
+summary_zh: 从初始局面开始校验国际象棋的走子尝试，分三步：先是各棋子的走法与吃子，再加上不能让自己的王被将军的规则以及将死和逼和的判定，最后加入王车易位和吃过路兵。
+category: coding
+kind: Coding
+kind_zh: 编程
+roles: [SWE]
+topics: [simulation, grid, game-rules, move-generation]
+difficulty: hard
+frequency: medium
+stage: [phone-screen]
+format: 3 parts
+order: 63

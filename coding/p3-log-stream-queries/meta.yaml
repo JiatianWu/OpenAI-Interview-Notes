@@ -1,0 +1,14 @@
+title: Log Stream Queries
+title_zh: 日志流查询
+summary: Count the log records of a time range with two binary searches over the times stored in arrival order, then filter by exact field values and list the most frequent values of a field in a range, then accept records that arrive late by a bounded delay.
+summary_zh: 先按到达顺序保存日志记录的时间，用两次二分查找统计时间区间内的记录数；再支持按字段值精确过滤，并列出区间内某个字段出现最多的值；最后接受延迟不超过上限的迟到记录。
+category: coding
+kind: Coding
+kind_zh: 编程
+roles: [SWE]
+topics: [binary-search, hashmap, indexing, streaming]
+difficulty: medium
+frequency: low
+stage: [phone-screen]
+format: 3 parts / 60 min
+order: 65

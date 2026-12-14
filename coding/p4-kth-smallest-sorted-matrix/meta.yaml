@@ -1,0 +1,14 @@
+title: K-th Smallest Entry in a Sorted Matrix
+title_zh: 有序矩阵中第 k 小的元素
+summary: Find the k-th smallest entry of an integer matrix whose rows and columns are sorted, first by merging the rows with a heap, then, for a matrix too large to hold, by a binary search over values with a staircase count, and weigh the two.
+summary_zh: 求行和列都有序的整数矩阵中第 k 小的元素：先用堆归并各行；矩阵大到存不下时，改为按值二分查找并做阶梯式计数，并比较两种方法。
+category: coding
+kind: Coding
+kind_zh: 编程
+roles: [SWE]
+topics: [heap, binary-search, matrix]
+difficulty: medium
+frequency: rare
+stage: [phone-screen]
+format: 2 parts
+order: 66

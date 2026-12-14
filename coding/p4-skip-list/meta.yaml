@@ -1,0 +1,14 @@
+title: Skip List
+title_zh: 跳表
+summary: Build a skip list from scratch - first an ordered map with search, insertion and deletion in expected logarithmic time and node heights drawn from an injected random generator, then link spans that answer rank and position queries.
+summary_zh: 从零实现跳表：先做成支持查找、插入和删除的有序映射，期望时间为对数级，节点高度由注入的随机数生成器抽取；再给链接加上跨度，回答按秩和按位置的查询。
+category: coding
+kind: Coding
+kind_zh: 编程
+roles: [SWE]
+topics: [skip-list, linked-list, randomized, data-structure]
+difficulty: hard
+frequency: rare
+stage: [phone-screen]
+format: 2 parts
+order: 63

@@ -1,0 +1,14 @@
+title: Global and Per-User Rate Limiter
+title_zh: 全局与单用户限流器
+summary: A sliding-window rate limiter built from scratch in three parts - one global limit, then a limit per user that every request must also pass, with rejected requests taking no room and memory bounded by the global limit, then the same limiter called from many threads at once.
+summary_zh: 分三步从零实现滑动窗口限流器：先只有一个全局限额，再加上每个请求都必须通过的单用户限额，被拒绝的请求不占额度，内存只和全局限额成正比，最后让它能被多个线程同时调用。
+category: coding
+kind: Coding
+kind_zh: 编程
+roles: [SWE]
+topics: [sliding-window, rate-limiting, concurrency, queue]
+difficulty: medium
+frequency: low
+stage: [onsite]
+format: 3 parts
+order: 63

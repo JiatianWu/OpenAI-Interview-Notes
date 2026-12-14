@@ -1,0 +1,14 @@
+title: Multi-Head Self-Attention in NumPy
+title_zh: 用 NumPy 实现多头自注意力
+summary: One self-attention layer from scratch in NumPy, first scaled dot-product attention with a numerically stable softmax and an optional causal mask, then the multi-head layer that splits the projections into heads, merges them and applies the output projection, checked against PyTorch.
+summary_zh: 用 NumPy 从零实现一个自注意力层：先写带数值稳定 softmax 和可选因果 mask 的缩放点积注意力，再写多头层，把投影切成多个头、拼回去并做输出投影，最后和 PyTorch 对拍。
+category: coding
+kind: Coding · NumPy
+kind_zh: 编程 · NumPy
+roles: [RE, MLE, RS]
+topics: [attention, transformer, numpy, numerical-stability, masking]
+difficulty: medium
+frequency: rare
+stage: [onsite]
+format: 2 parts
+order: 68

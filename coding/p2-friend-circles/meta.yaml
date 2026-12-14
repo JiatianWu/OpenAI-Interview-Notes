@@ -1,0 +1,14 @@
+title: Friend Circles
+title_zh: 朋友圈
+summary: Count the friend circles of n people from a friendship matrix, then keep the count as friendships arrive one at a time with union-find, list the members of a circle and the size of the largest one, and finally let friendships end as well.
+summary_zh: 先从朋友关系矩阵数出 n 个人的朋友圈个数；再用并查集在朋友关系逐条到来时维护圈数，列出一个圈的成员和最大圈的人数；最后允许朋友关系解除。
+category: coding
+kind: Coding
+kind_zh: 编程
+roles: [SWE]
+topics: [graph, union-find, dfs, connected-components]
+difficulty: medium
+frequency: medium
+stage: [phone-screen, onsite]
+format: 4 parts
+order: 65

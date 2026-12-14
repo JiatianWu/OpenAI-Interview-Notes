@@ -1,0 +1,14 @@
+title: Restart Cutoff from Runtime Samples
+title_zh: 从运行时间样本求重启截断阈值
+summary: The runtime distribution of a randomized job is given by samples. Derive the expected total time of killing and restarting every run that exceeds a fixed cutoff, find the best cutoff with sorting and prefix sums, then add a restart cost and work out exactly when restarting pays.
+summary_zh: 随机任务的运行时间分布由一组样本给出。推导运行超过固定截断阈值就杀掉重启时的期望总时间，用排序和前缀和求最优阈值；再加上重启开销，精确算出重启什么时候才划算。
+category: coding
+kind: Coding with derivation · probability
+kind_zh: 编程（含数学推导）· 概率
+roles: [RS, RE]
+topics: [probability, sorting, prefix-sum, restart-strategy]
+difficulty: medium
+frequency: rare
+stage: [onsite]
+format: 2 parts
+order: 69
