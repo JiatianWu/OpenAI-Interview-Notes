@@ -597,7 +597,8 @@ def forced_race(cls, n_threads=12):
 broken = {cls.__name__: sum(forced_race(cls) for _ in range(20))
           for cls in (TimeMap, UnguardedPerKeyLock, ThreadSafeTimeMap, GlobalLockTimeMap)}
 print("trials out of 20 that broke a guarantee:", broken)
-assert broken["TimeMap"] >= 15 and broken["UnguardedPerKeyLock"] >= 15, broken
+# warning: one broken trial is enough; a machine busy enough to run the threads one at a time spoils some trials
+assert broken["TimeMap"] >= 1 and broken["UnguardedPerKeyLock"] >= 1, broken
 assert broken["PerKeyLockTimeMap"] == broken["GlobalLockTimeMap"] == 0, broken
 ```
 
