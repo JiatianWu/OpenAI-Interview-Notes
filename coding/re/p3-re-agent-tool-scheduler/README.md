@@ -127,18 +127,20 @@ The trap is the obvious design: submit every request to a thread pool at once an
 dependencies' Futures inside the worker. That spends a thread on waiting, and under any cap it holds a slot
 that a ready call could have used. Instead we launch a call only when it is ready. Each waiting call keeps a
 count of its unfinished dependencies; `Future.add_done_callback` on each dependency counts it down, and the
-callback that brings it to zero launches the call. Whoever completes a dependency, whether a worker thread
-or a caller cancelling it, therefore drives its dependents forward, and nothing ever polls.
+callback that brings it to zero either launches the call or — if any dependency failed or was cancelled —
+immediately fails its Future with `DependencyError` without spawning a thread or taking a pool slot. Whoever
+completes a dependency, whether a worker thread or a caller cancelling it, therefore drives its dependents
+forward, and nothing ever polls.
 
 One lock guards the dispatcher's table of Futures and the counters. Two rules keep it deadlock-free: we never
 call `add_done_callback` while holding it, since on an already completed Future the callback runs at once,
-in this same thread, and takes the lock itself; and we launch outside it. A plain `Lock` is then enough, no
-`RLock`.
+in this same thread, and takes the lock itself; and we launch or fail the Future outside it. A plain `Lock`
+is then enough, no `RLock`.
 
 ```python
 import threading
 from concurrent.futures import Future
-from typing import Callable, Dict, List, NamedTuple, Sequence, Tuple
+from typing import Callable, Dict, NamedTuple, Sequence, Tuple
 
 
 class ToolRequest(NamedTuple):
@@ -164,45 +166,48 @@ class ToolDispatcher:
         """Returns at once; the Future resolves to run_tool(request) once every dependency has completed."""
         key = (request.agent_id, request.call_id)  # warning: call_id is unique only within an agent
         future: Future = Future()
-        # first we register the call and look up its dependencies, atomically
+        # first we register the call and validate/deduplicate its dependencies in one pass, atomically
         with self._lock:
             if key in self._futures:
                 raise ValueError(f"call {key} was already submitted")
-            dep_keys = [(request.agent_id, dep) for dep in request.deps]
-            missing = [dep_key for dep_key in dep_keys if dep_key not in self._futures]
-            if missing:
-                raise ValueError(f"call {key} depends on unknown calls {missing}")
-            dep_futures = [self._futures[dep_key] for dep_key in dep_keys]
+            dep_futures = []
+            for dep in dict.fromkeys(request.deps):
+                dep_key = (request.agent_id, dep)
+                if dep_key not in self._futures:
+                    raise ValueError(f"call {key} depends on unknown call {dep_key}")
+                dep_futures.append(self._futures[dep_key])
             self._futures[key] = future
         if not dep_futures:
-            self._launch(request, future, dep_failed=False)
+            self._launch(request, future)
             return future
-        # then each dependency counts down when it completes, and the last one launches the call
-        waiting = {'n_left': len(dep_futures), 'failed': False}
+        # then each dependency counts down when it completes, and the last one launches (or fails) the call
+        remaining, dep_failed = len(dep_futures), False
 
         def on_dep_done(dep: Future) -> None:
+            nonlocal remaining, dep_failed
             with self._lock:
-                waiting['n_left'] -= 1
-                waiting['failed'] |= dep.cancelled() or dep.exception() is not None
-                is_last = waiting['n_left'] == 0
-            if is_last:  # warning: launch outside the lock, the launch can run more callbacks that take it
-                self._launch(request, future, waiting['failed'])
+                remaining -= 1
+                dep_failed |= dep.cancelled() or dep.exception() is not None
+                is_last, failed = (remaining == 0), dep_failed
+            if is_last:  # warning: act outside the lock, completing or launching can trigger callbacks that take it
+                if failed:
+                    if future.set_running_or_notify_cancel():
+                        future.set_exception(DependencyError(f"a dependency of {key} did not succeed"))
+                elif not future.cancelled():
+                    self._launch(request, future)
 
         for dep in dep_futures:
             # warning: never under self._lock, a done dep runs on_dep_done right here and it takes the lock
             dep.add_done_callback(on_dep_done)
         return future
 
-    def _launch(self, request: ToolRequest, future: Future, dep_failed: bool) -> None:
+    def _launch(self, request: ToolRequest, future: Future) -> None:
         # warning: one thread per ready call, not ThreadPoolExecutor(), whose default max_workers is a hidden cap
-        threading.Thread(target=self._run, args=(request, future, dep_failed), daemon=True).start()
+        threading.Thread(target=self._run, args=(request, future), daemon=True).start()
 
-    def _run(self, request: ToolRequest, future: Future, dep_failed: bool) -> None:
+    def _run(self, request: ToolRequest, future: Future) -> None:
         if not future.set_running_or_notify_cancel():
             return  # the caller cancelled it while it waited; its dependents see a cancelled dependency
-        if dep_failed:
-            future.set_exception(DependencyError(f"a dependency of {request[:2]} did not succeed"))
-            return
         try:
             result = self.run_tool(request)
         except Exception as exc:  # warning: an exception must land in the Future, or its dependents wait forever
@@ -221,7 +226,7 @@ and looking up its dependencies happen under one lock, so concurrent `process_re
 entry or see half a registration; and since a ready call gets its own thread and never queues behind
 anything, one agent's slow call cannot delay another's. The counter is updated under the lock because
 callbacks of different dependencies run on different worker threads and may fire at the same instant:
-an unguarded `n_left -= 1` could lose a decrement and the call would never launch.
+an unguarded `remaining -= 1` could lose a decrement and the call would never launch.
 
 ### Part 3
 
@@ -243,9 +248,9 @@ class LimitedToolDispatcher(ToolDispatcher):
         super().__init__(run_tool)
         self._pool = ThreadPoolExecutor(max_workers=max_concurrency)
 
-    def _launch(self, request: ToolRequest, future: Future, dep_failed: bool) -> None:
+    def _launch(self, request: ToolRequest, future: Future) -> None:
         # warning: submitting at process_request time, then waiting for deps inside the worker, wastes the slot
-        self._pool.submit(self._run, request, future, dep_failed)
+        self._pool.submit(self._run, request, future)
 ```
 
 ### Follow-ups
@@ -473,6 +478,33 @@ assert tool.until(lambda t: t.started((9, 0)))
 tool.release((9, 0))
 wait(queued, timeout=5)
 assert [key for kind, key in tool.log if kind == 'start'] == [(9, 0), (3, 0), (1, 0), (2, 0)]
+
+# --- Part 3: failed or cancelled dependencies resolve immediately even when all pool slots are busy ---
+tool = FakeTool(held={(9, 0)})
+tool.failing = {(0, 0)}
+d = LimitedToolDispatcher(tool, max_concurrency=1)
+fa = d.process_request(ToolRequest(0, 0))
+try:
+    fa.result(timeout=5)
+    assert False, "expected RuntimeError"
+except RuntimeError:
+    pass
+blocker = d.process_request(ToolRequest(9, 0))
+assert tool.until(lambda t: t.started((9, 0)))  # sole pool slot is now occupied
+fb = d.process_request(ToolRequest(0, 1, deps=(0, 0)))  # duplicate dep + already-failed dep
+fc = d.process_request(ToolRequest(0, 2, deps=(1,)))
+fd = d.process_request(ToolRequest(1, 0))  # queued behind blocker
+fe = d.process_request(ToolRequest(1, 1, deps=(0,)))
+assert fd.cancel()
+for fut in (fb, fc, fe):  # all fail immediately without waiting for blocker to free the pool slot
+    try:
+        fut.result(timeout=1)
+        assert False, "expected DependencyError"
+    except DependencyError:
+        pass
+assert not blocker.done() and not tool.started((0, 1)) and not tool.started((1, 1))
+tool.release((9, 0))
+assert blocker.result(timeout=5) == done(9, 0)
 print("all checks passed")
 ```
 

@@ -10,7 +10,7 @@
 
 ## 题目
 
-下面的文件 `tiny_gpt.py` 用 PyTorch 实现了一个只有解码器（decoder-only）的小型 Transformer，并训练它把一串数字倒过来。
+下面的文件 `tiny_gpt.py` 用 PyTorch 实现了一个仅解码器（decoder-only）的小型 Transformer，并训练它把一串数字倒过来。
 
 一条训练序列有 13 个 token：六个随机数字（token `0` 到 `9`）、分隔符 token `10`，以及按逆序排列的这六个数字。
 
@@ -23,7 +23,33 @@ token      7  0  2  2  5  8  10   8  5  2  2  0  7
 
 1. 改动输入的最后一个 token 后，它之前所有位置的 logits 都不变；
 2. 训练结束时的损失低于 0.05；
-3. 给定六个数字和分隔符，用 `generate` 做贪心解码（greedy decoding）补全 500 条新序列，一个 token 都不错的序列超过 99%。
+3. 给定六个数字和分隔符，用 `generate` 做贪心解码（greedy decoding）补全 500 条新序列，全部 token 均预测正确（零错误）的序列超过 99%。
+
+<details>
+<summary>English Original</summary>
+
+The file `tiny_gpt.py` below implements a small decoder-only Transformer in PyTorch and trains it to
+reverse a string of digits.
+
+A training sequence has 13 tokens: six random digits (tokens `0` to `9`), the separator token `10`, and
+the same six digits in reverse order.
+
+```text
+position   0  1  2  3  4  5   6   7  8  9 10 11 12
+token      7  0  2  2  5  8  10   8  5  2  2  0  7
+```
+
+The model receives the first 12 tokens and outputs, at every position $t$, the logits for the token at
+position $t + 1$. Self-attention is *causal*: position $t$ may attend to positions $\le t$ only. The loss
+is the cross-entropy over the last six targets, which are the reversed digits. `run_tests` checks three
+things:
+
+1. changing the last input token leaves the logits at all earlier positions unchanged;
+2. the final training loss is below 0.05;
+3. given the six digits and the separator, greedy decoding with `generate` completes more than 99% of
+   500 new sequences without a single wrong token.
+
+</details>
 
 ### Part 1 —— 找出并修复四个 bug
 
@@ -142,9 +168,25 @@ if __name__ == "__main__":
     print("all tests passed")
 ```
 
+<details>
+<summary>English Original</summary>
+
+The file contains four bugs: one in the set-up of the positional embedding, two in
+`SelfAttention.forward`, and one in the training loop. Each is a single wrong line, and one of them is a
+one-character typo. For each bug, give its location, explain what it does to training or to the output
+and why, and fix it. With all four fixed,
+`python tiny_gpt.py` reaches a loss below 0.05 within its 400 steps (a few seconds on a CPU) and prints
+`all tests passed`. The data, the tests and the hyperparameters are correct and need no change.
+
+</details>
+
 ### Part 2 —— 奇偶分类器
 
-把修好的模型改成分类器，判断一个数是奇数还是偶数。输入 `idx` 的形状是 `(B, T)`，每一行是一个数的各位十进制数字，高位在前，没有分隔符，允许有前导零。例如 `7 0 2 2 5 8` 是偶数，`8 5 2 2 0 7` 是奇数。把词表输出头换成二分类的输出头。最终的隐藏状态（hidden states）是 `ln_f` 的输出，形状为 `(B, T, d_model)`；在新的输出头之前，先把它沿 $T$ 个位置取平均，这一步叫*平均池化*（mean pooling）。损失和预测也要相应修改。用随机的六位数训练，直到分类器对 1000 个新的数全部判断正确。
+把修好的模型改造成一个奇偶分类器，判断输入的数字是奇数还是偶数：
+
+- **输入格式**：`idx` 的形状为 `(B, T)`，每行是一个数的各位十进制数字（高位在前，无分隔符，允许有前导零）。例如 `7 0 2 2 5 8` 是偶数，`8 5 2 2 0 7` 是奇数。
+- **结构改造**：把词表输出头换成二分类输出头；在送入新输出头之前，将最终的隐藏状态（`ln_f` 的输出，形状为 `(B, T, d_model)`）沿 $T$ 个位置取平均，这一步叫*平均池化*（mean pooling）。
+- **训练与验收**：相应修改损失函数和预测方式，用随机六位数训练，直到分类器对 1000 个新的数全部判断正确。
 
 分类器的 `forward(idx)` 返回形状为 `(B, 2)` 的 logits：类别 0 表示偶数，类别 1 表示奇数。
 
@@ -153,6 +195,19 @@ class ParityClassifier(nn.Module):
     def forward(self, idx: torch.Tensor) -> torch.Tensor:
         """idx: (B, T) digit tokens. Returns logits of shape (B, 2): class 0 = even, class 1 = odd."""
 ```
+
+<details>
+<summary>English Original</summary>
+
+Turn the fixed model into a classifier that labels a number as odd or even. The input `idx` of shape
+`(B, T)` holds the decimal digits of each number, most significant digit first, without a
+separator; leading zeros are allowed. For example, `7 0 2 2 5 8` is even and `8 5 2 2 0 7` is odd.
+Replace the vocabulary head with a two-class head. Before that head, average the final hidden states
+(the output of `ln_f`, of shape `(B, T, d_model)`) over the $T$ positions, which is called *mean
+pooling*. Change the loss and the prediction to match. Train on random six-digit numbers until the
+classifier labels 1000 new numbers without an error.
+
+</details>
 
 ### Part 3 —— KV 缓存
 
@@ -178,7 +233,12 @@ class KVCache:
         raise NotImplementedError
 ```
 
-实现 `update`，并给 `TinyGPT.forward`、`Block.forward` 和 `SelfAttention.forward` 加一个可选参数 `cache`。调用 `model(idx, cache)` 时只传入新的 token，`idx` 的形状是 `(B, T_new)`；模型把这些 token 的键和值追加到缓存里，并返回这 `T_new` 个位置的 logits。一条序列会被切成长度任意的若干块（chunk），按顺序交给模型，每块调用一次。每次调用只处理自己的 `T_new` 个位置：更早位置的键和值从缓存里读，绝不重算。对 `make_batch` 生成的任意一批 `seq`，各块的 logits 必须等于对整条序列做一次前向传播得到的对应切片：
+实现 `update`，并按以下要求扩展模型与生成逻辑：
+
+- **新增可选 `cache` 参数**：给 `TinyGPT.forward`、`Block.forward` 和 `SelfAttention.forward` 添加可选参数 `cache`。
+- **增量前向接口**：调用 `model(idx, cache)` 时只传入新 token（`idx` 形状为 `(B, T_new)`），模型将其键和值追加到缓存里，并返回这 `T_new` 个位置的 logits。
+- **分块读取且绝不重算**：一条序列会被切成长短任意的若干块（chunk），按顺序逐块送入模型；每次调用只处理自己的 `T_new` 个位置，更早位置的键和值直接从缓存读取，绝不重算。
+- **与全序列前向等价**：对 `make_batch` 生成的任意一批 `seq`，各块的 logits 拼接后必须等于对整条序列做一次前向传播得到的对应切片：
 
 ```py
 cache = KVCache(n_layer=len(model.blocks))
@@ -187,7 +247,28 @@ out = [model(seq[:, a:b], cache) for a, b in chunks]
 assert torch.allclose(torch.cat(out, dim=1), model(seq), atol=1e-5)
 ```
 
-然后给 `generate` 加一个开关 `use_cache`：第一次调用处理整个提示（prompt），之后每次调用只处理最新的那个 token。
+然后给 `generate` 加一个开关 `use_cache`：第一次调用处理整个 prompt，之后每次调用只处理最新的那个 token。
+
+<details>
+<summary>English Original</summary>
+
+`generate` calls the model once per new token, and every call recomputes the keys and values of all
+earlier positions. Under causal attention they do not depend on later tokens, so they never change. A
+*KV cache* stores, for every layer, the keys and values of the positions processed so far, so that a
+call only has to process the new tokens. The class below is given, and its method `update` is missing.
+
+Implement `update`, and add an optional argument `cache` to `TinyGPT.forward`, `Block.forward` and
+`SelfAttention.forward`. A call `model(idx, cache)` receives only the new tokens `idx` of shape
+`(B, T_new)`, appends their keys and values to the cache, and returns the logits of these `T_new`
+positions. A sequence is handed over as chunks of arbitrary lengths, in order, one call per chunk, and
+a call processes its own `T_new` positions only: the keys and values of the earlier positions are read
+from the cache, never recomputed. For any batch `seq` from `make_batch`, the logits of the chunks must
+equal the matching slices of a forward pass over the whole sequence.
+
+Then give `generate` a flag `use_cache`: the first call processes the prompt, and every later call
+processes only the newest token.
+
+</details>
 
 ## 参考解答
 
@@ -195,6 +276,14 @@ assert torch.allclose(torch.cat(out, dim=1), model(seq), atol=1e-5)
 <summary>展开参考解答</summary>
 
 先把脚本跑起来，再细读代码：四个 bug 会一个接一个地暴露出来，症状各不相同。
+
+<details>
+<summary>English Original</summary>
+
+Run the script before reading it closely: the four bugs surface one after another, each with its own
+symptom.
+
+</details>
 
 ### Part 1
 
@@ -214,7 +303,7 @@ bug 2 和 bug 3 都不会报错；别的 bug 还没修时，它们甚至会让�
 self.pos_emb = nn.Parameter(torch.randn(1, max_len, d_model) * 0.02)    # was torch.empty(1, max_len, d_model)
 ```
 
-**Bug 2：`train` 里目标没有错开一位。** 注释写明了约定：`logits[:, t]` 预测 `seq[:, t + 1]`。可是模型收到的是整条序列，所以 `logits[:, -6:]` 对应位置 7 到 12，却拿去和 `seq[:, -6:]` 比较，而 `seq[:, -6:]` 正是这些位置上的 token。于是每个位置都被要求输出它自己的输入 token；即使因果 mask 是正确的，这个 token 它也总能看到。复制它毫不费力，损失降到 0.0004 的速度比真实任务允许的还快。测试 1 通过；测试 2 只检查损失，也通过。但 `generate` 需要每个位置预测下一个 token，而训练时没有哪个位置学过这件事：这里分隔符所在的位置输出 7，之后每个位置都复制自己的输入，答案成了 `7 7 7 7 7 7`，没有一个是对的。症状就是损失远低于这个任务允许的水平。把除最后一个以外的所有 token 喂给模型，logits 的位置 `t` 就和目标的位置 `t + 1` 对齐了。
+**Bug 2：`train` 里目标没有错开一位。** 注释写明了约定：`logits[:, t]` 预测 `seq[:, t + 1]`。可是模型收到的是整条序列，所以 `logits[:, -6:]` 对应位置 7 到 12，却拿去和同一批位置上的 `seq[:, -6:]` 比较。于是每个位置都被要求预测当前位置自身的输入 token；即使因果 mask 正确，每个位置也总能看到自身的输入。直接复制当前输入毫不费力，损失降到 0.0004 的速度比真实任务允许的还快。测试 1 通过；测试 2 只检查损失，也随之通过。但 `generate` 需要每个位置预测下一个 token，而训练时没有任何位置学过这项任务：这里分隔符所在的位置输出 7，之后每个位置都复制自己的输入，答案成了 `7 7 7 7 7 7`，没有一个是对的。症状就是损失远低于任务本身合理水平。把除最后一个以外的所有 token 喂给模型，logits 的位置 `t` 就和目标的位置 `t + 1` 对齐了。
 
 ```py
 logits = model(seq[:, :-1])                 # (B, 12, VOCAB); was model(seq), which scores every position against itself
@@ -226,11 +315,62 @@ logits = model(seq[:, :-1])                 # (B, 12, VOCAB); was model(seq), wh
 return self.w_o(y.transpose(1, 2).flatten(-2))    # was v.transpose(1, 2): the values, not the attention output
 ```
 
-**Bug 4：`SelfAttention.forward` 里的填充值 `-1e-9`。** softmax 给分数为 $s$ 的位置分配的权重正比于 $e^{s}$。`-1e-9` 是一个绝对值极小的数，而不是一个很大的负数：$`e^{-10^{-9}} \approx 1`$，和分数为 0 的可见位置的权重一样；只有 $-\infty$ 才能得到 $e^{-\infty} = 0$。未训练的模型里所有分数都接近 0，位置 0 的查询（query）把 0.92 的权重（约 11/12）放在了它不该看到的 11 个位置上。训练时，位置 $t + 1$ 的输入正好就是位置 $t$ 的目标，所以模型直接从输入里读出答案，而不是把它算出来。只有这一个 bug 时，损失仍然会下降（400 步后为 0.15），但测试 1 失败；`generate` 时后面的 token 并不存在，500 个提示一个也没有补全对。填充值用 `0` 的效果完全一样。
+**Bug 4：`SelfAttention.forward` 里的填充值 `-1e-9`。** softmax 给分数为 $s$ 的位置分配的权重正比于 $e^{s}$。`-1e-9` 是一个绝对值极小的数，而不是一个很大的负数：$`e^{-10^{-9}} \approx 1`$，和分数为 0 的可见位置的权重一样；只有 $-\infty$ 才能得到 $e^{-\infty} = 0$。未训练的模型里所有分数都接近 0，位置 0 的查询（query）把 0.92 的权重（约 11/12）放在了它不该看到的 11 个位置上。训练时，位置 $t + 1$ 的输入正好就是位置 $t$ 的目标，所以模型直接从输入里读出答案，而不是把它算出来。只有这一个 bug 时，损失仍然会下降（400 步后为 0.15），但测试 1 失败；`generate` 时后面的 token 并不存在，500 条 prompt 一个也没有补全对。填充值用 `0` 的效果完全一样。
 
 ```py
 scores = scores.masked_fill(~self.visible[:T, :T], float("-inf"))      # was -1e-9
 ```
+
+<details>
+<summary>English Original</summary>
+
+| Bugs fixed so far | Output of `python tiny_gpt.py` | Points to |
+| --- | --- | --- |
+| none | `loss nan` from step 0 on; test 1 fails | bug 1, `pos_emb` |
+| 1 | the loss reaches 0.0004, faster than the real task allows; tests 1 and 2 pass; test 3: 0.0% right | bug 2, targets not shifted |
+| 1, 2 | the loss stays near 2.3 for all 400 steps; test 1 passes; test 2 fails | bug 3, `v` for `y` |
+| 1, 2, 3 | the loss falls to about 0.15; test 1 fails | bug 4, mask value |
+| all | the loss reaches 0.0004; `all tests passed` | |
+
+Bugs 2 and 3 raise nothing and, while other bugs are present, even make a test pass; bug 3, a single
+letter, is the one most easily read past.
+
+**Bug 1: `torch.empty` for `pos_emb` in `TinyGPT.__init__`.** `torch.empty` allocates the tensor without
+writing to it, so the parameter starts as whatever bytes the allocator hands back. In one run here its
+largest entry was about $3 \cdot 10^{35}$. That value passes through the embedding sum unchanged, and the
+first `LayerNorm` squares it to compute a variance: $(3 \cdot 10^{35})^2$ is far above the float32 maximum of
+about $3.4 \cdot 10^{38}$, so the variance is `inf`, the normalised activations are `inf / inf = nan`, and
+so is the loss. The first `backward()` then gives `nan` gradients, and Adam writes `nan` into every
+parameter, so training never recovers. The symptom depends on the machine: memory that happens to be zero is
+a valid start and trains normally. Every parameter needs an explicit initialisation.
+
+**Bug 2: the targets are not shifted in `train`.** The comment states the contract, `logits[:, t]`
+predicts `seq[:, t + 1]`, but the model is fed the whole sequence, so `logits[:, -6:]` belongs to
+positions 7 to 12 and is scored against `seq[:, -6:]`, the tokens at those same positions. Each position
+is asked for its own input token, which it always sees, even under a correct causal mask: copying it is
+trivial and the loss drops to 0.0004 sooner than the real task could. Test 1 passes, and so does test 2,
+since only the loss is checked. `generate`, though, needs each position to predict the next token, which no
+position was trained to do: here the separator position emits a 7 and every later position copies its own
+input, so the answers read `7 7 7 7 7 7` and not one is right. A loss far below what the task allows is the symptom. Feeding all tokens but
+the last one makes logits position `t` and target position `t + 1` line up.
+
+**Bug 3: `v` instead of `y` in the last line of `SelfAttention.forward`.** One letter: the line projects
+the values `v` of shape `(B, n_head, T, d_head)` instead of the attention output `y`, which has the same
+shape, so nothing fails. The attention weights are computed and thrown away, and the output at position
+$t$ is a function of the token at $t$ alone: no information moves between positions. The model can then
+only learn how often each digit occurs, uniformly, which is a loss of $\ln 10 \approx 2.30$, and it stays
+there. Test 1 passes for the wrong reason: no position reads any other, earlier or later.
+
+**Bug 4: the fill value `-1e-9` in `SelfAttention.forward`.** Softmax gives a position with score $s$ a
+weight proportional to $e^{s}$. `-1e-9` is a tiny number, not a large negative one:
+$e^{-10^{-9}} \approx 1$, the weight of a visible position with score 0, and only $-\infty$ gives
+$e^{-\infty} = 0$. In the untrained model, where all scores are near 0, the query at position 0 puts 0.92
+of its weight, about 11/12, on the 11 positions it must not see. During training the input at position
+$t + 1$ is exactly the target of position $t$, so the model reads the answer instead of computing it.
+With this bug alone the loss still falls (0.15 after 400 steps), but test 1 fails, and `generate`, where
+no later tokens exist, completes 0 of 500 prompts. A fill value of `0` does exactly the same.
+
+</details>
 
 ### Part 2
 
@@ -257,12 +397,29 @@ class ParityClassifier(nn.Module):
 ```
 
 ```py
+clf = ParityClassifier()
 labels = digits[:, -1] % 2                          # warning: one label per sequence; the last digit decides
-loss = F.cross_entropy(model(digits), labels)       # logits (B, 2) against labels (B,)
-pred = model(digits).argmax(dim=-1)                 # 0 = even, 1 = odd
+loss = F.cross_entropy(clf(digits), labels)         # logits (B, 2) against labels (B,)
+pred = clf(digits).argmax(dim=-1)                   # 0 = even, 1 = odd
 ```
 
 沿用 Part 1 的优化器设置训练 200 步后，分类器对 1000 个新的数全部判断正确。输出头是仿射变换，所以先池化再过输出头，和先在每个位置算出 logits 再取平均，结果相同。在因果 mask 下，只有最后一个位置看到了完整的数，所以因果模型通常从 `hidden[:, -1]` 读出结果；不过在这里，平均池化同样可行。
+
+<details>
+<summary>English Original</summary>
+
+Three edits. The head has two outputs instead of `VOCAB`. The hidden states are averaged over the time
+dimension before the head. The loss compares one row of logits per sequence with one label per
+sequence, so the reshaping and the slicing of answer positions disappear. The wrapper below leaves
+`TinyGPT` untouched: it replaces the vocabulary head with `nn.Identity()`, so that the body returns the
+hidden states.
+
+After 200 steps with the optimiser settings of Part 1 the classifier labels 1000 new numbers without an
+error. The head is affine, so pooling before it equals averaging the per-position logits. Under the
+causal mask only the last position sees the whole number, which is why causal models are usually read
+out at `hidden[:, -1]`; mean pooling works here as well.
+
+</details>
 
 ### Part 3
 
@@ -283,11 +440,15 @@ class KVCache:
 
 
 class SelfAttention(nn.Module):
-    def forward(self, x, cache=None, layer=0):
+    def forward(self, x, cache=None, layer: int | None = None):
         T = x.shape[1]                                                  # number of new positions
         q, k, v = ...                                                   # as before, from the T new tokens
         if cache is not None:
+            if layer is None:
+                raise ValueError("layer index is required when cache is provided")
             k, v = cache.update(layer, k, v)                            # k, v now cover positions 0 .. past + T - 1
+        # warning: derive past from this layer's k, NOT cache.length -- cache.length reads layer 0, which is
+        # already updated to past + T by the time layer >= 1 runs (passes n_layer=1, silently breaks n_layer >= 2)
         past = k.shape[2] - T
         scores = q @ k.transpose(-1, -2) / self.d_head ** 0.5           # (B, n_head, T, past + T)
         # warning: new query i sits at absolute position past + i, so take rows past.. of the mask, not rows 0..
@@ -296,7 +457,7 @@ class SelfAttention(nn.Module):
 
 
 class Block(nn.Module):
-    def forward(self, x, cache=None, layer=0):
+    def forward(self, x, cache=None, layer: int | None = None):
         x = x + self.attn(self.ln1(x), cache, layer)                    # pass-through only
         return x + self.mlp(self.ln2(x))
 
@@ -322,16 +483,60 @@ def generate(model, prompt, n_new, use_cache=False):
     return seq
 ```
 
-题目里的那段检查在两层的模型上能通过，而且不管用不用缓存，`generate` 返回的 token 都相同。解码一步时，注意力的代价从 $O(T^2)$ 降到 $O(T)$；缓存里保存 `2 * n_layer * B * T * d_model` 个数。如果缓存里本该存值的地方存错了张量，比如存成了键，或者存成了注意力输出 `y`，这段检查也能发现：第一块仍然可能是对的，因为这次调用用的是它自己的 `v`；但从第二块起，缓存里的值就错了，logits 也随之不同。所以每一块都要比较，包括只有一个 token 的块。
+题目里的那段检查在两层的模型上能通过，而且不管用不用缓存，`generate` 返回的 token 都相同。解码一步时，注意力的代价从 $O(T^2)$ 降到 $O(T)$；缓存里保存 `2 * n_layer * B * T * d_model` 个数。如果缓存的 Value (V) 槽位存错了张量——例如误存成了 Key (K) 或注意力输出 `y`——这段检查同样能发现：第一块仍然可能是对的，因为这次调用直接使用了当前的 `v`；但从第二块起，从缓存读取的 Value (V) 就是错的，logits 也随之不同。所以每一块都要比较，包括只有一个 token 的块。
+
+<details>
+<summary>English Original</summary>
+
+A call with a cache receives only the $T$ new tokens, while `past` positions are already stored. Queries
+are needed for the new positions only, keys and values for all `past + T` positions, so the scores have
+shape `(T, past + T)`. Three things change. Attention appends its new keys and values to the cache and
+works with the full ones. The mask and the positional embedding are indexed by the absolute positions
+`past .. past + T - 1` instead of `0 .. T - 1`. And `cache`, together with the layer index, is passed
+from `TinyGPT` through `Block` down to `SelfAttention`.
+
+The check of the statement passes on a two-layer model, and `generate` returns the same tokens with and
+without the cache. Attention in one decoding step costs $O(T)$ instead of $O(T^2)$, and the cache holds
+`2 * n_layer * B * T * d_model` numbers. The check also catches a cache that stores the wrong tensor in its
+value slot, such as the keys or the attention output `y`: the first chunk can still be right, because the
+call attends to its own `v`, but from the second chunk on the cached values are wrong and the logits differ.
+This is why every chunk is compared, one-token chunks included.
+
+</details>
 
 ### 追问
 
 - 为什么用 `float("-inf")` 而不用 `-1e9`：在 float16 下，`scores.masked_fill(mask, -1e9)` 会报 `RuntimeError: value cannot be converted to type c10::Half without overflow`。代价是：padding mask 可能让某一行的所有位置都被屏蔽，这样的行经过 softmax 后会变成 NaN。
 - 还有三个同类的 bug 可以埋进去。输出投影写成 `nn.Linear(self.d_head, d_model)` 会立刻报 `RuntimeError: mat1 and mat2 shapes cannot be multiplied (768x64 and 16x64)`：各个头拼接之后，它收到的是 `n_head * d_head = d_model` 个特征。漏掉 `loss.backward()` 则什么错都不报：`opt.step()` 读的是 `.grad`，而它一直是 `None`，Adam 会悄悄跳过这样的参数，400 步里损失只在初始值 2.6 附近波动。形状为 `(1, 1, d_model)` 的 `pos_emb` 会把同一个向量广播到每个位置，模型看不到顺序，损失停在 1.4 附近。
-- 同类的其他 bug：在错误的维度上做归约；漏掉缩放因子 `d_head ** 0.5`；手写 softmax 时，没有先减去每行的最大值就取指数。如果本文件用的是 `softmax(dim=-2)`，损失照样能降到 0.0014，但测试 1 失败，`generate` 只有 2% 的提示补全正确。
+- 同类的其他 bug：在错误的维度上做归约；漏掉缩放因子 `d_head ** 0.5`；手写 softmax 时，没有先减去每行的最大值就取指数。如果本文件用的是 `softmax(dim=-2)`，损失照样能降到 0.0014，但测试 1 失败，`generate` 只有 2% 的 prompt 补全正确。
 - 损失上的另一种 bug：`F.cross_entropy` 接收的是 logits，如果先做一次 `softmax` 再传给它，损失会停在 1.5 附近。
 - `torch.cat` 每一步都会把整个缓存复制一遍。生产代码会一次性分配形状为 `(B, n_head, max_len, d_head)` 的张量，再把新的键和值写进切片 `[:, :, past:past + T]`。
 - 长度不同的数需要 padding。padding 位置在注意力里要作为键屏蔽掉，Part 2 取平均时也要把它们排除。
+
+<details>
+<summary>English Original</summary>
+
+- `float("-inf")` rather than `-1e9`: in float16, `scores.masked_fill(mask, -1e9)` raises
+  `RuntimeError: value cannot be converted to type c10::Half without overflow`. In exchange, a fully
+  masked row, which padding masks can produce, becomes NaN under softmax.
+- Three more planted bugs of the same kind. An output projection built as `nn.Linear(self.d_head, d_model)`
+  fails at once with `RuntimeError: mat1 and mat2 shapes cannot be multiplied (768x64 and 16x64)`: after
+  the heads are merged it receives `n_head * d_head = d_model` features. A missing `loss.backward()` raises
+  nothing: `opt.step()` reads `.grad`, which stays `None`, Adam skips such parameters silently, and the
+  loss only fluctuates around its initial 2.6 for all 400 steps. A `pos_emb` of shape `(1, 1, d_model)`
+  broadcasts one vector to every position, so the model sees no order and the loss stalls near 1.4.
+- Other bugs of the same kind: a reduction over the wrong axis, a missing scale factor `d_head ** 0.5`, a
+  hand-written softmax that exponentiates the scores without subtracting each row's maximum first. With
+  `softmax(dim=-2)` this file still reaches a loss of 0.0014, yet test 1
+  fails and `generate` gets 2% of the prompts right.
+- Another loss bug: applying `softmax` before `F.cross_entropy`, which takes logits, leaves the loss
+  near 1.5.
+- `torch.cat` copies the whole cache at every step. Production code allocates
+  `(B, n_head, max_len, d_head)` once and writes into the slice `[:, :, past:past + T]`.
+- Numbers of different lengths need padding. Padded positions are then masked as keys and left out of
+  the mean of Part 2.
+
+</details>
 
 <details>
 <summary>完成 Part 1 和 Part 3 之后的完整文件，以及验证代码（可运行）</summary>
@@ -380,12 +585,16 @@ class SelfAttention(nn.Module):
     def split_heads(self, x):  # (B, T, d_model) => (B, n_head, T, d_head)
         return x.unflatten(-1, (self.n_head, self.d_head)).transpose(1, 2)
 
-    def forward(self, x, cache=None, layer=0):
+    def forward(self, x, cache=None, layer: int | None = None):
         T = x.shape[1]  # number of new positions
         # (B, T, d_model) => (B, n_head, T, d_head)
         q, k, v = self.split_heads(self.w_q(x)), self.split_heads(self.w_k(x)), self.split_heads(self.w_v(x))
         if cache is not None:
+            if layer is None:
+                raise ValueError("layer index is required when cache is provided")
             k, v = cache.update(layer, k, v)  # (B, n_head, past + T, d_head), positions 0 .. past + T - 1
+        # warning: derive past from this layer's k, NOT cache.length -- cache.length reads layer 0, which is
+        # already updated to past + T by the time layer >= 1 runs (passes n_layer=1, silently breaks n_layer >= 2)
         past = k.shape[2] - T
         scores = q @ k.transpose(-1, -2) / self.d_head ** 0.5  # (B, n_head, T, d_head) @ (B, n_head, d_head, past + T)
         # warning: new query i sits at absolute position past + i, so we take rows past.. of the mask, not rows 0..
@@ -403,7 +612,7 @@ class Block(nn.Module):
         self.attn = SelfAttention(d_model, n_head, max_len)
         self.mlp = nn.Sequential(nn.Linear(d_model, 4 * d_model), nn.GELU(), nn.Linear(4 * d_model, d_model))
 
-    def forward(self, x, cache=None, layer=0):
+    def forward(self, x, cache=None, layer: int | None = None):
         x = x + self.attn(self.ln1(x), cache, layer)  # (B, T, d_model), the cache is only passed through
         return x + self.mlp(self.ln2(x))  # (B, T, d_model)
 
@@ -549,7 +758,7 @@ assert torch.equal(generate(model, prompts, N_DIGITS, use_cache=True), seq)
 import types
 
 
-def planted_attention(self, x, cache=None, layer=0):
+def planted_attention(self, x, cache=None, layer=None):
     # SelfAttention.forward as given, with bug 3 (v for y) and bug 4 (the fill value) switchable
     T = x.shape[1]
     q, k, v = self.split_heads(self.w_q(x)), self.split_heads(self.w_k(x)), self.split_heads(self.w_v(x))

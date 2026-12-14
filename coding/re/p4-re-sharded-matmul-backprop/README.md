@@ -225,13 +225,15 @@ def all_gather(shards: list, axis: int) -> list:
     """shards[k]: device k's piece of the full array along `axis`. Returns, for every device, the
     same fully assembled array."""
     full = np.concatenate(shards, axis=axis)  # n x (..., d_k, ...) => (..., sum(d_k), ...)
+    # returning shared references matches the spec; use [full.copy() for _ in shards] if any caller mutates in place
     return [full for _ in shards]
 
 
 def all_reduce(shards: list) -> list:
     """shards[k]: device k's partial sum, all the same shape. Returns, for every device, the same
     elementwise sum across all the shards."""
-    total = sum(shards)  # n x (...) => (...), given only a gather, this is a gather on a fresh axis plus a local sum
+    total = np.sum(shards, axis=0)  # n x (...) => (...), given only a gather, this is a gather on a fresh axis plus a local sum
+    # returning shared references matches the spec; use [total.copy() for _ in shards] if any caller mutates in place
     return [total for _ in shards]
 
 

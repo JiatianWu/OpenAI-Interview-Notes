@@ -272,7 +272,7 @@ CrowdLayer.reliability = reliability  # attach to the CrowdLayer class given in 
 
 def least_reliable(r: torch.Tensor) -> int:
     """r: (A,). Returns the index of the annotator with the lowest estimated reliability."""
-    return int(r.argmin().item())  # warning: the contract asks for an int, not a 0-dim tensor
+    return r.argmin().item()  # warning: the contract asks for an int, not a 0-dim tensor
 ```
 
 On the trained `crowd` of the problem statement, `crowd.reliability()` is about
@@ -287,7 +287,7 @@ and its estimate is still falling at epoch 25; trained longer, it settles near 0
 
 ### Part 3
 
-Idea: instead of a Python loop over $(i, a)$, take the $P$ valid pairs at once with `nonzero`, gather the
+Idea: instead of a Python loop over $(i, a)$, take the $P$ valid pairs at once with `torch.where`, gather the
 corresponding rows of `p` and matrices of `M`, and run all $P$ vector-matrix products as one batched
 matrix multiply.
 
@@ -297,7 +297,7 @@ def nll_vectorized(p: torch.Tensor, M: torch.Tensor, Y: torch.Tensor) -> torch.T
     -1 for missing. Returns the same scalar as nll_loop(p, M, Y)."""
     # we take the P valid (sample, annotator) pairs first, so no (N, A, C) tensor is ever built
     # then all P products p[i] @ M[a] run as one batched matmul
-    sample_idx, annotator_idx = (Y >= 0).nonzero(as_tuple=True)  # (P,), (P,), P = (Y >= 0).sum()
+    sample_idx, annotator_idx = torch.where(Y >= 0)  # (P,), (P,), P = (Y >= 0).sum()
     lab = Y[sample_idx, annotator_idx]  # (P,)
     q = torch.bmm(p[sample_idx].unsqueeze(1), M[annotator_idx]).squeeze(1)  # (P, 1, C) @ (P, C, C) => (P, C)
     chosen = q.gather(1, lab.unsqueeze(1)).squeeze(1)  # (P, C) => (P,), prob of the label actually reported
@@ -310,7 +310,7 @@ products; `gather` reads off, from each of the $P$ rows of `q`, the probability 
 annotator actually reported. The asymptotic time is the same $O(PC^2)$ as `nll_loop`'s tight bound — the
 multiply-add count has not changed — and its intermediate tensors are $O(PC^2)$, dominated by
 `M[annotator_idx]`: they grow with $P$ rather than with $N \cdot A$ like the $O(NAC)$ grid of Part 1's
-question 6, because `nonzero` selects the $P$ pairs before any arithmetic runs. What changes is that
+question 6, because `torch.where` selects the $P$ pairs before any arithmetic runs. What changes is that
 those $P$ products are now one call into `torch.bmm` instead of $P$ Python-level calls. Checked against
 `nll_loop` on the trained `p`, `M`, `Y` of the problem statement, the two agree to floating-point
 tolerance, and so do their gradients with respect to `p` and `M`. Timed over 30 repetitions after a
@@ -340,6 +340,10 @@ from Part 1's question 7, not a difference in algorithm.
   selecting the valid pairs before or after doing the arithmetic.
 - `q.gather(1, lab.unsqueeze(1))` could equally be written `q[torch.arange(len(lab)), lab]`; the two are
   equivalent, and `gather` generalizes more easily to higher dimensions.
+- Only column `lab` of each $M_a$ is ever needed, so gathering that column directly
+  (`M_col = M.transpose(1, 2)[annotator_idx, lab]`; `chosen = (p[sample_idx] * M_col).sum(dim=-1)`)
+  avoids forming the full `(P, C)` distribution `q` or the `(P, C, C)` tensor `M[annotator_idx]`, cutting
+  both time and intermediate memory from $O(PC^2)$ to $O(PC)$.
 - Training on mini-batches instead of the full `X` scales every step's cost down with the batch size,
   but it does not change the complexity conclusions of Part 1's questions 5 and 6 — it only spreads the
   same constants over more steps.
@@ -370,6 +374,9 @@ with torch.no_grad():
     p, M = F.softmax(net(X), dim=-1), crowd()
     loop_val, vec_val = nll_loop(p, M, Y), nll_vectorized(p, M, Y)
     assert torch.allclose(loop_val, vec_val, atol=1e-4)
+    si, ai = torch.where(Y >= 0)
+    col_val = -torch.log((p[si] * M.transpose(1, 2)[ai, Y[si, ai]]).sum(dim=-1) + 1e-8).sum()
+    assert torch.allclose(loop_val, col_val, atol=1e-4)
 
 p_g = F.softmax(net(X), dim=-1).detach().requires_grad_(True)
 M_g = crowd().detach().requires_grad_(True)

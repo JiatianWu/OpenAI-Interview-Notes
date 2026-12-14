@@ -10,9 +10,17 @@
 
 ## 题目
 
-下面这个类本该按三档规则限制每个用户的请求量。一条*规则*（rule）是一个 `(max_requests, period_seconds)` 二元组。如果这个用户已放行的请求中，仍计入这条规则的不到 `max_requests` 条，新请求就满足这条规则。在时刻 `t` 放行的请求，只要 `now - t <= period_seconds` 就一直计入，之后不再计入。请求要同时满足三条规则才会被放行；放行的请求随即记入全部三条规则，被拒绝的请求不记入任何规则。同一个用户的两次调用在不同线程上运行时，结果必须和两次调用一前一后运行时一样。
+下面的类本应按三档规则（分钟、小时、天）限制每个用户的请求频率：
 
-`rate_limited` 是一个装饰器，在这里充当 web 框架的中间件：它包装一个视图函数，请求被拒绝时不调用视图，而是返回 `429` 响应。`clock` 是一个不带参数的可调用对象，返回以秒为单位的当前时间，这样测试可以手动把时间往前拨，不必真的等时间流逝。`_within_window` 做出判断之后、记录任何东西之前，会调用一次 `checkpoint`。除非测试替换了 `checkpoint`，否则它什么也不做，所以测试可以用它把几个线程正好拦在这一步。
+- **规则与窗口语义**：一条*规则*（rule）表示为 `(max_requests, period_seconds)` 二元组。在时刻 `t` 被放行的请求，只要满足 `now - t <= period_seconds` 就仍计入该规则窗口，超出后不再计入；当该用户仍计入该规则的已放行请求数严格小于 `max_requests` 时，新请求满足该规则。
+- **原子放行与记录**：新请求仅在**同时满足**全部三条规则时才会被放行；放行的请求立即记入全部三条规则，被拒绝的请求不记入任何规则。
+- **并发一致性**：同一用户的多次调用在不同线程上并发执行时，结果必须与按某种先后顺序串行执行完全一致。
+
+辅助接口说明：
+
+- `rate_limited` 是模拟 Web 框架中间件的装饰器：包装视图函数，在请求被拒绝时跳过视图并直接返回 `429` 响应。
+- `clock` 是无参可调用对象，返回以秒为单位的当前时间，便于测试手动推进时间而不必等待真实时钟。
+- `_within_window` 在做出放行判断之后、记录时间戳之前调用一次 `checkpoint`；默认空实现，测试可替换它以将多个线程精准暂停在这一步。
 
 ```python
 import time
@@ -96,44 +104,109 @@ def test_allows_requests_under_the_limit():
 test_allows_requests_under_the_limit()
 ```
 
+<details>
+<summary>English Original</summary>
+
+The class below is meant to enforce per-user request limits under three tiers. A *rule* is a
+`(max_requests, period_seconds)` pair, and a request fits under a rule when fewer than `max_requests` of
+that user's already-admitted requests still count against it: an admitted request made at time `t`
+counts while `now - t <= period_seconds` and stops counting after that. A request is admitted only when
+it fits under all three rules at once; an admitted request is then recorded against all three rules, and
+a rejected request is recorded against none. Two calls for the same user running on different threads
+must come out the same as if one had run after the other.
+
+`rate_limited` is a decorator standing in for a web framework's middleware — it wraps a view function
+and turns a rejected request into a `429` response instead of calling the view. `clock` is a
+zero-argument callable returning the current time in seconds, so a test can move time forward by hand
+instead of waiting on the wall clock. `_within_window` calls `checkpoint` once it has decided and before
+it records anything; `checkpoint` does nothing unless a test replaces it, so a test can hold several
+threads at that exact point.
+
+</details>
+
 ### 找出并修复四个 bug
 
-`RateLimiter` 的行为和上面的描述不符：它有四个 bug，都在这个类内部。`test_allows_requests_under_the_limit` 能通过，只是因为三次请求离三档规则的上限都还很远；它说明不了这个限流器到底有没有在限流。找出每个 bug，并为它写一个测试：这个测试在上面这份代码上失败，修好这个 bug 之后通过。还要说明这个 bug 让限流器的行为出了什么问题，以及为什么。保留这个类的对外接口（构造函数的参数、`should_allow_request` 和装饰器），不要换成你自己设计的限流器。假设你一宣布某个 bug 已经修好，就会不断有新的测试用例从别的角度检验它。
+`RateLimiter` 的实际行为与上述规格不符：类内部藏有四个 bug。现有测试 `test_allows_requests_under_the_limit` 之所以能通过，仅仅是因为三次请求远未触及任何一档上限，并不能证明限流器真正有效。
+
+请你完成以下任务：
+
+- 定位全部四个 bug，说明每个 bug 对限流器行为造成的影响及其根因；
+- 为每个 bug 编写一个测试，在原始代码上失败、修复该 bug 后通过；
+- 保留该类的公开接口（构造函数参数、`should_allow_request` 以及装饰器 `rate_limited`），在原类基础上修复，而不是推倒重写一套新设计。
+
+可以假设：每当你声称某个 bug 已修复，后续还会不断有新的测试用例从不同角度继续探测它。
+
+<details>
+<summary>English Original</summary>
+
+`RateLimiter` does not behave as described above: it has four bugs, all of them inside the class itself.
+`test_allows_requests_under_the_limit` passes because three requests never get close to any of the three
+caps; it says nothing about whether the limiter limits anything. Find each bug, write a test that fails
+against the class above and passes once the bug is fixed, and say what the bug does to the limiter's
+behaviour and why. Keep the class's surface — the constructor arguments, `should_allow_request` and the
+decorator — rather than replacing it with a limiter of your own design. Assume that once you claim a bug
+is fixed, more test cases will keep arriving that probe it from another angle.
+
+</details>
 
 ## 参考解答
 
 <details>
 <summary>展开参考解答</summary>
 
-先运行这个 smoke test，确认题目只给了这一个测试。然后在改动任何代码之前，逐行读 `_within_window` 和 `should_allow_request`：四个 bug 只看代码就都能发现，不需要运行任何东西。下面的测试既不等真实时间流逝，也不靠碰巧出现的线程交错：`FakeClock` 把时间变成测试可以手动往前拨的数，`checkpoint` 把线程拦在“已经做出判断、还没有记录”的那一刻。有了这两个钩子，每个测试每次运行都得到同样的结果，所以修好 bug 之后，这些测试仍然值得保留。
+先运行已有的冒烟测试（smoke test），确认题目只提供了这一个用例；接着在修改任何代码前，逐行阅读 `_within_window` 和 `should_allow_request`——全部四个 bug 仅靠读代码就能定位，甚至不必先运行程序。
+
+下面的测试既不等待真实时间，也不依赖碰巧发生的线程交错：`FakeClock` 让测试能够手动精准推进时间，`checkpoint` 则把并发线程拦在“判断完成、尚未记录”的临界点。这两个钩子保证了测试结果完全确定，因此在 bug 修复后依然值得作为回归测试保留。
+
+<details>
+<summary>English Original</summary>
+
+Run the smoke test first and confirm it is the only test given, then read `_within_window` and
+`should_allow_request` line by line before changing anything — every one of the four bugs is visible
+from the code alone, without running anything. None of the tests below waits on real time or on a lucky
+interleaving: `FakeClock` turns time into a number a test moves by hand, and `checkpoint` holds threads
+at the instant after they have decided and before they record. Both hooks make each test give the same
+answer on every run, which is what makes it worth keeping once the bug is fixed.
+
+</details>
 
 ### 四个 bug
 
-表格每一行是一个测试，只用公开接口编写，所以同一个测试在修复前后都能运行。“给定的类”这一列，是原样运行这个类实测得到的结果。
+下表每一行对应一个仅通过公开接口编写的测试，修复前后均可直接运行；“原始代码表现”列为原样运行给定类的实测结果：
 
-| 测试 | 给定的类 | 指向 |
+| 测试 | 原始代码表现 | 对应根因 |
 | --- | --- | --- |
-| 每 60 秒最多 3 次：先用满额度，等窗口过期，再在同一时刻发 10 次；最多只能放行 3 次 | 10 次全部放行 | bug 1，淘汰逻辑 |
-| 每天最多 5 次：每隔一整天发一次，共 8 天；8 次都应放行 | 放行 5 次，之后都被拦住 | bug 2，每日计数器 |
-| 每分钟最多 4 次、每小时最多 2 次：在同一时刻发 4 次；应放行 2 次 | 只放行 1 次 | bug 3，共享的列表 |
-| 每分钟最多 5 次：让 20 个线程都判断完之后，才有线程开始记录；最多只能放行 5 次 | 20 个全部放行 | bug 4，没有加锁 |
+| 每 60 秒上限 3 次：先用满额度，等窗口过期后在同一时刻发 10 次；最多应放行 3 次 | 10 次全部放行 | Bug 1：过期淘汰逻辑 |
+| 每天上限 5 次：每隔一整天发 1 次，连续 8 天；8 次均应放行 | 放行 5 次后全部被拒 | Bug 2：每日累计计数器 |
+| 每分钟上限 4 次、每小时上限 2 次：同一时刻发 4 次；应放行 2 次 | 只放行 1 次 | Bug 3：两档共享同一列表 |
+| 每分钟上限 5 次：20 个线程全部先完成判断再开始记录；最多应放行 5 次 | 20 个全部放行 | Bug 4：缺少并发互斥锁 |
 
-没有哪一行会掩盖另一行：每个测试都因为自己的原因而失败。不过代码不像表格这样能截然分开：bug 1 和 bug 3 是对同样两行代码的两种解读；而且正是因为检查和记录写在同一个函数里，切片丢掉的才不只是淘汰，还有记录。
+四个测试互不掩盖，各自因独立原因失败；不过代码本身不像表格那样彼此割裂——Bug 1 和 Bug 3 是对同一处代码的两重解读，也正因为检查与记录混在同一个函数里，切片重绑定才同时丢掉了过期淘汰与新记录写入。
 
-**Bug 1：`_within_window` 淘汰循环里的切片。** `timestamps` 一开始绑定的就是 `self.recent[user_id]` 里存的那个列表。切片 `timestamps[1:]` 会新建一个去掉第一项的*新*列表，并把局部变量 `timestamps` 重新绑定到这个新列表上，而 `self.recent[user_id]` 仍然指向原来那个没被改动的列表。这有两个后果。第一，无论过去多久，存储的列表都不会少一项，只会越来越长。第二，只要循环执行过至少一次，两行之后的 `timestamps.append(now)` 就会加到这份私有副本上。所以一条规则只要有过期记录需要清理，就再也不记录任何请求：存储的列表从此不再变化，这条规则每次都拿这个列表的副本做判断，于是从第一次有记录过期开始，它放行所有请求。表格第一行就是这样：上限是 3 次，10 次请求全部放行。修复的关键是让做淘汰的那一行作用到存储的对象本身。时间戳用哪种容器存是另一个问题；选 `deque` 是为了降低淘汰的代价，而不是为了正确性。
+**Bug 1：`_within_window` 淘汰循环中的列表切片。** 初始时局部变量 `timestamps` 绑定到 `self.recent[user_id]` 指向的列表，但执行 `timestamps = timestamps[1:]` 会新建一个去掉首元素的*新*列表并将局部变量重新绑定到副本上，`self.recent[user_id]` 指向的原列表毫发未损。这引发两个后果：
+
+- 持久保存的列表永远不会删除过期项，只会单调膨胀；
+- 一旦淘汰循环至少执行过一次，两行之后的 `timestamps.append(now)` 就会写入这份私有副本而非存储列表。从此该规则每次判断都面对同一份不再更新的过期副本，从首次过期起便会放行一切请求（即表格第 1 行：上限 3 次却放行全部 10 次）。
+
+修复的关键是在存储容器本身上**原地**淘汰过期记录；选用 `deque` 则是为了获得 $O(1)$ 的队头弹出开销，而非为了正确性本身。
 
 ```py
 while window and now - window[0] > period:
     window.popleft()                   # warning: mutates the stored deque in place; a rebind would not
 ```
 
-**Bug 2：`should_allow_request` 里的 `self.day_count[user_id] += 1`。** 没有任何代码会减小 `day_count` 或把它清零，所以它存的是这个用户迄今为止被放行的全部请求数。这个检查拿累计总数和固定上限比较，而不是统计最近 `day_rule` 秒内的请求数。这样的检查只会从通过变成不通过，再也变不回来。表格第二行的用户每隔一整天才发一次请求，在 86,400 秒的窗口里从来不会有超过一条记录，可他从第 6 次请求起还是被拦住了，不管两次请求之间隔多久都一样。每日这一档也需要像另外两档一样，存时间戳、按窗口计算。
+**Bug 2：`should_allow_request` 中的 `self.day_count[user_id] += 1`。** 没有任何代码会递减或重置 `day_count`，导致它统计的是用户自始至终的**历史累计总数**，而非最近 `day_rule` 秒滑动窗口内的请求数。这种只增不减的计数器一旦越过上限就永远无法恢复：表格第 2 行中用户每隔一整天才发一次请求，任意 86,400 秒窗口内最多只有 1 条记录，却仍从第 6 次起被永久拦截。每日档位必须像分钟档和小时档一样，维护时间戳滑动窗口。
 
 ```py
 fits_day = self._fits(w["day"], now, *self.day_rule)  # warning: a window like the other two, not a total
 ```
 
-**Bug 3：两条带窗口的规则共用 `self.recent[user_id]` 这一个列表，而每次调用 `_within_window` 时，只要自己这条规则通过，就立刻往列表里追加一条。** 在共享的存储上逐条规则地先检查、再记录，会出两个错。第一，一次放行的请求被记了两次（分钟检查记一次，小时检查记一次），所以两条规则的额度都会比设定的快一倍左右耗尽。第二个错更糟：小时检查读列表时，分钟检查的追加已经发生了；如果小时检查随后拒绝这次请求，这次追加也不会撤销，被拒绝的请求照样花掉了用户的额度。取 `minute_rule=(4, 60)` 和 `hour_rule=(2, 3600)`，就是表格第三行：第一次请求被放行，并且记了两次。第二次请求本该还能放行，因为到目前为止真正成功的只有一次，而小时上限是 2；可它被一个列表挡了回去，这个列表在这同一次调用里已经被推到了长度 3。把一次调用拆成判断阶段和记录阶段，就能同时修好这两个错：每条规则用自己的存储，一条规则的记录就不会算到另一条规则头上；三条规则都同意之后才记录，被拒绝的请求就什么也不会留下。
+**Bug 3：两档滑动窗口规则共用 `self.recent[user_id]` 列表，且 `_within_window` 在单条规则通过后立即写入。** 在共享容器上逐条“检查并立刻记录”会造成两重错误：
+
+- **重复记账**：单次放行的请求会被分钟检查和小时检查各追加一次，导致两档额度均以约两倍的速度耗尽；
+- **拒绝后不回滚**：小时检查读取列表时，分钟检查的 `append` 已经写入；若小时检查拒绝该请求，这次写入不会被撤销，被拒请求白白消耗了用户的配额。
+
+当 `minute_rule=(4, 60)`、`hour_rule=(2, 3600)` 时即复现表格第 3 行：第 1 次请求放行并写入 2 条记录；第 2 次请求本应放行（真实成功数仅 1，低于小时上限 2），但它在分钟检查阶段又追加了第 3 条记录，随即被长度已达 3 的共享列表拒之门外。修复方法是将流程拆分为**判断阶段**与**记录阶段**，并为每条规则分配独立的时间戳容器——互不干扰，且仅在三条规则全部通过后统一记录。
 
 ```py
 fits_minute = self._fits(w["minute"], now, *self.minute_rule)
@@ -147,7 +220,9 @@ w["hour"].append(now)
 w["day"].append(now)
 ```
 
-**Bug 4：没有任何机制防止两个线程互相干扰。** 读取 `len(timestamps)`、做判断、追加记录是三个独立的步骤，所以两个线程可能在任何一方追加之前，都读到低于上限的计数，结果两个都被放行，而名额只有一个。把 `checkpoint` 换成 `threading.Barrier`，这种情况就从碰运气变成必然：20 个线程全部判断完之后，才有线程开始记录。结果上限是 5，20 个请求却全部放行。修复方法是用一把锁包住整个先检查、再记录的过程，并且在锁里读时钟。如果两个线程在拿锁之前读时钟，记下的时间戳就可能顺序颠倒；而淘汰循环只看窗口最前面的一条，所以顺序颠倒的记录永远不会被清掉。并发的正确性不能靠一次碰巧正确的运行来证明，所以验证代码从正反两面检查：去掉锁、保留屏障时，强制触发超额放行，证明这个测试确实能失败；把锁装回去之后，几百个线程争抢同一个上限，放行的数量正好等于上限。
+**Bug 4：缺少并发同步机制。** 读取 `len(timestamps)`、判断是否放行、追加时间戳是三个分离的步骤，两个线程可能在任何一方写入之前同时看到“未达上限”，从而把仅剩的 1 个名额放行给 2 个请求。将 `checkpoint` 替换为 `threading.Barrier` 可以将竞态从碰运气变为必现：20 个线程全部完成判断后才开始写入，上限为 5 却放行了全部 20 个请求。
+
+修复方法是用同一把互斥锁包住整个“读时钟 -> 检查 -> 记录”流程。**必须将 `self.clock()` 放在锁内读取**：若线程在拿锁前读时钟，后拿到锁的线程可能把更早的时间戳追加到队尾；而淘汰循环只检查队头 `window[0]`，导致乱序记录永远无法被清理。并发正确性不能仅凭一次碰巧通过的运行来证明，因此验证代码同时做正反对照：去掉锁并加屏障时必然超额放行（证明测试有效），加回锁后数百并发线程争抢同一配额时放行数严格等于上限。
 
 ```py
 with self._lock:                                      # warning: one lock over the check and the record
@@ -155,15 +230,101 @@ with self._lock:                                      # warning: one lock over t
     w = self.windows[user_id]                         #       timestamps come out non-decreasing
 ```
 
-四个 bug 都修好之后，每条规则各有一个存时间戳的 deque，过期的记录直接从这个 deque 里清掉；三条规则都判断完，才会有规则开始记录；整个判断过程都在同一把锁里完成。
+四个 bug 全部修复后：每条规则拥有独立的 `deque` 存储时间戳，过期条目原地弹出，三条规则先全部判断再统一记录，且整个读时钟、检查与记录过程受同一把锁保护。
+
+<details>
+<summary>English Original</summary>
+
+Each row is one test written against the public API, so the same test can be run before and after the
+fix. The measured column comes from running the class exactly as given.
+
+| Test | The class as given | Points to |
+| --- | --- | --- |
+| cap of 3 per 60 s: fill it, let the window expire, then send 10 at one instant — at most 3 may pass | all 10 pass | bug 1, eviction |
+| cap of 5 per day, one request a real day apart for 8 days — all 8 may pass | 5 pass, then blocked | bug 2, the daily counter |
+| caps of 4 per minute and 2 per hour, 4 requests at one instant — 2 may pass | 1 passes | bug 3, the shared list |
+| cap of 5 per minute, 20 threads all made to decide before any of them records — at most 5 may pass | all 20 pass | bug 4, no lock |
+
+No row masks another: each test fails for its own reason. The code, though, is not as separable as the
+table — bugs 1 and 3 are two readings of the same two lines, and it is only because the check and the
+record sit in one function that the slice loses the record as well as the eviction.
+
+**Bug 1: the slice in `_within_window`'s eviction loop.** `timestamps` starts out bound to the very list
+stored in `self.recent[user_id]`; slicing it, `timestamps[1:]`, builds a *new* list with the first entry
+gone and rebinds the local name to it, leaving `self.recent[user_id]` pointing at the original,
+untouched list. Two things follow. The stored list never loses an entry, however much time passes, so it
+only ever grows. And the `timestamps.append(now)` two lines down lands on the private copy whenever the
+loop ran at least once, so a rule that has expired entries to prune stops recording altogether: it keeps
+deciding against a copy of a stored list that no longer changes, and from the first expiry onwards it
+admits everything. That is the first row of the table — ten requests through a cap of three. The line
+that prunes has to reach the stored object; which container holds the timestamps is a separate
+question, and a `deque` is chosen for the cost of the eviction, not for its correctness.
+
+**Bug 2: `self.day_count[user_id] += 1` in `should_allow_request`.** Nothing ever subtracts from
+`day_count` or resets it, so it holds every request the user has ever had admitted: the check compares a
+lifetime total against a fixed cap instead of counting the requests made in the last `day_rule` seconds.
+A check like that can only ever go from passing to failing, never back. The user in the second row sends
+one request a real day apart, is never more than one deep inside the 86,400-second window, and is still
+blocked from the sixth request on, whatever the gap between requests. The day rule needs timestamps and
+a window like the other two.
+
+**Bug 3: `self.recent[user_id]` is one list for both windowed rules, and each call to `_within_window`
+appends to it the moment its own rule passes.** Checking and recording one rule at a time on shared
+storage goes wrong twice over. A single admitted request is recorded twice — once by the minute check,
+once by the hour check — so both rules run out about twice as fast as their numbers promise. Worse, the
+minute check's append has already happened by the time the hour check reads the list; if the hour check
+then rejects, that append is never undone, and a request that was refused has still cost the user
+budget. With `minute_rule=(4, 60)` and `hour_rule=(2, 3600)` that is the third row: the first request is
+admitted and recorded twice, and the second — which should still fit, one real success so far against an
+hourly cap of 2 — is rejected by a list this same call had already pushed to length 3. Splitting the call
+into a decide phase and a record phase is what fixes both halves at once: per-rule storage stops one
+rule's record from counting against another, and recording only after all three have said yes means a
+rejected request leaves nothing behind.
+
+**Bug 4: nothing keeps two threads out of each other's way.** Reading `len(timestamps)`, deciding, and
+appending are three separate steps, so two threads can both read a count under the cap before either one
+appends, and both are admitted where there was room for one. Replacing `checkpoint` with a
+`threading.Barrier` makes that certain instead of lucky — all 20 threads finish deciding before any of
+them records — and all 20 are admitted against a cap of 5. One lock around the whole check-then-record
+is the fix, and the clock is read inside it as well: two threads reading the clock before taking the
+lock can record their timestamps in the wrong order, and since the eviction loop only ever looks at the
+head of the window, an entry that lands out of order is never removed. Concurrency cannot be argued from
+one run that happened to come out right, so the checks do it from both ends: with the lock taken away and
+the barrier in place, the over-admission is forced and the test is shown to be able to fail; with the
+lock back, a few hundred threads against the same cap admit exactly the cap.
+
+With all four fixed, each rule keeps its own deque of timestamps, expiry is pruned from that deque
+itself, all three rules decide before any of them records, and the whole decision happens under one
+lock.
+
+</details>
 
 ### 追问
 
-- `deque` 的 `popleft()` 是 $O(1)$。在普通列表上做同样的淘汰要写成 `del timestamps[:i]`，代价是 $O(n)$，n 是淘汰后留下的记录数，因为这些记录都要整体往前挪。
-- 在一把锁下完成三条规则的检查，会让所有用户的所有请求都串行执行，而不只是同一个用户的请求。每个用户（或每个用户分片）各用一把锁，就能让互不相关的用户的请求并发通过。
-- 系统时钟被校正时，`time.time` 可能往回跳，窗口里的时间戳就会乱序，和在锁外读时钟的后果一样。限流器只测量经过的时间，所以默认用 `time.monotonic` 更稳妥。
-- 没有代码会把用户从 `self.windows` 里删掉，所以它会随出现过的不同用户数一直增长。一个用户的三个 deque 都空了之后，就可以删掉这个用户的条目，但这需要另外加一轮清扫或一个 LRU。
-- 分布式部署时，这份状态根本不能放在单个进程的内存里。通常的做法是把滑动窗口移到 Redis 这类存储里，并把“检查并记录”这一步写成一个原子脚本，因为两台应用服务器就相当于又多了两个线程，会撞上同一个竞态 bug。
+- **`deque` 与 `list` 的淘汰开销**：`deque.popleft()` 为 $O(1)$；若在普通列表上用 `del timestamps[:i]` 淘汰过期记录，需要把剩余全部 $n$ 条元素整体前移，代价为 $O(n)$。
+- **细粒度锁（锁分段）**：全局单锁会把所有用户的请求串行化；改为按用户加锁（或按用户哈希分片加锁），即可让互不相关的用户并发通过。
+- **单调时钟**：系统校时可能导致 `time.time` 回拨，造成窗口内时间戳乱序（后果与在锁外读时钟相同）；对于只关心时间间隔的限流器，默认使用 `time.monotonic` 更安全。
+- **内存回收**：`self.windows` 不会主动清理历史用户，会随累计不重复用户数持续增长；可在某用户的三个 `deque` 均为空时清理其条目（配合定期扫描或 LRU 缓存淘汰）。
+- **分布式限流**：多实例部署无法依赖单进程内存状态，通常将滑动窗口迁入 Redis 等外部存储，并通过原子脚本（将检查与记录合并为单次原子操作）避免跨实例竞态——两台应用服务器本质上等同于两个竞争同一状态的线程。
+
+<details>
+<summary>English Original</summary>
+
+- `popleft()` on a `deque` is $O(1)$; the same eviction written on a plain list, `del timestamps[:i]`,
+  costs $O(n)$ in the number of entries that survive it, because they all shift down.
+- Holding the lock for all three rule checks serializes every request from every user, not just from one
+  user; a lock per user (or per shard of users) would let unrelated users' requests through
+  concurrently.
+- `time.time` can jump backwards when the wall clock is corrected, which leaves a window's timestamps
+  out of order exactly the way an unlocked clock read does; `time.monotonic` is the safer default for a
+  limiter that only ever measures elapsed time.
+- Nothing removes a user from `self.windows`, so it grows with the number of distinct users ever seen; an
+  entry can be dropped once all three of that user's deques are empty, which needs a sweep or an LRU on top.
+- A distributed deployment cannot keep this state in one process's memory at all: the usual fix is
+  moving the sliding window into a store like Redis and making the check-and-record step a single
+  atomic script, since two application servers are exactly two more threads racing the same bug.
+
+</details>
 
 <details>
 <summary>给定的类原样运行的结果、修复后的完整文件与验证代码（可运行）</summary>

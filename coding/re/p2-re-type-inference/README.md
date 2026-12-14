@@ -152,16 +152,25 @@ class Node:
         else:
             self.name, self.children = None, list(value)  # warning: [] is a legal empty tuple, distinct from None
 
+    @property
+    def is_tuple(self) -> bool:
+        return self.children is not None
+
+    @property
+    def is_generic(self) -> bool:
+        # warning: asks about this node itself, never about a generic nested inside a tuple
+        return not self.is_tuple and self.name not in PRIMITIVES
+
     def __str__(self) -> str:
-        if self.children is None:
+        if not self.is_tuple:
             return self.name
         return "[" + ",".join(str(child) for child in self.children) + "]"
 
     def __eq__(self, other) -> bool:
-        return isinstance(other, Node) and str(self) == str(other)  # structural equality, via the string form
+        return isinstance(other, Node) and self.name == other.name and self.children == other.children
 
     def clone(self) -> "Node":
-        if self.children is None:
+        if not self.is_tuple:
             return Node(self.name)
         return Node([child.clone() for child in self.children])
 
@@ -182,11 +191,11 @@ class Function:
 binding.
 
 `bind_generics` must check whether the declared side is a generic *before* anything else, and that
-check has to ask about the node itself, never about whether a generic appears somewhere inside it — a
-tuple such as `[T1,int]` is not a generic (it has to fall through to the tuple branch and match its two
-children separately), even though `T1` is generic *inside* it. Only once that case is ruled out does
-structural equality apply (both sides fully concrete and already identical), then tuple-vs-tuple
-recursion; anything left over is a mismatch:
+check (`node.is_generic`) asks about the node itself, never about whether a generic appears somewhere
+inside it — a tuple such as `[T1,int]` is not a generic (it falls through to the tuple branch and
+matches its two children separately), even though `T1` is generic *inside* it. Once the generic case is
+ruled out, tuple-vs-tuple recurses pairwise and primitive-vs-primitive checks equal names; anything
+left over is a mismatch:
 
 ```python
 class TypeInferenceError(Exception):
@@ -205,62 +214,47 @@ class GenericConflictError(TypeInferenceError):
     pass
 
 
-def is_tuple(node: Node) -> bool:
-    return node.children is not None
-
-
-def is_generic_base(node: Node) -> bool:
-    # warning: asks about `node` itself, never about a generic somewhere inside it, see contains_generic below
-    return not is_tuple(node) and node.name not in PRIMITIVES
-
-
-def contains_generic(node: Node) -> bool:
-    if is_tuple(node):
-        return any(contains_generic(child) for child in node.children)
-    return is_generic_base(node)
-
-
 def bind_generics(expected: Node, actual: Node, bindings: dict) -> None:
-    # first a generic: we bind it, or check the old binding
-    # warning: before anything else, [T1,int] is not a generic and falls through to the tuple case
-    if is_generic_base(expected):
+    # 1. generic: bind it, or verify consistency with its existing binding
+    # warning: check is_generic first -- [T1,int] is a tuple, not a generic, so it falls through to branch 2
+    if expected.is_generic:
         if expected.name not in bindings:
             bindings[expected.name] = actual.clone()  # warning: clone so `bindings` never aliases `actual`
-            return
-        if bindings[expected.name] != actual:
+        elif bindings[expected.name] != actual:
             raise GenericConflictError(
                 f"{expected.name} is bound to two different types: {bindings[expected.name]} and {actual}")
         return
-    # then both concrete, and already identical
-    if expected == actual:
-        return
-    # then neither is a generic: we recurse into tuples
-    if is_tuple(expected) and is_tuple(actual):
+    # 2. tuple vs tuple: check arity and recurse pairwise
+    if expected.is_tuple and actual.is_tuple:
         if len(expected.children) != len(actual.children):
             raise TypeMismatchError(f"expected {expected} but received {actual}")
         for expected_child, actual_child in zip(expected.children, actual.children):
             bind_generics(expected_child, actual_child, bindings)
         return
-    # anything left over is concrete and different
+    # 3. primitive vs primitive (anything else is a mismatch)
+    if not expected.is_tuple and not actual.is_tuple and expected.name == actual.name:
+        return
     raise TypeMismatchError(f"expected {expected} but received {actual}")
 ```
 
-Substitution walks the return type once. A subtree with no generic in it at all is copied as is; a
-bare generic is replaced by its binding, which may itself be a tuple; anything else is a tuple rebuilt
-from substituted children. Every branch returns a *clone*, never a node taken from `function.return_type`
-or from `bindings` directly: `function` is reused across many calls, so a node written into one call's
-result must not be part of the object graph that the next call reads from; and within a single call, a
-generic that appears twice in the return type must produce two independent `Node` objects, or mutating
-one copy would silently mutate the other.
+Substitution walks the return type in a single $O(S)$ pass: a tuple is rebuilt from its substituted
+children, a generic is replaced by its binding (raising `TypeInferenceError` if unbound), and a
+primitive is copied as a fresh `Node`. Every branch returns a *clone*, never a node taken from
+`function.return_type` or from `bindings` directly: `function` is reused across many calls, so a node
+written into one call's result must not be part of the object graph that the next call reads from; and
+within a single call, a generic that appears twice in the return type must produce two independent
+`Node` objects, or mutating one copy would silently mutate the other.
 
 ```python
 def substitute_generics(node: Node, bindings: dict) -> Node:
     # warning: every branch returns a clone, never a node of function.return_type or of bindings
-    if not contains_generic(node):
-        return node.clone()
-    if is_generic_base(node):
+    if node.is_tuple:
+        return Node([substitute_generics(child, bindings) for child in node.children])
+    if node.is_generic:
+        if node.name not in bindings:
+            raise TypeInferenceError(f"unbound generic: {node.name}")
         return bindings[node.name].clone()  # a binding may itself be a tuple
-    return Node([substitute_generics(child, bindings) for child in node.children])
+    return Node(node.name)
 
 
 def get_return_type(parameters: List[Node], function: Function) -> Node:
@@ -362,6 +356,13 @@ try:
 except GenericConflictError as e:
     assert str(e) == "T3 is bound to two different types: bool and char"
 
+fn_unbound = Function([Node("int")], Node("T1"))
+try:
+    get_return_type([Node("int")], fn_unbound)
+    raise AssertionError
+except TypeInferenceError as e:
+    assert str(e) == "unbound generic: T1"
+
 # Two occurrences of the same generic in the return type must be independent objects.
 result = get_return_type([Node([Node("int"), Node("float")]), Node("bool")],
                           Function([Node("T1"), Node("bool")], Node([Node("T1"), Node("T1")])))
@@ -373,9 +374,9 @@ import random
 
 
 def generic_names_in(node):
-    if is_tuple(node):
+    if node.is_tuple:
         return {n for c in node.children for n in generic_names_in(c)}
-    return {node.name} if is_generic_base(node) else set()
+    return {node.name} if node.is_generic else set()
 
 
 def random_node(rng, generics, depth):
@@ -395,7 +396,7 @@ def random_function(rng, generics=("T1", "T2")):
 
 
 def corrupt(rng, node):
-    if is_tuple(node) and node.children:
+    if node.is_tuple and node.children:
         i = rng.randrange(len(node.children))
         return Node([corrupt(rng, c) if j == i else c for j, c in enumerate(node.children)])
     return Node(rng.choice(sorted(PRIMITIVES - {node.name})))

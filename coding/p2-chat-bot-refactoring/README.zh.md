@@ -10,28 +10,30 @@
 
 ## 题目
 
-聊天服务把收到的每条消息都交给一组机器人（bot），这些机器人会响应斜杠命令（slash command）。每条消息包含发送者的名字和正文。发送消息时，服务先把 `"{sender}: {text}"` 追加到一份共享的日志（log）里，再让每个机器人查看原始正文；机器人可能再往这份日志里追加几行。命令只有出现在正文最开头才会被识别，写法是命令词后面跟一个空格（`/away `、`/givetaco `、`/meet `）；命令后面剩下的正文，首尾的空白一律忽略。服务为某个用户存着一条*离开原因*（away reason，一段简短的文字）时，这个用户就处于*离开*（away）状态。新的原因会替换旧的原因，除此之外，没有任何操作能清除离开原因。服务里注册了三个机器人。
+聊天服务会把收到的每条消息交给一组响应斜杠命令（slash command）的机器人（bot）。每条消息包含发送者名称和正文：发送消息时，服务先将 `"{sender}: {text}"` 追加到共享日志（log）中，再让每个机器人检查原始正文并按需向该日志追加若干行。命令仅在正文最开头被识别，格式为命令词后紧跟一个空格（`/away `、`/givetaco `、`/meet `），命令后剩余正文的首尾空白一律忽略。
+
+当服务为某用户保存了一条*离开原因*（away reason，一段简短文本）时，该用户即处于*离开*（away）状态；新原因会覆盖旧原因，除此之外没有任何操作能清除该状态。服务中共注册了三个机器人：
 
 **AwayBot**
 
-- 识别 `/away <reason>`：`<reason>` 取正文剩下的部分并去掉首尾空白，不能为空。
-- 收到合法的命令时，设置发送者的离开原因，并宣布发送者和这条原因。
+- 识别 `/away <reason>`：`<reason>` 为剩余正文去掉首尾空白后的内容，不能为空。
+- 收到合法命令时，设置发送者的离开原因，并宣布发送者及其离开原因。
 
 **TacoBot**
 
-- 识别 `/givetaco @<name>` 和 `/givetaco @<name> <count>`。`/givetaco ` 后面的文本按空白切分成一个或两个词。`<name>` 是紧跟在 `@` 后面的一个或多个字符。`<count>` 是一个或多个十进制数字，表示一个 `>= 1` 的数；没有 `<count>` 时数量为 1。其他形式（没有 `@`、`@` 后面没有名字、数量为 0、数量不是数字、多出第三个词）都不是合法命令。
-- 为每个用户名维护一个 taco 累计总数，初始为 0。
-- 收到合法的命令时，把数量加到 `<name>` 的总数上，并宣布接收者、数量、发送者和新的总数。数字是 1 时写成 `1 taco`，其他数字写成 `n tacos`。
+- 识别 `/givetaco @<name>` 和 `/givetaco @<name> <count>`。`/givetaco ` 之后的文本按空白切分为一个或两个词：`<name>` 是紧跟在 `@` 后的一个或多个字符；`<count>` 是表示 `>= 1` 的一个或多个十进制数字，省略时默认为 1。其余形式（缺少 `@`、单独的 `@`、数量为 0、数量非数字、出现第三个词等）均视为非法命令。
+- 为每个用户名维护从 0 开始的 taco 累计总数。
+- 收到合法命令时，将数量累加至 `<name>` 的总数，并宣布接收者、本次数量、发送者和最新总数（数量为 1 时写作 `1 taco`，其余写作 `n tacos`）。
 
 **MeetBot**
 
-- 识别 `/meet <name>`：`<name>` 取正文剩下的部分并去掉首尾空白，只能由字母和数字组成（不含 `@`），并且不能是发送者本人。其他形式都不是合法命令。
-- 收到合法的命令时，按下面的顺序处理：
-  1. 如果 `<name>` 处于离开状态，先加上 `<name>` 的 AwayBot 行，写明当前的离开原因，和 AwayBot 自己宣布时一字不差；
-  2. 这次会议分到下一个房间号（从 1 开始计数），MeetBot 宣布发送者、`<name>` 和房间号；
-  3. 发送者进入离开状态，原因是 `in a meeting with <name>`；`<name>` 也进入离开状态，原因是 `in a meeting with <sender>`。这一步不加任何行。
+- 识别 `/meet <name>`：`<name>` 为剩余正文去掉首尾空白后的内容，只能由字母和数字组成（不含 `@`），且不能与发送者相同；其余形式均视为非法命令。
+- 收到合法命令时，严格按以下顺序执行：
+  1. 如果 `<name>` 当前处于离开状态，先追加一条 `<name>` 的 AwayBot 行，写明其当前离开原因，格式与 AwayBot 自己宣布时一字不差；
+  2. 为本次会议分配下一个房间号（从 1 开始递增），由 MeetBot 宣布发送者、`<name>` 及房间号；
+  3. 将发送者的离开原因设为 `in a meeting with <name>`，将 `<name>` 的离开原因设为 `in a meeting with <sender>`；这一步不向日志追加任何行。
 
-如果命令不满足上面为对应机器人规定的合法性规则，任何机器人都不会响应它。
+若命令不符合对应机器人的上述合法性规则，所有机器人都不会作出任何响应。
 
 下面是现有的实现：
 
@@ -140,24 +142,91 @@ EXPECTED_LOG = [
 assert messages == EXPECTED_LOG
 ```
 
-### Part 1 —— 读遗留代码
+<details>
+<summary>English Original</summary>
 
-回答下面的问题，每个回答都要结合上面代码的具体行来说明。
+A chat service delivers every incoming message to a set of bots that react to slash commands. A
+message has a sender name and a text. Sending a message first appends `"{sender}: {text}"` to a shared
+log, then lets each bot look at the raw text and possibly append more lines to that same log. A command
+is recognized only at the very start of the text, as the command word followed by one space (`/away `,
+`/givetaco `, `/meet `); whitespace around the rest of the text is ignored. A user is *away* while the
+service holds an *away reason* for them, a short text; a new reason replaces the old one, and nothing
+else clears it. Three bots are registered.
 
-1. 跟踪上面脚本里 `("Noah", "/meet Theo")` 这次调用：`handle_message` 的哪些代码块会执行，按什么顺序执行？以 `AwayBot:` 开头的那一行是哪个代码块写的？调用结束后，Theo 的离开原因是什么？
-2. 给出一个具体场景：在同一个进程里，两个不同的测试函数各调用一次 `handle_message`，导致第二个测试的结果取决于第一个测试做了什么。指出造成这种情况的是哪一行（或哪几行）。
-3. 假设要加第四个机器人 `PingBot`，由 `/ping` 触发。列出上面文件里所有必须改动的地方；再说明有没有什么机制能阻止两个机器人悄悄占用同一个命令前缀，如果有，是什么。
-4. AwayBot 要在每条原因旁边多记一项：这条原因是用户自己设置的，还是会议设置的。AwayBot 代码块之外有哪些行必须改？这说明 MeetBot 和 AwayBot 是怎样耦合的？
-5. 第 25 行用 `str.isdecimal` 检查数量。给出一条 `/givetaco` 消息：正文里没有 `3`，却送出 3 个 taco。再说明为什么下面的重构必须保留这个行为。
+**AwayBot**
+
+- Recognizes `/away <reason>`, where `<reason>` is the rest of the text, stripped, and must not be
+  empty.
+- On a valid command, sets the sender's away reason and announces the sender and the reason.
+
+**TacoBot**
+
+- Recognizes `/givetaco @<name>` and `/givetaco @<name> <count>`. The text after `/givetaco ` is split
+  at whitespace into one or two words. `<name>` is one or more characters right after the `@`, and
+  `<count>` is one or more decimal digits spelling a number `>= 1`; without it the count is 1. Any
+  other shape (no `@`, a bare `@`, count 0, a non-numeric count, a third word) is not a valid command.
+- Keeps a running taco total per username, starting at 0.
+- On a valid command, adds the count to the named user's total and announces the recipient, the count,
+  the sender and the new total, with `1 taco` for one and `n tacos` for any other number.
+
+**MeetBot**
+
+- Recognizes `/meet <name>`, where `<name>` is the rest of the text, stripped, made of letters and
+  digits only (no `@`), and different from the sender. Any other shape is not a valid command.
+- On a valid command, and in this order:
+  1. if `<name>` is away, the AwayBot line for `<name>` is added, stating their current reason, exactly
+     as AwayBot announces it;
+  2. the meeting gets the next room number, counting from 1, and MeetBot announces the sender, `<name>`
+     and the room;
+  3. the sender becomes away with the reason `in a meeting with <name>`, and `<name>` with the reason
+     `in a meeting with <sender>`; this adds no line.
+
+A command that fails its bot's validity rule above gets no response from any bot.
+
+Its output on the script above is the reference for "unchanged behavior" in every part.
+
+</details>
+
+### Part 1 —— 阅读遗留代码
+
+请回答以下问题，每个回答都必须结合上方遗留代码中的具体行号加以说明：
+
+1. 跟踪上方脚本中 `("Noah", "/meet Theo")` 这次调用：`handle_message` 的哪些代码块会执行，按什么顺序执行？以 `AwayBot:` 开头的那一行由哪个代码块写入？调用结束后，Theo 的离开原因是什么？
+2. 给出一个具体场景：在同一个进程中，两个独立的测试函数各自调用 `handle_message`，导致第二个测试的结果受第一个测试的影响。请指出造成该问题的具体行号。
+3. 假设需要新增第四个机器人 `PingBot`，由 `/ping` 触发。列出上述文件中所有必须改动的位置，并说明是否有机制可以阻止两个机器人无声地抢占同一个命令前缀（如有，请指出是什么）。
+4. 现要求 AwayBot 在每条离开原因旁额外记录该原因是“用户自己设置的”还是“由会议设置的”。AwayBot 代码块之外有哪些行必须随之修改？这说明 MeetBot 和 AwayBot 之间存在怎样的耦合？
+5. 第 25 行使用 `str.isdecimal` 校验数量。请构造一条 `/givetaco` 消息：正文里不含字符 `3`，却会送出 3 个 taco；并解释为什么后续重构必须保留这一行为。
+
+<details>
+<summary>English Original</summary>
+
+Answer the following, each grounded in specific lines of the code above.
+
+1. Trace the call for `("Noah", "/meet Theo")` in the script above. Which blocks of `handle_message`
+   run, in what order, which block writes the line that starts with `AwayBot:`, and what is Theo's away
+   reason after the call?
+2. Give a concrete scenario where calling `handle_message` twice — from two separate test functions, in
+   the same process — makes the second test's result depend on what the first one did, and name the
+   line(s) responsible.
+3. Suppose you add a fourth bot, `PingBot`, triggered by `/ping`. List every place in the file above you
+   would have to touch, and explain what (if anything) stops two bots from silently claiming the same
+   command prefix.
+4. AwayBot is to store, next to each reason, whether the user set it themselves or a meeting did. Which
+   lines outside the AwayBot block have to change, and what does that say about how MeetBot and AwayBot
+   are coupled?
+5. Line 25 tests the count with `str.isdecimal`. Give a `/givetaco` message that gives 3 tacos although
+   its text contains no `3`, and say why this behavior must survive the refactoring below.
+
+</details>
 
 ### Part 2 —— 机器人接口
 
-把这一个函数拆开：每个机器人写成一个类，这些类实现同一个接口；再写一个房间（room），把收到的消息分发给想看这条消息的已注册机器人。原来放在模块级变量里的状态（离开原因、taco 总数、会议列表）必须改成通过各个机器人的构造函数传入。MeetBot 只能通过 AwayBot 的方法使用 AwayBot，不能直接访问它的存储；MeetBot 加的那行 AwayBot 行必须由 AwayBot 生成。
+将单个大函数拆分为“一类一机器人”并统一到同一个抽象接口下，同时引入房间（`ChatRoom`）将收到的消息分发给所有愿意处理的已注册机器人。原先保存在模块级变量中的状态（离开原因、taco 总数、会议列表）必须改为通过各机器人的构造函数注入。MeetBot 只能通过 AwayBot 的公开方法与之交互，严禁直接读写其底层存储；MeetBot 需要输出的 AwayBot 行也必须由 AwayBot 生成。
 
-- `ChatBot.can_handle(sender, text)` 返回这个机器人对这条消息有没有话要说。
-- `ChatBot.handle(sender, text)` 返回这个机器人要为这条消息追加到日志里的行。
-- `ChatRoom.send(sender, text)` 先把 `"sender: text"` 追加到日志，再把消息分发给每个已注册的机器人，最后返回日志。
-- `AwayBot.status_line(user)` 返回 `user` 的 AwayBot 行；`user` 不处于离开状态时返回 `None`。
+- `ChatBot.can_handle(sender, text)`：判断该机器人是否需要响应这条消息。
+- `ChatBot.handle(sender, text)`：返回该机器人为此消息追加到日志中的所有行。
+- `ChatRoom.send(sender, text)`：先将 `"sender: text"` 追加到日志，再将消息分发给每个已注册的机器人，最后返回日志。
+- `AwayBot.status_line(user)`：返回 `user` 的 AwayBot 状态行；若 `user` 未处于离开状态则返回 `None`。
 
 ```py
 class ChatBot(ABC):
@@ -189,13 +258,35 @@ class MeetBot(ChatBot):
     def __init__(self, away_bot: AwayBot, meetings: list[tuple[str, str]]): ...
 ```
 
-实现这些类，要求是：对任意 `(sender, text)` 序列，注册了三个机器人的 `ChatRoom` 都能逐行复现 `handle_message` 的日志。没有现成的测试集帮你发现不一致，所以要自己检查：把 `SCRIPT` 分别交给 `handle_message` 和你的 `ChatRoom` 运行，再逐行比对两份日志。不要只把两条代码路径并排读一遍，就相信它们一致。
+实现上述类，要求对任意 `(sender, text)` 消息序列，注册了三个机器人的 `ChatRoom` 都能逐行复现 `handle_message` 的日志。本题不提供现成测试集来捕捉偏差，你需要自行验证：把 `SCRIPT` 分别输入 `handle_message` 与你的 `ChatRoom`，逐行比对两份日志，切勿仅靠肉眼并排阅读代码来判断两者一致。
+
+<details>
+<summary>English Original</summary>
+
+Replace the single function with one class per bot behind a shared interface, and a room that
+dispatches an incoming message to whichever registered bots want to see it. State that used to live in
+a module-level variable — the away reasons, the taco totals, the meetings — must instead be handed to
+each bot's constructor. MeetBot may use AwayBot only through methods of AwayBot, never through its
+storage, and the AwayBot line that MeetBot adds must come from AwayBot.
+
+Implement these classes so that, for any sequence of `(sender, text)` pairs, a `ChatRoom` with the three
+bots registered reproduces `handle_message`'s log line for line. There is no test suite to catch a
+mismatch: check this yourself by running `SCRIPT` through both `handle_message` and your `ChatRoom`, and
+diffing the two logs line by line, rather than reading the two code paths side by side and trusting they
+agree.
+
+</details>
 
 ### Part 3 —— 提及回复
 
-新规则：一个 `@` 后面紧跟一个或多个字母和数字，就构成一次*提及*（mention）；字母和数字尽量往后取，取到的这些字母和数字就是名字。对每条消息，正文里每提及一个处于离开状态的用户，AwayBot 就加上它为这个用户宣布的那一行。每个用户只加一次，按第一次被提及的顺序排列。这些行紧跟在这条消息自己那一行之后，排在其他所有机器人的行之前；它们在同一条消息里的 `/away` 或 `/meet` 生效之前就已经确定。MeetBot 和 TacoBot 不变。`/meet` 仍然保留它自己的那行 AwayBot 行，因为 `/meet` 里的 `<name>` 不带 `@`。
+新增规则如下：
 
-在 `SCRIPT` 上，日志会多出下面四行，每行都紧跟在标出的那条消息之后：
+- **提及定义**：正文中出现 `@` 且紧跟一个或多个字母/数字（尽可能向后延伸）即构成一次*提及*（mention），紧随 `@` 的字母数字串即为被提及用户名。
+- **回复规则**：对每条消息，正文中每提及一名当前处于离开状态的用户，AwayBot 都需追加该用户的离开状态行；同一用户在单条消息中最多回复一次，按首次被提及的顺序排列。
+- **输出位置与生效时机**：这些提及回复紧跟在消息自身那一行之后、排在其他所有机器人的输出行之前，且所依据的是本条消息里的 `/away` 或 `/meet` 生效*之前*的离开状态。
+- **其余机器人保持不变**：MeetBot 和 TacoBot 无需修改；`/meet` 仍保留其自身触发的 AwayBot 行（因为 `/meet <name>` 中的 `<name>` 不带 `@`）。
+
+在 `SCRIPT` 上，日志会新增下面四行，每行均紧跟在对应消息之后：
 
 ```text
 after "Theo: /meet @Priya":             AwayBot: Priya is away (in a meeting with Maya)
@@ -204,15 +295,42 @@ after "Kofi: /givetaco @Theo 3 extra":  AwayBot: Theo is away (in a meeting with
 after "Priya: /givetaco @Theo 1":       AwayBot: Theo is away (in a meeting with Noah)
 ```
 
-*变体*（variant）：另一个版本里，AwayBot 不只回复用户消息里的提及，也回复其他机器人追加的行里的提及。
+*变体*（variant）：在另一个版本中，AwayBot 不仅回复用户消息中的提及，也会回复其他机器人追加的日志行中的提及。
+
+<details>
+<summary>English Original</summary>
+
+New rule: a *mention* is an `@` followed by one or more letters and digits, taken as far as they go,
+and the name is those letters and digits. For every message, AwayBot adds the line it announces for each
+away user mentioned in the text, once per user, in the order of their first mention. These lines come
+right after the message's own line, before every other bot's line, and are decided before an `/away` or
+`/meet` in the same message takes effect. MeetBot and TacoBot do not change, and a `/meet` keeps its
+own AwayBot line, since `<name>` there carries no `@`.
+
+On `SCRIPT` the log gains four lines, each right after the message named:
+
+```text
+after "Theo: /meet @Priya":             AwayBot: Priya is away (in a meeting with Maya)
+after "Priya: /givetaco @Noah 0":       AwayBot: Noah is away (in a meeting with Sana)
+after "Kofi: /givetaco @Theo 3 extra":  AwayBot: Theo is away (in a meeting with Noah)
+after "Priya: /givetaco @Theo 1":       AwayBot: Theo is away (in a meeting with Noah)
+```
+
+*Variant.* In another version AwayBot also answers mentions in the lines other bots add, not only in the
+users' messages.
+
+</details>
 
 ### Part 4 —— 多个频道
 
-现在服务里有多个*频道*（channel），每个频道用一个字符串 `channel_id` 命名，每条消息只发往其中一个频道。频道从收到第一条消息起存在。每个频道有自己的日志，也有自己的一套三个机器人，这些机器人采用 Part 3 的规则。每个频道的机器人各自保存状态，包括离开原因、taco 总数和会议房间。因此，用户只在自己设置过原因或开过会的那个频道里处于离开状态，每个频道的房间号也都从 1 开始。一条消息只有它所在频道的机器人能看到；机器人在一个频道里做的任何事，在别的频道里都看不出来。增加频道不需要改动任何机器人类或分发代码；要加入新的机器人类型，仍然是把它加进频道初始的机器人列表。
+服务现在托管多个*频道*（channel），每个频道由字符串 `channel_id` 标识，每条消息只发往其中一个频道；频道在收到第一条消息时自动创建：
 
-- `ChatService(make_bots)` 接收一个函数 `make_bots`：每次调用 `make_bots()` 都返回一个新的机器人列表，这些机器人有自己的一份状态。
-- `send(channel_id, sender, text)` 只把消息投递给 `channel_id` 这个频道，返回这个频道的日志。
-- `log(channel_id)` 返回 `channel_id` 的日志；还没收到过消息的频道返回空列表。
+- **频道间隔离**：每个频道拥有独立的日志和采用 Part 3 规则的一套三个机器人，状态（离开原因、taco 总数以及从 1 开始独立编号的会议房间）完全按频道隔离——用户仅在自己设置过离开原因或开过会的频道内处于离开状态。一条消息只能被所属频道的机器人看到，某频道内机器人的任何操作都不会出现在其他频道。
+- **开放扩展**：新增频道不得修改任何机器人类或分发逻辑；引入新机器人类型时，仍只需将其加入频道初始化的机器人列表即可。
+
+- `ChatService(make_bots)`：接收工厂函数 `make_bots`，每次调用 `make_bots()` 返回一组携带全新独立状态的机器人列表。
+- `send(channel_id, sender, text)`：仅将消息投递到 `channel_id`（首次收到消息时创建频道），并返回该频道的日志。
+- `log(channel_id)`：返回 `channel_id` 的日志；若该频道尚未收到过消息，返回空列表。
 
 ```py
 class ChatService:
@@ -258,32 +376,126 @@ AwayBot: Theo is away (in a meeting with Noah)
 TacoBot: Theo received 1 taco from Priya (1 taco in total).
 ```
 
+<details>
+<summary>English Original</summary>
+
+The service now hosts several *channels*, each named by a string `channel_id`, and a message is sent to
+exactly one of them. A channel exists from the first message sent to it. Each channel has its own log
+and its own three bots with the rule of Part 3, and each channel's bots keep state of their own: the
+away reasons (so a user is away only in the channel where they set a reason or had a meeting), the taco
+totals and the meeting rooms, which are numbered from 1 in every channel. A message is seen only by the
+bots of its channel, and nothing a bot does in one channel shows in another. Adding a channel changes no
+bot class and no dispatch code, and a new bot type still joins by being added to the list of bots a
+channel starts with.
+
+Example: the service receives `CHANNEL_SCRIPT` above in order and ends with these two logs.
+
+```text
+general:
+Theo: /away lunch
+AwayBot: Theo is away (lunch)
+Noah: /meet Theo
+AwayBot: Theo is away (lunch)
+MeetBot: Noah and Theo are meeting in room 1.
+Priya: /givetaco @Theo 2
+AwayBot: Theo is away (in a meeting with Noah)
+TacoBot: Theo received 2 tacos from Priya (2 tacos in total).
+
+random:
+Noah: /meet Theo
+MeetBot: Noah and Theo are meeting in room 1.
+Priya: /givetaco @Theo
+AwayBot: Theo is away (in a meeting with Noah)
+TacoBot: Theo received 1 taco from Priya (1 taco in total).
+```
+
+</details>
+
 ### Part 5 —— 测试
 
-用标准库的 `unittest` 完成下面几项（直接写带 `assert` 的普通函数也可以）：
+使用标准库的 `unittest` 完成以下测试（编写带 `assert` 的普通测试函数同样可以）：
 
-- 为三个机器人中的至少两个写单元测试。每个测试不经过 `ChatRoom`，只构造这个机器人自己的依赖（显式构造的 `dict`、显式构造的 `AwayBot`）；至少覆盖一条核心规则，以及至少一个题目规定这个机器人应该忽略的输入。
-- 写一个端到端测试：新建一个注册了三个机器人的 `ChatRoom`，重放 `SCRIPT`，断言得到的日志等于 `EXPECTED_LOG`。
-- 写一个包含两个频道的测试：只要两个频道之间共享了任何机器人状态，这个测试就会失败。
+- **单元测试**：为三个机器人中的至少两个编写单元测试。每个测试不经过 `ChatRoom`，仅显式构造该机器人自身的依赖（例如显式传入 `dict` 或 `AwayBot`），且至少覆盖一条核心规则以及至少一个按规格应被忽略的输入。
+- **端到端测试**：新建一个注册了三个机器人的 `ChatRoom`，重放 `SCRIPT`，断言产出的日志与 `EXPECTED_LOG` 完全一致。
+- **多频道隔离测试**：编写一个包含两个频道的测试，只要两个频道之间共享了任何机器人状态，该测试即应失败。
+
+<details>
+<summary>English Original</summary>
+
+Using the standard library's `unittest` (plain functions with `assert` work too):
+
+- Write unit tests for at least two of the three bots, each constructing only that bot's own
+  dependencies (an explicit `dict`, an explicit `AwayBot`) without going through `ChatRoom`, covering at
+  least one core rule and at least one input the bot is specified to ignore.
+- Write one end-to-end test that builds a fresh `ChatRoom` with the three bots, replays `SCRIPT`, and
+  asserts the resulting log equals `EXPECTED_LOG`.
+- Write one test with two channels that fails if any bot state is shared between them.
+
+</details>
 
 ## 参考解答
 
 <details>
 <summary>展开参考解答</summary>
 
-和面试官确认三点。第一，格式不对的命令直接忽略，不回复错误。第二，只有新的原因会改变用户的离开状态（没有 `/back`，也不会过期）。第三，在 Part 4 里，所有机器人状态都只属于一个频道。下面的解答都以这三点为前提。遗留代码的日志就是规格说明，所以首要目标是写出一个能运行、并且能复现这份日志的重构；其他改进都放在这之后。
+动手前值得与面试官确认三点：
+
+- 格式不合法的命令直接静默忽略，不回复错误提示；
+- 只有新设置的离开原因会覆盖用户的离开状态（不支持 `/back`，也没有过期时间）；
+- 在 Part 4 中，所有机器人状态都归属于单个频道。
+
+下文解答均基于以上三点。遗留代码的日志输出就是规格说明，因此首要目标是完成一版可运行、且能逐行复现该日志的重构，其余增强都留待其后。
+
+<details>
+<summary>English Original</summary>
+
+Confirm three points with the interviewer: that a malformed command is silently ignored rather than
+answered with an error; that nothing but a new reason changes a user's away status (no `/back`, no
+expiry); and, for Part 4, that all bot state belongs to a single channel. All three are assumed below.
+The legacy log is the specification, so the first goal is a refactoring that runs and reproduces it;
+anything beyond that comes after.
+
+</details>
 
 ### Part 1
 
-1. 第 12 行追加 `"Noah: /meet Theo"`。第 15 行和第 22 行的判断不成立，第 40 行匹配；在第 42 行，`"Theo"` 由字母和数字组成，也不是发送者。Theo 自从发了 `/away` 就一直有离开原因，所以第 44 行追加 `AwayBot: Theo is away (dentist until noon)`。这一行署名 AwayBot，却是 MeetBot 代码块写的，照搬了第 19 行的格式。第 45-46 行宣布 1 号房间，第 47-48 行把 Theo 的原因覆盖为 `in a meeting with Noah`。
-2. `taco_counts`（第 2 行）在整个进程运行期间一直存在，第 31-33 行只会往里加。假设一个测试调用 `handle_message("A", "/givetaco @X")`，并期望写出的那一行以 `(1 taco in total).` 结尾。它单独运行能通过，但只要之前有测试给过 `X` taco，它就会失败。`meetings`（第 3 行，它的长度就是房间号）和 `messages`（第 4 行）也是一样。
-3. 有一处改动总是少不了：在第 12-48 行的某个位置加一个新的 `if msg[:6] == "/ping ":` 代码块，它放在哪里，决定了它写的行出现在哪里。如果它要保存状态，还要在第 1-4 行旁边加一个新的模块级变量。没有任何机制能阻止冲突：第 15、22、40 行的前缀都是写在各自 `if` 块里的字符串字面量，也没有地方登记哪些前缀已被占用。所以，如果新代码块也判断 `"/meet "`，它会和 MeetBot 的代码块一起运行，不报任何错误。
-4. 第 43-44 行读取 `away_reason`，重新拼出 AwayBot 的那一行；第 47-48 行写入 `away_reason`。这些行属于 MeetBot，但存储一变，它们全都得跟着改：MeetBot 依赖的是 AwayBot 的数据布局和输出格式，而不是一个接口。重构给 AwayBot 加了两个方法 `status_line` 和 `set_away`，MeetBot 只调用这两个方法。
-5. `/givetaco @Kofi ٣`，这里用的是阿拉伯-印度数字三。`"٣".isdecimal()` 为真，`int("٣")` 等于 3，所以第 25 行接受它，第 29 行加上 3 个 taco。重构后的日志必须和遗留代码的日志逐行相同，所以 Part 2-4 保留 `isdecimal`。只接受 ASCII 数字会改变日志，要不要这样改需要另外决定（见追问）。
+1. 第 12 行先追加 `"Noah: /meet Theo"`。第 15 行和第 22 行的前缀检查不匹配，第 40 行匹配成功；第 42 行验证 `"Theo"` 仅含字母数字且不是发送者本人。由于 Theo 此前发过 `/away` 而处于离开状态，第 44 行追加 `AwayBot: Theo is away (dentist until noon)`——这一行虽然署名 `AwayBot`，却是由 MeetBot 代码块写入的，硬编码复制了第 19 行的输出格式。随后第 45–46 行宣布 1 号房间，第 47–48 行把 Theo 的离开原因覆盖为 `in a meeting with Noah`。
+2. `taco_counts`（第 2 行）的生命周期与整个进程相同，而第 31–33 行只会不断往里累加。如果某个测试调用 `handle_message("A", "/givetaco @X")` 并断言输出行以 `(1 taco in total).` 结尾，该测试单独运行时能通过，但只要前面任意测试给过 `X` taco，就会失败。`meetings`（第 3 行，长度直接决定房间号）与 `messages`（第 4 行）存在同样的问题。
+3. 新增 `PingBot` 至少必须在第 12–48 行之间插入一个新的 `if msg[:6] == "/ping ":` 分支，且插入位置决定了其输出在日志中的顺序；若它需要维护状态，还得在第 1–4 行附近新增模块级全局变量。目前没有任何机制阻止前缀冲突：第 15、22、40 行的命令前缀都是散落在各自 `if` 分支里的字符串字面量，没有统一的注册表；如果新分支同样检测 `"/meet "`，它会与 MeetBot 的分支静默并发执行而不报任何错误。
+4. 第 43–44 行直接读取 `away_reason` 并手工拼接 AwayBot 状态行，第 47–48 行直接写入 `away_reason`。这些代码属于 MeetBot，却必须随 AwayBot 存储结构的改动而全部修改——说明 MeetBot 紧耦合于 AwayBot 的内部数据结构和输出格式，而非抽象接口。重构后 AwayBot 提供 `status_line` 和 `set_away` 两个方法，MeetBot 只能调用它们。
+5. 例如 `/givetaco @Kofi ٣`（使用阿拉伯-印度数字 3）。`"٣".isdecimal()` 返回 `True` 且 `int("٣") == 3`，因此第 25 行放行、第 29 行累加 3 个 taco。因为重构要求与遗留代码逐行一致，Part 2–4 必须保留 `isdecimal`；若改为仅接受 ASCII 数字，会改变既有日志行为，属于需另行决策的规格变更（见追问）。
+
+<details>
+<summary>English Original</summary>
+
+1. Line 12 appends `"Noah: /meet Theo"`. The tests on lines 15 and 22 fail, line 40 matches, and on
+   line 42 `"Theo"` is alphanumeric and is not the sender. Theo has had a reason since his `/away`, so
+   line 44 appends `AwayBot: Theo is away (dentist until noon)`: a line signed by AwayBot but written
+   by the MeetBot block, which repeats the format of line 19. Lines 45-46 announce room 1, and lines
+   47-48 overwrite Theo's reason with `in a meeting with Noah`.
+2. `taco_counts` (line 2) lives as long as the process, and lines 31-33 only ever add to it. A test
+   that calls `handle_message("A", "/givetaco @X")` and expects the line to end in `(1 taco in total).`
+   passes on its own, but fails after any earlier test that gave `X` a taco. The same holds for
+   `meetings` (line 3), whose length is the room number, and for `messages` (line 4).
+3. One change is always needed: a new `if msg[:6] == "/ping ":` block somewhere in lines 12-48, whose
+   position decides where its lines appear; if it keeps state, also a new module-level variable next to
+   lines 1-4. Nothing stops a collision: the prefixes on lines 15, 22 and 40 are string literals in
+   separate `if` blocks, with no registry of prefixes in use, so a new block that also tested
+   `"/meet "` would run alongside MeetBot's block without any error.
+4. Lines 43-44 read `away_reason` and rebuild AwayBot's line, and lines 47-48 write `away_reason`.
+   All of them change with the storage, although they belong to MeetBot: MeetBot depends on AwayBot's
+   data layout and on its output format, not on an interface. The refactoring gives AwayBot two
+   methods, `status_line` and `set_away`, and MeetBot calls only those.
+5. `/givetaco @Kofi ٣`, with the Arabic-Indic digit three: `"٣".isdecimal()` is true and `int("٣")`
+   is 3, so line 25 accepts it and line 29 adds 3 tacos. The refactored log must equal the legacy log
+   line for line, so Parts 2-4 keep `isdecimal`; accepting only ASCII digits would change the log and
+   is a separate decision (see the follow-ups).
+
+</details>
 
 ### Part 2
 
-每个模块级变量变成一个构造函数参数，每个 `if` 代码块变成一个类。离开原因和 AwayBot 那一行的格式都归 AwayBot 管。MeetBot 通过构造函数拿到所在房间的 AwayBot，调用它的 `status_line` 和 `set_away`；MeetBot 既不读那个字典，也不写署名 AwayBot 的行。一条消息最多匹配一个命令，所以在这里，三个机器人的注册顺序不影响日志。
+每个模块级变量变为构造函数参数，每个 `if` 代码块拆分为独立的机器人类。AwayBot 独占离开原因状态及其输出行格式；MeetBot 通过构造函数注入所属房间的 AwayBot，仅调用其 `status_line` 和 `set_away` 方法，既不直接读取字典，也不自行拼写署名 `AwayBot` 的行。在 Part 2 中，单条消息至多匹配一个命令，因此三个机器人的注册顺序不影响最终日志。
 
 ```python
 from abc import ABC, abstractmethod
@@ -394,9 +606,20 @@ class MeetBot(ChatBot):
         return lines
 ```
 
+<details>
+<summary>English Original</summary>
+
+Each module-level variable becomes a constructor argument and each `if` block becomes a class. AwayBot
+owns the away reasons and the format of its line, and MeetBot receives the AwayBot of its room in its
+constructor and calls `status_line` and `set_away`; it neither reads the dict nor writes a line signed
+by AwayBot. A message matches at most one command, so the registration order of the three bots does not
+change the log here.
+
+</details>
+
 ### Part 3
 
-`MentionAwayBot` 继承 Part 2 的 `AwayBot`，在调用 `super()` 的前后加代码，所以其他类都不用改。正文提及了离开的用户时，它的 `can_handle` 也为真；它的 `handle` 先列出回复，再记录这条消息自己的 `/away`。要让这些回复排在其他所有机器人的行之前，它必须第一个注册。这现在成了房间的一条规则，所以由 Part 4 的工厂函数在一个地方把它固定下来。`/meet` 仍然是在轮到 MeetBot 时，通过 `status_line` 拿到目标用户的那一行。
+`MentionAwayBot` 继承自 Part 2 的 `AwayBot`，通过在 `super()` 调用前后扩展逻辑实现提及回复，其余类无需任何修改。当正文提及已离开的用户时，`can_handle` 同样返回 `True`；`handle` 先收集所有提及回复，再处理本条消息自身的 `/away` 命令。为了保证提及回复始终排在其他机器人的输出之前，`MentionAwayBot` 必须最先注册——这成为房间的装配约定，并在 Part 4 的工厂函数中统一固化。`/meet` 则仍在轮到 MeetBot 时通过 `status_line` 输出目标用户的状态行。
 
 ```python
 def mentions(text: str) -> list[str]:
@@ -429,9 +652,20 @@ class MentionAwayBot(AwayBot):
         return lines
 ```
 
+<details>
+<summary>English Original</summary>
+
+`MentionAwayBot` subclasses Part 2's `AwayBot` and adds code around `super()`, so no other class
+changes. Its `can_handle` is also true when an away user is mentioned, and `handle` lists the replies
+before it records this message's own `/away`. For the replies to come before every other bot's line it
+must be the first bot registered; that is now a rule of the room, so the factory of Part 4 fixes it in
+one place. A `/meet` still gets its target's line from `status_line`, on MeetBot's turn.
+
+</details>
+
 ### Part 4
 
-Part 2 已经通过构造函数把所有状态都交给了机器人，所以一个频道不过是再多一个 `ChatRoom`，加上专门为它构造的一组机器人。服务就是一个从频道 id 到房间的字典，频道收到第一条消息时填入。只要 `make_bots` 每次调用时都新建它交出去的所有东西（几个字典、会议列表，以及 MeetBot 用的那个 AwayBot），各个频道就互相独立。最容易不小心共享的是 AwayBot：如果在工厂函数外面只构造一次 AwayBot，一个频道里的会议就会让两个人在所有频道里都处于离开状态。
+由于 Part 2 已将所有状态转为构造函数依赖，一个频道不过就是一个新的 `ChatRoom` 搭配专属的机器人列表，`ChatService` 则是从频道 ID（`channel_id`）到 `ChatRoom` 的映射字典，在频道首次收到消息时按需初始化。只要 `make_bots` 每次调用都重新构造所有依赖对象（状态字典、会议列表以及注入给 MeetBot 的 AwayBot），各频道即可完全隔离。最常见的踩坑点是无意间复用了同一个 AwayBot 实例：若在工厂函数外部只创建一次 AwayBot，一个频道内的会议就会让两名用户在所有频道中都变为离开状态。
 
 ```python
 from collections.abc import Callable
@@ -464,22 +698,73 @@ class ChatService:
         return self.rooms[channel_id].log if channel_id in self.rooms else []
 ```
 
+<details>
+<summary>English Original</summary>
+
+Part 2 handed every piece of state to the bots through their constructors, so a channel is nothing but
+one more `ChatRoom` with a list of bots built for it, and the service is a dictionary from channel id to
+room, filled on the first message. The channels stay independent as long as `make_bots` builds
+everything it hands out on each call: the dicts, the meeting list and the AwayBot that MeetBot uses. The
+AwayBot is the piece that is easy to share by accident: if it is built once outside the factory, a
+meeting in one channel makes both users away in every channel.
+
+</details>
+
 ### Part 5
 
-依赖都是构造函数参数，所以单元测试只需构造一个机器人。`TacoBot({})` 检查默认数量 1、复数形式，以及数量为 0 的命令会被忽略。`MeetBot(AwayBot({}), [])` 检查三件事：和离开的用户开会时，输出先是这个用户的 AwayBot 行；开会之后，这个用户的原因会改变；`/meet @Name` 会被忽略。端到端测试注册三个机器人，重放 `SCRIPT`，再把日志和 `EXPECTED_LOG` 比较。频道测试在 `ChatService` 的一个频道里开会，再在另一个频道里提及开会的两人之一；只要共享了某个 AwayBot 或字典，这个测试就会失败。
+由于所有依赖均通过构造函数注入，编写单元测试时只需构造单个机器人实例：
+
+- **`TacoBot({})`**：验证默认数量为 1、单复数文案，以及数量为 0 时命令被忽略。
+- **`MeetBot(AwayBot({}), [])`**：验证与已离开用户开会时先输出其 AwayBot 状态行、会后该用户的离开原因被更新，以及 `/meet @Name` 被忽略。
+- **端到端与多频道测试**：端到端测试注册三个机器人后重放 `SCRIPT` 并断言等于 `EXPECTED_LOG`；多频道测试在 `ChatService` 的一个频道里安排会议，再在另一频道提及参会者之一，一旦存在共享的 AwayBot 或状态字典即会暴露失败。
+
+<details>
+<summary>English Original</summary>
+
+Dependencies are constructor arguments, so a unit test builds just one bot: `TacoBot({})` checks the
+default count of 1, the plural, and that a count of 0 is ignored; `MeetBot(AwayBot({}), [])` checks
+that a meeting with an away user starts with that user's AwayBot line, that the user's reason changes
+afterwards, and that `/meet @Name` is ignored. The end-to-end test registers the three bots, replays
+`SCRIPT`, and compares the log with `EXPECTED_LOG`. The channel test holds a meeting in one channel of a
+`ChatService` and mentions one of the two users in another, which fails as soon as an AwayBot or a dict
+is shared.
+
+</details>
 
 ### 追问
 
-- 要用一行用法说明回复格式不对的命令：让 `can_handle` 只要看到前缀就接受，解析结果为 `None` 时返回用法说明；`ChatRoom` 和其他机器人都不用改。
-- Part 1 第 3 题里的前缀冲突可以在 `register` 时发现：每个机器人声明自己的命令前缀，如果某个前缀已被占用，`register` 就抛出异常。
-- taco 数量只接受 ASCII 数字：再加一个 `words[1].isascii()` 检查。这会改变日志，所以它是一条需要另行商定的新规则，不属于重构。
-- Part 3 的变体，也就是回复机器人自己写的行里的提及：房间把每个机器人返回的行再交给 `MentionAwayBot` 处理一遍，但 AwayBot 自己的行除外，否则 AwayBot 会回复自己。
-- 很多机器人互相响应时：把对 `away_bot` 的直接引用换成同步的事件总线（event bus）。`publish` 按顺序调用已订阅的处理函数，并返回它们的行。只有一个依赖时，注入 AwayBot 更简单，也够用。
-- 消息并发到达时：所有状态都按频道划分，所以每个频道用一把锁包住 `ChatRoom.send`，就能保证每份日志的顺序一致，不必把整个服务串行化。
-- 有些状态应该跨频道，比如全服务共用一个 taco 排行榜。这类状态由 `make_bots` 从外部传给每个频道的机器人；哪些东西共享，只由工厂函数这一个地方决定。
+- **为畸形命令返回用法提示**：让 `can_handle` 仅匹配命令前缀，在解析返回 `None` 时输出用法说明；`ChatRoom` 与其余机器人均无需改动。
+- **检测命令前缀冲突**：针对 Part 1 第 3 题，可让每个机器人声明自己负责的命令前缀，并在 `ChatRoom.register` 阶段校验——若前缀已被占用则立即抛出异常。
+- **仅允许 ASCII 数字作为 taco 数量**：额外增加 `words[1].isascii()` 判断。由于这会改变既有日志行为，属于需另行约定的需求变更，而不属于纯重构。
+- **Part 3 变体（响应机器人输出中的提及）**：让 `ChatRoom` 把每个机器人返回的日志行再交由 `MentionAwayBot` 检查一遍，但必须跳过 AwayBot 自身产出的行，以免触发自我回复循环。
+- **多机器人复杂联动**：当机器人间交互增多时，可将对 `away_bot` 的直接引用替换为同步事件总线（event bus），由 `publish` 按序调用订阅处理器并汇总输出行；而仅存在单一依赖时，直接构造函数注入 AwayBot 更简洁够用。
+- **消息并发到达**：所有状态均按频道隔离，只需为每个频道配置一把独立锁包住 `ChatRoom.send`，即可保证单频道日志顺序一致，同时避免全局串行化整个服务。
+- **跨频道共享状态**：若存在需要全局共享的状态（例如全服务统一的 taco 排行榜），可将其在外部创建后通过 `make_bots` 传入各频道机器人——工厂函数是决定“哪些状态隔离、哪些状态共享”的唯一入口。
 
 <details>
-<summary>检查（可运行）</summary>
+<summary>English Original</summary>
+
+- To answer a malformed command with a usage line, let `can_handle` accept the bare prefix and return
+  the usage text where the parser gives `None`; `ChatRoom` and the other bots do not change.
+- The prefix collision from Part 1, question 3 can be caught at `register`: each bot declares its
+  command prefixes, and `register` raises if one is already taken.
+- Only ASCII digits as a taco count: test `words[1].isascii()` as well; that changes the log, so it is a
+  new rule to agree on, not part of the refactoring.
+- The variant of Part 3, mentions in the bots' own lines: the room passes each line a bot returns back
+  through `MentionAwayBot`, except AwayBot's own lines, which would otherwise answer themselves.
+- Many bots that react to each other: replace the direct `away_bot` reference with a synchronous event
+  bus (`publish` calls the subscribed handlers in order and returns their lines). For a single
+  dependency, injecting the AwayBot is simpler and enough.
+- Messages arriving concurrently: all state is per channel, so one lock per channel around
+  `ChatRoom.send` keeps every log in a consistent order without serialising the whole service.
+- State that should span channels, such as one taco leaderboard for the whole service, is passed to
+  every channel's bots by `make_bots` from the outside; the factory is the one place that decides what is
+  shared.
+
+</details>
+
+<details>
+<summary>验证代码（可运行）</summary>
 
 ```python
 import random

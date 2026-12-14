@@ -32,6 +32,26 @@ class Function:
     def __init__(self, parameters: List[Node], return_type: Node) -> None: ...
 ```
 
+<details>
+<summary>English Original</summary>
+
+A *type* is either atomic or a tuple. An atomic type is named by a string: one of the five
+primitives `int`, `float`, `str`, `bool`, `char`, or a generic such as `T1`, `T2`, `T3`, .... A tuple
+type holds zero or more types, nested to any depth. A *function* has a list of parameter types and one
+return type:
+
+```text
+Type      ::= Primitive | Generic | Tuple
+Primitive ::= "int" | "float" | "str" | "bool" | "char"
+Generic   ::= "T" Digit+
+Tuple     ::= "[" [Type ("," Type)*] "]"
+Function  ::= "(" [Type ("," Type)*] ")" "->" Type
+```
+
+A type is given directly as a Python object, never as text to parse.
+
+</details>
+
 ### Part 1 —— 字符串表示
 
 实现 `Node.__str__`、`Function.__str__`，以及结构相等 `Node.__eq__`：两个节点相等，当且仅当它们的字符串形式相等。字符串的格式如下：
@@ -52,7 +72,36 @@ def __str__(self) -> str: ...        # Function
 ([T1,bool],T2,char) -> [T2,[T1,int]]
 ```
 
-例子也可以用*方括号记法*（bracket notation）来写，Part 2 有一个例子就是这样写的。在这种记法里，元组的每个逗号后面加一个空格，如 `[int, T1]`。函数的参数列表像元组一样写在方括号里，参数之间用 `,` 或 `;` 隔开，后面接 ` -> ` 和返回类型。例如 `[int; [int, T1]; T2] -> [char, T2]` 是这样一个函数：参数是 `int`、`[int,T1]` 和 `T2`，返回类型是 `[char,T2]`。方括号记法只是同一批对象的另一种写法，打印格式仍由上面的 `__str__` 规定。
+题目示例有时也采用*方括号记法*（bracket notation，Part 2 中有一个例子即采用此写法）：
+
+- **元组写法**：每个逗号后面加一个空格，例如 `[int, T1]`。
+- **函数写法**：参数列表像元组一样写在方括号内，参数之间用 `,` 或 `;` 分隔，后接 ` -> ` 与返回类型。例如 `[int; [int, T1]; T2] -> [char, T2]` 表示参数是 `int`、`[int,T1]` 和 `T2`，返回类型是 `[char,T2]`。
+- **仅作书写记法**：方括号记法只是同一批对象的另一种写法，实际的打印格式仍由上面的 `__str__` 规则固定。
+
+<details>
+<summary>English Original</summary>
+
+Implement `Node.__str__`, `Function.__str__`, and structural equality `Node.__eq__` (two nodes are
+equal exactly when their string forms are equal). An atomic node's string is its name. A tuple node's
+string lists its elements separated by commas with no space after a comma, inside square brackets:
+`[t1,t2,...]`, and `[]` for an empty tuple. A function's string lists its parameters the same way
+inside parentheses, then one space, `->`, one space, then the return type: `(p1,p2,...) -> returnType`.
+
+Example: the function taking the tuple `[T1, bool]`, then `T2`, then `char`, and returning the tuple
+`[T2, [T1, int]]` prints as:
+
+```text
+([T1,bool],T2,char) -> [T2,[T1,int]]
+```
+
+Examples are also written in a *bracket notation*, which one of the examples of Part 2 uses. A tuple puts a space
+after every comma, as in `[int, T1]`. A function writes its parameter list like a tuple, in square
+brackets, with either `,` or `;` between the parameters, and then ` -> ` and the return type:
+`[int; [int, T1]; T2] -> [char, T2]` is the function with parameters `int`, `[int,T1]` and `T2` and return
+type `[char,T2]`. It is another way of writing the same objects; the printed form is fixed by `__str__`
+above.
+
+</details>
 
 ### Part 2 —— 返回类型推断
 
@@ -70,7 +119,7 @@ def get_return_type(parameters: List[Node], function: Function) -> Node: ...
 
 然后把 `function.return_type` 里的每个泛型替换成它绑定的类型，返回替换后的结果，这一步叫*代入*（substitution）。可能出现三类错误：
 
-- `ArityError`：`len(parameters) != len(function.parameters)`。
+- `ArityError`（参数个数不匹配）：`len(parameters) != len(function.parameters)`。
 - `TypeMismatchError`：在某个不涉及泛型的位置上，两个类型不同，也就是基本类型不同，或者元组长度不同。
 - `GenericConflictError`：在同一次调用里，同一个泛型名需要绑定到两个结构不同的类型。
 
@@ -106,12 +155,76 @@ call: int, bool, char
 -> GenericConflictError: T3 is bound to two different types: bool and char
 ```
 
+<details>
+<summary>English Original</summary>
+
+The five primitives above are fixed, and every other atomic name is a *generic*: what counts is whether
+a name is a primitive, not the spelling `T` followed by digits. A call supplies one concrete type per
+declared parameter, in a list `parameters`; a concrete type never contains a generic.
+
+`get_return_type` matches each of `function.parameters[i]` against `parameters[i]` (*unification*): a generic in the
+declared type is bound to whatever concrete type occupies the same position in the call, every
+occurrence of the same generic name within one call must bind to the same (structurally equal) type,
+and a generic may bind to an entire tuple, not only to a primitive. It then returns
+`function.return_type` with every generic replaced by its binding (*substitution*). Three errors are
+possible:
+
+- `ArityError` — `len(parameters) != len(function.parameters)`.
+- `TypeMismatchError` — at some position with no generic involved, the two types differ: a different
+  primitive, or tuples of different length.
+- `GenericConflictError` — the same generic name would have to bind to two structurally different
+  types within one call.
+
+Examples, using the Part 1 string form as shorthand (`call` lists the concrete argument types in order):
+
+```text
+function: (T1,bool,T2) -> [T2,T1]
+call: char, bool, float
+-> [float,char]
+
+function: (T1,[T1,bool],T2) -> [T2,[T1,T1]]
+call: char, [char,bool], int
+-> [int,[char,char]]
+
+function: (T1,bool) -> [T1,T1]
+call: [int,float], bool
+-> [[int,float],[int,float]]
+
+function: [T1; [T1, T2]; T2] -> [T2, [T1, int]]      # bracket notation
+call: [char, [char, bool], bool]
+-> [bool, [char, int]]
+
+function: (T1,int,bool) -> T1
+call: char, int
+-> ArityError: expected 3 arguments, got 2
+
+function: ([T1,int],bool) -> T1
+call: [char,int,bool], bool
+-> TypeMismatchError: expected [T1,int] but received [char,int,bool]
+
+function: (int,T3,T3) -> T3
+call: int, bool, char
+-> GenericConflictError: T3 is bound to two different types: bool and char
+```
+
+</details>
+
 ## 参考解答
 
 <details>
 <summary>展开参考解答</summary>
 
 动手前先和面试官确认两件事：三类错误是用不同的异常类型区分，还是用同一个异常类型加错误码（本文用三个小异常类，它们共享一个基类）；空元组和零参数函数是否合法（本文都算合法）。匹配和代入要写成两个独立的函数。合在一起容易引入一种 bug：还没绑定的泛型漏进返回类型。
+
+<details>
+<summary>English Original</summary>
+
+Confirm with the interviewer whether the three errors need distinct exception types or one type with
+an error code (this page uses three small classes with a shared base), and whether an empty tuple and
+a zero-parameter function are legal (both are, here). Keep matching and substitution as two separate
+functions — merging them invites a bug where a still-unbound generic leaks into the return type.
+
+</details>
 
 ### Part 1
 
@@ -134,16 +247,25 @@ class Node:
         else:
             self.name, self.children = None, list(value)  # warning: [] is a legal empty tuple, distinct from None
 
+    @property
+    def is_tuple(self) -> bool:
+        return self.children is not None
+
+    @property
+    def is_generic(self) -> bool:
+        # warning: asks about this node itself, never about a generic nested inside a tuple
+        return not self.is_tuple and self.name not in PRIMITIVES
+
     def __str__(self) -> str:
-        if self.children is None:
+        if not self.is_tuple:
             return self.name
         return "[" + ",".join(str(child) for child in self.children) + "]"
 
     def __eq__(self, other) -> bool:
-        return isinstance(other, Node) and str(self) == str(other)  # structural equality, via the string form
+        return isinstance(other, Node) and self.name == other.name and self.children == other.children
 
     def clone(self) -> "Node":
-        if self.children is None:
+        if not self.is_tuple:
             return Node(self.name)
         return Node([child.clone() for child in self.children])
 
@@ -156,11 +278,21 @@ class Function:
         return "(" + ",".join(str(p) for p in self.parameters) + ") -> " + str(self.return_type)
 ```
 
+<details>
+<summary>English Original</summary>
+
+`Node` stores exactly one of two things: `name` for an atomic node, `children` for a tuple, the other
+field left `None`. That single check is enough to tell the two cases apart, including the empty tuple
+(`children == []`, not `None`). `__str__` recurses over `children` when it is not `None`, otherwise
+returns `name`; `Function.__str__` joins `parameters` the same way and appends the return type.
+
+</details>
+
 ### Part 2
 
 `get_return_type` 在树上走两遍。第一遍由 `bind_generics` 同时遍历 `function.parameters` 和 `parameters`，每次处理一对节点，把绑定填进字典 `bindings`（泛型名 → 具体的 `Node`）。第二遍由 `substitute_generics` 遍历一次 `function.return_type`，把遇到的每个泛型替换成它绑定的类型。
 
-`bind_generics` 必须最先判断声明一侧是不是泛型，而且只能问“这个节点本身是不是泛型”，绝不能问“它内部某处有没有泛型”。像 `[T1,int]` 这样的元组本身不是泛型，尽管 `T1` 在它*内部*是泛型；它必须落到元组分支，把两个子节点分别匹配。只有排除了声明一侧是泛型的情况，才轮到结构相等（两边都已是完全具体的类型，并且相同），然后是元组对元组的递归；剩下的情况都是不匹配：
+`bind_generics` 必须最先判断声明一侧是不是泛型，而且 `node.is_generic` 只问“这个节点本身是不是泛型”，绝不问“它内部某处有没有泛型”。像 `[T1,int]` 这样的元组本身不是泛型，尽管 `T1` 在它*内部*是泛型；它必须进入元组分支，把两个子节点分别匹配。排除泛型情况后，元组对元组按位置递归，基本类型对基本类型比较名字是否相等；剩下的情况都是不匹配：
 
 ```python
 class TypeInferenceError(Exception):
@@ -179,56 +311,46 @@ class GenericConflictError(TypeInferenceError):
     pass
 
 
-def is_tuple(node: Node) -> bool:
-    return node.children is not None
-
-
-def is_generic_base(node: Node) -> bool:
-    # warning: asks about `node` itself, never about a generic somewhere inside it, see contains_generic below
-    return not is_tuple(node) and node.name not in PRIMITIVES
-
-
-def contains_generic(node: Node) -> bool:
-    if is_tuple(node):
-        return any(contains_generic(child) for child in node.children)
-    return is_generic_base(node)
-
-
 def bind_generics(expected: Node, actual: Node, bindings: dict) -> None:
-    # first a generic: we bind it, or check the old binding
-    # warning: before anything else, [T1,int] is not a generic and falls through to the tuple case
-    if is_generic_base(expected):
+    # 1. generic: bind it, or verify consistency with its existing binding
+    # warning: check is_generic first -- [T1,int] is a tuple, not a generic, so it falls through to branch 2
+    if expected.is_generic:
         if expected.name not in bindings:
             bindings[expected.name] = actual.clone()  # warning: clone so `bindings` never aliases `actual`
-            return
-        if bindings[expected.name] != actual:
+        elif bindings[expected.name] != actual:
             raise GenericConflictError(
                 f"{expected.name} is bound to two different types: {bindings[expected.name]} and {actual}")
         return
-    # then both concrete, and already identical
-    if expected == actual:
-        return
-    # then neither is a generic: we recurse into tuples
-    if is_tuple(expected) and is_tuple(actual):
+    # 2. tuple vs tuple: check arity and recurse pairwise
+    if expected.is_tuple and actual.is_tuple:
         if len(expected.children) != len(actual.children):
             raise TypeMismatchError(f"expected {expected} but received {actual}")
         for expected_child, actual_child in zip(expected.children, actual.children):
             bind_generics(expected_child, actual_child, bindings)
         return
-    # anything left over is concrete and different
+    # 3. primitive vs primitive (anything else is a mismatch)
+    if not expected.is_tuple and not actual.is_tuple and expected.name == actual.name:
+        return
     raise TypeMismatchError(f"expected {expected} but received {actual}")
 ```
 
-代入只遍历一遍返回类型。完全不含泛型的子树，原样拷贝一份；节点本身是泛型时，换成它绑定的类型，这个类型也可能是元组；其余情况都是元组，用代入后的子节点重新构造。每个分支返回的都是一份*拷贝*，绝不直接返回取自 `function.return_type` 或 `bindings` 的节点。原因有两个：`function` 会在多次调用之间复用，所以写进某次调用结果的节点，不能属于下一次调用要读取的对象图；即使在同一次调用里，同一个泛型在返回类型里出现两次，也必须产生两个互相独立的 `Node` 对象，否则修改其中一份会悄悄改到另一份。
+代入只需单遍 $O(S)$ 遍历返回类型：元组节点用代入后的子节点重新构造，泛型节点换成它绑定的类型（若未绑定则抛出 `TypeInferenceError`），基本类型则新建一个 `Node`。
+
+每个分支返回的都是一份*拷贝*，绝不直接返回取自 `function.return_type` 或 `bindings` 的节点，原因有两个：
+
+- **跨调用隔离**：`function` 会在多次调用之间复用，写进某次调用结果的节点不能属于下一次调用要读取的对象图（object graph）。
+- **同次调用内的独立性**：即使在同一次调用里，同一个泛型在返回类型中出现多次，也必须产生各自独立的 `Node` 对象，否则修改其中一份会悄悄改到另一份。
 
 ```python
 def substitute_generics(node: Node, bindings: dict) -> Node:
     # warning: every branch returns a clone, never a node of function.return_type or of bindings
-    if not contains_generic(node):
-        return node.clone()
-    if is_generic_base(node):
+    if node.is_tuple:
+        return Node([substitute_generics(child, bindings) for child in node.children])
+    if node.is_generic:
+        if node.name not in bindings:
+            raise TypeInferenceError(f"unbound generic: {node.name}")
         return bindings[node.name].clone()  # a binding may itself be a tuple
-    return Node([substitute_generics(child, bindings) for child in node.children])
+    return Node(node.name)
 
 
 def get_return_type(parameters: List[Node], function: Function) -> Node:
@@ -241,10 +363,47 @@ def get_return_type(parameters: List[Node], function: Function) -> Node:
     return substitute_generics(function.return_type, bindings)
 ```
 
+<details>
+<summary>English Original</summary>
+
+`get_return_type` runs two passes over the trees. `bind_generics` walks `function.parameters` and
+`parameters` two nodes at a time and fills one dict `bindings` (generic name → concrete `Node`); then
+`substitute_generics` walks `function.return_type` once and replaces every generic it finds with its
+binding.
+
+`bind_generics` must check whether the declared side is a generic *before* anything else, and that
+check (`node.is_generic`) asks about the node itself, never about whether a generic appears somewhere
+inside it — a tuple such as `[T1,int]` is not a generic (it falls through to the tuple branch and
+matches its two children separately), even though `T1` is generic *inside* it. Once the generic case is
+ruled out, tuple-vs-tuple recurses pairwise and primitive-vs-primitive checks equal names; anything
+left over is a mismatch.
+
+Substitution walks the return type in a single $O(S)$ pass: a tuple is rebuilt from its substituted
+children, a generic is replaced by its binding (raising `TypeInferenceError` if unbound), and a
+primitive is copied as a fresh `Node`. Every branch returns a *clone*, never a node taken from
+`function.return_type` or from `bindings` directly: `function` is reused across many calls, so a node
+written into one call's result must not be part of the object graph that the next call reads from; and
+within a single call, a generic that appears twice in the return type must produce two independent
+`Node` objects, or mutating one copy would silently mutate the other.
+
+</details>
+
 ### 追问
 
 - 如果 `parameters` 里也可能有泛型，匹配就必须是双向的，还要加上*出现检查*（occurs check）：拒绝把泛型绑定到含有这个泛型本身的类型上，否则代入会无限递归。
 - 如果加入子类型（例如 `int <: float`）或联合类型，每次“相等”判断都要换成“是……的子类型”或“匹配其中一个分支”。这时一个泛型可能有不止一个合法的绑定，所以算法要维护的不再是一个固定的类型，而是一个公共的父类型。
+
+<details>
+<summary>English Original</summary>
+
+- If `parameters` may also contain generics, matching needs to run in both directions and add an
+  *occurs check* that refuses to bind a generic to a type containing that same generic, or substitution
+  would recurse forever.
+- Adding subtyping (e.g. `int <: float`) or a union type turns each equality check into "is a subtype
+  of" or "matches one branch", and a generic can then have more than one valid binding, so the
+  algorithm has to track a common supertype instead of one fixed type.
+
+</details>
 
 <details>
 <summary>验证代码（可运行）</summary>
@@ -326,6 +485,13 @@ try:
 except GenericConflictError as e:
     assert str(e) == "T3 is bound to two different types: bool and char"
 
+fn_unbound = Function([Node("int")], Node("T1"))
+try:
+    get_return_type([Node("int")], fn_unbound)
+    raise AssertionError
+except TypeInferenceError as e:
+    assert str(e) == "unbound generic: T1"
+
 # Two occurrences of the same generic in the return type must be independent objects.
 result = get_return_type([Node([Node("int"), Node("float")]), Node("bool")],
                           Function([Node("T1"), Node("bool")], Node([Node("T1"), Node("T1")])))
@@ -337,9 +503,9 @@ import random
 
 
 def generic_names_in(node):
-    if is_tuple(node):
+    if node.is_tuple:
         return {n for c in node.children for n in generic_names_in(c)}
-    return {node.name} if is_generic_base(node) else set()
+    return {node.name} if node.is_generic else set()
 
 
 def random_node(rng, generics, depth):
@@ -359,7 +525,7 @@ def random_function(rng, generics=("T1", "T2")):
 
 
 def corrupt(rng, node):
-    if is_tuple(node) and node.children:
+    if node.is_tuple and node.children:
         i = rng.randrange(len(node.children))
         return Node([corrupt(rng, c) if j == i else c for j, c in enumerate(node.children)])
     return Node(rng.choice(sorted(PRIMITIVES - {node.name})))

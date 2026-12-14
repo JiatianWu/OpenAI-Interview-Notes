@@ -153,28 +153,187 @@ a list of ids, as here, or every rectangle that covers a given cell, which Part 
 
 ### Design
 
-Every operation, whatever its name, does the same thing to the board: it takes some rectangles off it
-and puts some others on. Call this pair a *change*: a tuple `added` of `(id, rectangle)` pairs and a
-tuple `removed` of `(id, rectangle)` pairs. Then
+Z-order needs no data structure of its own: it is the id order, since ids grow monotonically and are never
+reused. Storing rectangles in a dict `id -> (x1, y1, x2, y2)` is therefore enough: reinserting a removed
+pair later restores its z-position automatically, wherever the dictionary happens to put it, and `ids()`
+sorts the keys to read the order off.
 
-- applying a change deletes its `removed` ids and inserts its `added` pairs;
-- the *inverse* of a change swaps the two tuples, so applying the inverse reverts the change exactly;
-- the history is a stack of changes, and `undo` pops the top one and applies its inverse.
-
-The board mutates only through one private function `_apply(change)`, and public operations only
-through `_commit(change)`, which applies a change and records it. Every later part is then a new way of
-building a change and nothing else: `add` builds `added=((id, rect),)`, `remove` builds
-`removed=((id, rect),)`, `remove_at` finds an id and delegates to `remove`, and a batch is one change
-with several `removed` pairs, which is why undo reverts it as one step with no further code.
-
-Z-order needs no data structure of its own: it is the id order, since ids grow with time. Reinserting
-a removed pair therefore restores its z-position automatically, wherever the dictionary happens to put
-it, and `ids()` sorts to read the order off.
+In a live interview, Parts 1 and 2 start with direct dictionary mutations (`add` and `remove`) — there is
+no reason to invent an undo framework before `undo` is asked. Once Part 3 introduces `undo`, we refactor
+mutations into a small reversible *change* record: a tuple `added` of `(id, rectangle)` pairs and a tuple
+`removed` of `(id, rectangle)` pairs, whose *inverse* swaps the two tuples. Routing every mutation through
+`_apply(change)` and every recorded operation through `_commit(change)` makes Parts 4 and 5 trivial:
+`remove_at` delegates to `remove`, and a batch removal (`remove_many` or `remove_all_at`) is just one
+`Change` with several `removed` pairs, so `undo` reverts the whole batch in one step with no extra code.
 
 ### Part 1
 
-`add` validates, takes the next id, and commits a change. The board keeps a dictionary from id to
-rectangle, so `add` and `get` are $O(1)$ and `ids` is $O(n \log n)$ for $n$ rectangles on the board.
+`add` validates the bounds, takes the next id, and inserts into `self._rects`. The board keeps a dictionary
+from id to rectangle, so `add` and `get` are $O(1)$ and `ids` is $O(n \log n)$ for $n$ rectangles on the board.
+
+```py
+class Board:
+    def __init__(self, width: int, height: int) -> None:
+        """An empty board. Requires width >= 1 and height >= 1; raises ValueError otherwise."""
+        if width < 1 or height < 1:
+            raise ValueError("board must have at least one cell")
+        self.width, self.height = width, height
+        self._rects: dict[int, tuple[int, int, int, int]] = {}  # id -> (x1, y1, x2, y2)
+        self._next_id = 1
+
+    def add(self, x1: int, y1: int, x2: int, y2: int) -> int:
+        """Places a rectangle on top of all others and returns its new id.
+        Raises ValueError if the rectangle is not valid; the board is unchanged then."""
+        if not (0 <= x1 < x2 <= self.width and 0 <= y1 < y2 <= self.height):
+            raise ValueError(f"invalid rectangle {(x1, y1, x2, y2)}")
+        rect_id = self._next_id
+        self._next_id += 1
+        self._rects[rect_id] = (x1, y1, x2, y2)
+        return rect_id
+
+    def get(self, rect_id: int) -> tuple[int, int, int, int] | None:
+        """The rectangle (x1, y1, x2, y2) with this id, or None if the board holds none."""
+        return self._rects.get(rect_id)
+
+    def ids(self) -> list[int]:
+        """Ids of all rectangles on the board, in z-order from bottom to top."""
+        return sorted(self._rects)
+```
+
+### Part 2
+
+`remove` checks that the id is on the board before deleting it, so a `KeyError` leaves the board untouched.
+$O(1)$.
+
+```py
+class Board:
+    # Part 1 unchanged; add remove()
+
+    def remove(self, rect_id: int) -> None:
+        """Removes the rectangle with this id. Raises KeyError if the board holds none;
+        the board is unchanged then. The remaining rectangles keep their relative z-order."""
+        if rect_id not in self._rects:
+            raise KeyError(rect_id)
+        del self._rects[rect_id]
+```
+
+### Part 3
+
+Now that `undo` arrives, this is the right moment in an interview to refactor mutations into reversible
+`Change` records. Every board operation removes some `(id, rectangle)` pairs and inserts some others:
+applying a `Change` deletes `removed` and inserts `added`, and its `.inverse()` swaps the two tuples.
+We add `self._history`, funnel all state changes through `_apply(change)` and all recorded operations
+through `_commit(change)`, and update `add` and `remove` to commit a `Change`. `undo` pops the top change
+and applies its inverse through `_apply` — not `_commit`, so reverting is not itself recorded. There is
+no redo, so nothing is pushed anywhere else. `undo` costs time proportional to the size of the change.
+
+```py
+from typing import NamedTuple
+
+
+# every operation takes some rectangles off the board and puts some others on: a Change
+# its inverse swaps the two tuples, so undo is "apply the inverse of the last change"
+class Change(NamedTuple):
+    added: tuple  # ((id, rect), ...) inserted by this change
+    removed: tuple  # ((id, rect), ...) deleted by this change
+
+    def inverse(self) -> "Change":
+        return Change(added=self.removed, removed=self.added)
+
+
+class Board:
+    def __init__(self, width: int, height: int) -> None:
+        if width < 1 or height < 1:
+            raise ValueError("board must have at least one cell")
+        self.width, self.height = width, height
+        self._rects: dict[int, tuple[int, int, int, int]] = {}
+        self._next_id = 1
+        self._history: list[Change] = []
+
+    # get, ids unchanged from Part 1 (warning: z-order is id order; dict order is not, once a removal is undone)
+
+    def _apply(self, change: Change) -> None:
+        # the only place that mutates the board
+        for rect_id, _ in change.removed:
+            del self._rects[rect_id]
+        for rect_id, rect in change.added:
+            self._rects[rect_id] = rect
+
+    def _commit(self, change: Change) -> None:
+        self._apply(change)
+        # warning: callers validate first, so a change is only recorded once it has happened
+        self._history.append(change)
+
+    def add(self, x1: int, y1: int, x2: int, y2: int) -> int:
+        if not (0 <= x1 < x2 <= self.width and 0 <= y1 < y2 <= self.height):
+            raise ValueError(f"invalid rectangle {(x1, y1, x2, y2)}")
+        rect_id = self._next_id
+        # warning: only ever incremented, so an undo of this add cannot hand the id out again
+        self._next_id += 1
+        self._commit(Change(added=((rect_id, (x1, y1, x2, y2)),), removed=()))
+        return rect_id
+
+    def remove(self, rect_id: int) -> None:
+        if rect_id not in self._rects:
+            raise KeyError(rect_id)
+        self._commit(Change(added=(), removed=((rect_id, self._rects[rect_id]),)))
+
+    def undo(self) -> bool:
+        """Reverts the most recent operation not yet reverted and returns True,
+        or returns False and does nothing if there is no such operation."""
+        if not self._history:
+            return False
+        self._apply(self._history.pop().inverse())  # warning: _apply, not _commit: an undo is not an operation
+        return True
+```
+
+The history holds one small tuple per operation and no copy of the board, so memory grows with the
+number of operations, not with the board size times the number of operations.
+
+### Part 4
+
+Scan every rectangle, keep the largest id among those covering the cell, and delegate to `remove`.
+$O(n)$ per call. The `ValueError` check comes first, so an out-of-board cell is an error and not just
+an uncovered cell.
+
+```py
+class Board:
+    # Parts 1–3 unchanged; add remove_at()
+
+    def remove_at(self, x: int, y: int) -> int | None:
+        """Removes the topmost rectangle covering cell (x, y) and returns its id, or returns None
+        (board unchanged) if no rectangle covers the cell. Raises ValueError if (x, y) is not a
+        cell of the board."""
+        if not (0 <= x < self.width and 0 <= y < self.height):
+            raise ValueError(f"cell {(x, y)} is outside the board")
+        # we keep the largest id among the rectangles covering the cell
+        ans = None
+        for rect_id, (x1, y1, x2, y2) in self._rects.items():
+            if x1 <= x < x2 and y1 <= y < y2 and (ans is None or rect_id > ans):
+                ans = rect_id  # warning: compare ids, do not rely on the iteration order of the dict
+        if ans is not None:
+            self.remove(ans)  # warning: reuse remove, so this is recorded as exactly one operation
+        return ans
+```
+
+For many rectangles the scan is the bottleneck. A *uniform grid index* fixes it: pick a bucket size
+$s$ and keep, for each bucket (an $s \times s$ block of cells), the set of ids of rectangles that
+intersect it. `remove_at` reads one bucket and takes the largest id that really covers the cell, so
+its cost is the occupancy of one bucket, not $n$. `add` and `remove` insert into or delete from every
+bucket the rectangle touches, $O((w/s + 1)(h/s + 1))$ for a $w \times h$ rectangle. Because every
+mutation already goes through `_apply`, the index is maintained in that one function and neither
+`undo` nor `remove_many` changes.
+
+### Part 5
+
+For `remove_many`, validate the whole list first, then commit a single change whose `removed` holds every
+pair. Nothing is modified before validation ends, which makes the call atomic; the change is recorded once,
+which makes `undo` revert it as one step. $O(k)$ for $k$ ids.
+
+The other reading of "batch removal" (`remove_all_at`) removes every rectangle that covers a given cell
+instead of a list of ids. It is the same change with another way of finding the ids: collect the covering
+ids, bottom to top, and hand them to `remove_many`, which makes the whole removal one operation and one
+`undo`. Below is the complete, runnable `Change` and `Board` combining Parts 1–5.
 
 ```python
 from typing import NamedTuple
@@ -196,9 +355,9 @@ class Board:
         if width < 1 or height < 1:
             raise ValueError("board must have at least one cell")
         self.width, self.height = width, height
-        self._rects: dict[int, tuple] = {}  # id -> (x1, y1, x2, y2)
+        self._rects: dict[int, tuple[int, int, int, int]] = {}  # id -> (x1, y1, x2, y2)
         self._next_id = 1
-        self._history: list[Change] = []  # unused until Part 3
+        self._history: list[Change] = []
 
     def _apply(self, change: Change) -> None:
         # the only place that mutates the board
@@ -209,6 +368,8 @@ class Board:
 
     def _commit(self, change: Change) -> None:
         self._apply(change)
+        # warning: callers validate first, so a change is only recorded once it has happened
+        self._history.append(change)
 
     def add(self, x1: int, y1: int, x2: int, y2: int) -> int:
         """Places a rectangle on top of all others and returns its new id.
@@ -228,136 +389,65 @@ class Board:
     def ids(self) -> list[int]:
         """Ids of all rectangles on the board, in z-order from bottom to top."""
         return sorted(self._rects)  # warning: z-order is id order; dict order is not, once a removal is undone
-```
 
-### Part 2
-
-`remove` looks the rectangle up before changing anything, so a `KeyError` leaves the board untouched.
-$O(1)$.
-
-```python
-def remove(self, rect_id: int) -> None:
-    """Removes the rectangle with this id. Raises KeyError if the board holds none;
-    the board is unchanged then. The remaining rectangles keep their relative z-order."""
-    if rect_id not in self._rects:
-        raise KeyError(rect_id)
-    self._commit(Change(added=(), removed=((rect_id, self._rects[rect_id]),)))
-
-
-Board.remove = remove
-```
-
-### Part 3
-
-`_commit` is the only place that needs to know about history: it now records the change after applying
-it. `undo` applies the inverse of the top change through `_apply`, not `_commit`, so that reverting is
-itself not recorded. There is no redo, so nothing is pushed anywhere else. `undo` costs time
-proportional to the size of the change.
-
-```python
-def _commit(self, change: Change) -> None:
-    self._apply(change)
-    # warning: callers validate first, so a change is only recorded once it has happened
-    self._history.append(change)
-
-
-def undo(self) -> bool:
-    """Reverts the most recent operation not yet reverted and returns True,
-    or returns False and does nothing if there is no such operation."""
-    if not self._history:
-        return False
-    self._apply(self._history.pop().inverse())  # warning: _apply, not _commit: an undo is not an operation
-    return True
-
-
-Board._commit = _commit
-Board.undo = undo
-```
-
-The history holds one small tuple per operation and no copy of the board, so memory grows with the
-number of operations, not with the board size times the number of operations.
-
-### Part 4
-
-Scan every rectangle, keep the largest id among those covering the cell, and delegate to `remove`.
-$O(n)$ per call. The `ValueError` check comes first, so an out-of-board cell is an error and not just
-an uncovered cell.
-
-```python
-def remove_at(self, x: int, y: int) -> int | None:
-    """Removes the topmost rectangle covering cell (x, y) and returns its id, or returns None
-    (board unchanged) if no rectangle covers the cell. Raises ValueError if (x, y) is not a
-    cell of the board."""
-    if not (0 <= x < self.width and 0 <= y < self.height):
-        raise ValueError(f"cell {(x, y)} is outside the board")
-    # we keep the largest id among the rectangles covering the cell
-    ans = None
-    for rect_id, (x1, y1, x2, y2) in self._rects.items():
-        if x1 <= x < x2 and y1 <= y < y2 and (ans is None or rect_id > ans):
-            ans = rect_id  # warning: compare ids, do not rely on the iteration order of the dict
-    if ans is not None:
-        self.remove(ans)  # warning: reuse remove, so this is recorded as exactly one operation
-    return ans
-
-
-Board.remove_at = remove_at
-```
-
-For many rectangles the scan is the bottleneck. A *uniform grid index* fixes it: pick a bucket size
-$s$ and keep, for each bucket (an $s \times s$ block of cells), the set of ids of rectangles that
-intersect it. `remove_at` reads one bucket and takes the largest id that really covers the cell, so
-its cost is the occupancy of one bucket, not $n$. `add` and `remove` insert into or delete from every
-bucket the rectangle touches, $O((w/s + 1)(h/s + 1))$ for a $w \times h$ rectangle. Because every
-mutation already goes through `_apply`, the index is maintained in that one function and neither
-`undo` nor `remove_many` changes.
-
-### Part 5
-
-Validate the whole list first, then commit a single change whose `removed` holds every pair. Nothing is
-modified before validation ends, which makes the call atomic; the change is recorded once, which makes
-`undo` revert it as one step. $O(k)$ for $k$ ids.
-
-```python
-def remove_many(self, rect_ids: list[int]) -> None:
-    """Removes all the listed rectangles as one operation. Raises ValueError if the list contains
-    the same id twice, and KeyError if any id is not on the board; in both cases nothing is removed.
-    An empty list does nothing and is not an operation."""
-    # first we validate the whole list, so nothing is removed on an error
-    if len(set(rect_ids)) != len(rect_ids):
-        raise ValueError("duplicate id in batch")
-    for rect_id in rect_ids:
+    def remove(self, rect_id: int) -> None:
+        """Removes the rectangle with this id. Raises KeyError if the board holds none;
+        the board is unchanged then. The remaining rectangles keep their relative z-order."""
         if rect_id not in self._rects:
             raise KeyError(rect_id)
-    if not rect_ids:
-        return  # warning: an empty batch must not push an empty change onto the history
-    # then one change for the whole batch, so one undo reverts it
-    self._commit(Change(added=(), removed=tuple((rect_id, self._rects[rect_id]) for rect_id in rect_ids)))
+        self._commit(Change(added=(), removed=((rect_id, self._rects[rect_id]),)))
 
+    def undo(self) -> bool:
+        """Reverts the most recent operation not yet reverted and returns True,
+        or returns False and does nothing if there is no such operation."""
+        if not self._history:
+            return False
+        self._apply(self._history.pop().inverse())  # warning: _apply, not _commit: an undo is not an operation
+        return True
 
-Board.remove_many = remove_many
-```
+    def remove_at(self, x: int, y: int) -> int | None:
+        """Removes the topmost rectangle covering cell (x, y) and returns its id, or returns None
+        (board unchanged) if no rectangle covers the cell. Raises ValueError if (x, y) is not a
+        cell of the board."""
+        if not (0 <= x < self.width and 0 <= y < self.height):
+            raise ValueError(f"cell {(x, y)} is outside the board")
+        # we keep the largest id among the rectangles covering the cell
+        ans = None
+        for rect_id, (x1, y1, x2, y2) in self._rects.items():
+            if x1 <= x < x2 and y1 <= y < y2 and (ans is None or rect_id > ans):
+                ans = rect_id  # warning: compare ids, do not rely on the iteration order of the dict
+        if ans is not None:
+            self.remove(ans)  # warning: reuse remove, so this is recorded as exactly one operation
+        return ans
 
-The other reading of "batch removal" removes every rectangle that covers a given cell instead of a list
-of ids. It is the same change with another way of finding the ids: collect the covering ids, bottom to
-top, and hand them to `remove_many`, which makes the whole removal one operation and one `undo`.
+    def remove_many(self, rect_ids: list[int]) -> None:
+        """Removes all the listed rectangles as one operation. Raises ValueError if the list contains
+        the same id twice, and KeyError if any id is not on the board; in both cases nothing is removed.
+        An empty list does nothing and is not an operation."""
+        # first we validate the whole list, so nothing is removed on an error
+        if len(set(rect_ids)) != len(rect_ids):
+            raise ValueError("duplicate id in batch")
+        for rect_id in rect_ids:
+            if rect_id not in self._rects:
+                raise KeyError(rect_id)
+        if not rect_ids:
+            return  # warning: an empty batch must not push an empty change onto the history
+        # then one change for the whole batch, so one undo reverts it
+        self._commit(Change(added=(), removed=tuple((rect_id, self._rects[rect_id]) for rect_id in rect_ids)))
 
-```python
-def remove_all_at(self, x: int, y: int) -> list[int]:
-    """Removes every rectangle covering cell (x, y) as one operation and returns their ids, bottom to
-    top; returns [] (board unchanged, not an operation) if none covers the cell. Raises ValueError if
-    (x, y) is not a cell of the board."""
-    if not (0 <= x < self.width and 0 <= y < self.height):
-        raise ValueError(f"cell {(x, y)} is outside the board")
-    ans = []
-    for rect_id in self.ids():
-        x1, y1, x2, y2 = self._rects[rect_id]
-        if x1 <= x < x2 and y1 <= y < y2:
-            ans.append(rect_id)
-    self.remove_many(ans)  # warning: one change for all of them, so one undo; an empty list is not an operation
-    return ans
-
-
-Board.remove_all_at = remove_all_at
+    def remove_all_at(self, x: int, y: int) -> list[int]:
+        """Removes every rectangle covering cell (x, y) as one operation and returns their ids, bottom to
+        top; returns [] (board unchanged, not an operation) if none covers the cell. Raises ValueError if
+        (x, y) is not a cell of the board."""
+        if not (0 <= x < self.width and 0 <= y < self.height):
+            raise ValueError(f"cell {(x, y)} is outside the board")
+        ans = []
+        for rect_id in self.ids():
+            x1, y1, x2, y2 = self._rects[rect_id]
+            if x1 <= x < x2 and y1 <= y < y2:
+                ans.append(rect_id)
+        self.remove_many(ans)  # warning: one change for all of them, so one undo; an empty list is not an operation
+        return ans
 ```
 
 ### Follow-ups

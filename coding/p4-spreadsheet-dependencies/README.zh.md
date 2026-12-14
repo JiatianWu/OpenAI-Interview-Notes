@@ -17,18 +17,34 @@
 - 以 `=` 开头，后面跟一个或多个*项*（term），相邻两项之间恰好有一个 `+` 或 `-`，例如 `=R1 + 20 - S3` 或 `=5`。
 - 项是单元格名，或者不超过 18 位的非负整数字面量。
 - 项和运算符的前后可以有空格，项的内部不能有。
-- 除此之外什么都不允许：没有 `*`、`/` 和括号，第一项之前和最后一项之后也不能有运算符。所以 `=-R1`、`=R1 - -S3`、`=R1 2` 都不合法。
+- 除此之外均不允许：不支持 `*`、`/` 和括号，第一项之前与最后一项之后也不能出现运算符；因此 `=-R1`、`=R1 - -S3`、`=R1 2` 均不合法。
 
-读取从未 `set` 过的单元格名会得到 `0`，直接读取和通过公式读取都是如此。`set` 和 `get` 收到的名字不是单元格名时，都抛出 `FormulaError`；`set` 收到的值既不是 `int` 也不是合法公式时，也抛出 `FormulaError`。
+读取从未 `set` 过的单元格名会返回 `0`，无论是直接读取还是经由公式引用均如此。当 `set` 或 `get` 收到非法单元格名时均抛出 `FormulaError`；当 `set` 收到的值既不是 `int` 也不是合法公式时，同样抛出 `FormulaError`。
+
+<details>
+<summary>English Original</summary>
+
+A *cell name* is one or more uppercase letters `A`–`Z` (the column) followed by one or more digits
+`0`–`9` (the row) and nothing else, such as `A1` or `AB12`; `a1`, `A` and `A1B` are not cell names. A
+cell holds either a Python `int` or a *formula*: a string made of `=` followed by one or more *terms*,
+with exactly one `+` or `-` between consecutive terms, for example `=R1 + 20 - S3` or `=5`. A term is a
+cell name or a non-negative integer literal of at most 18 digits. Spaces may appear before or after any
+term or operator, but not inside a term. Nothing else is allowed: no `*`, `/` or parentheses, and no
+operator before the first term or after the last, so `=-R1`, `=R1 - -S3` and `=R1 2` are all invalid.
+Reading a cell name that was never passed to `set`, directly or through a formula, gives `0`. Both `set`
+and `get` raise `FormulaError` when given a name that is not a cell name; `set` also raises it for a
+value that is neither an `int` nor a valid formula.
+
+</details>
 
 ### Part 1 —— 按需求值
 
-实现 `LazySpreadsheet`。如果某个单元格的公式直接读取这个单元格本身，或者经由其他单元格的公式读到它，这些单元格就构成*循环依赖*（circular dependency）。
+实现 `LazySpreadsheet`。如果某个单元格的公式直接引用自身，或经由其他单元格的公式间接引用自身，这些单元格就构成*循环依赖*（circular dependency）。
 
-- `set(name, value)` 把 `value`（一个 `int` 或一条公式字符串）存为 `name` 的内容，替换 `name` 原来的内容。即使这条公式会造成循环依赖，`set` 也照样存入。
-- `get(name)` 返回 `name` 当前的整数值：内容是字面量时，返回字面量本身；内容是公式时，把公式引用的每个单元格换成那个单元格自己当前的值（递归求出），再计算公式。如果求 `name` 的值需要用到循环依赖上某个单元格的值，`get(name)` 必须抛出 `CycleError`，否则正常返回。
+- `set(name, value)` 将 `value`（一个 `int` 或一条公式字符串）存为 `name` 的内容，覆盖其原有内容。即使该公式会造成循环依赖，`set` 依然照常存入。
+- `get(name)` 返回 `name` 当前的整数值：若内容为字面量则直接返回；若为公式，则将其引用的每个单元格递归替换为该单元格的当前值后求值。若求值过程需要用到处于循环依赖中的某个单元格，`get(name)` 必须抛出 `CycleError`，否则正常返回。
 
-可以假设：从任何单元格出发沿着引用走，只要不重复经过同一个单元格，最多经过 200 个单元格。
+可以假设：从任意单元格出发沿引用链游走（不重复经过同一单元格），路径长度不超过 200 个单元格。
 
 ```py
 class LazySpreadsheet:
@@ -40,14 +56,33 @@ class LazySpreadsheet:
         Raises CycleError if that needs a cell on a circular dependency."""
 ```
 
-例如，依次设置 `P4 = 6`、`Q2 = 17`、`M3 = "=Q2 - P4"`、`M8 = "=M3 - P4 + 30"` 之后，`get("M8")` 是 `35`。接着设置 `P4 = 14`，再读 `M8` 得到 `19`，因为 `M3` 现在是 `3`。先设置 `U1 = "=U2"`、再设置 `U2 = "=U1"`，两次都会成功；之后 `get("U1")` 抛出 `CycleError`，对公式读取 `U1` 的任何单元格调用 `get` 也会抛出。
+例如，依次设置 `P4 = 6`、`Q2 = 17`、`M3 = "=Q2 - P4"`、`M8 = "=M3 - P4 + 30"` 后，`get("M8")` 为 `35`；接着更新 `P4 = 14`，再次读取 `M8` 得到 `19`（此时 `M3` 为 `3`）。先设置 `U1 = "=U2"`、再设置 `U2 = "=U1"`，两次调用均会成功；随后调用 `get("U1")` 抛出 `CycleError`，对任何公式引用了 `U1` 的单元格调用 `get` 同样抛出 `CycleError`。
+
+<details>
+<summary>English Original</summary>
+
+Implement `LazySpreadsheet`. `set(name, value)` stores `value` — an `int`, or a formula string — for
+`name`, replacing whatever `name` held before. `get(name)` returns the current integer value of `name`:
+the literal itself, or the formula evaluated by substituting, for every cell it references, that cell's
+own current value, recursively. Cells form a *circular dependency* when a cell's formula reads that same
+cell, directly or through other cells' formulas. `set` stores a formula even if it creates one;
+`get(name)` must raise `CycleError` if evaluating `name` needs the value of a cell on a circular
+dependency, and return normally otherwise. You may assume that following references from any cell,
+without visiting a cell twice, never passes through more than 200 cells.
+
+For example, after setting `P4 = 6`, `Q2 = 17`, `M3 = "=Q2 - P4"` and `M8 = "=M3 - P4 + 30"`,
+`get("M8")` is `35`. Setting `P4 = 14` afterwards and reading `M8` again gives `19`, since `M3` is now
+`3`. Setting `U1 = "=U2"` and then `U2 = "=U1"` both succeed; `get("U1")` then raises `CycleError`, and
+so does `get` on any cell whose formula reads `U1`.
+
+</details>
 
 ### Part 2 —— 写入时立即更新
 
-实现 `Spreadsheet`。`set`/`get` 的约定和 `LazySpreadsheet` 相同，区别如下：
+实现 `Spreadsheet`。其 `set`/`get` 契约与 `LazySpreadsheet` 基本一致，区别如下：
 
-- `set(name, value)` 立即重算所有受影响的单元格，让每个单元格的值始终是最新的。与 `LazySpreadsheet.set` 不同，如果新的 `value` 会造成循环依赖，`set` 必须拒绝它并抛出 `CycleError`，不存入任何东西：这个单元格原来的内容、依赖图和所有缓存的值都保持原样。
-- `get(name)` 只读取已经算好的值，运行时间是 $O(1)$。
+- `set(name, value)` 立即重算所有受影响的单元格，使每个单元格的缓存值始终保持最新。与 `LazySpreadsheet.set` 不同，如果新 `value` 会造成循环依赖，`set` 必须拒绝此次写入并抛出 `CycleError`，不修改任何状态——该单元格原有内容、依赖图和所有缓存值均保持原样。
+- `get(name)` 仅读取已算好的缓存值，时间复杂度为 $O(1)$。
 
 ```py
 class Spreadsheet:
@@ -59,28 +94,76 @@ class Spreadsheet:
         """O(1): returns the already-computed value of name."""
 ```
 
-按 Part 1 例子的顺序做同样的 `set` 调用，`get("M8")` 仍然先返回 `35`，`P4` 更新后返回 `19`。不同的是，现在每次 `get` 都只是查一次缓存，因为 `P4` 改变时，`set` 已经把 `M8`（以及它和 `P4` 之间的所有单元格）重新算好了。依次调用 `set("U1", "=U2")` 和 `set("U2", "=U1")`，第二次调用抛出 `CycleError`；这次被拒绝的调用不影响 `U1`、`U2` 或其他任何单元格。
+按 Part 1 示例的顺序做同样的 `set` 调用，`get("M8")` 依然先返回 `35`，`P4` 更新后返回 `19`；不同的是现在每次 `get` 都只是一次缓存查找，因为 `P4` 变更时 `set` 已立即重算了 `M8`（及其与 `P4` 之间的所有中间单元格）。依次调用 `set("U1", "=U2")` 和 `set("U2", "=U1")`，第二次调用直接抛出 `CycleError`，且 `U1`、`U2` 及其他所有单元格状态不受任何影响。
+
+<details>
+<summary>English Original</summary>
+
+Implement `Spreadsheet` with the same `set`/`get` contract, except that `set` keeps every cell's value
+up to date immediately, so that `get` only ever reads an already-computed value and runs in $O(1)$.
+Unlike `LazySpreadsheet.set`, if the new `value` would create a circular dependency, `set` must reject
+it and raise `CycleError` instead of storing anything, leaving the cell's previous content, the
+dependency graph and every cached value exactly as they were.
+
+With the same sequence of `set` calls as the Part 1 example, `get("M8")` again returns `35`, then `19`
+after `P4` is updated — but now every `get` is a plain cache lookup, because `set` already recomputed
+`M8` (and everything between it and `P4`) when `P4` changed. Calling `set("U1", "=U2")` and then
+`set("U2", "=U1")` raises `CycleError` on the second call, and neither `U1`, `U2`, nor any other cell is
+affected by the rejected call.
+
+</details>
 
 ### Part 3 —— 边界情形
 
-实现 `Spreadsheet` 的下列行为并通过测试（注明的地方也包括 `LazySpreadsheet` 的行为）：
+实现并验证 `Spreadsheet` 的以下行为（注明处同时涵盖 `LazySpreadsheet`）：
 
-- 用新公式或字面量覆盖一个原本存着公式的单元格时，要删除它的旧依赖边：它以前读取的单元格不再触发它重算。
-- `Spreadsheet.set` 要拒绝直接自引用（`set("H2", "=H2")`），也要拒绝经过多个单元格的环；同样这两种情形，`LazySpreadsheet` 要等到 `get` 时才能发现。
-- 公式可以引用还没有 `set` 过的单元格（读作 `0`）；之后 `set` 这个单元格时，所有直接或间接依赖它的单元格都要更新。
-- 在“菱形”结构里，两个单元格都读同一个公共单元格，第四个单元格又同时读这两个单元格。对公共单元格做一次 `set`，第四个单元格恰好重算一次，而不是每条通向它的路径各重算一次。
-- 用公式覆盖一个原本存着字面量的单元格时，要立即加上它的新依赖边：从这次 `set` 调用起，这个单元格自己的缓存值，以及所有直接或间接读取它的单元格，都要反映这条新公式，而不是过期的字面量。
+- **覆盖公式时清理旧边**：用新公式或字面量覆盖原本存有公式的单元格时，必须删除其旧依赖边——它先前引用的单元格后续变更时不再触发其重算。
+- **直接自引用与多节点环**：`Spreadsheet.set` 既要拒绝直接自引用（`set("H2", "=H2")`），也要拒绝跨多个单元格的环；同样两种情形在 `LazySpreadsheet` 中仅在 `get` 时才抛出 `CycleError`。
+- **前向引用未设置单元格**：公式可引用尚未 `set` 的单元格（此时读作 `0`）；日后对该单元格调用 `set` 时，所有直接或间接依赖它的单元格均须同步更新。
+- **菱形（diamond）依赖去重重算**：若两个单元格同时读取同一公共单元格，而第四个单元格又同时读取这两个单元格，对公共单元格执行一次 `set` 时，第四个单元格应恰好重算一次，而非沿每条路径重复计算。
+- **字面量改为公式**：用公式覆盖原本存有字面量的单元格时，须立即建立新依赖边——从本次 `set` 调用起，该单元格自身及所有直接或间接依赖它的单元格都立即反映新公式的结果，而非过时的旧字面量。
+
+<details>
+<summary>English Original</summary>
+
+Implement and pass tests for the following behaviors of `Spreadsheet` (and, where noted, of
+`LazySpreadsheet`):
+
+- Overwriting a cell that held a formula, with a new formula or a literal, drops its old dependency
+  edges: a cell it used to read no longer triggers its recomputation.
+- A direct self-reference (`set("H2", "=H2")`) and a cycle that runs through several cells are both
+  rejected by `Spreadsheet.set`; the same two cases are only caught by `LazySpreadsheet.get`.
+- A formula may reference a cell that has not been `set` yet (it reads as `0`); setting that cell
+  afterwards updates every cell that transitively depends on it.
+- In a "diamond" — two cells that both read a common cell, and a fourth cell that reads both of them —
+  a single `set` on the common cell recomputes the fourth cell exactly once, not once per path to it.
+- Overwriting a cell that held a literal with a formula adds its new dependency edges immediately: the
+  cell's own cached value and every cell that transitively reads it reflect the formula from that same
+  `set` call, not a stale literal.
+
+</details>
 
 ## 参考解答
 
 <details>
 <summary>展开参考解答</summary>
 
-动手前值得和面试官确认两点。第一，公式能不能用乘法、除法或区域引用；这里假设不能，这样解析器可以控制在二十行以内。第二，单元格名不合法时，是立即报错，还是等到真正读取它时才报错；这里假设立即报错，`set` 和 `get` 都是如此。
+动手前值得与面试官确认两点：第一，公式是否支持乘除法或区域引用（这里假设不支持，以便将解析器控制在二十行以内）；第二，非法单元格名是立即报错还是等到真正求值时才报错（这里假设 `set` 与 `get` 均立即校验报错）。
+
+<details>
+<summary>English Original</summary>
+
+Worth confirming first: whether formulas may use multiplication, division or ranges (assumed not here,
+to keep the parser under twenty lines), and whether a malformed cell name should fail immediately or
+only once it is actually read (assumed immediately, in both `set` and `get`).
+
+</details>
 
 ### Part 1
 
-`_FORMULA_RE` 用一个正则写出完整语法：一项，后面跟任意多个“`[+-]` 加一项”。所以一次 `fullmatch` 既校验了公式，也挡掉了开头的运算符、连续两项和结尾的运算符；随后 `_SIGNED_TERM_RE` 把已经合法的公式拆成带符号的项。`get` 递归地展开公式树，用 `visiting` 集合发现绕回某个仍在求值的单元格的路径，这和在有向图里用 DFS 找环是同一个思路。如果 memo 在多次 `get` 调用之间保留，只要重新 `set` 了它读过的某个单元格，这份 memo 就会过期，因为 Part 1 不记录谁依赖谁。只在单次调用内有效的 `memo` 不需要失效处理，$`N`$ 个单元格的耗时仍是 $O(N)$，因为共享的子单元格每次调用只求值一次，而不是每条路径各求值一次。代价是递归深度：最长链上每个单元格占三层 Python 栈帧，所以约 330 个单元格的链就会用完默认的 1000 层上限。
+**公式解析**：`_FORMULA_RE` 用一条正则表达式描述完整语法（一个项，后接任意多个“`[+-]` 加一个项”），因此单次 `fullmatch` 即可完成语法校验，自动挡掉前置运算符、连续两项以及尾随运算符；随后 `_SIGNED_TERM_RE` 将已通过校验的公式拆分为带符号的项。
+
+**递归求值与判环**：`get` 递归展开引用图，用 `visiting` 集合记录当前递归栈路径以捕捉回边（与有向图 DFS 判环思路完全相同）。由于 Part 1 不维护反向依赖图，跨 `get` 调用持久化缓存会在任意上游单元格被重新 `set` 后立刻失效；而仅在单次 `get` 调用内生效的局部 `memo` 无需缓存失效逻辑，且能保证共享子单元格每次调用只算一次，对 $N$ 个单元格达到 $O(N)$ 时间复杂度。其代价是递归深度：最长依赖链上每个单元格约占 3 层 Python 栈帧，因此约 330 个单元格的长链就会触及默认的 1000 层递归上限。
 
 ```python
 import re
@@ -175,9 +258,27 @@ class LazySpreadsheet:
         return result
 ```
 
+<details>
+<summary>English Original</summary>
+
+`_FORMULA_RE` encodes the whole grammar — a term, then any number of `[+-]term` blocks — in one pattern,
+so a single `fullmatch` both validates a formula and rejects a leading operator, two terms in a row,
+and a trailing operator; `_SIGNED_TERM_RE` then splits an already-valid formula into its signed terms.
+`get` walks the formula tree recursively, with a `visiting` set catching a path back into a cell still
+being evaluated, the same idea as DFS cycle detection in a directed graph. A memo persisted across
+separate `get` calls would go stale the moment a cell it read is `set` again, since Part 1 keeps no
+record of who depends on whom; a `memo` local to one call needs no invalidation and still gives $O(N)$
+time for $N$ cells, since a shared sub-cell is evaluated once per call rather than once per path. The
+price is recursion depth: three Python frames per cell of the longest chain, so a chain of about 330
+cells exhausts the default limit of 1000.
+
+</details>
+
 ### Part 2
 
-两张表取代了递归：`dependencies[name]` 是 `name` 的公式读取的单元格，`dependents[name]` 是读取 `name` 的单元格。引用 `refs` 的公式会造成环，当且仅当 `refs` 里有某个单元格就是 `name` 本身，或者已经直接或间接依赖 `name`，也就是从 `name` 出发沿 `dependents` 往前走能到达它。在改动任何东西*之前*，从 `name` 出发沿 `dependents` 遍历一次，就能回答这个问题（`refs` 里有没有单元格落在遍历到的集合里？），同时得到 `affected`。`affected` 恰好就是需要重算的单元格，因为这个集合只取决于谁读取 `name`，本次调用不会改变它。检查发生在任何修改之前，所以拒绝时只要不再往下执行就行。如果先提交、发现成环再回滚，就得恢复这个单元格*修改前*的公式，而不只是把它清空；对原本就存在的单元格，这一步很容易写错。通过检查后，按拓扑序重算 `affected`，所以菱形依赖只访问一次，而不是每条通向它的路径各访问一次。
+**双向依赖图与变更前判环**：用两张邻接表取代递归——`dependencies[name]` 记录 `name` 读取的单元格，`dependents[name]` 记录读取 `name` 的下游单元格。引用集合 `refs` 会成环，当且仅当其中存在单元格就是 `name` 本身，或已直接/间接依赖 `name`（即从 `name` 出发沿 `dependents` 可达）。
+
+在修改任何状态*之前*，从 `name` 沿 `dependents` 遍历一次即可同时完成两件事：一是判环（检查 `refs` 与可达集合是否有交集），二是收集所有受影响的单元格 `affected`（因为下游集合不受本次修改的入边影响）。由于校验先于写入，拒绝成环写入时直接抛异常即可，无需回滚——相比“先改再判环回滚”要小心恢复旧公式（而非简单清空），这种写法更不易出错。通过校验后，用 Kahn 算法对 `affected` 子图做拓扑排序并依次重算，保证菱形依赖中的每个节点恰好只重算一次。
 
 ```python
 from collections import deque
@@ -255,17 +356,73 @@ class Spreadsheet:
         self.cache[cell] = _eval_terms(value, lambda ref: self.cache.get(ref, 0))  # its inputs are already computed
 ```
 
-`get` 是一次名字检查加一次字典查找，耗时几百纳秒，表里只有两个单元格和有 20000 个单元格时都一样。`set` 的耗时随受影响单元格的个数加上它们公式的长度（以及 `name` 旧公式的长度）线性增长，因为它经过的每条依赖边都是这些公式里的一项。在一条长链上，每个单元格耗时几微秒，与链外有多少单元格无关。
+`get` 仅执行一次名称校验加一次字典查询，耗时数百纳秒，无论整张表有 2 个还是 20,000 个单元格都保持常数级。`set` 的耗时与受影响单元格数加上其公式长度（以及 `name` 旧公式的长度）成线性关系，因为遍历到的每条依赖边都对应其中的一项；在长链上每个单元格仅需数微秒，且与链外的无关单元格数量完全无关。
+
+<details>
+<summary>English Original</summary>
+
+Two maps replace the recursion: `dependencies[name]` is what `name`'s formula reads, `dependents[name]`
+is who reads `name`. A formula referencing `refs` creates a cycle exactly when some cell in `refs` is
+`name` itself or already transitively depends on `name` — i.e. `name` can reach it by walking
+`dependents` forward. One traversal from `name` over `dependents`, run *before* touching anything,
+answers that (is any of `refs` in the reached set?) and also gives `affected`: exactly the cells to
+recompute, since that set depends only on who reads `name`, untouched by this call. Because the check
+runs before any mutation, rejecting means simply not proceeding; committing first and rolling back on
+a detected cycle would have to restore the cell's *previous* formula, not just erase it — easy to get
+wrong for a cell that already existed. Once accepted, `affected` is recomputed in topological order, so
+a diamond-shaped dependency is visited once, not once per path into it.
+
+`get` is a name check plus one dict lookup: a few hundred nanoseconds, the same on a sheet of two cells
+as on one of 20000. `set` takes time linear in the number of affected cells plus the length of their
+formulas (and of `name`'s old one), since every dependency edge it follows is a term of one of those
+formulas: several microseconds per cell of a long chain, however many cells lie outside it.
+
+</details>
 
 ### Part 3
 
-前三条由上面的代码直接保证。删除旧依赖边，就是 `set` 里紧跟在判环之后的那个循环。从未 `set` 过的单元格通过 `.get(name, 0)` 读作 `0`；之后 `set` 它时，和其他 `set` 一样，从 `dependents` 找到读取它的单元格。`LazySpreadsheet` 不保存依赖图，所以只有递归走进环里，才能发现环。菱形依赖正是拓扑序要解决的问题：`_affected` 把每个单元格只收集一次，`_topological_order` 把每个单元格只输出一次，所以一次 `set` 里没有单元格会重算两次。最后一条是同一条代码路径，只是换个方向看：`set` 在写入任何东西之前，先读 `self.dependencies.get(name, ())`，`name` 第一次存公式时，读到的自然是空的。所以字面量改成公式时加边、公式改成字面量时删边，走的是同样的四行代码，而不是两种需要保持同步的独立情形。
+五种边界情形均由上述实现自然覆盖：
+
+- **清理旧依赖边**：`set` 在通过判环检查后立刻遍历 `self.dependencies.get(name, ())`，将 `name` 从旧上游的 `dependents` 集合中移除。
+- **未设置单元格的前向引用**：`cache.get(name, 0)` 使未设置单元格默认读作 `0`；后续对其调用 `set` 时，会像普通写入一样从 `dependents` 触发所有下游重算。
+- **按需与即时判环差异**：`LazySpreadsheet` 不维护依赖图，因此仅在 `get` 递归进入环路时触发 `CycleError`。
+- **菱形依赖单次重算**：`_affected` 将每个可达单元格去重收集一次，`_topological_order` 按拓扑序仅输出一次，确保单次 `set` 中没有任何单元格被重复计算。
+- **字面量改为公式**：与“公式改字面量”走的是完全相同的四行删旧边、加新边逻辑——单元格首次存入公式时 `self.dependencies.get(name, ())` 为空，无需拆成两条需要手工保持同步的分支。
+
+<details>
+<summary>English Original</summary>
+
+The first three fall out of the pieces above: dropping old edges is the loop right after the cycle
+check in `set`; a never-`set` cell reads as `0` through `.get(name, 0)`, and setting it later finds its
+readers in `dependents` like any other `set`; `LazySpreadsheet` keeps no graph, so it finds a cycle
+only by recursing into one. The diamond is what the topological order is for: `_affected` collects each cell
+once and `_topological_order` emits each once, so no cell is recomputed twice in one `set`. The last
+point is the same code path seen from the other side: `set` reads `self.dependencies.get(name, ())`
+before writing anything, which is simply empty the first time `name` holds a formula, so adding edges
+for a literal-to-formula change and dropping edges for the reverse are the same four lines, not two
+separate cases to keep in sync.
+
+</details>
 
 ### 追问
 
-- 像 `SUM(A1:A100)` 这样的区域引用，会给它覆盖的每个单元格加一条依赖边；难点在于插入或删除行时更新这组边，而不在于求和本身。
-- 批量写入的 `set_many` 必须在所有新边都加上之后再判环，因为两次写入可能一起构成环（`X1 = "=Y1"`、`Y1 = "=X1"`）。对所有受影响单元格的并集做一次 Kahn 拓扑排序，既能发现这种环，又能给出重算顺序，所以涉及 $K$ 个单元格的 $`B`$ 次写入，代价是 $O(K)$，而不是 $O(B \cdot K)$。
-- 立即重算让每次 `set` 都要付出代价，即使这次写入的结果之后没人再读；写入远多于读取的表，更适合只把依赖者标记为“脏”，等到下一次 `get` 再重算。
+- **区域引用（如 `SUM(A1:A100)`）**：区域引用会向覆盖的每个单元格建立依赖边；真正的难点不在于求和计算本身，而在于插入或删除行列时如何高效维护这组依赖边。
+- **批量写入 `set_many`**：必须在全部新边就位后统一判环，因为多次写入可能合力闭合一个环（例如 `X1 = "=Y1"` 与 `Y1 = "=X1"`）。对所有受影响单元格的并集执行一次 Kahn 拓扑排序，既能判环又能得到重算顺序，使涉及 $K$ 个单元格的 $`B`$ 次写入总代价保持在 $O(K)$，而非 $O(B \cdot K)$。
+- **写多读少场景（脏标记）**：急切重算让每次 `set` 都付出传播成本，即便结果之后无人读取；在写入远多于读取的工作负载下，更适合在 `set` 时仅把下游标记为“脏”（dirty flag），延迟到下一次 `get` 时再按需重算。
+
+<details>
+<summary>English Original</summary>
+
+- A range such as `SUM(A1:A100)` would add a dependency edge to every cell it covers; the hard part is
+  updating that edge set when rows are inserted or deleted, not evaluating the sum itself.
+- A batched `set_many` must check for cycles with all of its new edges in place, since two writes can
+  close a cycle together (`X1 = "=Y1"`, `Y1 = "=X1"`); one Kahn topological sort over the union of the
+  affected cells both detects that and gives the recompute order, so $B$ writes touching $K$ cells cost
+  $O(K)$, not $O(B \cdot K)$.
+- Eager recomputation pays for every `set`, even one nobody reads again; a sheet written far more often
+  than it is read favors marking dependents merely "dirty" and recomputing only on the next `get`.
+
+</details>
 
 <details>
 <summary>验证代码（可运行）</summary>

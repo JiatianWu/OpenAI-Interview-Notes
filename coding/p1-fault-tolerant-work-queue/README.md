@@ -317,7 +317,7 @@ each case the caller's token is not the task's current reservation.
 import heapq
 from typing import Any, NamedTuple
 
-READY, RESERVED, COMPLETED, DEAD = "ready", "reserved", "completed", "dead"
+READY, RESERVED, COMPLETED = "ready", "reserved", "completed"
 
 
 class UnknownTaskError(Exception):
@@ -335,15 +335,13 @@ class Reservation(NamedTuple):
 
 
 class _Task:
-    __slots__ = ("payload", "status", "attempts", "token", "deadline", "seq")
+    __slots__ = ("payload", "seq", "status", "token")
 
     def __init__(self, payload: Any, seq: int):
         self.payload = payload
         self.seq = seq  # submission number, fixed for the task's whole life
         self.status = READY
-        self.attempts = 0
         self.token = None
-        self.deadline = None
 
 
 class WorkQueue:
@@ -353,8 +351,6 @@ class WorkQueue:
         self._next_token = 0
 
     def submit(self, task_id: str, payload: Any) -> None:
-        # warning: submit reclaims too, so expired tasks re-enter ready before this one is added
-        self._reclaim_expired()
         if task_id in self._tasks:
             raise ValueError(f"duplicate task_id {task_id!r}")
         seq = len(self._tasks)  # warning: a rejected submit adds nothing, so the numbers stay consecutive
@@ -362,18 +358,15 @@ class WorkQueue:
         heapq.heappush(self._ready, (seq, task_id))
 
     def reserve(self, worker_id: str) -> "Reservation | None":
-        self._reclaim_expired()
         if not self._ready:
             return None
         _, task_id = heapq.heappop(self._ready)  # the smallest submission number
         task = self._tasks[task_id]
-        task.attempts += 1  # warning: counted here, at reserve time, not in fail()
         self._next_token += 1
         task.status, task.token = RESERVED, self._next_token
         return Reservation(task_id, task.token, task.payload)
 
     def _lookup_reserved(self, task_id: str, token: object) -> _Task:
-        self._reclaim_expired()  # warning: before the token check, this lease may just have expired
         task = self._tasks.get(task_id)
         if task is None:
             raise UnknownTaskError(task_id)
@@ -383,19 +376,13 @@ class WorkQueue:
 
     def complete(self, task_id: str, token: object) -> None:
         task = self._lookup_reserved(task_id, token)
-        task.status, task.token, task.deadline = COMPLETED, None, None
+        task.status, task.token = COMPLETED, None
 
     def fail(self, task_id: str, token: object) -> None:
         task = self._lookup_reserved(task_id, token)
-        self._release(task_id, task)
-
-    def _release(self, task_id: str, task: _Task) -> None:  # warning: Part 3 replaces this with a ready-or-dead version
-        task.status, task.token, task.deadline = READY, None, None
+        task.status, task.token = READY, None
         # warning: the original seq, not a fresh one; appending to a FIFO would put it behind newer tasks
         heapq.heappush(self._ready, (task.seq, task_id))
-
-    def _reclaim_expired(self) -> None:  # warning: a no-op until Part 2 gives it a real body
-        pass
 ```
 
 Each `submit`, `reserve` and return to `ready` is one heap operation, $O(\log n)$ for $n$ tasks; `complete`
@@ -425,58 +412,91 @@ A min-heap of `(deadline, task_id, token)` pops leases in exactly the order a re
 follow. Entries are never removed directly (lazy deletion): when `_reclaim_expired` pops one, a `token`
 equal to the task's *current* token means the task is still on that reservation and it really has
 expired; any other token means the task was completed, failed or re-reserved since the push, and the
-stale entry is simply dropped. Let $n$ be the number of method calls so far; the heap never holds more
+stale entry is simply dropped. We extend `_Task` and `WorkQueue` in place: add `deadline` to `_Task`,
+add `_clock`, `_lease_duration` and `_leases` to `WorkQueue`, call `_reclaim_expired()` at the entry of
+`submit`, `reserve` and `_lookup_reserved`, and extract `_release` so `fail` and `_reclaim_expired`
+share the return-to-`ready` path. Let $n$ be the number of method calls so far; the heap never holds more
 than $n$ entries. Each reservation is pushed once and popped at most once, so the heap work over $n$
 calls totals $O(n \log n)$: amortized $O(\log n)$ per call.
 
-```python
-def __init__(self, clock: ManualClock, lease_duration: int) -> None:
-    self._clock = clock
-    self._lease_duration = lease_duration
-    self._tasks: dict[str, _Task] = {}
-    self._ready = []  # min-heap of (seq, task_id)
-    self._next_token = 0
-    self._leases = []  # min-heap of (deadline, task_id, token)
+```py
+class _Task:
+    __slots__ = ("payload", "seq", "status", "token", "deadline")
+
+    def __init__(self, payload: Any, seq: int):
+        self.payload = payload
+        self.seq = seq
+        self.status = READY
+        self.token = None
+        self.deadline = None
 
 
-WorkQueue.__init__ = __init__
+class WorkQueue:
+    def __init__(self, clock: ManualClock, lease_duration: int) -> None:
+        self._clock = clock
+        self._lease_duration = lease_duration
+        self._tasks: dict[str, _Task] = {}
+        self._ready = []  # min-heap of (seq, task_id)
+        self._next_token = 0
+        self._leases = []  # min-heap of (deadline, task_id, token)
 
+    def submit(self, task_id: str, payload: Any) -> None:
+        # warning: submit reclaims too, so expired tasks re-enter ready before this one is added
+        self._reclaim_expired()
+        if task_id in self._tasks:
+            raise ValueError(f"duplicate task_id {task_id!r}")
+        seq = len(self._tasks)
+        self._tasks[task_id] = _Task(payload, seq)
+        heapq.heappush(self._ready, (seq, task_id))
 
-def reserve(self, worker_id: str) -> "Reservation | None":
-    self._reclaim_expired()
-    if not self._ready:
-        return None
-    _, task_id = heapq.heappop(self._ready)
-    task = self._tasks[task_id]
-    task.attempts += 1
-    self._next_token += 1
-    task.status, task.token = RESERVED, self._next_token
-    # the only change from Part 1: the reservation gets a lease
-    task.deadline = self._clock.now() + self._lease_duration
-    heapq.heappush(self._leases, (task.deadline, task_id, task.token))
-    return Reservation(task_id, task.token, task.payload)
-
-
-WorkQueue.reserve = reserve
-
-
-def _reclaim_expired(self) -> None:
-    # we never remove a lease from the heap directly (lazy deletion):
-    # a popped entry whose token is still the task's current token has really expired, any other is stale
-    now = self._clock.now()
-    while self._leases and self._leases[0][0] < now:  # warning: '<', not '<=', a lease is valid through its deadline
-        _, task_id, token = heapq.heappop(self._leases)
+    def reserve(self, worker_id: str) -> "Reservation | None":
+        self._reclaim_expired()
+        if not self._ready:
+            return None
+        _, task_id = heapq.heappop(self._ready)
         task = self._tasks[task_id]
-        if task.status == RESERVED and task.token == token:  # warning: otherwise this entry is stale, we discard it
-            self._release(task_id, task)
+        self._next_token += 1
+        task.status, task.token = RESERVED, self._next_token
+        # the lease is recorded here; lazy deletion handles stale entries in _reclaim_expired
+        task.deadline = self._clock.now() + self._lease_duration
+        heapq.heappush(self._leases, (task.deadline, task_id, task.token))
+        return Reservation(task_id, task.token, task.payload)
 
+    def _lookup_reserved(self, task_id: str, token: object) -> _Task:
+        self._reclaim_expired()  # warning: before the token check, this lease may just have expired
+        task = self._tasks.get(task_id)
+        if task is None:
+            raise UnknownTaskError(task_id)
+        if task.status != RESERVED or task.token != token:
+            raise InvalidReservationError(task_id, token)
+        return task
 
-WorkQueue._reclaim_expired = _reclaim_expired
+    def complete(self, task_id: str, token: object) -> None:
+        task = self._lookup_reserved(task_id, token)
+        task.status, task.token, task.deadline = COMPLETED, None, None
+
+    def fail(self, task_id: str, token: object) -> None:
+        task = self._lookup_reserved(task_id, token)
+        self._release(task_id, task)
+
+    def _release(self, task_id: str, task: _Task) -> None:
+        task.status, task.token, task.deadline = READY, None, None
+        heapq.heappush(self._ready, (task.seq, task_id))
+
+    def _reclaim_expired(self) -> None:
+        # we never remove a lease from the heap directly (lazy deletion):
+        # a popped entry whose token is still the task's current token has really expired, any other is stale
+        now = self._clock.now()
+        while self._leases and self._leases[0][0] < now:  # warning: '<', not '<=', a lease is valid through its deadline
+            _, task_id, token = heapq.heappop(self._leases)
+            task = self._tasks[task_id]
+            if task.status == RESERVED and task.token == token:  # warning: otherwise this entry is stale, we discard it
+                self._release(task_id, task)
 ```
 
-The Part 2 example, run on this class:
+The Part 2 example:
 
-```python
+```py
 clock = ManualClock()
 q = WorkQueue(clock, lease_duration=5)
 q.submit('t1', 'x')
@@ -493,59 +513,76 @@ except InvalidReservationError:
 
 ### Part 3
 
-Both `fail` and `_reclaim_expired` send a task that leaves `reserved` through `_release`, so replacing
-that one method treats a timeout exactly like an explicit failure.
+Add `DEAD`, an `attempts` counter on `_Task` (incremented at `reserve` time), and `_max_attempts` /
+`_dead` on `WorkQueue`. Because both `fail` and `_reclaim_expired` already send a task leaving `reserved`
+through `_release`, updating that one method handles explicit failures and lease timeouts identically.
 
-```python
-def __init__(self, clock: ManualClock, lease_duration: int, max_attempts: int) -> None:
-    self._clock = clock
-    self._lease_duration = lease_duration
-    self._max_attempts = max_attempts
-    self._tasks: dict[str, _Task] = {}
-    self._ready = []  # min-heap of (seq, task_id)
-    self._dead = []  # task_ids, in the order they entered dead
-    self._next_token = 0
-    self._leases = []  # min-heap of (deadline, task_id, token)
+```py
+DEAD = "dead"
 
 
-WorkQueue.__init__ = __init__
+class _Task:
+    __slots__ = ("payload", "seq", "status", "token", "deadline", "attempts")
+
+    def __init__(self, payload: Any, seq: int):
+        self.payload = payload
+        self.seq = seq
+        self.status = READY
+        self.token = None
+        self.deadline = None
+        self.attempts = 0
 
 
-def _release(self, task_id: str, task: _Task) -> None:
-    # fail and _reclaim_expired both end here, so a timeout is treated exactly like a failure
-    task.token, task.deadline = None, None
-    if task.attempts >= self._max_attempts:  # warning: attempts already counts the reservation that just ended
-        task.status = DEAD
-        self._dead.append(task_id)
-    else:
-        task.status = READY
-        heapq.heappush(self._ready, (task.seq, task_id))
+class WorkQueue:
+    def __init__(self, clock: ManualClock, lease_duration: int, max_attempts: int) -> None:
+        self._clock = clock
+        self._lease_duration = lease_duration
+        self._max_attempts = max_attempts
+        self._tasks: dict[str, _Task] = {}
+        self._ready = []  # min-heap of (seq, task_id)
+        self._dead = []  # task_ids, in the order they entered dead
+        self._next_token = 0
+        self._leases = []  # min-heap of (deadline, task_id, token)
 
+    # submit, _lookup_reserved, complete, fail, _reclaim_expired unchanged from Part 2
 
-WorkQueue._release = _release
+    def reserve(self, worker_id: str) -> "Reservation | None":
+        self._reclaim_expired()
+        if not self._ready:
+            return None
+        _, task_id = heapq.heappop(self._ready)
+        task = self._tasks[task_id]
+        task.attempts += 1  # warning: counted here, at reserve time, not in fail()
+        self._next_token += 1
+        task.status, task.token = RESERVED, self._next_token
+        task.deadline = self._clock.now() + self._lease_duration
+        heapq.heappush(self._leases, (task.deadline, task_id, task.token))
+        return Reservation(task_id, task.token, task.payload)
 
+    def _release(self, task_id: str, task: _Task) -> None:
+        # fail and _reclaim_expired both end here, so a timeout is treated exactly like a failure
+        task.token, task.deadline = None, None
+        if task.attempts >= self._max_attempts:  # warning: attempts already counts the reservation that just ended
+            task.status = DEAD
+            self._dead.append(task_id)
+        else:
+            task.status = READY
+            heapq.heappush(self._ready, (task.seq, task_id))
 
-def dead_letters(self) -> list[str]:
-    self._reclaim_expired()
-    return list(self._dead)  # we return a copy
+    def dead_letters(self) -> list[str]:
+        self._reclaim_expired()
+        return list(self._dead)  # we return a copy
 
-
-WorkQueue.dead_letters = dead_letters
-
-
-def requeue_dead(self, task_id: str) -> None:
-    self._reclaim_expired()
-    task = self._tasks.get(task_id)
-    if task is None:
-        raise UnknownTaskError(task_id)
-    if task.status != DEAD:
-        raise ValueError(f"{task_id!r} is not in the dead-letter queue")
-    self._dead.remove(task_id)
-    task.status, task.attempts = READY, 0
-    heapq.heappush(self._ready, (task.seq, task_id))  # warning: under its original seq, not at the back of the line
-
-
-WorkQueue.requeue_dead = requeue_dead
+    def requeue_dead(self, task_id: str) -> None:
+        self._reclaim_expired()
+        task = self._tasks.get(task_id)
+        if task is None:
+            raise UnknownTaskError(task_id)
+        if task.status != DEAD:
+            raise ValueError(f"{task_id!r} is not in the dead-letter queue")
+        self._dead.remove(task_id)
+        task.status, task.attempts = READY, 0
+        heapq.heappush(self._ready, (task.seq, task_id))  # warning: under its original seq, not at the back of the line
 ```
 
 `max_attempts = 1` needs no special case: the first reservation already brings `attempts` to `1`, so a
@@ -570,135 +607,115 @@ Let $n$ be the number of calls. Every edge is added by a `submit` or `requeue_de
 and removed at most once. Every death, direct or by cascade, ends a stay in a live state that one such call
 started. Hence the total is $O(n \log n)$, and a single `reserve` is still $O(\log n)$.
 
-```python
+```py
 class _Task:
-    __slots__ = ("payload", "status", "attempts", "token", "deadline", "seq", "deps", "pending")
+    __slots__ = ("payload", "seq", "status", "token", "deadline", "attempts", "deps", "pending")
 
     def __init__(self, payload: Any, seq: int, deps: tuple[str, ...]):
         self.payload = payload
         self.seq = seq
         self.status = READY
-        self.attempts = 0
         self.token = None
         self.deadline = None
+        self.attempts = 0
         self.deps = deps  # distinct dependency ids
         self.pending = 0  # how many of them are not yet completed
 
 
-def __init__(self, clock: ManualClock, lease_duration: int, max_attempts: int) -> None:
-    self._clock = clock
-    self._lease_duration = lease_duration
-    self._max_attempts = max_attempts
-    self._tasks: dict[str, _Task] = {}
-    self._ready = []  # min-heap of (seq, task_id), of the ready tasks with pending == 0, and only those
-    self._dead = []
-    self._next_token = 0
-    self._leases = []
-    self._dependents: dict[str, dict[str, None]] = {}  # reverse edges: task_id -> its not-yet-dead dependants
+class WorkQueue:
+    def __init__(self, clock: ManualClock, lease_duration: int, max_attempts: int) -> None:
+        self._clock = clock
+        self._lease_duration = lease_duration
+        self._max_attempts = max_attempts
+        self._tasks: dict[str, _Task] = {}
+        self._ready = []  # min-heap of (seq, task_id), of the ready tasks with pending == 0, and only those
+        self._dead = []
+        self._next_token = 0
+        self._leases = []
+        self._dependents: dict[str, dict[str, None]] = {}  # reverse edges: task_id -> its not-yet-dead dependants
 
+    # reserve, _lookup_reserved, fail, _reclaim_expired, dead_letters unchanged from Part 3
 
-WorkQueue.__init__ = __init__
+    def _link(self, task_id: str, task: _Task) -> None:
+        task.pending = 0
+        for dep_id in task.deps:
+            if self._tasks[dep_id].status != COMPLETED:
+                task.pending += 1
+                self._dependents.setdefault(dep_id, {})[task_id] = None  # warning: a dict, so linking twice is harmless
+        if task.pending == 0:
+            heapq.heappush(self._ready, (task.seq, task_id))
 
+    def submit(self, task_id: str, payload: Any, depends_on: "Sequence[str]" = ()) -> None:
+        self._reclaim_expired()
+        if task_id in self._tasks:
+            raise ValueError(f"duplicate task_id {task_id!r}")
+        deps = tuple(dict.fromkeys(depends_on))  # warning: a repeated id must count once, or pending never reaches 0
+        for dep_id in deps:
+            # warning: task_id itself is not stored yet, so a self-dependency lands here too
+            if dep_id not in self._tasks:
+                raise UnknownTaskError(dep_id)
+        for dep_id in deps:
+            if self._tasks[dep_id].status == DEAD:
+                raise ValueError(f"dependency {dep_id!r} is dead")
 
-def _link(self, task_id: str, task: _Task) -> None:
-    task.pending = 0
-    for dep_id in task.deps:
-        if self._tasks[dep_id].status != COMPLETED:
-            task.pending += 1
-            self._dependents.setdefault(dep_id, {})[task_id] = None  # warning: a dict, so linking twice is harmless
-    if task.pending == 0:
-        heapq.heappush(self._ready, (task.seq, task_id))
+        # warning: everything is validated above first, a rejected submit must change nothing
+        task = _Task(payload, len(self._tasks), deps)
+        self._tasks[task_id] = task
+        self._link(task_id, task)
 
-
-WorkQueue._link = _link
-
-
-def submit(self, task_id: str, payload: Any, depends_on: "Sequence[str]" = ()) -> None:
-    self._reclaim_expired()
-    if task_id in self._tasks:
-        raise ValueError(f"duplicate task_id {task_id!r}")
-    deps = tuple(dict.fromkeys(depends_on))  # warning: a repeated id must count once, or pending never reaches 0
-    for dep_id in deps:
-        # warning: task_id itself is not stored yet, so a self-dependency lands here too
-        if dep_id not in self._tasks:
-            raise UnknownTaskError(dep_id)
-    for dep_id in deps:
-        if self._tasks[dep_id].status == DEAD:
-            raise ValueError(f"dependency {dep_id!r} is dead")
-
-    # warning: everything is validated above first, a rejected submit must change nothing
-    task = _Task(payload, len(self._tasks), deps)
-    self._tasks[task_id] = task
-    self._link(task_id, task)
-
-
-WorkQueue.submit = submit
-
-
-def complete(self, task_id: str, token: object) -> None:
-    task = self._lookup_reserved(task_id, token)
-    task.status, task.token, task.deadline = COMPLETED, None, None
-    for child_id in self._dependents.pop(task_id, ()):  # each edge is used once: its source is now final
-        child = self._tasks[child_id]
-        if child.status == READY:  # warning: a dead child is skipped, requeue_dead recounts from scratch
-            child.pending -= 1
-            if child.pending == 0:
-                heapq.heappush(self._ready, (child.seq, child_id))
-
-
-WorkQueue.complete = complete
-
-
-def _release(self, task_id: str, task: _Task) -> None:
-    task.token, task.deadline = None, None
-    if task.attempts < self._max_attempts:
-        # warning: pending is 0 here, since the task was reserved, so it goes straight back on the heap
-        task.status = READY
-        heapq.heappush(self._ready, (task.seq, task_id))
-        return
-
-    # first the task itself dies
-    task.status = DEAD
-    self._dead.append(task_id)
-    # then a DFS over the reverse edges kills every not-yet-dead dependant once
-    doomed, stack = [], [task_id]
-    while stack:
-        # the edges out of a dead task are dropped; requeue_dead re-adds them
-        for child_id in self._dependents.pop(stack.pop(), ()):
+    def complete(self, task_id: str, token: object) -> None:
+        task = self._lookup_reserved(task_id, token)
+        task.status, task.token, task.deadline = COMPLETED, None, None
+        for child_id in self._dependents.pop(task_id, ()):  # each edge is used once: its source is now final
             child = self._tasks[child_id]
-            if child.status != DEAD:
-                child.status = DEAD  # warning: marked at once, so a child reachable by two paths is collected once
-                doomed.append(child_id)
-                stack.append(child_id)
-    # warning: the DFS order is arbitrary, the statement says ascending seq
-    doomed.sort(key=lambda child_id: self._tasks[child_id].seq)
-    self._dead.extend(doomed)
+            if child.status == READY:  # warning: a dead child is skipped, requeue_dead recounts from scratch
+                child.pending -= 1
+                if child.pending == 0:
+                    heapq.heappush(self._ready, (child.seq, child_id))
 
+    def _release(self, task_id: str, task: _Task) -> None:
+        task.token, task.deadline = None, None
+        if task.attempts < self._max_attempts:
+            # warning: pending is 0 here, since the task was reserved, so it goes straight back on the heap
+            task.status = READY
+            heapq.heappush(self._ready, (task.seq, task_id))
+            return
 
-WorkQueue._release = _release
+        # first the task itself dies
+        task.status = DEAD
+        self._dead.append(task_id)
+        # then a DFS over the reverse edges kills every not-yet-dead dependant once
+        doomed, stack = [], [task_id]
+        while stack:
+            # the edges out of a dead task are dropped; requeue_dead re-adds them
+            for child_id in self._dependents.pop(stack.pop(), ()):
+                child = self._tasks[child_id]
+                if child.status != DEAD:
+                    child.status = DEAD  # warning: marked at once, so a child reachable by two paths is collected once
+                    doomed.append(child_id)
+                    stack.append(child_id)
+        # warning: the DFS order is arbitrary, the statement says ascending seq
+        doomed.sort(key=lambda child_id: self._tasks[child_id].seq)
+        self._dead.extend(doomed)
 
-
-def requeue_dead(self, task_id: str) -> None:
-    self._reclaim_expired()
-    task = self._tasks.get(task_id)
-    if task is None:
-        raise UnknownTaskError(task_id)
-    if task.status != DEAD:
-        raise ValueError(f"{task_id!r} is not in the dead-letter queue")
-    if any(self._tasks[dep_id].status == DEAD for dep_id in task.deps):
-        # warning: otherwise a ready task could wait on a dead one forever
-        raise ValueError(f"{task_id!r} has a dead dependency")
-    self._dead.remove(task_id)
-    task.status, task.attempts = READY, 0
-    self._link(task_id, task)
-
-
-WorkQueue.requeue_dead = requeue_dead
+    def requeue_dead(self, task_id: str) -> None:
+        self._reclaim_expired()
+        task = self._tasks.get(task_id)
+        if task is None:
+            raise UnknownTaskError(task_id)
+        if task.status != DEAD:
+            raise ValueError(f"{task_id!r} is not in the dead-letter queue")
+        if any(self._tasks[dep_id].status == DEAD for dep_id in task.deps):
+            # warning: otherwise a ready task could wait on a dead one forever
+            raise ValueError(f"{task_id!r} has a dead dependency")
+        self._dead.remove(task_id)
+        task.status, task.attempts = READY, 0
+        self._link(task_id, task)
 ```
 
-The Part 4 example, run on this class:
+The Part 4 example:
 
-```python
+```py
 q = WorkQueue(ManualClock(), lease_duration=10, max_attempts=2)
 q.submit('a', 'x')
 q.submit('b', 'x')
@@ -740,54 +757,186 @@ the ready heap. The entry that the ended reservation left in the lease heap need
 The reclaiming pass gets its second step. A due entry moves to the ready heap under the key `(seq, task_id)`,
 the same key as every other return to `ready`, so it is ordered by its submission number, as the statement asks;
 with a FIFO `deque` we would have to search for the insertion point. A preemption costs one push and one pop,
-$O(\log n)$.
+$O(\log n)$. Below is the complete, runnable implementation combining Parts 1–5.
 
 ```python
-COOLING = "cooling"
+from collections.abc import Sequence
+import heapq
+from typing import Any, NamedTuple
+
+READY, RESERVED, COMPLETED, DEAD, COOLING = "ready", "reserved", "completed", "dead", "cooling"
 
 
-def __init__(self, clock: ManualClock, lease_duration: int, max_attempts: int) -> None:
-    self._clock = clock
-    self._lease_duration = lease_duration
-    self._max_attempts = max_attempts
-    self._tasks: dict[str, _Task] = {}
-    self._ready = []  # min-heap of (seq, task_id), of the ready tasks with pending == 0, and only those
-    self._dead = []
-    self._next_token = 0
-    self._leases = []
-    self._dependents: dict[str, dict[str, None]] = {}
-    self._cooling = []  # min-heap of (release_time, task_id)
+class UnknownTaskError(Exception):
+    """task_id was never passed to submit."""
 
 
-WorkQueue.__init__ = __init__
+class InvalidReservationError(Exception):
+    """token is not the task's current reservation."""
 
 
-def preempt(self, task_id: str, token: object, cooldown: int) -> None:
-    task = self._lookup_reserved(task_id, token)  # the same check as complete and fail
-    task.attempts -= 1  # warning: a preemption is not an attempt, or it would eat into the retry budget
-    task.status, task.token, task.deadline = COOLING, None, None  # the lease heap entry goes stale by itself
-    heapq.heappush(self._cooling, (self._clock.now() + cooldown, task_id))
+class Reservation(NamedTuple):
+    task_id: str
+    token: int
+    payload: Any
 
 
-WorkQueue.preempt = preempt
+class _Task:
+    __slots__ = ("payload", "seq", "status", "token", "deadline", "attempts", "deps", "pending")
+
+    def __init__(self, payload: Any, seq: int, deps: tuple[str, ...]):
+        self.payload = payload
+        self.seq = seq  # submission number, fixed for the task's whole life
+        self.status = READY
+        self.token = None
+        self.deadline = None
+        self.attempts = 0
+        self.deps = deps  # distinct dependency ids
+        self.pending = 0  # how many of them are not yet completed
 
 
-_expire_leases = WorkQueue._reclaim_expired  # the pass of Part 2, first step
+class WorkQueue:
+    def __init__(self, clock: ManualClock, lease_duration: int, max_attempts: int) -> None:
+        self._clock = clock
+        self._lease_duration = lease_duration
+        self._max_attempts = max_attempts
+        self._tasks: dict[str, _Task] = {}  # the authoritative state of every task
+        self._ready = []  # min-heap of (seq, task_id), of the ready tasks with pending == 0, and only those
+        self._dead = []  # task_ids, in the order they entered dead
+        self._next_token = 0
+        self._leases = []  # min-heap of (deadline, task_id, token)
+        self._dependents: dict[str, dict[str, None]] = {}  # reverse edges: task_id -> its not-yet-dead dependants
+        self._cooling = []  # min-heap of (release_time, task_id)
 
+    def _reclaim_expired(self) -> None:
+        now = self._clock.now()
+        # first step: expired leases (lazy deletion -- stale entries are discarded)
+        while self._leases and self._leases[0][0] < now:  # warning: '<', not '<=', a lease is valid through its deadline
+            _, task_id, token = heapq.heappop(self._leases)
+            task = self._tasks[task_id]
+            if task.status == RESERVED and task.token == token:  # warning: otherwise this entry is stale, we discard it
+                self._release(task_id, task)
+        # second step: every cooldown that has ended returns to the ready heap
+        while self._cooling and self._cooling[0][0] <= now:  # warning: '<=', a cooldown is over at its release time itself
+            _, task_id = heapq.heappop(self._cooling)
+            task = self._tasks[task_id]
+            task.status = READY
+            # warning: the original seq, so it sorts by enqueue order and not by when it came back
+            heapq.heappush(self._ready, (task.seq, task_id))
 
-def _reclaim_expired(self) -> None:
-    _expire_leases(self)
-    # then the second step: every cooldown that has ended returns to the ready heap
-    now = self._clock.now()
-    while self._cooling and self._cooling[0][0] <= now:  # warning: '<=', a cooldown is over at its release time itself
-        _, task_id = heapq.heappop(self._cooling)
+    def _link(self, task_id: str, task: _Task) -> None:
+        task.pending = 0
+        for dep_id in task.deps:
+            if self._tasks[dep_id].status != COMPLETED:
+                task.pending += 1
+                self._dependents.setdefault(dep_id, {})[task_id] = None  # warning: a dict, so linking twice is harmless
+        if task.pending == 0:
+            heapq.heappush(self._ready, (task.seq, task_id))
+
+    def submit(self, task_id: str, payload: Any, depends_on: Sequence[str] = ()) -> None:
+        # warning: submit reclaims too, so expired tasks re-enter ready before this one is added
+        self._reclaim_expired()
+        if task_id in self._tasks:
+            raise ValueError(f"duplicate task_id {task_id!r}")
+        deps = tuple(dict.fromkeys(depends_on))  # warning: a repeated id must count once, or pending never reaches 0
+        for dep_id in deps:
+            # warning: task_id itself is not stored yet, so a self-dependency lands here too
+            if dep_id not in self._tasks:
+                raise UnknownTaskError(dep_id)
+        for dep_id in deps:
+            if self._tasks[dep_id].status == DEAD:
+                raise ValueError(f"dependency {dep_id!r} is dead")
+
+        # warning: everything is validated above first, a rejected submit must change nothing
+        task = _Task(payload, len(self._tasks), deps)
+        self._tasks[task_id] = task
+        self._link(task_id, task)
+
+    def reserve(self, worker_id: str) -> "Reservation | None":
+        self._reclaim_expired()
+        if not self._ready:
+            return None
+        _, task_id = heapq.heappop(self._ready)  # the smallest submission number
         task = self._tasks[task_id]
-        task.status = READY
-        # warning: the original seq, so it sorts by enqueue order and not by when it came back
-        heapq.heappush(self._ready, (task.seq, task_id))
+        task.attempts += 1  # warning: counted here, at reserve time, not in fail()
+        self._next_token += 1
+        task.status, task.token = RESERVED, self._next_token
+        task.deadline = self._clock.now() + self._lease_duration
+        heapq.heappush(self._leases, (task.deadline, task_id, task.token))
+        return Reservation(task_id, task.token, task.payload)
 
+    def _lookup_reserved(self, task_id: str, token: object) -> _Task:
+        self._reclaim_expired()  # warning: before the token check, this lease may just have expired
+        task = self._tasks.get(task_id)
+        if task is None:
+            raise UnknownTaskError(task_id)
+        if task.status != RESERVED or task.token != token:
+            raise InvalidReservationError(task_id, token)
+        return task
 
-WorkQueue._reclaim_expired = _reclaim_expired
+    def complete(self, task_id: str, token: object) -> None:
+        task = self._lookup_reserved(task_id, token)
+        task.status, task.token, task.deadline = COMPLETED, None, None
+        for child_id in self._dependents.pop(task_id, ()):  # each edge is used once: its source is now final
+            child = self._tasks[child_id]
+            if child.status == READY:  # warning: a dead child is skipped, requeue_dead recounts from scratch
+                child.pending -= 1
+                if child.pending == 0:
+                    heapq.heappush(self._ready, (child.seq, child_id))
+
+    def fail(self, task_id: str, token: object) -> None:
+        task = self._lookup_reserved(task_id, token)
+        self._release(task_id, task)
+
+    def _release(self, task_id: str, task: _Task) -> None:
+        # fail and _reclaim_expired both end here, so a timeout is treated exactly like a failure
+        task.token, task.deadline = None, None
+        if task.attempts < self._max_attempts:
+            # warning: pending is 0 here, since the task was reserved, so it goes straight back on the heap
+            task.status = READY
+            heapq.heappush(self._ready, (task.seq, task_id))
+            return
+
+        # first the task itself dies
+        task.status = DEAD
+        self._dead.append(task_id)
+        # then a DFS over the reverse edges kills every not-yet-dead dependant once
+        doomed, stack = [], [task_id]
+        while stack:
+            # the edges out of a dead task are dropped; requeue_dead re-adds them
+            for child_id in self._dependents.pop(stack.pop(), ()):
+                child = self._tasks[child_id]
+                if child.status != DEAD:
+                    child.status = DEAD  # warning: marked at once, so a child reachable by two paths is collected once
+                    doomed.append(child_id)
+                    stack.append(child_id)
+        # warning: the DFS order is arbitrary, the statement says ascending seq
+        doomed.sort(key=lambda child_id: self._tasks[child_id].seq)
+        self._dead.extend(doomed)
+
+    def dead_letters(self) -> list[str]:
+        self._reclaim_expired()
+        return list(self._dead)  # we return a copy
+
+    def requeue_dead(self, task_id: str) -> None:
+        self._reclaim_expired()
+        task = self._tasks.get(task_id)
+        if task is None:
+            raise UnknownTaskError(task_id)
+        if task.status != DEAD:
+            raise ValueError(f"{task_id!r} is not in the dead-letter queue")
+        if any(self._tasks[dep_id].status == DEAD for dep_id in task.deps):
+            # warning: otherwise a ready task could wait on a dead one forever
+            raise ValueError(f"{task_id!r} has a dead dependency")
+        self._dead.remove(task_id)
+        task.status, task.attempts = READY, 0
+        self._link(task_id, task)
+
+    def preempt(self, task_id: str, token: object, cooldown: int) -> None:
+        task = self._lookup_reserved(task_id, token)  # the same check as complete and fail
+        task.attempts -= 1  # warning: a preemption is not an attempt, or it would eat into the retry budget
+        task.status, task.token, task.deadline = COOLING, None, None  # the lease heap entry goes stale by itself
+        heapq.heappush(self._cooling, (self._clock.now() + cooldown, task_id))
 ```
 
 The Part 5 example, run on this class:
@@ -970,6 +1119,16 @@ def expect(error, fn, *args, **kwargs):
 
 # --- hand-built cases, run against both implementations ---
 for Queue in (WorkQueue, NaiveWorkQueue):
+    clock = ManualClock()                                # the Part 2 example
+    q = Queue(clock, lease_duration=5, max_attempts=5)
+    q.submit('t1', 'x')
+    rA = q.reserve('A')
+    clock.advance(7)
+    rB = q.reserve('B')
+    assert rB.task_id == 't1' and rB.token != rA.token
+    expect(InvalidReservationError, q.complete, 't1', rA.token)
+    q.complete('t1', rB.token)
+
     clock = ManualClock()                                # the Part 3 example
     q = Queue(clock, lease_duration=3, max_attempts=2)
     q.submit('t1', 'x')

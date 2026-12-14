@@ -270,7 +270,7 @@ addresses, and building them all as a list of strings up front does not fit in m
 separate object of about 60 bytes (`sys.getsizeof("255.255.255.255")` is 64 on CPython 3.11), and the
 list holds an 8-byte pointer to each, so the whole space needs on the order of 300 GB.
 
-```python
+```py
 import re
 
 OCTET_RE = re.compile(r"\A(0|[1-9][0-9]{0,2})\Z")  # warning: \A and \Z, since $ also matches before a trailing "\n"
@@ -324,29 +324,28 @@ class IPV4Iterator:
 `reverse` only changes the sign of the per-call step; `__next__` compares the cursor against both ends of
 the range, which stops either direction, so both directions share one `__next__`.
 
-```python
-def __init__(self, ip_or_cidr: str, reverse: bool = False) -> None:
-    """reverse=False keeps Part 1's behaviour. reverse=True walks backward from (and
-    including) ip_or_cidr, in decreasing numeric order, down to and including 0.0.0.0."""
-    self._cursor = ip_to_int(ip_or_cidr)
-    self._reverse = reverse
-    self._lo, self._hi = 0, MAX_IP
+```py
+class IPV4Iterator:
+    def __init__(self, ip_or_cidr: str, reverse: bool = False) -> None:
+        """reverse=False keeps Part 1's behaviour. reverse=True walks backward from (and
+        including) ip_or_cidr, in decreasing numeric order, down to and including 0.0.0.0."""
+        self._cursor = ip_to_int(ip_or_cidr)
+        self._reverse = reverse
+        self._lo, self._hi = 0, MAX_IP
 
+    def __iter__(self) -> "IPV4Iterator":
+        return self
 
-def __next__(self) -> str:
-    # we check both ends, so one __next__ stops either direction
-    # warning: self._cursor is a plain Python int, so decrementing past 0 just makes it negative;
-    # it does not wrap around the way a fixed-width unsigned counter would, and this comparison
-    # alone catches the underflow, no separate "would this go negative" check is needed
-    if self._cursor < self._lo or self._cursor > self._hi:
-        raise StopIteration
-    ans = int_to_ip(self._cursor)
-    self._cursor += -1 if self._reverse else 1
-    return ans
-
-
-IPV4Iterator.__init__ = __init__  # attach to the class defined in Part 1
-IPV4Iterator.__next__ = __next__
+    def __next__(self) -> str:
+        # we check both ends, so one __next__ stops either direction
+        # warning: self._cursor is a plain Python int, so decrementing past 0 just makes it negative;
+        # it does not wrap around the way a fixed-width unsigned counter would, and this comparison
+        # alone catches the underflow, no separate "would this go negative" check is needed
+        if self._cursor < self._lo or self._cursor > self._hi:
+            raise StopIteration
+        ans = int_to_ip(self._cursor)
+        self._cursor += -1 if self._reverse else 1
+        return ans
 ```
 
 ### Part 3
@@ -361,7 +360,7 @@ block would come out wrong. `__next__` from Part 2 does not change at all: it al
 constructor changes: with a prefix, the cursor starts at the end of the block that the direction walks
 away from, not at the given address.
 
-```python
+```py
 PREFIX_RE = re.compile(r"\A(0|[1-9][0-9]?)\Z")
 
 
@@ -396,19 +395,19 @@ def network_and_broadcast(start: int, prefix: int) -> tuple[int, int]:
     return network, broadcast
 
 
-def __init__(self, ip_or_cidr: str, reverse: bool = False) -> None:
-    start, prefix = parse_ip_or_cidr(ip_or_cidr)
-    self._reverse = reverse
-    if prefix is None:
-        self._lo, self._hi = 0, MAX_IP
-        self._cursor = start  # a bare address walks from itself
-    else:
-        self._lo, self._hi = network_and_broadcast(start, prefix)
-        # warning: a block is walked whole, so the cursor starts at the block's own end, not at start
-        self._cursor = self._hi if reverse else self._lo
+class IPV4Iterator:
+    def __init__(self, ip_or_cidr: str, reverse: bool = False) -> None:
+        start, prefix = parse_ip_or_cidr(ip_or_cidr)
+        self._reverse = reverse
+        if prefix is None:
+            self._lo, self._hi = 0, MAX_IP
+            self._cursor = start  # a bare address walks from itself
+        else:
+            self._lo, self._hi = network_and_broadcast(start, prefix)
+            # warning: a block is walked whole, so the cursor starts at the block's own end, not at start
+            self._cursor = self._hi if reverse else self._lo
 
-
-IPV4Iterator.__init__ = __init__  # attach to the class of Part 1; Part 2's __next__ needs no change
+    # __iter__ and __next__ unchanged from Part 2
 ```
 
 ### Part 4
@@ -417,59 +416,142 @@ IPV4Iterator.__init__ = __init__  # attach to the class of Part 1; Part 2's __ne
 jump that lands past `self._lo`/`self._hi` is caught the same way a jump of `1` would be, just possibly
 skipping over the exact boundary address instead of landing on it.
 
-```python
-def __init__(self, ip_or_cidr: str, reverse: bool = False, step: int = 1) -> None:
-    """step is the number of addresses __next__ advances by on each call, in the direction
-    reverse selects. Raises ValueError if step <= 0."""
-    if step <= 0:
-        raise ValueError(f"step must be a positive integer, got {step}")
-    start, prefix = parse_ip_or_cidr(ip_or_cidr)
-    self._reverse = reverse
-    self._step = step
-    if prefix is None:
-        self._lo, self._hi = 0, MAX_IP
-        self._cursor = start
-    else:
-        self._lo, self._hi = network_and_broadcast(start, prefix)
-        self._cursor = self._hi if reverse else self._lo
+```py
+class IPV4Iterator:
+    def __init__(self, ip_or_cidr: str, reverse: bool = False, step: int = 1) -> None:
+        """step is the number of addresses __next__ advances by on each call, in the direction
+        reverse selects. Raises ValueError if step <= 0."""
+        if step <= 0:
+            raise ValueError(f"step must be a positive integer, got {step}")
+        start, prefix = parse_ip_or_cidr(ip_or_cidr)
+        self._reverse = reverse
+        self._step = step
+        if prefix is None:
+            self._lo, self._hi = 0, MAX_IP
+            self._cursor = start
+        else:
+            self._lo, self._hi = network_and_broadcast(start, prefix)
+            self._cursor = self._hi if reverse else self._lo
 
+    def __iter__(self) -> "IPV4Iterator":
+        return self
 
-def __next__(self) -> str:
-    # a jump past self._lo or self._hi is caught by the same comparison as a jump of 1
-    if self._cursor < self._lo or self._cursor > self._hi:
-        raise StopIteration
-    ans = int_to_ip(self._cursor)
-    self._cursor += -self._step if self._reverse else self._step
-    return ans
-
-
-IPV4Iterator.__init__ = __init__
-IPV4Iterator.__next__ = __next__
+    def __next__(self) -> str:
+        # a jump past self._lo or self._hi is caught by the same comparison as a jump of 1
+        if self._cursor < self._lo or self._cursor > self._hi:
+            raise StopIteration
+        ans = int_to_ip(self._cursor)
+        self._cursor += -self._step if self._reverse else self._step
+        return ans
 ```
 
 ### Part 5
 
 `next_batch` is a bounded drain of `__next__`, so it inherits every stopping rule above for free instead
-of re-deriving them.
+of re-deriving them. Below is the complete, runnable `IPV4Iterator` combining Parts 1–5.
 
 ```python
-def next_batch(self, size: int) -> list[str]:
-    """Returns up to size addresses from the current position, in the same order __next__
-    would produce them. Returns fewer than size once fewer remain, [] once none remain.
-    Raises ValueError if size < 0."""
-    if size < 0:
-        raise ValueError(f"size must be non-negative, got {size}")
-    # we drain __next__, so every stopping rule above carries over
-    batch = []
-    for _ in range(size):
-        try:
-            batch.append(next(self))
-        except StopIteration:
-            break
-    return batch
+import re
+
+OCTET_RE = re.compile(r"\A(0|[1-9][0-9]{0,2})\Z")  # warning: \A and \Z, since $ also matches before a trailing "\n"
+PREFIX_RE = re.compile(r"\A(0|[1-9][0-9]?)\Z")
+MAX_IP = (1 << 32) - 1  # 255.255.255.255
 
 
-IPV4Iterator.next_batch = next_batch
+def ip_to_int(ip: str) -> int:
+    # we read the address as one 32-bit integer, a * 2^24 + b * 2^16 + c * 2^8 + d
+    parts = ip.split(".")
+    if len(parts) != 4:
+        raise ValueError(f"expected 4 dot-separated octets, got {ip!r}")
+    value = 0
+    for part in parts:
+        if not OCTET_RE.match(part):
+            raise ValueError(f"bad octet {part!r} in {ip!r}: must be digits with no leading zero")
+        octet = int(part)
+        if octet > 255:
+            raise ValueError(f"octet {octet} out of range 0-255 in {ip!r}")
+        value = (value << 8) | octet  # warning: big-endian, the leftmost octet is the most significant byte
+    return value
+
+
+def int_to_ip(value: int) -> str:
+    # warning: the shifts 24, 16, 8, 0 mirror the order of ip_to_int, swap either one and addresses compare backwards
+    return ".".join(str((value >> shift) & 0xFF) for shift in (24, 16, 8, 0))
+
+
+def parse_prefix(prefix: str) -> int:
+    if not PREFIX_RE.match(prefix):
+        raise ValueError(f"bad prefix {prefix!r}: must be digits with no leading zero")
+    value = int(prefix)
+    if value > 32:
+        raise ValueError(f"prefix {value} out of range 0-32")
+    return value
+
+
+def parse_ip_or_cidr(ip_or_cidr: str) -> tuple[int, int | None]:
+    """Returns (address, prefix), with prefix None for a bare address."""
+    if ip_or_cidr.count("/") > 1:
+        raise ValueError(f"bad CIDR notation: {ip_or_cidr!r}")
+    if "/" in ip_or_cidr:
+        ip, prefix = ip_or_cidr.split("/")
+        return ip_to_int(ip), parse_prefix(prefix)
+    return ip_to_int(ip_or_cidr), None
+
+
+def network_and_broadcast(start: int, prefix: int) -> tuple[int, int]:
+    # the mask has 1 in the top prefix bits and 0 in the low 32 - prefix host bits
+    # we clear the host bits to get the network address, and set them to get the broadcast address
+    n_host_bits = 32 - prefix
+    # warning: prefix == 0 shifts by 32; fine for a Python int (its low 32 bits come out 0),
+    # but a 32-bit int in C/Java shifted by 32 is undefined or unchanged, and /0 comes out wrong
+    mask = (0xFFFFFFFF << n_host_bits) & 0xFFFFFFFF
+    network = start & mask
+    broadcast = network + (1 << n_host_bits) - 1
+    return network, broadcast
+
+
+class IPV4Iterator:
+    def __init__(self, ip_or_cidr: str, reverse: bool = False, step: int = 1) -> None:
+        """ip_or_cidr is an IPv4 address or "a.b.c.d/prefix". Raises ValueError if it is invalid
+        or if step <= 0."""
+        if step <= 0:
+            raise ValueError(f"step must be a positive integer, got {step}")
+        start, prefix = parse_ip_or_cidr(ip_or_cidr)
+        self._reverse = reverse
+        self._step = step
+        if prefix is None:
+            self._lo, self._hi = 0, MAX_IP
+            self._cursor = start  # a bare address walks from itself
+        else:
+            self._lo, self._hi = network_and_broadcast(start, prefix)
+            # warning: a block is walked whole, so the cursor starts at the block's own end, not at start
+            self._cursor = self._hi if reverse else self._lo
+
+    def __iter__(self) -> "IPV4Iterator":
+        return self
+
+    def __next__(self) -> str:
+        # warning: self._cursor is a plain Python int, so stepping past MAX_IP or below 0 does not wrap
+        if self._cursor < self._lo or self._cursor > self._hi:
+            raise StopIteration
+        ans = int_to_ip(self._cursor)
+        self._cursor += -self._step if self._reverse else self._step
+        return ans
+
+    def next_batch(self, size: int) -> list[str]:
+        """Returns up to size addresses from the current position, in the same order __next__
+        would produce them. Returns fewer than size once fewer remain, [] once none remain.
+        Raises ValueError if size < 0."""
+        if size < 0:
+            raise ValueError(f"size must be non-negative, got {size}")
+        # we drain __next__, so every stopping rule above carries over
+        batch = []
+        for _ in range(size):
+            try:
+                batch.append(next(self))
+            except StopIteration:
+                break
+        return batch
 ```
 
 A caller that stops draining once `len(batch) < size` must use `size > 0`: with `size == 0` the test is
@@ -487,8 +569,8 @@ Only the width and the text form change. An address is still one integer, the cu
 and `_lo`/`_hi` still bound the walk, so Parts 2 to 5 carry over with `32` replaced by `128`. A 128-bit
 value needs no special treatment in Python, whose ints have arbitrary precision; in a language with
 fixed-width integers the cursor becomes two 64-bit words, an increment is an add with carry out of the low
-word, and the bound check compares the high words first. `next_batch` only calls `next(self)`, so
-`IPV6Iterator` borrows Part 5's function unchanged.
+word, and the bound check compares the high words first. `next_batch` only calls `next(self)`, so it has
+the same implementation as in `IPV4Iterator`.
 
 Parsing splits on `::` first. With no `::` the text must have exactly eight groups; with one, the two sides
 are parsed on their own (either may be empty) and the zero groups between them are whatever is missing from
@@ -612,8 +694,19 @@ class IPV6Iterator:
         self._cursor += -self._step if self._reverse else self._step
         return ans
 
-
-IPV6Iterator.next_batch = IPV4Iterator.next_batch  # next_batch only calls next(self), so it is shared as is
+    def next_batch(self, size: int) -> list[str]:
+        """Returns up to size addresses from the current position, in the same order __next__
+        would produce them. Returns fewer than size once fewer remain, [] once none remain.
+        Raises ValueError if size < 0."""
+        if size < 0:
+            raise ValueError(f"size must be non-negative, got {size}")
+        batch = []
+        for _ in range(size):
+            try:
+                batch.append(next(self))
+            except StopIteration:
+                break
+        return batch
 ```
 
 Parsing and formatting look at eight groups, so both are $O(1)$, and `__next__` is $O(1)$ time and memory as

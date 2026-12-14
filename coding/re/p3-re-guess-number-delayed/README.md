@@ -213,11 +213,11 @@ def find_secret_batched(n: int, check_batch) -> int:
             targets = [(lo + hi) // 2]  # one point already settles two candidates
         guesses = []
         for x in targets:
-            while x in used:  # warning: a pending guess may already hold x, so we step right off it
+            while x in used:  # warning: step past pending guesses and any earlier guess in this same batch
                 x += 1
             if x <= hi:
                 guesses.append(x)
-                used.add(x)
+                used.add(x)  # dual role: blocks stepping onto pending guesses AND stops targets[1] colliding with targets[0]
         if not guesses:
             # warning: every value in [lo, hi] is pending, so any unused value just fetches their comparisons
             x = next(v for v in range(1, n + 1) if v not in used)
@@ -264,15 +264,19 @@ def solve_games(bounds: dict[str, int], check_round) -> dict[str, int]:
     lo = {g: 1 for g in bounds}
     hi = dict(bounds)
     prev = {}  # what each game guessed last round; those comparisons come back this round
-    while any(lo[g] < hi[g] for g in bounds):
+    while True:
         guesses = {}
         for g in bounds:
             if lo[g] < hi[g]:  # warning: a solved game must not be asked again
                 x = (lo[g] + hi[g]) // 2
                 guesses[g] = x + 1 if x == prev.get(g) else x
+        if not guesses:
+            break
         results = check_round(guesses) or {}
         # warning: prev[g] may already lie outside [lo, hi], so its comparison must never widen it
         for g, r in results.items():
+            if lo[g] == hi[g]:
+                continue  # late echo for an already-solved game; leave its pinned answer untouched
             x = prev[g]
             if r == 0:
                 lo[g] = hi[g] = x
@@ -281,7 +285,7 @@ def solve_games(bounds: dict[str, int], check_round) -> dict[str, int]:
             else:
                 hi[g] = min(hi[g], x - 1)
         prev = guesses
-    return dict(lo)
+    return lo
 ```
 
 Let $k = \lceil \log_2(\max_g n[g]) \rceil$. Part 1 needs at most $2k$ calls on any one game, so

@@ -168,50 +168,41 @@ this bounded sum.
 import numpy as np
 
 
+def _log_softmax(logits: np.ndarray) -> np.ndarray:
+    """Numerically stable log-softmax along the last axis."""
+    # shift by max(z): exp(z - max) is in [0, 1] (at least one entry is 1) and its sum is in [1, V] (safe for log)
+    z = logits.astype(np.float64)
+    z = z - z.max(axis=-1, keepdims=True)  # warning: keepdims=True, else it broadcasts along the wrong axis when T == V
+    return z - np.log(np.sum(np.exp(z), axis=-1, keepdims=True))
+
+
 def cross_entropy(logits: np.ndarray, targets: np.ndarray) -> float:
     """logits: shape (B, T, V) float array of per-position class scores. targets: shape (B, T) int
     array, each entry a class id in [0, V). Returns the mean of -log softmax(logits)[b, t, targets[b, t]]
     over all B * T positions. Must stay finite and correct for logits as large as 1000."""
-    # we use the log-sum-exp trick: log softmax is logp = log(exp(z) / sum(exp(z))) = z - log(sum(exp(z)))
-    # we replace the logits z by z - max(z), which leaves the softmax unchanged
-    # therefore exp(z) is in [0, 1] (at least one item is 1)
-    # and sum(exp(z)) is in [1, V] (safe for log)
-    logits = logits.astype(np.float64)  # (B, T, V), for precision
-    logits = logits - logits.max(axis=-1, keepdims=True)  # (B, T, V), warning: keepdims=True, else it broadcasts along the wrong axis when T == V
-
-    log_prob = logits - np.log(np.sum(np.exp(logits), axis=-1, keepdims=True))  # (B, T, V)
-
-    chosen = np.take_along_axis(log_prob, targets[..., None], axis=-1)  # (B, T, 1)
-
-    return -np.mean(chosen)  # warning: never softmax first and log afterwards, log(0) gives -inf
+    log_probs = _log_softmax(logits)                                      # (..., V)
+    chosen = np.take_along_axis(log_probs, targets[..., None], axis=-1)   # (..., 1)
+    return float(-np.mean(chosen))  # warning: never softmax first and log afterwards, log(0) gives -inf
 ```
 
 ### Part 2
 
-Two changes on top of Part 1. First, positions with `mask == 0` are dropped from both the sum and the
-count that forms the mean: the divisor is the number of positions with `mask == 1`, and the result is
-`0.0` when there are none. Second, the target at a masked position is never used for indexing;
-it is replaced with a harmless placeholder before the gather, and the corresponding loss value is
-multiplied by `0` afterwards regardless of what it turned out to be.
+Converting `mask` to a boolean array (`valid = mask.astype(bool)`) and indexing `logits[valid]` and
+`targets[valid]` handles both requirements in one step: masked positions are dropped from both the sum
+and the count, their targets are never read, and their logits are never evaluated (avoiding
+`nan * 0 = nan` if padded logits contain `NaN` or `Inf`). When `valid` is all `False`, return `0.0`;
+otherwise Part 1's `cross_entropy` applies directly to the `(N, V)` and `(N,)` slices.
 
 ```python
 def cross_entropy_masked(logits: np.ndarray, targets: np.ndarray, mask: np.ndarray) -> float:
     """Same contract as cross_entropy, except positions with mask == 0 (shape (B, T), 0/1 or bool) are
     excluded from both the sum and the count in the mean. targets at a masked position may be any
     integer, including a value outside [0, V). Returns 0.0 when every position is masked."""
-    if not np.any(mask):
+    valid = mask.astype(bool)
+    if not np.any(valid):
         return 0.0
-    logits = logits.astype(np.float64)  # (B, T, V), don't need to mask at this step
-    logits = logits - logits.max(axis=-1, keepdims=True)  # (B, T, V)
-
-    safe_targets = targets * mask  # (B, T), we set the invalid targets to 0, a meaningful index, to avoid a gathering error
-
-    log_prob = logits - np.log(np.sum(np.exp(logits), axis=-1, keepdims=True))  # (B, T, V)
-
-    chosen = np.take_along_axis(log_prob, safe_targets[..., None], axis=-1).squeeze(-1)  # (B, T), squeeze to make it the same shape as mask
-    loss = -chosen  # (B, T), loss for each token
-
-    return np.sum(loss * mask) / np.sum(mask)  # exclude the invalid positions from the denominator, warning: "/" not "//"
+    # boolean indexing selects only valid positions (N, V) and (N,), never touching masked targets or logits
+    return cross_entropy(logits[valid], targets[valid])
 ```
 
 ### Part 3
@@ -222,34 +213,24 @@ $`p = (1 - \varepsilon)\,\text{one-hot}(y) + (\varepsilon / V)\mathbf{1}`$ into 
 $$-\sum_v p_v \log q_v = -(1 - \varepsilon) \log q_y - \frac{\varepsilon}{V} \sum_v \log q_v = -(1 - \varepsilon) \log q_y - \varepsilon \cdot \overline{\log q},$$
 
 where $\overline{\log q} = \frac{1}{V}\sum_v \log q_v$ is the plain mean of $\log q_v$ over the
-vocabulary. Both terms come from `log_prob`, which Part 1 already computes: $\log q_y$ is `chosen`, and
-$\overline{\log q}$ is one extra mean over its last axis; no $(B, T, V)$ target tensor is ever built.
+vocabulary. Both terms come from `log_probs = _log_softmax(logits[valid])`: $-\log q_y$ is `nll` and
+$-\overline{\log q}$ is `smooth_loss`, combined as
+`(1.0 - label_smoothing) * nll + label_smoothing * smooth_loss` without ever building a $(B, T, V)$
+target tensor.
 
 ```python
 def cross_entropy_smoothed(logits: np.ndarray, targets: np.ndarray, mask: np.ndarray,
                             label_smoothing: float) -> float:
     """Same contract as cross_entropy_masked, plus label smoothing with parameter label_smoothing = eps:
     the target distribution at an unmasked position is (1 - eps) * one_hot(targets[b, t]) + eps / V."""
-    # the previous loss: -logp(target), because only the target class is involved for a one-hot target
-    # the new loss: -sum(q(class) * logp(class)) over all classes
-    # = -sum(((1 - eps) * one_hot(targets[b, t]) + eps / V) * logp(class))
-    # = -(1 - eps) * logp(target) - sum(eps / V * logp(class))
-    # = (1 - eps) * L_CE - eps * mean_log_prob over all classes (the whole vocabulary)
-    if not np.any(mask):
+    # -sum(((1 - eps) * one_hot(y) + eps / V) * log q) = (1 - eps) * (-log q_y) + eps * (-mean(log q))
+    valid = mask.astype(bool)
+    if not np.any(valid):
         return 0.0
-    logits = logits.astype(np.float64)  # (B, T, V)
-    logits = logits - logits.max(axis=-1, keepdims=True)  # (B, T, V)
-
-    safe_targets = targets * mask  # (B, T)
-
-    log_prob = logits - np.log(np.sum(np.exp(logits), axis=-1, keepdims=True))  # (B, T, V)
-
-    chosen = np.take_along_axis(log_prob, safe_targets[..., None], axis=-1).squeeze(-1)  # (B, T)
-    mean_log_prob = np.mean(log_prob, axis=-1)  # (B, T, V) => (B, T), no (B, T, V) target tensor is built
-
-    loss = (label_smoothing - 1) * chosen - label_smoothing * mean_log_prob  # (B, T)
-
-    return np.sum(loss * mask) / np.sum(mask)
+    log_probs = _log_softmax(logits[valid])                               # (N, V)
+    nll = -log_probs[np.arange(len(log_probs)), targets[valid]]           # (N,)
+    smooth_loss = -np.mean(log_probs, axis=-1)                            # (N,), no (B, T, V) target tensor is built
+    return float(np.mean((1.0 - label_smoothing) * nll + label_smoothing * smooth_loss))
 ```
 
 On random batches this matches `torch.nn.functional.cross_entropy(..., ignore_index=-100,
@@ -285,42 +266,30 @@ q_i$. Then
 $$\frac{\partial H(p, q)}{\partial z_i} = -\sum_j p_j \frac{\partial \log q_j}{\partial z_i} = -\sum_j p_j(\delta\_{ij} - q_i) = -p_i + q_i \sum_j p_j = q_i - p_i,$$
 
 using $\sum_j p_j = 1$. Averaging over $N$ unmasked positions scales every one of their gradients by
-$1/N$, and a masked position contributes the zero vector. The code below swaps the two letters, as the
-comments above it say: there `p` is the softmax and `q` the target, so the gradient reads `p - q`.
+$1/N$, and a masked position contributes the zero vector. In code, we evaluate
+`probs = np.exp(_log_softmax(logits[valid]))` only on the $N$ valid positions, subtract the uniform
+smoothing term $\varepsilon / V$ and the one-hot term $(1 - \varepsilon)$ at the target indices to form
+$q - p$ without allocating an extra $(B, T, V)$ target tensor, and scatter `g / n_valid` back into a
+zero-initialized `grad` array.
 
 ```python
-# p = softmax(z) is the predicted distribution, q is the target distribution
-# per-token loss: L = -sum(q(class) * log(p(class))) over all classes
-# since log(p) = z - log(sum(exp(z))), where z is a logit:
-# L = -sum(q * z) + log(sum(exp(z))), because sum(q) = 1
-# per-token gradient: dL/dz = p - q
-#
-# with masking and the mean over valid tokens:
-# L_mean = sum(mask * L) / N, where N = sum(mask)
-# gradient: dL_mean/dz = mask * (p - q) / N
-# masked positions have zero gradient; if N == 0, return all zeros
 def cross_entropy_grad(logits: np.ndarray, targets: np.ndarray, mask: np.ndarray,
                         label_smoothing: float) -> np.ndarray:
     """Gradient of cross_entropy_smoothed(logits, targets, mask, label_smoothing) with respect to
     logits, shape (B, T, V). The gradient row at a masked position is all zero."""
-    B, T, V = logits.shape
-    if not np.any(mask):
-        return np.zeros_like(logits, dtype=np.float64)  # warning: this should be the same shape as the logits
-
-    # get softmax prob
-    logits = logits.astype(np.float64)  # (B, T, V)
-    logits = logits - logits.max(axis=-1, keepdims=True)  # (B, T, V)
-    exp_logits = np.exp(logits)  # (B, T, V)
-    p = exp_logits / exp_logits.sum(axis=-1, keepdims=True)  # (B, T, V)
-
-    # get gt prob
-    safe_targets = targets * mask  # (B, T)
-    q = np.full_like(p, label_smoothing / V)  # (B, T, V)
-    np.put_along_axis(q, safe_targets[..., None], 1 - label_smoothing * (1 - 1 / V), axis=-1)
-
-    grad = p - q  # (B, T, V), gradient for each position for the logits, not considering masking
-
-    return grad * mask[..., None] / np.sum(mask)  # (B, T, V), mean over all valid tokens
+    # per-token gradient: dH(p, q)/dz = q - p, where q = softmax(z) and p = (1 - eps) * one_hot(y) + eps / V
+    # mean over N valid tokens scales valid rows by 1 / N; masked rows stay zero
+    grad = np.zeros_like(logits, dtype=np.float64)
+    valid = mask.astype(bool)
+    n_valid = int(valid.sum())
+    if n_valid == 0:
+        return grad
+    V = logits.shape[-1]
+    probs = np.exp(_log_softmax(logits[valid]))                           # predicted softmax q, shape (N, V)
+    g = probs - label_smoothing / V                                       # subtract uniform smoothing term eps / V
+    g[np.arange(n_valid), targets[valid]] -= (1.0 - label_smoothing)      # subtract one-hot term (1 - eps)
+    grad[valid] = g / n_valid
+    return grad
 ```
 
 ### Follow-ups
@@ -424,6 +393,18 @@ li = np.array([[[1.0, 2.0, 0.5]], [[0.2, -1.0, 3.0]]])
 ti = np.array([[0], [2]])
 assert cross_entropy_masked(li, ti, np.array([[1], [0]])) == \
        cross_entropy_masked(li, ti, np.array([[True], [False]]))
+
+# masked logits containing NaN/Inf must never leak into Parts 2-4 (avoids nan * 0 = nan)
+nan_logits = logits_ex.copy()
+nan_logits[0, 2] = [np.nan, np.inf, -np.inf]
+assert cross_entropy_masked(nan_logits, targets_ex, mask_ex) == \
+       cross_entropy_masked(logits_ex, targets_ex, mask_ex)
+assert cross_entropy_smoothed(nan_logits, targets_ex, mask_ex, 0.2) == \
+       cross_entropy_smoothed(logits_ex, targets_ex, mask_ex, 0.2)
+grad_nan = cross_entropy_grad(nan_logits, targets_ex, mask_ex, 0.2)
+grad_clean = cross_entropy_grad(logits_ex, targets_ex, mask_ex, 0.2)
+assert np.all(np.isfinite(grad_nan)) and np.allclose(grad_nan, grad_clean)
+assert np.all(grad_nan[0, 2] == 0.0)
 
 # Part 4(b): the label-smoothing lower bound, reached exactly at logits = log(target distribution)
 V4, eps4, y4 = 3, 0.2, 0

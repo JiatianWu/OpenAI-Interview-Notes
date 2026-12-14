@@ -257,33 +257,21 @@ def find_earliest_supported_hierarchical(versions: list[str], is_supported) -> s
             cache[version] = is_supported(version)
         return cache[version]
 
-    # first we group the versions: major -> minor -> patch-sorted versions
-    tree = {}
-    for version in versions:
+    # sort once: Python dicts preserve insertion order, so every level stays numerically sorted
+    tree: dict[int, dict[int, list[str]]] = {}
+    for version in sorted(versions, key=parse_version):
         major, minor, _ = parse_version(version)
         tree.setdefault(major, {}).setdefault(minor, []).append(version)
-    for minors in tree.values():
-        for patches in minors.values():
-            patches.sort(key=parse_version)
 
-    # then we bisect the majors
-    majors = sorted(tree)
-
-    def major_rep(i: int) -> str:
-        # warning: the representative is the latest version of the whole major, not of its first minor
-        return max((patches[-1] for patches in tree[majors[i]].values()), key=parse_version)
-
-    major_idx = first_true_index(len(majors), lambda i: probe(major_rep(i)))
+    major_groups = [list(minors.values()) for minors in tree.values()]
+    # warning: a major's representative is the last patch of its last minor, i.e. major_groups[i][-1][-1]
+    major_idx = first_true_index(len(major_groups), lambda i: probe(major_groups[i][-1][-1]))
     if major_idx is None:
         return None
-    # then the minors of that major, by their latest patch
-    minor_groups = tree[majors[major_idx]]
-    minors = sorted(minor_groups)
-    minor_idx = first_true_index(len(minors), lambda i: probe(minor_groups[minors[i]][-1]))
-    # then the patches of that minor
-    patches = minor_groups[minors[minor_idx]]
-    patch_idx = first_true_index(len(patches), lambda i: probe(patches[i]))
-    return patches[patch_idx]
+    minor_groups = major_groups[major_idx]
+    minor_idx = first_true_index(len(minor_groups), lambda i: probe(minor_groups[i][-1]))
+    patches = minor_groups[minor_idx]
+    return patches[first_true_index(len(patches), lambda i: probe(patches[i]))]
 ```
 
 This probes `"0.9.0", "1.3.3"`, then `"1.1.0", "1.2.1"`, then `"1.2.0"` (`"1.2.1"` cached) on the example
@@ -306,13 +294,14 @@ combinations of versions.
 import operator
 from collections import deque
 
+# warning: two-character operators must come before one-character ones, or ">=" is read as ">"
 OPS = {"==": operator.eq, ">=": operator.ge, "<=": operator.le, ">": operator.gt, "<": operator.lt}
 
 
 def satisfies(version: str, constraint: str) -> bool:
-    for op in ("==", ">=", "<=", ">", "<"):  # warning: two-character operators first, or ">=" is read as ">"
+    for op, fn in OPS.items():
         if constraint.startswith(op):
-            return OPS[op](parse_version(version), parse_version(constraint[len(op):]))
+            return fn(parse_version(version), parse_version(constraint[len(op):]))
     raise ValueError(f"bad constraint: {constraint!r}")
 
 
@@ -357,8 +346,10 @@ def resolve(registry: Registry, root: str) -> list[str] | None:
             return search(chosen, rest) if satisfies(chosen[name], constraint) else None
         for version in sorted(registry.versions(name), key=parse_version, reverse=True):  # newest first
             if satisfies(version, constraint):
-                # warning: we copy chosen instead of mutating it, so a failed trial leaves nothing behind
-                found = search({**chosen, name: version}, rest + list(registry.requires(name, version).items()))
+                # warning: copy chosen instead of mutating it, so a failed trial leaves nothing behind
+                next_chosen = {**chosen, name: version}
+                next_pending = rest + list(registry.requires(name, version).items())
+                found = search(next_chosen, next_pending)
                 if found is not None:
                     return found
         return None  # warning: the caller then tries its own next version

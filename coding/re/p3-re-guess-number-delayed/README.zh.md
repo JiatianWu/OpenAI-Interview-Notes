@@ -43,6 +43,30 @@ check(7) -> -1      # 比较的是 4 和 secret：4 < 5，所以 secret = 5
 
 到这一步，`secret = 5` 已经是唯一的可能，所以再调用 `check` 会被拒绝，不管传入 `2` 还是别的没用过的数。
 
+<details>
+<summary>English Original</summary>
+
+There is a hidden integer `secret` in the closed interval `[1, n]`. The only way to learn anything about it is `check(x)`, whose answer is delayed by exactly one call:
+
+- `x` must lie in `[1, n]` and must never repeat a value passed to an earlier `check` call in this game.
+- The very first call to `check` returns `None` — there is no earlier guess yet to compare.
+- Every call after that returns the comparison of the **previous** call's argument against `secret`: `-1` if that previous `x` was less than `secret`, `0` if it was equal, `1` if it was greater. The comparison for the `x` you are passing *right now* only comes back on the *next* call.
+- As soon as the comparisons revealed so far leave a single possible `secret`, `check` must not be called again; with `n = 1` that is already the case before the first call.
+- Because of the delay, there is always at most one call whose comparison you have not yet seen. You may spend one further call — with any `x` in `[1, n]` that has not been used yet — purely to retrieve it.
+
+For example, with `n = 7` and `secret = 5`:
+
+```text
+check(3) -> None    # no earlier guess to compare yet
+check(6) -> -1      # compares 3 to secret: 3 < 5
+check(4) -> 1       # compares 6 to secret: 6 > 5, so secret is in {4, 5}
+check(7) -> -1      # compares 4 to secret: 4 < 5, so secret = 5
+```
+
+At this point `secret = 5` is already the only possibility, so calling `check` again (with `2`, or any other unused number) would be rejected.
+
+</details>
+
 ### Part 2 —— 每次调用猜两个数，同一个秘密数字
 
 这一问用 `check_batch` 代替 `check`。延迟同样是一次调用，只是现在作用在整个列表上：
@@ -71,6 +95,25 @@ def find_secret_batched(n: int, check_batch) -> int:
 check_batch([4, 10]) -> None       # 还没有更早的一批可以比较
 check_batch([2])     -> [-1, 1]    # 依次比较 4、10 和 secret：4 < 9，10 > 9
 ```
+
+<details>
+<summary>English Original</summary>
+
+`check_batch` replaces `check` with the same one-call delay, now applied to a whole list at once:
+
+- Every `x` used across every call in the game — in any batch — must be distinct and lie in `[1, n]`, and every call must carry at least one guess.
+- The first call returns `None`.
+- Every later call returns a list the same length as the **previous** call's list, holding the comparison of each of those `x`'s against `secret`, in the same order.
+- The same "one more call to retrieve the last batch" allowance and the same "stop once `secret` is determined" rule apply.
+
+For example, with `n = 13` and `secret = 9`:
+
+```text
+check_batch([4, 10]) -> None       # no earlier batch to compare yet
+check_batch([2])     -> [-1, 1]    # compares 4, then 10, to secret: 4 < 9, 10 > 9
+```
+
+</details>
 
 ### Part 3 —— 多局互相独立的游戏，让总轮数最少
 
@@ -104,6 +147,26 @@ check_round({"A": 2, "B": 8}) -> None                 # 还没有更早的一轮
 check_round({})               -> {"A": -1, "B": -1}   # 回传第 1 轮猜测的比较结果，虽然这一轮没有提出新的猜测
 ```
 
+<details>
+<summary>English Original</summary>
+
+There are several independent games running behind the *same* channel, each identified by a game id, each with its own bound `n[g]` and its own hidden `secret[g]`. Each round you submit a dict mapping some subset of the ids — possibly none of them — to one guess for that game; `check_round` answers by echoing back the **previous round's whole submission**, comparison by comparison — regardless of which ids the current round itself contains:
+
+- Within one game id, every guess ever submitted for it must be distinct and lie in `[1, n[g]]`.
+- The first round returns `None`.
+- Every later round returns a dict with exactly the keys that were submitted in the **previous** round, each mapped to the comparison of that guess against its own game's secret.
+- A game id must not be guessed again once its own secret is already determined.
+- What is to be minimized now is the total number of rounds (calls to `check_round`), not the total number of individual guesses.
+
+For example, with games `"A"` (`n = 5`, `secret = 4`) and `"B"` (`n = 20`, `secret = 15`):
+
+```text
+check_round({"A": 2, "B": 8}) -> None                 # no earlier round to compare yet
+check_round({})               -> {"A": -1, "B": -1}   # echoes round 1's guesses, though this round asks nothing new
+```
+
+</details>
+
 ## 参考解答
 
 <details>
@@ -111,9 +174,22 @@ check_round({})               -> {"A": -1, "B": -1}   # 回传第 1 轮猜测的
 
 动手前值得和面试官确认一点：下面的解法假设 `check`（以及它的批量版和多局版）必须严格逐个调用。如果实际系统允许同时发出多个请求，延迟就不存在了，普通的二分查找就够用。
 
+<details>
+<summary>English Original</summary>
+
+Worth confirming first: this assumes `check` (and its batched and multi-game variants) must be called strictly one at a time. If the real system instead lets several requests fly concurrently, the delay disappears and plain binary search is enough.
+
+</details>
+
 ### Part 1
 
-第 $i$ 次调用的参数，在这次调用自己的返回值出现之前就已经定了，所以你永远不知道刚刚那次猜测的比较结果，只知道再前一次的。关键在于：一次猜测的比较结果一旦返回，它就落到了 `[lo, hi]` 外面。猜小了，`lo` 越过它；猜大了，`hi` 退到它下面；猜中了，搜索直接结束。所以 `[lo, hi]` 里唯一可能已经用过的数，就是结果还在路上的上一次猜测 `prev`。于是每次调用都猜当前 `[lo, hi]` 的中点，中点恰好是 `prev` 时改猜它右边的那个数；这个数一定在 `[1, n]` 内，也一定没用过，所以不需要记录用过哪些数。每个返回的结果都用来收窄区间，`[lo, hi]` 一缩成一个点循环就停下，不会在答案确定之后再调用。猜出 `prev` 的那次调用同时带回了再前一次猜测的结果，`[lo, hi]` 可能已经缩到 `prev` 外面，所以收窄时用 `max` 和 `min`，不让 `prev` 的结果把区间撑大。
+第 $i$ 次调用的参数在这次调用返回之前就必须确定，因此每次调用时你都还不知道刚刚那次猜测的比较结果，只知道再前一次的。算法的核心不变量如下：
+
+- **已返回的猜测一定落在 `[lo, hi]` 之外**：一次猜测的比较结果一旦返回，该猜测值本身就落到了 `[lo, hi]` 之外——猜小了，`lo` 会越过该值；猜大了，`hi` 会退到该值以下；猜中了，搜索直接结束。
+- **区间内唯一可能用过的数是 `prev`**：因此 `[lo, hi]` 中唯一可能已经使用过的值，就是结果仍在路上的上一次猜测 `prev`。
+- **无需维护已用集合**：每次调用直接猜当前 `[lo, hi]` 的中点；若中点恰好等于 `prev`，则改猜它右边的数 `mid + 1`。由于循环条件保证 `lo < hi`，该数一定仍在 `[1, n]` 内且从未用过。
+- **及时停止，不越界调用**：每个返回结果都用来收窄 `[lo, hi]`，一旦区间缩为单点，循环立即终止，不会在 `secret` 已唯一确定后再发起调用。
+- **收窄区间时必须用 `max` / `min`**：提交 `prev` 的那次调用同时带回了再前一次猜测的比较结果，因此 `[lo, hi]` 可能已经被收窄到 `prev` 之外；后续拿到 `prev` 的结果时必须用 `max` 和 `min` 更新边界，防止把区间重新撑大。
 
 ```python
 def find_secret(n: int, check) -> int:
@@ -146,7 +222,26 @@ check(5) -> -1      # 中点 4 就是 prev，改猜 5；返回的是 4 的比较
 check(6) -> 0       # [5, 7] 的中点；返回的是 5 的比较结果：5 就是 secret
 ```
 
-调用会自然地两两成对。区间刚缩小时，调用猜的是新的中点；到下一次调用时，这个中点的结果还没返回，区间没变，中点就是 `prev`，于是改猜它右边的数。这第二次调用就是一次*填充调用*（filler）：它的作用是让下一次调用发生，好把中点的比较结果带回来；它又紧挨着中点，自己的比较结果常常还能多排除一个数。每两次调用，就有一个中点的结果把 `[lo, hi]` 缩小一半，所以 $\lceil \log_2 n \rceil$ 次折半之后最多只剩一个候选，这在 $2\lceil \log_2 n \rceil$ 次调用之内就能做到。下面的验证代码直接统计了调用次数：对小于 400 的每个 $`n`$ 测遍所有秘密数字，再测到 $10^9$ 为止的 54 个规模，调用次数从来没有超过 $2\lceil \log_2 n \rceil$。也就是说，签名里为取回最后一个比较结果留出的那一次调用，从来没有用上。
+这些调用会自然地两两成对，在**中点探测**与**填充**（filler）两种角色之间交替：区间刚缩小时，本次调用探测新的中点；到下一次调用时，这个中点的比较结果尚未返回，区间未变、中点仍是 `prev`，于是改猜其右边的数。这第二次调用就是一次*填充调用*（filler）——它的主要作用是推进一轮以取回中点的比较结果，而且由于紧挨着中点，它自身的比较结果往往还能顺带多排除一个候选值。
+
+每两次调用就有一个中点的结果将 `[lo, hi]` 折半，因此经过 $\lceil \log_2 n \rceil$ 次折半后最多只剩一个候选，总调用次数不超过 $2\lceil \log_2 n \rceil$。下面的验证代码直接统计了调用次数：对所有小于 400 的 $`n`$ 穷举全部秘密数字，并测试直到 $10^9$ 的 54 个规模，调用次数从未超过 $2\lceil \log_2 n \rceil$——签名中为取回最后一次结果预留的那一次额外调用始终没有用上。
+
+<details>
+<summary>English Original</summary>
+
+Because the argument passed to call $i$ is fixed before call $i$'s own return value exists, you never know the comparison for the guess you *just* made — only for the one before it. The key fact is that a guess leaves `[lo, hi]` as soon as its comparison comes back: too small moves `lo` past it, too large moves `hi` below it, and equal ends the search. So the only value inside `[lo, hi]` that may already have been used is the previous guess `prev`, whose comparison is still on its way. Every call therefore guesses the midpoint of the current `[lo, hi]`, or the number just right of it when the midpoint is `prev`; that value always lies in `[1, n]` and has never been used, so nothing needs to remember which values were spent. Every comparison that comes back narrows the range, and the loop stops the moment `[lo, hi]` collapses to one value, so no call is made once the secret is pinned down. The call that sent `prev` also brought back the comparison before it, so `[lo, hi]` may already have moved past `prev`; narrowing uses `max` and `min` so that `prev`'s comparison never widens it again.
+
+For example, `n = 7` and `secret = 5` take only three calls:
+
+```text
+check(4) -> None    # the midpoint of [1, 7]
+check(5) -> -1      # the midpoint 4 is prev, so guess 5; the reply is about 4: 4 < 5, so [lo, hi] = [5, 7]
+check(6) -> 0       # the midpoint of [5, 7]; the reply is about 5: 5 is the secret
+```
+
+The calls pair up on their own. Right after `[lo, hi]` shrinks, a call guesses the new midpoint; on the next call that midpoint's comparison has not come back yet, `[lo, hi]` is unchanged and its midpoint is `prev`, so the call guesses the number right of it. That second call is a *filler*: its job is to make the next call happen so the midpoint's comparison comes back, and because it sits right next to the midpoint, its own comparison often rules out one more candidate. Every two calls a midpoint's comparison halves `[lo, hi]`, so $\lceil \log_2 n \rceil$ halvings leave at most one candidate within $2\lceil \log_2 n \rceil$ calls. The checks below measure the count directly — every secret for every $n$ below 400, then 54 sizes up to $10^9$ — and it never exceeds $2\lceil \log_2 n \rceil$: the call the signature allows for retrieving a pending comparison is never spent.
+
+</details>
 
 ### Part 2
 
@@ -169,11 +264,11 @@ def find_secret_batched(n: int, check_batch) -> int:
             targets = [(lo + hi) // 2]  # one point already settles two candidates
         guesses = []
         for x in targets:
-            while x in used:  # warning: a pending guess may already hold x, so we step right off it
+            while x in used:  # warning: step past pending guesses and any earlier guess in this same batch
                 x += 1
             if x <= hi:
                 guesses.append(x)
-                used.add(x)
+                used.add(x)  # dual role: blocks stepping onto pending guesses AND stops targets[1] colliding with targets[0]
         if not guesses:
             # warning: every value in [lo, hi] is pending, so any unused value just fetches their comparisons
             x = next(v for v in range(1, n + 1) if v not in used)
@@ -194,6 +289,17 @@ def find_secret_batched(n: int, check_batch) -> int:
 
 每两次调用，就有一批三分点的结果把 `[lo, hi]` 缩小到三分之一，所以 $`k = \lceil \log_3 n \rceil`$ 次之后最多只剩一个候选，调用次数最多是 $2\lceil \log_3 n \rceil$。挪开的点和只为取回结果的那次调用，都会让实际次数和这个估计有出入，所以下面的验证代码同样直接统计了调用次数，从来没有超过 $2\lceil \log_3 n \rceil$。对任何 $n$ 都有 $\lceil \log_3 n \rceil \le \lceil \log_2 n \rceil$，所以这一问从不输给 Part 1；随着 $n$ 增大，两者的差距会拉开到 $\log_2 3 \approx 1.58$ 倍。$`n = 10^9`$ 时，下面的验证代码测得 38 次调用，而 Part 1 是 58 次。
 
+<details>
+<summary>English Original</summary>
+
+With a batch of two the same approach carries over directly: every call submits the two points that cut `[lo, hi]` into thirds, `lo + (hi - lo)//3` and `lo + 2*(hi - lo)//3`, stepping right off any guess still pending, and reading their comparisons back one call later narrows to whichever third contains `secret`, instead of whichever half. As in Part 1 the calls pair up: the call right after a fresh pair of points still sees the same `[lo, hi]`, so its points can only step aside, and it plays the filler. Once at most two candidates are left a single point already settles them, so the call sends one point — exactly Part 1's bisection.
+
+One case has no counterpart in Part 1. With two points per call, `[lo, hi]` can shrink to exactly the two pending guesses: say three values are left, a call takes two of them, and the comparison that comes back rules out the third. Nothing inside `[lo, hi]` is left to guess, so the call sends any unused value outside it, purely to fetch those two comparisons — the extra call the rules allow — and the `used` set exists to find that value.
+
+Every two calls a pair of third points comes back and cuts `[lo, hi]` to a third, so $k = \lceil \log_3 n \rceil$ cuts leave at most one candidate within $2\lceil \log_3 n \rceil$ calls. Points that step aside and the occasional fetch-only call make the real count drift from this estimate, so the checks below again measure it directly, and it never exceeds $2\lceil \log_3 n \rceil$. Since $\lceil \log_3 n \rceil \le \lceil \log_2 n \rceil$ for every $n$, this never loses to Part 1, and the two pull apart by the factor $\log_2 3 \approx 1.58$ as $n$ grows: at $n = 10^9$ the checks below measure 38 calls against Part 1's 58.
+
+</details>
+
 ### Part 3
 
 多局游戏共用一条通道时，每一局都直接照搬 Part 1 的规则，而且所有游戏在同一轮里一起走：每一轮给每个还没解出的游戏提交它自己 `[lo, hi]` 的中点，中点恰好是它上一轮的猜测时改猜右边那个数。`check_round` 不管这一轮带了哪些 id，都会把上一轮每个 id 的结果送回来，所以每一局走的每一步都和单独用 Part 1 解它时完全一样；某一局的 `[lo, hi]` 一缩成一个点，它就从字典里退出。这样总轮数正好等于各局单独用 Part 1 解时调用次数的最大值，只取决于最慢的那一局；更小的游戏都在途中顺带解决，不额外花轮数。
@@ -207,15 +313,19 @@ def solve_games(bounds: dict[str, int], check_round) -> dict[str, int]:
     lo = {g: 1 for g in bounds}
     hi = dict(bounds)
     prev = {}  # what each game guessed last round; those comparisons come back this round
-    while any(lo[g] < hi[g] for g in bounds):
+    while True:
         guesses = {}
         for g in bounds:
             if lo[g] < hi[g]:  # warning: a solved game must not be asked again
                 x = (lo[g] + hi[g]) // 2
                 guesses[g] = x + 1 if x == prev.get(g) else x
+        if not guesses:
+            break
         results = check_round(guesses) or {}
         # warning: prev[g] may already lie outside [lo, hi], so its comparison must never widen it
         for g, r in results.items():
+            if lo[g] == hi[g]:
+                continue  # late echo for an already-solved game; leave its pinned answer untouched
             x = prev[g]
             if r == 0:
                 lo[g] = hi[g] = x
@@ -224,18 +334,38 @@ def solve_games(bounds: dict[str, int], check_round) -> dict[str, int]:
             else:
                 hi[g] = min(hi[g], x - 1)
         prev = guesses
-    return dict(lo)
+    return lo
 ```
 
 记 $k = \lceil \log_2(\max_g n[g]) \rceil$。Part 1 单独解一局最多花 $2k$ 次调用，所以不管同时带上多少局，`solve_games` 最多也只花 $2k$ 轮。对规模为 $n$ 的一局，任何协议都不可能少于 $\lceil \log_2(n + 1) \rceil$ 轮：$`r`$ 轮之后，这一局最多只有 $r - 1$ 个比较结果返回，而 $c$ 次三路比较最多只能区分 $2^{c+1} - 1$ 个值，所以 $n \le 2^r - 1$。下面的验证代码给出了两头的具体数字：30 局游戏（$`n`$ 最大到 $10^9$）一起解只用 58 轮，而这个下界是 30 轮；逐局单独解则要 1648 次调用。
+
+<details>
+<summary>English Original</summary>
+
+With several games sharing the channel, every game simply runs Part 1's rule, all of them in the same rounds: each round submits every still-unsolved game's own midpoint, or the number right of it when that midpoint is the game's own guess from the round before. `check_round` returns every id of the previous round whatever the current round contains, so each game takes exactly the steps Part 1 would take on it alone, and it drops out of the dict the moment its own `[lo, hi]` collapses. The number of rounds is therefore exactly the most calls Part 1 needs on any single game: it is fixed only by the slowest game, and every smaller game finishes for free along the way.
+
+Let $k = \lceil \log_2(\max_g n[g]) \rceil$. Part 1 needs at most $2k$ calls on any one game, so `solve_games` needs at most $2k$ rounds however many games ride along. No protocol can beat $\lceil \log_2(n + 1) \rceil$ rounds on a game of size $n$: after $r$ rounds at most $r - 1$ of its comparisons have come back, and $c$ three-way comparisons separate at most $2^{c+1} - 1$ values, so $n \le 2^r - 1$. The checks below put numbers on both ends: 30 games with $n$ up to $10^9$ finish together in 58 rounds against that floor of 30, versus 1648 calls solving them one at a time.
+
+</details>
 
 ### 追问
 
 - 如果 `check` 可以并发调用（在收到任何回复之前就能发出多个请求），延迟就不存在了，普通的二分查找用 $\lceil \log_2 n \rceil$ 次调用就够。
 - Part 2 的思路可以推广到每轮提交 $b - 1$ 个点：每返回一轮结果，`[lo, hi]` 就缩小为原来的 $1/b$。但 $`b`$ 取得太大时，瓶颈就不再是轮数，而是一批的大小本身。
-- Fibonacci／黄金比例策略原则上能让 Part 1 的调用次数接近 $1.44 \log_2 n$，做法是让每次探测按相邻两个 Fibonacci 数之比分割 `[lo, hi]`，而不是严格取中点。但要在这种延迟下把它构造出来并证明正确，比上面那个界的论证复杂得多。
+- Fibonacci / 黄金比例策略原则上能让 Part 1 的调用次数接近 $1.44 \log_2 n$，做法是让每次探测按相邻两个 Fibonacci 数之比分割 `[lo, hi]`，而不是严格取中点。但要在这种延迟下把它构造出来并证明正确，比上面那个界的论证复杂得多。
 - Part 3 的每一轮也可以给每一局提交 Part 2 的两个三分点，而不是一个中点。这样两种加速叠加起来，轮数大约是 $2\lceil \log_3(\max_g n[g]) \rceil$。
-- 如果网络故障悄悄丢掉了一次调用，这套协议里没有任何信号能发现它；两种角色交替的做法需要给 `check` 额外加上序列号，或者加一条超时重试规则。
+- 如果网络故障悄悄丢掉了一次调用，这套协议本身没有任何信号能检测到丢包；这种依赖“中点探测调用与占位/取回调用交替”的做法，需要给 `check` 额外加上序列号，或者配合超时重试机制。
+
+<details>
+<summary>English Original</summary>
+
+- If `check` can be called concurrently (several requests in flight before any reply), the delay disappears and plain binary search suffices in $\lceil \log_2 n \rceil$ calls.
+- Part 2's idea generalizes to $b - 1$ points per round, cutting `[lo, hi]` by a factor of $b$ per revealed round; push $b$ too far and the batch size itself, not the round count, becomes the bottleneck.
+- A Fibonacci/golden-ratio strategy can in principle approach $1.44 \log_2 n$ calls for Part 1 by letting a probe cut `[lo, hi]` in a ratio of consecutive Fibonacci numbers instead of at the exact midpoint; constructing and proving it correct under this exact delay is considerably more involved than the bound above.
+- Each of Part 3's rounds can also submit Part 2's ternary points per game instead of a single midpoint, combining both speedups into about $2\lceil \log_3(\max_g n[g]) \rceil$ rounds.
+- A network failure that silently drops one call has no signal in this protocol; the two-role alternation would need a sequence number or a timeout-and-retry rule bolted onto `check`.
+
+</details>
 
 <details>
 <summary>验证代码（可运行）</summary>

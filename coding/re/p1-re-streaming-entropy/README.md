@@ -129,26 +129,23 @@ spread out $x$ is. That is the reason for subtracting $m$ before exponentiating.
 Writing $\log p_i$ as $(x_i - m) - \log s$ never calls `log` on a probability — it only takes the log of
 $s$, which is always finite and $\ge 1$. Computing $p_i$ first and calling `np.log` on it is different:
 $p_i = e^{x_i - m}/s$ can underflow to exactly `0.0` when $x_i - m$ is very negative, and `np.log(0.0)`
-is `-inf`, the same failure as in Part 1. The centered form sidesteps this because $p_i$ itself is only
-formed afterwards, from `np.exp(log_p_i)`; even if that underflows to `0.0`, the product with `log_p_i`
-is `0.0` times a finite number, not `0.0` times `-inf`.
+is `-inf`, the same failure as in Part 1. The centered form sidesteps this while still reusing
+`exp_shifted = np.exp(x - m)` once for both $s$ and $p_i = e^{x_i - m}/s$: even if $p_i$ underflows to
+`0.0`, we never call `np.log(p_i)`, so its product with the centered `log_p_i` is `0.0` times a finite
+number, not `0.0` times `-inf`.
 
 ```python
-def log_softmax_stable(logits: np.ndarray) -> np.ndarray:
+def softmax_entropy_stable(logits: np.ndarray) -> float:
+    """Same contract as softmax_entropy, correct and finite for every finite input."""
     # we subtract m = max(x), so exp(x - m) is in (0, 1] and s = sum(exp(x - m)) is in [1, N]
     # log p = (x - m) - log(s) only takes the log of s, never of a probability
     x = logits.astype(np.float64)  # (N,)
     shifted = x - np.max(x)  # (N,), warning: shifted <= 0 everywhere, so np.exp below never overflows
-    return shifted - np.log(np.sum(np.exp(shifted)))  # (N,), warning: never calls log on a value that could be 0
-
-
-def softmax_entropy_stable(logits: np.ndarray) -> float:
-    """Same contract as softmax_entropy, correct and finite for every finite input."""
-    log_p = log_softmax_stable(logits)  # (N,)
-    # warning: p can still underflow to exactly 0.0 here, but log_p stays finite,
-    # so p * log_p below is 0.0 * finite, not nan
-    p = np.exp(log_p)  # (N,)
-    return -np.sum(p * log_p)
+    exp_shifted = np.exp(shifted)  # (N,), compute exp once and reuse for both s and p
+    s = np.sum(exp_shifted)
+    p = exp_shifted / s  # (N,), may underflow to 0.0 for very negative shifted, which is safe below
+    log_p = shifted - np.log(s)  # (N,), warning: never calls log on p, so log_p stays finite
+    return float(-np.sum(p * log_p))  # 0.0 * finite = 0.0, never 0.0 * -inf = nan
 ```
 
 ### Part 3
@@ -216,7 +213,7 @@ this merge, and the final triple gives $H$ by the Part 3 formula.
 
 ```python
 def _centered_stats(x):
-    """(m, s, u) of one chunk, relative to its own maximum m."""
+    """(m, s, u) of one non-empty chunk, relative to its own maximum m."""
     m = np.max(x)
     shifted = x - m  # (n,)
     exp_shifted = np.exp(shifted)  # (n,)
@@ -226,27 +223,31 @@ def _centered_stats(x):
 def _fold(acc, chunk):
     # we re-center both triples on m = max(m0, m1), with delta = m0 - m <= 0:
     # s = s0 * exp(delta) + ..., u = (u0 + delta * s0) * exp(delta) + ...
+    if acc is None:
+        return chunk
     m0, s0, u0 = acc
     m1, s1, u1 = chunk
-    # warning: acc is still the empty accumulator (m0 = -inf); without this guard,
-    # exp(m0 - m) is 0.0 and s0 * (m0 - m) is 0.0 * -inf = nan below
-    if s0 == 0.0:
-        return chunk
     m = max(m0, m1)
-    scale0, scale1 = np.exp(m0 - m), np.exp(m1 - m)
+    d0, d1 = m0 - m, m1 - m
+    scale0, scale1 = np.exp(d0), np.exp(d1)
     s = s0 * scale0 + s1 * scale1
-    u = (u0 + s0 * (m0 - m)) * scale0 + (u1 + s1 * (m1 - m)) * scale1
+    u = (u0 + s0 * d0) * scale0 + (u1 + s1 * d1) * scale1
     return m, s, u
 
 
 def softmax_entropy_online(blocks) -> float:
     """blocks: an iterable of 1-D float arrays, the logits split into chunks of any length, consumed
     once, in order. Returns the same value as softmax_entropy_stable on their concatenation."""
-    acc = (-np.inf, 0.0, 0.0)  # (m, s, u) of nothing seen yet
+    acc = None  # warning: None instead of (-np.inf, 0.0, 0.0) avoids any 0.0 * -inf = nan sentinel trap
     for block in blocks:
-        acc = _fold(acc, _centered_stats(block.astype(np.float64)))
-    m, s, u = acc
-    return np.log(s) - u / s  # the Part 3 formula
+        arr = np.asarray(block, dtype=np.float64)
+        if arr.size == 0:  # skip empty chunks so np.max never raises ValueError
+            continue
+        acc = _fold(acc, _centered_stats(arr))
+    if acc is None:
+        raise ValueError("blocks must contain at least one element")
+    _, s, u = acc
+    return float(np.log(s) - u / s)  # the Part 3 formula
 ```
 
 ### Follow-ups
@@ -301,6 +302,14 @@ for x in cases:
     mid = len(x) // 2                                          # chunks of different lengths in one stream
     chunks = [c for c in (x[:mid], x[mid:mid + 1], x[mid + 1:]) if len(c)]
     assert np.allclose(softmax_entropy_online(chunks), reference, atol=1e-9)
+
+# empty chunks in the stream are skipped safely (leading, middle, trailing)
+empty = np.array([], dtype=np.float64)
+assert np.allclose(
+    softmax_entropy_online([empty, example[:2], empty, example[2:], empty]),
+    softmax_entropy_stable(example),
+    atol=1e-12,
+)
 
 mild = np.array([0.5, 2.5, -1.0, 1.5])                          # Part 1 only agrees away from over/underflow
 assert np.allclose(softmax_entropy(mild), softmax_entropy_stable(mild))

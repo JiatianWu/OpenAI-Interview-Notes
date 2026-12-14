@@ -10,27 +10,38 @@
 
 ## 题目
 
-`N` 位玩家（`2 <= N <= 1e5`）每人拿到一手三张的扑克牌。要比出所有手牌的大小，并报告获胜者（或并列获胜的一组玩家）。每张牌写成两个字符，先是点数，后是花色。点数从小到大依次是 `2 < 3 < 4 < 5 < 6 < 7 < 8 < 9 < T < J < Q < K < A`（`T` 表示 10），花色是 `C`、`D`、`H`、`S`。一手牌是一个列表，里面正好有三张这样的牌，例如 `["9H", "TC", "9D"]`；所有玩家手里的牌加起来不超过 `3e5` 张。
+`N` 位玩家（`2 <= N <= 1e5`）每人各发到一手三张扑克牌，需要判定每手牌的牌型与大小，并报告获胜者（或并列获胜的一组玩家）。每张牌写成两个字符，先点数、后花色：点数从小到大依次为 `2 < 3 < 4 < 5 < 6 < 7 < 8 < 9 < T < J < Q < K < A`（`T` 表示 10），花色为 `C`、`D`、`H`、`S`。一手牌是恰好包含三张牌的列表，例如 `["9H", "TC", "9D"]`；全场总牌数不超过 `3e5` 张。
+
+<details>
+<summary>English Original</summary>
+
+`N` players (`2 <= N <= 1e5`) are each dealt a three-card poker hand, and every hand must be ranked and
+a winner (or a tied set of winners) reported. A card is written as two characters, a rank followed by a
+suit: ranks are ordered `2 < 3 < 4 < 5 < 6 < 7 < 8 < 9 < T < J < Q < K < A` (`T` is ten) and suits are
+`C`, `D`, `H`, `S`. A hand is a list of exactly three such cards, e.g. `["9H", "TC", "9D"]`; at most
+`3e5` cards are in play in total.
+
+</details>
 
 ### Part 1 —— 牌型与比较（暂不考虑花色）
 
 不考虑花色时，每手牌属于下面三种牌型之一，按优先级从强到弱排列：
 
 - **三条**（Three of a Kind）：三张牌点数相同。
-- **对子**（Pair）：三张牌里恰好有两张点数相同。
+- **对子**（Pair）：三张牌中恰好有两张点数相同。
 - **高牌**（High Card）：三张牌点数各不相同。
 
-牌型更强的手牌总是赢牌型更弱的手牌，与具体点数无关。两手牌牌型*相同*时，按下面的规则比较：
+牌型更强的手牌总是胜过牌型更弱的手牌，与具体点数无关。两手牌牌型*相同*时，按以下规则比较：
 
 - **三条**：比较三张牌共同的点数。
-- **对子**：先比较对子的点数；如果相等，再比较剩下那张单牌的点数。
-- **高牌**：把每手牌的三个点数从大到小排序，按这个顺序比较：先比最大的，再比中间的，最后比最小的。
+- **对子**：先比较对子的点数；若相等，再比较剩余那张单牌（kicker）的点数。
+- **高牌**：将每手牌的三个点数从大到小排序，依次比较——先比最大，再比次大，最后比最小。
 
-如果上面每一项比较都相等，两手牌并列；即使并列，也永远不比花色。
+如果上述所有比较项都相等，两手牌并列；花色永远不用于打破平局。
 
 - `hand_type(cards)` 返回手牌 `cards` 的牌型：`"Three of a Kind"`、`"Pair"` 或 `"High Card"`。
-- `compare_hands(cards_a, cards_b)` 按上面的规则比较两手牌：`cards_a` 严格大于 `cards_b` 时返回 `1`，严格小于时返回 `-1`，两手牌并列时返回 `0`。
-- `rank_players(hands)` 返回一个玩家编号列表，按从小到大排列：手牌不比其他任何玩家小的玩家都在里面。`hands[i]` 是玩家 `i` 的三张牌，编号从 0 开始。列表里有多个编号，表示这些玩家并列获胜。
+- `compare_hands(cards_a, cards_b)` 按上述规则比较两手牌：`cards_a` 严格大于 `cards_b` 时返回 `1`，严格小于时返回 `-1`，并列时返回 `0`。
+- `rank_players(hands)` 按从小到大返回所有获胜玩家的 0-indexed 编号（即手牌不小于任何其他玩家的玩家）；`hands[i]` 是玩家 `i` 的三张牌；返回多个编号表示并列获胜。
 
 ```py
 def hand_type(cards: list[str]) -> str:
@@ -56,16 +67,47 @@ hand_type(玩家 2) = High Card  （K、Q、J）
 rank_players(...) = [0, 1]     # 两手对子完全相同，所以玩家 0 和玩家 1 并列获胜
 ```
 
+<details>
+<summary>English Original</summary>
+
+Ignoring suits, every hand is one of three types, in priority order from strongest to weakest:
+
+- **Three of a Kind**: all three cards share the same rank.
+- **Pair**: exactly two of the three cards share a rank.
+- **High Card**: the three ranks are all different.
+
+A hand of a stronger type always beats a hand of a weaker type, regardless of the actual ranks involved.
+Between two hands of the *same* type, compare as follows:
+
+- **Three of a Kind**: compare the shared rank.
+- **Pair**: compare the pair's rank first; if that is equal, compare the remaining (unpaired) card's
+  rank.
+- **High Card**: sort each hand's three ranks from high to low and compare them in that order — highest
+  first, then middle, then lowest.
+
+If every comparison point above comes out equal, the two hands tie. Suit never breaks a tie.
+
+Example: player 0 has `7H 7D 4C`, player 1 has `7S 7C 4D`, player 2 has `KD QS JC`.
+
+```text
+hand_type(player 0) = Pair       (a pair of 7s, kicker 4)
+hand_type(player 1) = Pair       (a pair of 7s, kicker 4)
+hand_type(player 2) = High Card  (K, Q, J)
+rank_players(...)   = [0, 1]     # identical pairs, so players 0 and 1 tie for the win
+```
+
+</details>
+
 ### Part 2 —— 加入同花
 
-现在要考虑花色了：三张牌花色相同的手牌是*同花*（Flush）。已经是三条的手牌永远不算同花。优先级顺序变为：
+现在需要考虑花色：三张牌花色相同的手牌是**同花**（Flush）。已经是三条的手牌永远不再算作同花。优先级顺序更新为：
 
 三条 > 同花 > 对子 > 高牌。
 
-两手同花的比较方法和高牌完全一样：把每手牌的三个点数从大到小排序，按这个顺序依次比较。
+两手同花的比较规则与高牌完全相同：将每手牌的三个点数从大到小排序后依次比较。
 
-- `hand_type(cards)` 的输入和 Part 1 一样，现在对花色相同、又不是三条的手牌返回 `"Flush"`。
-- `compare_hands` 和 `rank_players` 沿用 Part 1 的签名，但改为按新的优先级顺序和上面的同花比较规则判断大小。
+- `hand_type(cards)` 的输入与 Part 1 相同，现在对花色相同且不是三条的手牌返回 `"Flush"`。
+- `compare_hands` 和 `rank_players` 沿用 Part 1 的签名，但按更新后的优先级顺序和上述同花比较规则判定大小。
 
 ```py
 def hand_type(cards: list[str]) -> str:
@@ -82,31 +124,56 @@ hand_type(玩家 2) = High Card  （A、Q、6）
 rank_players(...) = [0]        # 同花最大的那张牌更小，但仍然胜过对子
 ```
 
+<details>
+<summary>English Original</summary>
+
+Suits now matter: a **Flush** is a hand whose three cards all share the same suit. A hand that is
+already Three of a Kind is never also called a Flush. The priority order becomes:
+
+Three of a Kind > Flush > Pair > High Card.
+
+Two flushes are compared exactly like High Card: sort each hand's three ranks high to low and compare in
+that order.
+
+`compare_hands` and `rank_players` keep the signatures from Part 1; they now follow the updated priority
+order and the flush tie-break rule above.
+
+Example: player 0 has `9C 7C 3C`, player 1 has `JD JH 8S`, player 2 has `AS QD 6H`.
+
+```text
+hand_type(player 0) = Flush      (9, 7, 3, all clubs)
+hand_type(player 1) = Pair       (a pair of Js, kicker 8)
+hand_type(player 2) = High Card  (A, Q, 6)
+rank_players(...)   = [0]        # the flush beats the pair despite its lower top card
+```
+
+</details>
+
 ### Part 3 —— 弃牌
 
-现在所有玩家从同一个牌堆 `deck` 里拿牌。`deck` 是一个列表，至少有 `3 * N` 张互不相同的牌，排列顺序就是抽牌的顺序。发牌分三轮进行，每一轮按 `0, 1, ..., N-1` 的顺序访问每位玩家，每人一次：
+现在所有玩家从同一个牌堆 `deck` 中领牌。`deck` 是一个至少包含 `3 * N` 张互不相同牌的列表，元素排列顺序就是抽牌顺序。发牌分三轮进行，每轮按 `0, 1, ..., N-1` 的顺序依次访问每位玩家一次：
 
-- **第 1、2 轮**总是从 `deck` 剩余部分的最前面抽出下一张牌，发给这位玩家。
-- **第 3 轮**先询问这位玩家的*弃牌规则*（fold rule）。弃牌规则是一个函数，只依据这位玩家自己的前两张牌（按发牌顺序）做判断，不依据其他任何信息，包括其他玩家的牌和决定。如果规则说要弃牌，这位玩家就记为*已弃牌*（folded），不再拿第三张牌；这时不消耗 `deck` 里的牌，所以后面下一个拿牌的玩家，拿到的仍然是下一张还没发出的牌。否则，这位玩家照常拿到第三张牌。
+- **第 1、2 轮**：始终从 `deck` 剩余部分的最前端抽出一张牌发给该玩家。
+- **第 3 轮**：先调用该玩家的*弃牌规则*（fold rule）。弃牌规则是一个函数，仅依据该玩家自己前两张牌（按发牌顺序）作出判断，不依赖其他任何信息（包括其他玩家的牌或决定）。若规则判定弃牌，则将该玩家标记为*已弃牌*（folded）且不再发第三张牌；此时不消耗 `deck` 中的牌，因此后续下一位领牌的玩家拿到的仍然是下一张尚未发出的牌。否则，照常为该玩家发出第三张牌。
 
-一局总共正好有 `3 * N` 次“发牌或弃牌”，每轮 `N` 次。第 3 轮访问完所有玩家后，这一局结束（此后 `is_over()` 为 `True`），按下面的规则判定结果：
+一局总共恰好有 `3 * N` 次“发牌或弃牌”操作，每轮 `N` 次。第 3 轮访问完所有玩家后，本局结束（此后 `is_over()` 返回 `True`），按以下规则结算结果：
 
-- 如果所有玩家都弃牌了，这一局没有获胜者。
-- 如果只有一位玩家没有弃牌，他直接获胜。
-- 否则，用 Part 2 的规则（包括同花）比较所有没弃牌的玩家的手牌；他们之间出现并列时，按 Part 1、Part 2 的同一条规则处理。
+- 如果所有玩家都已弃牌，则本局没有获胜者。
+- 如果恰好只有一位玩家未弃牌，则该玩家直接获胜。
+- 否则，使用 Part 2 的规则（含同花）比较所有未弃牌玩家的手牌；若出现平局，处理规则与 Part 1、Part 2 相同。
 
-弃牌规则有三种：
+三种弃牌规则如下：
 
-- **从不弃牌。**
-- **前两张牌不是对子就弃牌**（点数相同才算对子）。
-- **前两张牌不是同花听牌（flush draw）就弃牌**（花色相同才算同花听牌）。
+- **从不弃牌**（`never_fold`）。
+- **前两张牌不是对子就弃牌**（`fold_unless_pair`，点数相同才算对子）。
+- **前两张牌不是同花听牌（flush draw）就弃牌**（`fold_unless_flush_draw`，花色相同才算同花听牌）。
 
-每种规则返回 `True` 表示玩家弃牌，返回 `False` 表示留在局中。
+每种规则返回 `True` 表示玩家弃牌，返回 `False` 表示继续留在局中。
 
-`PokerRound(num_players, deck, strategies)` 创建一局牌，`strategies[i]` 是玩家 `i` 的弃牌规则，取 `never_fold`、`fold_unless_pair`、`fold_unless_flush_draw` 三个函数之一。
+`PokerRound(num_players, deck, strategies)` 创建一局牌，`strategies[i]` 为玩家 `i` 的弃牌规则（上述三个函数之一）。
 
-- `deal_card()` 只能在 `is_over()` 为 `False` 时调用。每次调用让这一局正好前进一次“发牌或弃牌”，并返回描述这一步的一行文字：`"Player {i} is dealt {card}."` 或 `"Player {i} folds."`。
-- `check_result()` 要在 `is_over()` 为 `True` 之后调用才有效。它返回 `"Winner: Player {i}"`、`"Winner: Tie (Players {i}, {j}, ...)"`（编号从小到大排列）或 `"No winner: all players folded."`。
+- `deal_card()` 仅在 `is_over()` 为 `False` 时调用。每次调用使牌局精确前进一步（一次发牌或弃牌），并返回描述该步的一行文本：`"Player {i} is dealt {card}."` 或 `"Player {i} folds."`。
+- `check_result()` 在 `is_over()` 为 `True` 后有效，返回 `"Winner: Player {i}"`、`"Winner: Tie (Players {i}, {j}, ...)"`（编号从小到大排列）或 `"No winner: all players folded."`。
 
 ```py
 def never_fold(first_two: list[str]) -> bool: ...
@@ -144,18 +211,93 @@ Player 2 is dealt 6H.
 Winner: Player 2
 ```
 
-玩家 0 的前两张牌（`3S`、`QC`）不是对子，所以玩家 0 弃牌，也不为他抽牌。于是玩家 1 的第三张牌是下一张还没发出的 `2D`，`6H` 发给了玩家 2。玩家 2 的前两张牌（`8H`、`4H`）花色相同，所以玩家 2 留在局中，最后凑成同花，赢了玩家 1 的一对 10；`7C` 一直没有发出。
+玩家 0 的前两张牌（`3S`、`QC`）不是对子，因此玩家 0 弃牌且不消耗牌堆。于是玩家 1 的第三张牌拿到了下一张未发出的 `2D`，`6H` 则发给了玩家 2。玩家 2 的前两张牌（`8H`、`4H`）花色相同，因此留在局中并最终凑成同花，击败了玩家 1 的一对 10；`7C` 自始至终未被发出。
+
+<details>
+<summary>English Original</summary>
+
+Now the players are dealt from a shared `deck`: a list of at least `3 * N` distinct cards, in the exact
+order they will be drawn. Dealing proceeds in three passes; each pass visits players
+`0, 1, ..., N-1` in that order, once each:
+
+- **Passes 1 and 2** always deal that player their next card, drawn from the front of the remaining
+  `deck`.
+- **Pass 3** first asks that player's *fold rule* — a function of that player's own first two cards, in
+  the order they were dealt, and nothing else (not any other player's cards or decisions). If the rule
+  says fold, the player is marked *folded* and receives no third card; no `deck` card is consumed for
+  them, so whichever later player draws next still gets the next undrawn card. Otherwise, the player is
+  dealt a third card as usual.
+
+There are exactly `3 * N` deals-or-folds in total, `N` per pass. Once pass 3 has visited every player
+the round is over (from then on `is_over()` is `True`), and the result is decided:
+
+- If every player folded, there is no winner.
+- If exactly one player never folded, that player wins outright.
+- Otherwise, compare the hands of every player who never folded using the Part 2 rules (Flush included);
+  ties among them follow the same rule as in Parts 1 and 2.
+
+Three fold rules:
+
+- **Never fold.**
+- **Fold unless the first two cards are a pair** (same rank).
+- **Fold unless the first two cards are a flush draw** (same suit).
+
+Each rule returns `True` if the player should fold and `False` if they should stay in.
+
+Example: 3 players share the deck `3S TD 8H QC TS 4H 2D 6H 7C`; player 0 folds unless holding a pair
+after two cards, player 1 never folds, player 2 folds unless holding a flush draw after two cards.
+
+```text
+Player 0 is dealt 3S.
+Player 1 is dealt TD.
+Player 2 is dealt 8H.
+Player 0 is dealt QC.
+Player 1 is dealt TS.
+Player 2 is dealt 4H.
+Player 0 folds.
+Player 1 is dealt 2D.
+Player 2 is dealt 6H.
+Winner: Player 2
+```
+
+Player 0's first two cards (`3S`, `QC`) are not a pair, so player 0 folds and no card is drawn for them:
+player 1's third card is `2D`, the next undrawn card, and `6H` goes to player 2. Player 2's first two
+(`8H`, `4H`) share a suit, so player 2 stays in and ends with a flush, which beats player 1's pair of
+tens; `7C` is never dealt.
+
+</details>
 
 ## 参考解答
 
 <details>
 <summary>展开参考解答</summary>
 
-先和面试官确认一点：点数全都相同时，确实不再比花色。上面的规则已经这样规定了，但有些纸牌游戏会给花色排大小，在写比较代码之前问一句，成本很低。然后把每手牌映射成一个可以直接比较的元组 `(type_priority, tie_break)`。同一牌型的所有手牌，`tie_break` 的形状都相同：三条是一元组，对子是二元组 `(对子点数, 单牌点数)`，高牌（以及从 Part 2 开始的同花）是三个点数排好序后组成的三元组。每手牌都归结为这样一个元组之后，`compare_hands` 和 `rank_players` 各只需要一行；Part 2 的同花和 Part 3 的摊牌也都复用这个元组，不需要新的比较逻辑。
+写比较代码之前，值得先向面试官确认一点：点数完全相同时确实不比花色。虽然题目规则已经明确这一点，但部分纸牌游戏会给花色排大小，提前确认的成本很低。
+
+核心思路是将每手牌映射为一个可直接按字典序比较的元组 `(type_priority, tie_break)`，其中同一牌型的 `tie_break` 具有统一形状：
+
+- **三条**：一元组 `(共享点数,)`；
+- **对子**：二元组 `(对子点数, 单牌点数)`；
+- **高牌**（以及从 Part 2 开始的**同花**）：三个点数降序排列组成的三元组。
+
+一旦每手牌都规约成这样的元组，`compare_hands` 和 `rank_players` 都只需一两行代码；Part 2 加入同花与 Part 3 摊牌结算也都可以直接复用该元组，无需新增比较逻辑。
+
+<details>
+<summary>English Original</summary>
+
+Confirm with the interviewer that suit never breaks a tie once ranks match — the rules above already say
+so, but some card games do rank suits, and it is cheap to ask before writing any comparison code. Then
+map every hand to a single comparable tuple `(type_priority, tie_break)`, where `tie_break` has the same
+shape for every hand of a given type: a 1-tuple for Three of a Kind, a 2-tuple `(pair_rank, kicker)` for
+Pair, a 3-tuple of sorted ranks for High Card (and, from Part 2 on, for Flush). Once every hand reduces to
+one such tuple, `compare_hands` and `rank_players` are one line each, and Part 2's flush and Part 3's
+showdown reuse that same tuple with no new comparison logic.
+
+</details>
 
 ### Part 1
 
-```python
+```py
 RANKS = "23456789TJQKA"  # the index of a rank is its value
 TYPE_NAMES = ["High Card", "Pair", "Three of a Kind"]  # indexed by the priority inside a hand key
 
@@ -201,32 +343,86 @@ def rank_players(hands: list[list[str]]) -> list[int]:
     return [i for i, key in enumerate(keys) if key == best]
 ```
 
-在 Part 1 的例子上调用 `rank_players`，得到的正是 `[0, 1]`。
+在 Part 1 的示例上调用 `rank_players`，得到的正是 `[0, 1]`。
+
+<details>
+<summary>English Original</summary>
+
+Calling `rank_players` on the Part 1 example reproduces `[0, 1]`.
+
+</details>
 
 ### Part 2
 
-同花插在三条和对子之间，所以唯一要变的优先级是三条的，从 2 变成 3。同花自己的 `tie_break`，就是高牌已经在用的那个排好序的三元组。点数相关的规则都没变，所以新的 `_hand_key` 调用旧的那个，再修补它的结果，而不是把点数规则重写一遍。`hand_type`、`compare_hands` 和 `rank_players` 每次调用时都按名字查找 `TYPE_NAMES` 和 `_hand_key`，所以这三个函数不用改动，就能用上新规则。
+同花插入三条与对子之间，因此三条的优先级从 2 升至 3，同花占优先级 2 并沿用高牌的降序三元组作为 `tie_break`。我们直接就地更新 `TYPE_NAMES` 与 `_hand_key`——先判三条再判同花，确保花色相同的三条永远不会被判成同花——而 `hand_type`、`compare_hands` 与 `rank_players` 保持不变。下面是完整可运行的 Part 2 实现。
 
 ```python
-_ranks_only_key = _hand_key  # Part 1's key, suits ignored
+RANKS = "23456789TJQKA"  # the index of a rank is its value
 TYPE_NAMES = ["High Card", "Pair", "Flush", "Three of a Kind"]  # flush slots in above pair
 
 
-def _hand_key(cards: list[str]) -> tuple[int, tuple[int, ...]]:  # supersedes Part 1's version
-    # we keep the rank rules of Part 1 and only patch the priority
-    priority, tie_break = _ranks_only_key(cards)
-    if priority == 2:  # warning: three of a kind is settled before the suits are looked at, so it is never a flush
-        return (3, tie_break)
+def _rank_value(card: str) -> int:
+    return RANKS.index(card[0])
+
+
+def _hand_key(cards: list[str]) -> tuple[int, tuple[int, ...]]:
+    # we map a hand to (type priority, tie-break), the tie-break has one shape per type
+    # so comparing two hands is comparing two tuples
+    ranks = sorted((_rank_value(card) for card in cards), reverse=True)
+    if ranks[0] == ranks[1] == ranks[2]:
+        # warning: three of a kind is settled before suits are checked, so it is never a flush
+        return (3, (ranks[0],))
     if len({card[1] for card in cards}) == 1:
-        return (2, tuple(sorted((_rank_value(card) for card in cards), reverse=True)))  # compared like High Card
-    return (priority, tie_break)
+        return (2, tuple(ranks))  # compared like High Card
+    # warning: after a descending sort the pair is always adjacent, at [0]/[1] or at [1]/[2], never split
+    if ranks[0] == ranks[1]:
+        return (1, (ranks[0], ranks[2]))
+    if ranks[1] == ranks[2]:
+        return (1, (ranks[1], ranks[0]))
+    return (0, tuple(ranks))
+
+
+def hand_type(cards: list[str]) -> str:
+    """cards has exactly 3 elements, each formatted <rank><suit>, e.g. "9H" or "TC". Returns one of
+    "Three of a Kind", "Flush", "Pair", "High Card"."""
+    return TYPE_NAMES[_hand_key(cards)[0]]
+
+
+def compare_hands(cards_a: list[str], cards_b: list[str]) -> int:
+    """Compares two 3-card hands under the rules above. Returns 1 if cards_a ranks strictly above
+    cards_b, -1 if strictly below, 0 if the two hands tie."""
+    key_a, key_b = _hand_key(cards_a), _hand_key(cards_b)
+    # warning: tuples compare lexicographically, so the priority always dominates the tie-break
+    return 0 if key_a == key_b else (1 if key_a > key_b else -1)
+
+
+def rank_players(hands: list[list[str]]) -> list[int]:
+    """hands[i] is player i's three cards. Returns, in increasing order, the 0-indexed players whose hand
+    does not rank below any other player's hand -- more than one index means those players tie for the
+    win."""
+    keys = [_hand_key(hand) for hand in hands]
+    best = max(keys)
+    return [i for i, key in enumerate(keys) if key == best]
 ```
 
-现在在 Part 2 的例子上调用 `rank_players`，返回 `[0]`。
+现在在 Part 2 的示例上调用 `rank_players`，返回 `[0]`。
+
+<details>
+<summary>English Original</summary>
+
+Flush slots between Three of a Kind and Pair, so Three of a Kind moves from priority 2 to 3 and Flush
+takes priority 2 with the same 3-tuple of descending ranks used for High Card. We evolve `TYPE_NAMES` and
+`_hand_key` in place — checking Three of a Kind before Flush so a same-suited Three of a Kind is never
+called a Flush — while `hand_type`, `compare_hands`, and `rank_players` stay unchanged. Below is the
+complete, runnable Part 2 implementation.
+
+Calling `rank_players` on the Part 2 example now returns `[0]`.
+
+</details>
 
 ### Part 3
 
-`PokerRound` 只维护一个不断累加的计数器 `calls_made`，用 `divmod` 从它同时算出当前是第几轮、该访问哪位玩家，而不用分别维护两个循环变量。`next_card` 是指向 `deck` 的唯一指针，只有真的发出一张牌时才向前移动。弃牌之所以“不花代价”，正是因为这一点：不管前一位玩家有没有弃牌，下一个拿牌的玩家拿到的总是下一张*还没发出*的牌。
+`PokerRound` 只维护一个递增计数器 `calls_made`，通过 `divmod` 同时算出当前轮次与待访问的玩家编号，而不必分别维护两层循环变量。指向 `deck` 的单一指针 `next_card` 仅在实际发牌时递增，这正是弃牌不消耗牌堆的关键——无论前一位玩家是否弃牌，下一位领牌的玩家拿到的始终是下一张*尚未发出*的牌。
 
 ```python
 def never_fold(first_two: list[str]) -> bool:
@@ -298,14 +494,43 @@ def play_round(num_players: int, deck: list[str], strategies: list) -> list[str]
     return log
 ```
 
-调用 `play_round(3, ["3S", "TD", "8H", "QC", "TS", "4H", "2D", "6H", "7C"], [fold_unless_pair, never_fold, fold_unless_flush_draw])`，得到的正是 Part 3 的例子。
+调用 `play_round(3, ["3S", "TD", "8H", "QC", "TS", "4H", "2D", "6H", "7C"], [fold_unless_pair, never_fold, fold_unless_flush_draw])`，即可复现 Part 3 的示例输出。
+
+<details>
+<summary>English Original</summary>
+
+`PokerRound` keeps one running counter, `calls_made`, and reads off both the pass number and the player
+to visit from it with `divmod`, instead of tracking two separate loop variables. A single `next_card`
+pointer into `deck` is advanced only when a card is actually dealt, which is exactly what makes a fold
+"free" — the next player to draw always gets the next *undrawn* card, whether or not the player before
+them folded.
+
+Calling `play_round(3, ["3S", "TD", "8H", "QC", "TS", "4H", "2D", "6H", "7C"], [fold_unless_pair, never_fold, fold_unless_flush_draw])` reproduces the Part 3 example.
+
+</details>
 
 ### 追问
 
-- 弃牌从不消耗 `deck` 里的牌，所以按最坏情况（`3 * num_players`，没有人弃牌）准备的 `deck` 总是够用。更短的牌堆则可能不够：如果最后弃牌的玩家太少，一局进行到中途牌就抽完了。
-- 每个 Part 对每张牌只做 O(1) 的工作（一手牌正好三张），所以三个 Part 的总耗时都是 O(发出的总牌数)。
-- 一手牌如果有五张，就需要更多种 `tie_break` 形状（两对、顺子、葫芦……），但思路不变：把每手牌映射成一个元组，第一个分量是牌型优先级，其余分量只在同一牌型内部比较。
-- 针对一个已知的对手策略来选弃牌规则，是另一个更难的问题：要比较弃牌和继续下去的期望值，并对牌堆里剩下的未知牌取平均。上面的规则和代码都没有涉及这个问题。
+- **牌堆容量下界**：弃牌从不消耗 `deck` 中的牌，因此按最坏情况（`3 * num_players`，即无人弃牌）准备的 `deck` 始终够用；若牌堆更短，当弃牌人数过少时，发牌到中途就会耗尽牌堆。
+- **时间复杂度**：每个 Part 对每张牌仅执行 $O(1)$ 工作（每手牌固定三张），因此三个 Part 的总时间复杂度均为 $O(\text{发出的总牌数})$。
+- **扩展到五张牌**：五张手牌需要更多种 `tie_break` 形状（两对、顺子、葫芦等），但核心架构不变——把每手牌映射为 `(type_priority, tie_break)` 元组，让第一维决定牌型优先级，其余维仅在同一牌型内部比较。
+- **最优弃牌策略（博弈论）**：针对已知对手策略选择最优弃牌规则属于另一类更难的问题，需要基于牌堆剩余未知牌的分布，比较弃牌与继续跟进的期望收益；上述规则与代码并未涵盖这一方向。
+
+<details>
+<summary>English Original</summary>
+
+- Folding never consumes a `deck` card, so a `deck` sized for the worst case (`3 * num_players`, nobody
+  folds) is always enough; a shorter one could run out mid-round if too few players end up folding.
+- Every part does O(1) work per card (a hand has exactly three of them), so all three parts run in
+  O(total cards dealt).
+- A five-card hand needs more tie-break shapes (two pair, straight, full house, ...), but the same idea
+  carries over: map every hand to a tuple whose first coordinate is the type priority and whose
+  remainder is only ever compared within that type.
+- Choosing a fold rule to beat a known opponent strategy is a different, harder question — the expected
+  value of folding versus continuing, averaged over the unseen cards left in the deck — and is not
+  covered by the rules or the code above.
+
+</details>
 
 <details>
 <summary>验证代码（可运行）</summary>
@@ -338,7 +563,6 @@ from functools import cmp_to_key
 
 SUITS = "CDHS"
 FULL_DECK = [r + s for r in RANKS for s in SUITS]
-PART1_TYPES = ["High Card", "Pair", "Three of a Kind"]          # Part 1 order, weakest first
 PART2_TYPES = ["High Card", "Pair", "Flush", "Three of a Kind"]  # Part 2 order, weakest first
 
 
@@ -379,9 +603,7 @@ for combo in itertools.combinations(FULL_DECK, 3):
     label = naive_label(cards, PART2_TYPES)
     type_counts[label] += 1
     assert hand_type(cards) == label
-    p1_label = naive_label(cards, PART1_TYPES)                   # Part 1: the same hand without suits
-    assert PART1_TYPES[_ranks_only_key(cards)[0]] == p1_label
-    assert _ranks_only_key(cards)[1] == naive_tie_break(cards, p1_label)
+    assert _hand_key(cards) == (PART2_TYPES.index(label), naive_tie_break(cards, label))
     class_rep.setdefault((PART2_TYPES.index(label), naive_tie_break(cards, label)), cards)
 assert type_counts == Counter({"High Card": 17160, "Pair": 3744, "Flush": 1144, "Three of a Kind": 52})
 

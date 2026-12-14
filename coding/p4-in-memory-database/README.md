@@ -160,12 +160,12 @@ how a missing value and an `int` compared with a `str` should behave.
 stated order and stores a copy; `select` is one dict comprehension per row. `_check_names` is written
 once here and reused later for `where`, `order_by` and `create_index`.
 
-```python
+```py
 from typing import Any
 
 
 class Database:
-    def __init__(self):
+    def __init__(self) -> None:
         self._schemas: dict[str, list[str]] = {}  # table -> column names, in schema order
         self._rows: dict[str, list[dict[str, Any]]] = {}  # table -> rows, in insertion order
 
@@ -210,16 +210,16 @@ def _check_names(schema: list[str], table: str, names: list[str]) -> None:
 
 ### Part 2-3
 
-`_sort_key` maps a value to a tuple that encodes the statement's whole order: `None` first, then every
-`int`, then every `str`. The `isinstance` flag separates an `int` from a `str`, so the two values
-themselves are never compared and nothing raises `TypeError`. `_matches` answers `False` when either
-side is `None` and otherwise applies the operator to the two keys, which makes `5 = "5"` false and
-`5 != "5"` true. Sorting by several columns is $o$ stable sorts, one per `order_by` column, run from
-the **least** significant column to the **most** significant one: `sorted` is stable, so a later pass
-never disturbs the relative order an earlier pass decided, and rows that tie on every column keep
-insertion order.
+We evolve `Database.select` in place to accept `where` and `order_by`. `_sort_key` maps a value to a tuple
+that encodes the statement's whole order: `None` first, then every `int`, then every `str`. The `isinstance`
+flag separates an `int` from a `str`, so the two values themselves are never compared and nothing raises
+`TypeError`. `_matches` answers `False` when either side is `None` and otherwise applies the operator to
+the two keys, which makes `5 = "5"` false and `5 != "5"` true. Sorting by several columns is $o$ stable
+sorts, one per `order_by` column, run from the **least** significant column to the **most** significant
+one: `sorted` is stable, so a later pass never disturbs the relative order an earlier pass decided, and
+rows that tie on every column keep insertion order.
 
-```python
+```py
 import operator
 
 OPERATORS = {
@@ -239,36 +239,30 @@ def _matches(actual: int | str | None, op: str, target: int | str | None) -> boo
     return OPERATORS[op](_sort_key(actual), _sort_key(target))
 
 
-def _filtered_rows(self, table: str, where: list[tuple[str, str, Any]]) -> list[dict[str, Any]]:
-    # warning: overridden by Part 4
-    return [row for row in self._rows[table]
-            if all(_matches(row[col], op, value) for col, op, value in where)]
+class Database:
+    # __init__, create_table, _schema, insert unchanged from Part 1
 
+    def select(self, table: str, columns: list[str] | None = None,
+               where: list[tuple[str, str, int | str | None]] | None = None,
+               order_by: list[tuple[str, bool]] | None = None) -> list[dict[str, int | str | None]]:
+        """Same as Part 2, but sorts the returned rows by order_by; order_by=None (or []) keeps
+        insertion order."""
+        schema = self._schema(table)
+        columns = list(columns) if columns is not None else list(schema)
+        where, order_by = list(where or []), list(order_by or [])
+        _check_names(schema, table, columns + [col for col, _, _ in where] + [col for col, _ in order_by])
+        for _, op, _ in where:  # warning: validated up front, even for an empty table
+            if op not in OPERATORS:
+                raise ValueError(f"unknown operator: {op!r}")
 
-def select(self, table: str, columns: list[str] | None = None,
-           where: list[tuple[str, str, int | str | None]] | None = None,
-           order_by: list[tuple[str, bool]] | None = None) -> list[dict[str, int | str | None]]:
-    """Same as Part 2, but sorts the returned rows by order_by; order_by=None (or []) keeps
-    insertion order."""
-    schema = self._schema(table)
-    columns = list(columns) if columns is not None else list(schema)
-    where, order_by = list(where or []), list(order_by or [])
-    _check_names(schema, table, columns + [col for col, _, _ in where] + [col for col, _ in order_by])
-    for _, op, _ in where:  # warning: validated up front, even for an empty table
-        if op not in OPERATORS:
-            raise ValueError(f"unknown operator: {op!r}")
-
-    # first filter
-    rows = self._filtered_rows(table, where)
-    # then one stable sort per column, from the least significant column to the most significant one
-    for col, ascending in reversed(order_by):
-        # warning: reverse=, not a negated key, since a str has no -x
-        rows = sorted(rows, key=lambda row: _sort_key(row[col]), reverse=not ascending)
-    return [{col: row[col] for col in columns} for row in rows]  # warning: project after filter and sort
-
-
-Database._filtered_rows = _filtered_rows
-Database.select = select
+        # first filter
+        rows = [row for row in self._rows[table]
+                if all(_matches(row[col], op, value) for col, op, value in where)]
+        # then one stable sort per column, from the least significant column to the most significant one
+        for col, ascending in reversed(order_by):
+            # warning: reverse=, not a negated key, since a str has no -x
+            rows = sorted(rows, key=lambda row: _sort_key(row[col]), reverse=not ascending)
+        return [{col: row[col] for col in columns} for row in rows]  # warning: project after filter and sort
 ```
 
 Without an index, filtering is $O(n \cdot w)$ for $w$ conditions, and each of the $o$ sorting passes is
@@ -276,22 +270,45 @@ $O(m \log m)$ on the $m$ surviving rows: $O(n \cdot w + m \log m \cdot o)$ altog
 
 ### Part 4
 
-An index sits alongside `_rows`, built by `create_index` and kept current by `insert`. A `"hash"`
-index is a `dict` from value to the row positions with that value, in insertion order; a `"sorted"`
-index is a list of `(_sort_key(value), position)` pairs kept sorted by `bisect.insort` (the standard
-library has no balanced tree), which shifts every later element and so costs $O(n)$ per insert.
-Storing the key instead of the raw value lets one index hold `int`s and `str`s side by side; `None`
-never satisfies a range operator and is left out. The rewritten `_filtered_rows` returns `[]` at once
-if any condition compares against `None`; otherwise it takes the first condition in `where` that an
-index can serve, reads the matching positions from the index, sorts them back into insertion order (a
-slice of the sorted index is ordered by value), and checks the other conditions on just those rows.
-`select` already calls `self._filtered_rows`, so it is unchanged.
+We add `self._indexes` to `__init__` (initialized per table in `create_table`), build indexes in
+`create_index`, and update every index of the table inside `insert`. A `"hash"` index is a `dict` from
+value to the row positions with that value, in insertion order; a `"sorted"` index is a list of
+`(_sort_key(value), position)` pairs kept sorted by `bisect.insort` (the standard library has no balanced
+tree), which shifts every later element and so costs $O(n)$ per insert. Storing the key instead of the raw
+value lets one index hold `int`s and `str`s side by side; `None` never satisfies a range operator and is
+left out. Filtering moves into `_filtered_rows`, called by `select`: it returns `[]` at once if any
+condition compares against `None`; otherwise it takes the first condition in `where` that an index can
+serve, reads the matching positions from the index, sorts them back into insertion order (a slice of the
+sorted index is ordered by value), and checks the other conditions on just those rows. Below is the
+complete, runnable `Database` combining Parts 1–4.
 
 ```python
 import bisect
+import operator
+from typing import Any
 
+OPERATORS = {
+    "=": operator.eq, "!=": operator.ne,
+    "<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge,
+}
 RANGE_OPS = ("<", "<=", ">", ">=")
-_insert_without_indexes = Database.insert  # Part 1's insert, unchanged
+
+
+def _check_names(schema: list[str], table: str, names: list[str]) -> None:
+    for col in names:
+        if col not in schema:
+            raise KeyError(f"no such column in {table!r}: {col!r}")
+
+
+def _sort_key(value: int | str | None) -> tuple:
+    # we encode the whole order in a tuple: None first, then every int, then every str
+    return (0,) if value is None else (1, isinstance(value, str), value)  # warning: never compares int with str
+
+
+def _matches(actual: int | str | None, op: str, target: int | str | None) -> bool:
+    if actual is None or target is None:  # warning: None fails every operator, "!=" included
+        return False
+    return OPERATORS[op](_sort_key(actual), _sort_key(target))
 
 
 def _add_to_index(index: dict | list, kind: str, value: int | str | None, pos: int) -> None:
@@ -301,54 +318,95 @@ def _add_to_index(index: dict | list, kind: str, value: int | str | None, pos: i
         bisect.insort(index, (_sort_key(value), pos))  # warning: O(n) per insert, it shifts every later entry
 
 
-def insert(self, table: str, row: dict[str, int | str | None]) -> None:
-    _insert_without_indexes(self, table, row)
-    pos = len(self._rows[table]) - 1
-    for (col, kind), index in getattr(self, "_indexes", {}).get(table, {}).items():
-        _add_to_index(index, kind, self._rows[table][pos][col], pos)
+class Database:
+    def __init__(self) -> None:
+        self._schemas: dict[str, list[str]] = {}  # table -> column names, in schema order
+        self._rows: dict[str, list[dict[str, Any]]] = {}  # table -> rows, in insertion order
+        self._indexes: dict[str, dict[tuple[str, str], dict | list]] = {}  # table -> (col, kind) -> index
 
+    def create_table(self, table: str, columns: list[str]) -> None:
+        """Creates an empty table with these columns, in this order."""
+        if table in self._schemas:
+            raise KeyError(f"table already exists: {table!r}")
+        self._schemas[table] = list(columns)  # we copy the column list
+        self._rows[table] = []
+        self._indexes[table] = {}
 
-def create_index(self, table: str, column: str, kind: str) -> None:
-    """kind is "hash" or "sorted". Rebuilds the index if one already exists for this (column, kind)."""
-    schema = self._schema(table)
-    _check_names(schema, table, [column])
-    if kind not in ("hash", "sorted"):
-        raise ValueError(f"unknown index kind: {kind!r}")
-    if not hasattr(self, "_indexes"):  # warning: lazy init, Database.__init__ predates indexes
-        self._indexes = {}
-    index = {} if kind == "hash" else []
-    for pos, row in enumerate(self._rows[table]):
-        _add_to_index(index, kind, row[column], pos)
-    self._indexes.setdefault(table, {})[(column, kind)] = index
+    def _schema(self, table: str) -> list[str]:
+        if table not in self._schemas:
+            raise KeyError(f"no such table: {table!r}")
+        return self._schemas[table]
 
+    def insert(self, table: str, row: dict[str, int | str | None]) -> None:
+        """Appends a copy of row to table."""
+        schema = self._schema(table)
+        # warning: unknown columns are checked first, so a row with both problems raises KeyError
+        extra = set(row) - set(schema)
+        if extra:
+            raise KeyError(f"no such column(s) in {table!r}: {sorted(extra)}")
+        missing = set(schema) - set(row)
+        if missing:
+            raise ValueError(f"row is missing column(s) for {table!r}: {sorted(missing)}")
+        stored = dict(row)  # warning: a copy, so mutating the caller's dict is safe
+        pos = len(self._rows[table])
+        self._rows[table].append(stored)
+        for (col, kind), index in self._indexes[table].items():
+            _add_to_index(index, kind, stored[col], pos)
 
-def _filtered_rows(self, table: str, where: list[tuple[str, str, Any]]) -> list[dict[str, Any]]:
-    # we take the first condition an index can serve, then check the other conditions on its rows only
-    if any(value is None for _, _, value in where):
-        return []  # that condition is false on every row
-    indexes = getattr(self, "_indexes", {}).get(table, {})
-    candidates, remaining = self._rows[table], where
-    for i, (col, op, value) in enumerate(where):
-        if op == "=" and (col, "hash") in indexes:
-            positions = indexes[(col, "hash")].get(value, [])
-        elif op in RANGE_OPS and (col, "sorted") in indexes:
-            entries = indexes[(col, "sorted")]
-            search = bisect.bisect_right if op in ("<=", ">") else bisect.bisect_left
-            cut = search(entries, _sort_key(value), key=lambda entry: entry[0])
-            lo, hi = (0, cut) if op in ("<", "<=") else (cut, len(entries))
-            positions = sorted(pos for _, pos in entries[lo:hi])  # warning: restores insertion order
-        else:
-            continue
-        candidates = [self._rows[table][pos] for pos in positions]
-        remaining = where[:i] + where[i+1:]
-        break
-    return [row for row in candidates
-            if all(_matches(row[col], op, value) for col, op, value in remaining)]
+    def create_index(self, table: str, column: str, kind: str) -> None:
+        """kind is "hash" or "sorted". Rebuilds the index if one already exists for this (column, kind)."""
+        schema = self._schema(table)
+        _check_names(schema, table, [column])
+        if kind not in ("hash", "sorted"):
+            raise ValueError(f"unknown index kind: {kind!r}")
+        index: dict | list = {} if kind == "hash" else []
+        for pos, row in enumerate(self._rows[table]):
+            _add_to_index(index, kind, row[column], pos)
+        self._indexes[table][(column, kind)] = index
 
+    def _filtered_rows(self, table: str, where: list[tuple[str, str, Any]]) -> list[dict[str, Any]]:
+        # we take the first condition an index can serve, then check the other conditions on its rows only
+        if any(value is None for _, _, value in where):
+            return []  # that condition is false on every row
+        indexes = self._indexes[table]
+        candidates, remaining = self._rows[table], where
+        for i, (col, op, value) in enumerate(where):
+            if op == "=" and (col, "hash") in indexes:
+                positions = indexes[(col, "hash")].get(value, [])
+            elif op in RANGE_OPS and (col, "sorted") in indexes:
+                entries = indexes[(col, "sorted")]
+                search = bisect.bisect_right if op in ("<=", ">") else bisect.bisect_left
+                cut = search(entries, _sort_key(value), key=lambda entry: entry[0])
+                lo, hi = (0, cut) if op in ("<", "<=") else (cut, len(entries))
+                positions = sorted(pos for _, pos in entries[lo:hi])  # warning: restores insertion order
+            else:
+                continue
+            candidates = [self._rows[table][pos] for pos in positions]
+            remaining = where[:i] + where[i + 1:]
+            break
+        return [row for row in candidates
+                if all(_matches(row[col], op, value) for col, op, value in remaining)]
 
-Database.insert = insert
-Database.create_index = create_index
-Database._filtered_rows = _filtered_rows
+    def select(self, table: str, columns: list[str] | None = None,
+               where: list[tuple[str, str, int | str | None]] | None = None,
+               order_by: list[tuple[str, bool]] | None = None) -> list[dict[str, int | str | None]]:
+        """Returns every matching row of table, sorted by order_by and projected to columns (all
+        columns in schema order if columns is None)."""
+        schema = self._schema(table)
+        columns = list(columns) if columns is not None else list(schema)
+        where, order_by = list(where or []), list(order_by or [])
+        _check_names(schema, table, columns + [col for col, _, _ in where] + [col for col, _ in order_by])
+        for _, op, _ in where:  # warning: validated up front, even for an empty table
+            if op not in OPERATORS:
+                raise ValueError(f"unknown operator: {op!r}")
+
+        # first filter
+        rows = self._filtered_rows(table, where)
+        # then one stable sort per column, from the least significant column to the most significant one
+        for col, ascending in reversed(order_by):
+            # warning: reverse=, not a negated key, since a str has no -x
+            rows = sorted(rows, key=lambda row: _sort_key(row[col]), reverse=not ascending)
+        return [{col: row[col] for col in columns} for row in rows]  # warning: project after filter and sort
 ```
 
 A `"="` served by a `"hash"` index costs $O(1)$ average plus $O(k)$ for the $k$ matches, instead of

@@ -134,60 +134,61 @@ $k \le t$ consecutive residues, the $k$ tasks assigned to one human are pairwise
 holds, and every human ends up with exactly $k$ tasks over the $k$ rounds.
 
 ```python
-from typing import Callable, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 Assignment = Tuple[int, int, int]  # (task, model, human)
 
 
-def build_schedule(t: int, m: int, h: int, k: int,
-                   pick_model: Callable[[int, int], int]) -> Optional[List[Assignment]]:
-    """The engine of all three parts: pick_model(task, human) chooses the model of each assignment."""
-    # we need k <= t, since uniqueness allows a human at most one assignment per task
-    if t <= 0 or m <= 0 or h <= 0:
-        return None
-    if k == 0:
-        return []
-    if k > t:
-        return None
-    # round r gives human u the task (u + r) % t: k <= t consecutive residues, so the k tasks of a human differ
-    # every human gets exactly k assignments, h * k in total, which is minimal
-    schedule = []
-    for r in range(k):
-        for u in range(h):
-            task = (u + r) % t
-            schedule.append((task, pick_model(task, u), u))
-    return schedule
+def _is_valid(t: int, m: int, h: int, k: int) -> bool:
+    return t > 0 and m > 0 and h > 0 and 0 <= k <= t
 
 
 def build_basic_schedule(t: int, m: int, h: int, k: int) -> Optional[List[Assignment]]:
     """Returns None if t <= 0, m <= 0, or h <= 0 (invalid dimensions, regardless of k). Otherwise
     returns [] if k == 0, or None if k > t (infeasible). Otherwise
     returns a schedule of exactly h * k assignments satisfying coverage and uniqueness."""
-    return build_schedule(t, m, h, k, lambda task, u: 0)  # warning: model is unconstrained in Part 1; 0 is simplest
+    # we need 0 <= k <= t, since uniqueness allows a human at most one assignment per task
+    if not _is_valid(t, m, h, k):
+        return None
+    if k == 0:
+        return []
+    # round r gives human u the task (u + r) % t: k <= t consecutive residues, so the k tasks of a human differ
+    # every human gets exactly k assignments, h * k in total, which is minimal
+    schedule = []
+    for r in range(k):
+        for u in range(h):
+            schedule.append(((u + r) % t, 0, u))  # warning: model is unconstrained in Part 1; 0 is simplest
+    return schedule
 ```
 
 ### Part 2
 
-Fix a task $x$ and look only at its own occurrences, in schedule order — this is what the `task_seen[x]`
-counter below tracks. Giving its $c$-th occurrence ($c = 0, 1, 2, \dots$) the model $c \bmod m$ is a
-round-robin: writing $c = qm + s$ with $0 \le s < m$, models $0, \dots, s-1$ have each been used $q + 1$
-times and models $s, \dots, m-1$ have each been used $q$ times, so the counts differ by at most 1 — for
-every $c$, i.e. at every prefix, not only when $c$ is a multiple of $m$.
+Keep Part 1's round order — task $(u + r) \bmod t$ for human $u$ in round $r$ — and track how many times
+each task has been scheduled so far in `task_seen[x]`. Fix a task $x$ and look only at its own
+occurrences, in schedule order: giving its $c$-th occurrence ($c = 0, 1, 2, \dots$) the model $c \bmod m$
+is a round-robin. Writing $c = qm + s$ with $0 \le s < m$, models $0, \dots, s-1$ have each been used
+$q + 1$ times and models $s, \dots, m-1$ have each been used $q$ times, so the counts differ by at most
+1 — for every $c$, i.e. at every prefix, not only when $c$ is a multiple of $m$.
 
 ```python
 def build_balanced_schedule(t: int, m: int, h: int, k: int) -> Optional[List[Assignment]]:
     """Same feasibility contract as build_basic_schedule. The returned schedule is also balanced
     by task at every prefix, with exactly h * k assignments."""
-    # we give the c-th occurrence of a task the model c % m (round-robin)
+    if not _is_valid(t, m, h, k):
+        return None
+    if k == 0:
+        return []
+    # keep Part 1's round order and give the c-th occurrence of each task the model c % m (round-robin);
     # with c = q*m + s, models 0..s-1 were used q + 1 times and models s..m-1 q times, at every prefix
     task_seen = [0] * t
-
-    def pick_model(task: int, u: int) -> int:
-        model = task_seen[task] % m  # warning: task_seen[task] is the task's occurrence count so far
-        task_seen[task] += 1
-        return model
-
-    return build_schedule(t, m, h, k, pick_model)
+    schedule = []
+    for r in range(k):
+        for u in range(h):
+            task = (u + r) % t
+            model = task_seen[task] % m  # warning: task_seen[task] is the task's occurrence count so far
+            task_seen[task] += 1
+            schedule.append((task, model, u))
+    return schedule
 ```
 
 ### Part 3
@@ -213,19 +214,24 @@ specific cyclic order.
 def build_doubly_balanced_schedule(t: int, m: int, h: int, k: int) -> Optional[List[Assignment]]:
     """Same feasibility contract and minimal length h * k as build_balanced_schedule, and always
     balanced by task. Attempts, via a greedy rule, to also be balanced by human."""
+    if not _is_valid(t, m, h, k):
+        return None
+    if k == 0:
+        return []
     # we always increment one of the task's minimum counters, so by the lemma the task axis stays balanced
     task_count = [[0] * m for _ in range(t)]
     human_count = [[0] * m for _ in range(h)]
-
-    def pick_model(task: int, u: int) -> int:
-        # warning: argmin over the task's own counts first; the human's counts only break ties,
-        # so they can lose every tie and the human axis stays unprotected (see the text above)
-        model = min(range(m), key=lambda i: (task_count[task][i], human_count[u][i], i))
-        task_count[task][model] += 1
-        human_count[u][model] += 1
-        return model
-
-    return build_schedule(t, m, h, k, pick_model)
+    schedule = []
+    for r in range(k):
+        for u in range(h):
+            task = (u + r) % t
+            # warning: argmin over the task's own counts first; the human's counts only break ties,
+            # so they can lose every tie and the human axis stays unprotected (see the counterexample below)
+            model = min(range(m), key=lambda i: (task_count[task][i], human_count[u][i], i))
+            task_count[task][model] += 1
+            human_count[u][model] += 1
+            schedule.append((task, model, u))
+    return schedule
 ```
 
 Balance by human is not guaranteed, and not only because of a bad tie-break. With $t = 2$, $m = 3$,
@@ -296,6 +302,12 @@ for t, m, h, k in product(range(0, 5), range(0, 4), range(0, 4), range(0, 6)):
             continue
         assert len(result) == h * k
         verify_schedule(result, t, m, h, k, **kwargs)
+
+# Negative k and huge dimensions on invalid / empty cases must short-circuit in O(1) without allocating counters.
+for build in (build_basic_schedule, build_balanced_schedule, build_doubly_balanced_schedule):
+    assert build(3, 2, 2, -1) is None
+    assert build(10**6, 100, 0, 1) is None
+    assert build(10**6, 100, 10**6, 0) == []
 
 
 def brute_force_feasible(t, h, k):

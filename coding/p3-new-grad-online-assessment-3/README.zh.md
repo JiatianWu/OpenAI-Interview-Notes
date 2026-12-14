@@ -10,16 +10,24 @@
 
 ## 题目
 
-本题包含四道相互独立的题目，每道题都由系统用隐藏的测试用例自动评分；各部分之间没有依赖。每道题都按给定的签名实现成一个函数。
+本题包含四道相互独立的子题，每道题均由隐藏测试用例自动评分，各部分互不依赖。请按给定的函数签名分别实现。
+
+<details>
+<summary>English Original</summary>
+
+Four independent problems, each auto-graded against hidden tests; no part builds on another. Solve each as a
+function with the stated signature.
+
+</details>
 
 ### Part 1 —— 图像镜像或模糊
 
-*灰度图像*（grayscale image）是由*像素*（pixel）组成的矩形矩阵，每个像素是 0 到 255 之间的整数。参数 `op` 从两种操作中选一种，结果是一个大小相同的新矩阵；`image` 本身不变。
+*灰度图像*（grayscale image）是由*像素*（pixel）组成的矩形矩阵，每个像素是 0 到 255 之间的整数。参数 `op` 用于选择以下两种操作之一，返回一个同尺寸的新矩阵，且不修改原矩阵 `image`：
 
-- `"mirror"`：水平镜像，也就是把每一行反转。
-- `"blur"`：3 x 3 的*均值模糊*（box blur）。第 `r` 行第 `c` 列像素的*窗口*（window）由图像中满足 `|r' - r| <= 1` 且 `|c' - c| <= 1` 的像素 `(r', c')` 组成。窗口有九个像素，伸出图像边缘时更少；只有图像内的像素属于窗口。模糊后的像素值是窗口内像素的平均值，向下取整。每个窗口都从原图读取。
+- `"mirror"`：水平镜像，即将每一行反转。
+- `"blur"`：3 × 3 *均值模糊*（box blur）。第 `r` 行第 `c` 列像素的*窗口*（window）由图像中满足 `|r' - r| <= 1` 且 `|c' - c| <= 1` 的所有像素 `(r', c')` 组成。窗口最多包含 9 个像素；超出图像边界的部分不计入，仅保留位于图像内的像素。模糊后的像素值为窗口内像素的平均值（向下取整），且每个窗口均从原图读取。
 
-数据范围：`image` 有 1 到 200 行、1 到 200 列，各行长度相同；`op` 是 `"mirror"` 或 `"blur"`。
+数据范围：`image` 有 1 到 200 行、1 到 200 列，各行长度相同；`op` 为 `"mirror"` 或 `"blur"`。
 
 ```py
 def apply_filter(image: list[list[int]], op: str) -> list[list[int]]:
@@ -37,19 +45,49 @@ apply_filter(image, "blur")   == [[5, 5, 6], [4, 5, 5], [4, 4, 4]]
   边   (1, 0)   窗口 6 个像素，7 + 3 + 2 + 9 + 6 + 1 = 28，28 / 6 = 4.67 -> 4
 ```
 
+<details>
+<summary>English Original</summary>
+
+A *grayscale image* is a rectangular matrix of *pixels*, integers from 0 to 255. The argument `op` selects one of two
+operations, and the result is a new matrix of the same size; `image` itself is not changed.
+
+- `"mirror"`: the horizontal mirror image, in which every row is reversed.
+- `"blur"`: the 3 x 3 *box blur*. The *window* of the pixel in row `r` and column `c` consists of the pixels
+  `(r', c')` of the image with `|r' - r| <= 1` and `|c' - c| <= 1`; it holds nine pixels, fewer when it reaches over
+  the edge of the image, and only pixels inside the image belong to it. The blurred pixel is the mean of the pixels of
+  its window, rounded down to an integer. Every window is read from the original image.
+
+Example: `image = [[7, 3, 8], [2, 9, 4], [6, 1, 5]]`.
+
+```text
+apply_filter(image, "mirror") == [[8, 3, 7], [4, 9, 2], [5, 1, 6]]
+apply_filter(image, "blur")   == [[5, 5, 6], [4, 5, 5], [4, 4, 4]]
+  centre (1, 1)   window of 9 pixels,  sum 45,  45 / 9 = 5
+  corner (0, 0)   window of 4 pixels,  7 + 3 + 2 + 9 = 21,  21 / 4 = 5.25 -> 5
+  edge   (1, 0)   window of 6 pixels,  7 + 3 + 2 + 9 + 6 + 1 = 28,  28 / 6 = 4.67 -> 4
+```
+
+</details>
+
 ### Part 2 —— 修改一条指令
 
-机器人在*网格*（grid）上移动。网格是由等长字符串组成的列表，字符只有 `.`（空闲格）、`#`（墙）、`S`（起点格）和 `G`（终点格）；网格里恰好有一个 `S` 和一个 `G`。北是朝第 0 行的方向，东是朝最后一列的方向。机器人从 `S` 出发，一开始面朝东。*程序*（program）是由指令组成的字符串，指令有下面三种：
+机器人在*网格*（grid）上移动。网格由等长字符串列表构成，字符仅包含 `.`（空闲格）、`#`（墙）、`S`（起点格）和 `G`（终点格），且网格中恰好各有一个 `S` 和 `G`。北方朝向第 0 行，东方朝向最后一列。机器人从 `S` 出发，初始面朝东。
 
-- `F`：朝机器人面对的方向前进一格；
-- `L`：逆时针转 90 度（东转北、北转西、西转南、南转东），位置不变；
-- `R`：顺时针转 90 度（东转南、南转西、西转北、北转东），位置不变。
+*程序*（program）是由以下三种指令组成的字符串：
 
-如果程序里没有任何一条 `F` 把机器人移出网格或移进墙里，这个程序就是*有效*（valid）的。有效程序执行完最后一条指令时，如果机器人站在 `G` 上，就说它*停在终点*（ends on the goal）。最后朝哪个方向无所谓；中途经过 `G` 不算。
+- `F`：沿当前朝向前进一格；
+- `L`：原地逆时针旋转 90 度（东 → 北 → 西 → 南 → 东）；
+- `R`：原地顺时针旋转 90 度（东 → 南 → 西 → 北 → 东）。
 
-必须把 `program` 里恰好一条指令换成 `F`、`L`、`R` 中与它不同的一条，其余指令不变。如果某种这样的替换能得到一个停在终点的有效程序，返回 `True`；否则返回 `False`。即使程序本来就停在终点，也必须换掉一条指令。
+判定规则如下：
 
-数据范围：网格的行数和列数都在 1 到 100 之间；`program` 的长度在 1 到 1000 之间，只包含 `F`、`L`、`R`。
+- **有效程序（valid）**：执行过程中没有任何一条 `F` 使机器人走出网格或进入墙格（`#`）。
+- **停在终点（ends on the goal）**：有效程序执行完最后一条指令后，机器人正好停在 `G` 上；最终朝向不限，中途经过 `G` 不算。
+- **恰好替换一条指令**：必须把 `program` 中恰好一条指令替换为 `F`、`L`、`R` 中与原指令不同的一条，其余指令保持不变。即使原程序已经停在终点，也必须替换一条指令。
+
+若存在这样的替换方案能得到停在终点的有效程序，返回 `True`；否则返回 `False`。
+
+数据范围：网格行数与列数均在 1 到 100 之间；`program` 长度在 1 到 1000 之间，仅包含 `F`、`L`、`R`。
 
 ```py
 def can_repair(grid: list[str], program: str) -> bool:
@@ -62,13 +100,43 @@ def can_repair(grid: list[str], program: str) -> bool:
 ```text
 can_repair(grid, "FRFRFF") == True    F、R、F 会走进 (1, 1) 的墙；把第二条指令 R 换成 F 得到
                                       FFFRFF：向东走到 (0, 3)，转向南，再向下走到 (2, 3)，即终点
-can_repair(grid, "FFFRFF") == False   这个程序本来就停在终点，但它的 12 种替换要么停在别处，
+can_repair(grid, "FFFRFF") == False   原程序本来就停在终点，但它的 12 种替换要么停在别处，
                                       要么无效
 ```
 
+<details>
+<summary>English Original</summary>
+
+A robot moves on a *grid*, a list of equal-length strings over the characters `.` (free cell), `#` (wall), `S` (the
+start cell) and `G` (the goal cell); the grid has exactly one `S` and one `G`. North is towards row 0 and east towards
+the last column. The robot starts on `S` facing east. A *program* is a string of commands:
+
+- `F`: move one cell forward, in the direction the robot faces;
+- `L`: turn 90 degrees counter-clockwise (east to north to west to south to east) and stay in the cell;
+- `R`: turn 90 degrees clockwise (east to south to west to north to east) and stay in the cell.
+
+A program is *valid* if none of its `F` commands moves the robot out of the grid or into a wall. A valid program
+*ends on the goal* if the robot stands on `G` after the last command; the final facing does not matter, and passing
+over `G` earlier does not count.
+
+Exactly one command of `program` has to be replaced by a different command from `F`, `L`, `R`, and the other commands
+stay. Return `True` if some such replacement gives a valid program that ends on the goal, and `False` otherwise. A
+program that already ends on the goal must still be changed.
+
+Example: `grid = ["S...", ".#..", "...G"]`.
+
+```text
+can_repair(grid, "FRFRFF") == True    F, R, F leads into the wall at (1, 1); replacing the second command R by F gives
+                                      FFFRFF: east to (0, 3), turn south, then down to (2, 3), the goal
+can_repair(grid, "FFFRFF") == False   this program already ends on the goal, but each of its 12 replacements either
+                                      ends elsewhere or is invalid
+```
+
+</details>
+
 ### Part 3 —— 最大的全 1 正方形
 
-*二进制矩阵*（binary matrix）的元素只有 0 和 1。边长为 `k` 的*正方形子矩阵*（square submatrix）由连续 `k` 行和连续 `k` 列交叉处的元素组成。返回最大的 `k`，要求存在边长为 `k` 且全是 1 的正方形子矩阵；矩阵里没有 1 时返回 0。
+*0-1 矩阵*（binary matrix）中的元素只有 0 和 1。边长为 `k` 的*正方形子矩阵*（square submatrix）由连续 `k` 行与连续 `k` 列交叉处的元素构成。返回满足“存在边长为 `k` 且全为 1 的正方形子矩阵”的最大 `k`；若矩阵中没有 1，则返回 0。
 
 数据范围：`matrix` 有 1 到 500 行、1 到 500 列，各行长度相同。
 
@@ -78,7 +146,7 @@ def largest_square(matrix: list[list[int]]) -> int:
     Returns the largest side of a square submatrix of ones, or 0 if there is none."""
 ```
 
-例子：
+例如：
 
 ```text
 1 0 1 1 1 0
@@ -87,9 +155,33 @@ def largest_square(matrix: list[list[int]]) -> int:
 0 1 1 1 1 0       不存在 4 x 4 的：第 0 行没有连续四个 1
 ```
 
+<details>
+<summary>English Original</summary>
+
+A *binary matrix* has only the entries 0 and 1. A *square submatrix* of side `k` consists of the entries in `k`
+consecutive rows and `k` consecutive columns. Return the largest `k` such that some square submatrix of side `k` has
+only ones, or 0 if the matrix has no 1.
+
+Example:
+
+```text
+1 0 1 1 1 0
+1 1 1 1 1 1       largest_square(...) == 3
+0 1 1 1 1 1       rows 1 to 3 and columns 2 to 4 hold a 3 x 3 square of ones
+0 1 1 1 1 0       no 4 x 4 square exists: row 0 has no run of four ones
+```
+
+</details>
+
 ### Part 4 —— 从两端取数
 
-两名玩家轮流行动，由先手开始。给定一行非负整数 `values`。轮到行动的一方从剩下的数里取走最左边或最右边的一个，加到自己的得分上。数取完时游戏结束。每名玩家都想让自己的最终得分最大，并且知道对手也这样做。返回先手的最终得分。
+两名玩家轮流操作，先手先行。给定一行非负整数 `values`：
+
+- 每回合，当前行动的玩家从剩余序列的最左端或最右端取走一个数，并将其累加到自己的得分中。
+- 所有数取完时游戏结束。
+- 两名玩家均以最大化自己的最终得分为目标，且知道对手同样采取最优策略。
+
+返回先手的最终得分。
 
 数据范围：`values` 的长度在 1 到 2000 之间，每个数在 0 到 `10**9` 之间。
 
@@ -99,23 +191,51 @@ def first_player_score(values: list[int]) -> int:
     players maximise their own."""
 ```
 
-例如，`first_player_score([4, 1, 9, 2, 6]) == 9`，后手得 13 分。如果先手取 `4`，剩下 `[1, 9, 2, 6]`；双方都走最优时，轮到行动的一方能拿到剩下 18 分中的 15 分，所以先手最终得 `4 + 3 = 7` 分。如果先手取 `6`，剩下 `[4, 1, 9, 2]`；双方都走最优时，轮到行动的一方能拿到剩下 16 分中的 13 分，所以先手最终得 `6 + 3 = 9` 分。
+例如，`first_player_score([4, 1, 9, 2, 6]) == 9`（后手得 13 分）：
+
+- 若先手取 `4`，剩下 `[1, 9, 2, 6]`；双方最优博弈下，后手（此时先行动）能拿到剩余 18 分中的 15 分，先手最终得 `4 + 3 = 7` 分。
+- 若先手取 `6`，剩下 `[4, 1, 9, 2]`；双方最优博弈下，后手能拿到剩余 16 分中的 13 分，先手最终得 `6 + 3 = 9` 分。
+
+<details>
+<summary>English Original</summary>
+
+Two players take turns; the first player moves first. A row of non-negative integers `values` is laid out. On a turn,
+the player to move removes either the leftmost or the rightmost remaining value and adds it to their own score. The game
+ends when no value is left. Each player plays to maximise their own final score, knowing that the other does the same.
+Return the final score of the first player.
+
+Example: `first_player_score([4, 1, 9, 2, 6]) == 9`, and the second player scores 13. Taking `4` leaves `[1, 9, 2, 6]`,
+where the player to move gets 15 of the 18 points left with best play, so the first player ends with `4 + 3 = 7`. Taking `6`
+leaves `[4, 1, 9, 2]`, where the player to move gets 13 of the 16 with best play, so the first player ends with `6 + 3 = 9`.
+
+</details>
 
 ## 参考解答
 
 <details>
 <summary>展开参考解答</summary>
 
-动手写代码之前，值得逐个部分确认下面几点：
+动手写代码之前，值得逐部分确认以下几点：
 
-- Part 1：模糊时除以窗口里落在图像内的像素个数，并向下取整。
-- Part 2：不改动的原程序不算数，即使它本来就停在终点；`F` 撞墙或走出网格会让整个程序无效。
-- Part 3：答案是边长，不是面积。
-- Part 4：所有数的总和是固定的，所以让自己的得分最大，等价于让自己领先对手的分差最大。
+- Part 1：均值模糊除以窗口内落在图像中的像素个数，并向下取整。
+- Part 2：不修改的原程序不算数（即使它本身就停在终点）；任意一条 `F` 撞墙或走出网格都会使整个程序无效。
+- Part 3：返回值是正方形的边长，而非面积。
+- Part 4：所有数的总和固定，因此最大化己方得分等价于最大化领先对手的分差。
+
+<details>
+<summary>English Original</summary>
+
+Worth confirming before coding, part by part: in Part 1, that the blur divides by the number of window pixels that
+lie inside the image and rounds down; in Part 2, that the unchanged program does not count even when it already ends
+on the goal, and that an `F` into a wall or out of the grid invalidates the whole program; in Part 3, that the answer
+is the side, not the area; in Part 4, that the total of all values is fixed, so maximising one's own score is the same
+as maximising the lead over the other player.
+
+</details>
 
 ### Part 1
 
-镜像就是把每一行反转。模糊时，每个输出像素等于窗口像素之和除以窗口里落在图像内的像素个数，再取整数部分。这个个数是 9、6 或 4；图像只有一行或一列时还会更少。时间是 `O(rows * cols)`，每个窗口最多九个像素。
+镜像操作只需反转每一行。均值模糊时，每个输出像素等于窗口内落在图像中的像素之和除以对应像素个数（向下取整）。窗口内有效像素数通常为 9、6 或 4；若图像只有一行或一列，则可能更少。每个窗口最多访问 9 个像素，时间复杂度为 `O(rows * cols)`。
 
 ```python
 def apply_filter(image: list[list[int]], op: str) -> list[list[int]]:
@@ -138,9 +258,26 @@ def apply_filter(image: list[list[int]], op: str) -> list[list[int]]:
     return out
 ```
 
+<details>
+<summary>English Original</summary>
+
+The mirror reverses each row. For the blur, every output pixel is the integer part of the sum of its window divided
+by the number of window pixels inside the image, which is 9, 6 or 4 (or fewer for an image with a single row or
+column). The time is `O(rows * cols)`, with at most nine pixels per window.
+
+</details>
+
 ### Part 2
 
-替换位置 `i` 上的指令时，前 `i` 条指令不变，所以位置 `i` 上的每种替换都从同一个机器人状态出发，也就是原程序执行完前 `i` 条指令后的状态。沿原程序走一遍，一路保存这个状态。在每个位置，从保存的状态出发试另外两种指令，再重放程序的剩余部分；重放一旦无效就立即停止。然后用原来的指令推进保存的状态。如果原来的指令本身无效，那么更靠右的每种替换都包含这条指令，所以答案是 `False`。一共有 2n 种替换，每次重放 O(n) 步，所以时间是 O(n^2)，在数据范围的上限时大约一百万步。
+替换位置 `i` 的指令不会影响前 `i` 条指令，因此位置 `i` 的两种替换方案都从同一个机器人状态出发——即原程序执行完前 `i` 条指令后的前缀状态。
+
+只需沿原程序遍历一遍并维护该前缀状态：
+
+1. 在位置 `i`，从当前前缀状态出发依次尝试另外两种指令，并重放剩余指令 `program[i+1:]`；重放一旦越界或撞墙即立刻中止。
+2. 若某种替换合法且最终停在 `G`，直接返回 `True`。
+3. 用原指令 `program[i]` 推进前缀状态；若原指令本身已无效，则更靠右的所有替换方案都会包含这条无效前缀，直接返回 `False`。
+
+共有 $`2n`$ 种替换方案，每次重放最多 $`O(n)`$ 步，总时间复杂度为 $`O(n^2)`$，在数据规模上限下约一百万步。
 
 ```python
 EAST = 1
@@ -185,15 +322,30 @@ def can_repair(grid: list[str], program: str) -> bool:
     return False
 ```
 
+<details>
+<summary>English Original</summary>
+
+A replacement at position `i` leaves the first `i` commands untouched, so every replacement at `i` starts from the
+same robot state, the state after the first `i` commands of the original program. Walk the original program once and
+keep that state. At each position, try the two other commands from the kept state, replay the rest of the program
+from there, and stop a replay as soon as it becomes invalid; then advance the kept state with the original command. If
+the original command itself is invalid, every replacement further to the right contains it, so the answer is `False`.
+There are 2n replacements and each replay takes O(n) steps, so the time is O(n^2), about a million steps at the
+limit.
+
+</details>
+
 ### Part 3
 
-设 `side[r][c]` 是以 `(r, c)` 为右下角的最大全 1 正方形的边长；`(r, c)` 处的元素是 0 时，`side[r][c]` 为 0。考虑边长为 `k`、右下角为 `(r, c)` 的正方形。三个边长为 `k - 1` 的正方形覆盖了它除 `(r, c)` 以外的全部元素，这三个正方形的右下角分别是 `(r, c)` 上方、左方和左上方的相邻元素。所以这个正方形全是 1，当且仅当 `(r, c)` 处是 1，并且这三个小正方形都全是 1。于是
+设 `side[r][c]` 表示以 `(r, c)` 为右下角的最大全 1 正方形的边长；当 `matrix[r][c] == 0` 时，`side[r][c] = 0`。
+
+考虑边长为 `k`、右下角为 `(r, c)` 的正方形：除去 `(r, c)` 本身，其余所有格子恰好被三个边长为 `k - 1` 的正方形覆盖，它们的右下角分别是 `(r, c)` 的上方、左方和左上方相邻格子。因此，该正方形全为 1 当且仅当 `(r, c)` 为 1 且这三个小正方形也全为 1，由此得到状态转移方程：
 
 ```text
 side[r][c] = 1 + min(side[r-1][c], side[r][c-1], side[r-1][c-1])   if matrix[r][c] == 1
 ```
 
-答案是表中的最大值。在第一行上方补一行 0，在第一列左边补一列 0，就不用单独处理边界。时间是 `O(rows * cols)`。
+答案即 DP 表中的最大值。在第一行上方和第一列左侧各补一行、一列 0，即可避免单独处理边界条件。时间复杂度为 `O(rows * cols)`。
 
 ```python
 def largest_square(matrix: list[list[int]]) -> int:
@@ -212,15 +364,37 @@ def largest_square(matrix: list[list[int]]) -> int:
     return ans
 ```
 
+<details>
+<summary>English Original</summary>
+
+Let `side[r][c]` be the side of the largest square of ones whose bottom-right corner is `(r, c)`; it is 0 when the
+entry is 0. A square of side `k` with corner `(r, c)` is covered, except for `(r, c)` itself, by the three squares of
+side `k - 1` whose corners are the top, left and top-left neighbours of `(r, c)`. So it is all ones exactly when the
+entry is 1 and all three smaller squares are all ones, and therefore
+
+```text
+side[r][c] = 1 + min(side[r-1][c], side[r][c-1], side[r-1][c-1])   if matrix[r][c] == 1
+```
+
+The answer is the largest value in the table. A row and a column of zeros before the first row and column remove the
+special cases at the border. The time is `O(rows * cols)`.
+
+</details>
+
 ### Part 4
 
-设 `S` 是所有数的总和。两人的最终得分相加等于 `S`。记 `lead` 为一名玩家的得分减去对手的得分，这名玩家的得分就是 `(S + lead) / 2`，所以让得分最大等价于让分差最大。设 `lead[l][r]` 是轮到行动的一方在 `values[l..r]` 上能取得的最大分差。只有一个数时，分差就是这个数：`lead[l][l] = values[l]`。否则，行动的一方取走 `values[l]` 或 `values[r]`，之后对手成为较短区间上轮到行动的一方，所以
+设所有数的总和为 `S`。由于两人的最终得分之和恒为 `S`，若记某方领先对手的分差为 `lead`（己方得分减去对方得分），则该方得分为 `(S + lead) / 2`。因此，最大化己方得分等价于最大化分差 `lead`。
+
+设 `lead[l][r]` 为在子数组 `values[l..r]` 上当前行动方能取得的最大分差：
+
+- 当区间只剩一个数时，`lead[l][l] = values[l]`。
+- 否则，当前行动方取走 `values[l]` 或 `values[r]` 后，对手在剩余区间上成为行动方，故：
 
 ```text
 lead[l][r] = max(values[l] - lead[l+1][r], values[r] - lead[l][r-1])
 ```
 
-先手的得分就是 `(S + lead[0][n-1]) / 2`。某一长度的区间只依赖长度少 1 的区间，所以只需要一行按左端点索引的数组。时间是 O(n^2)，空间是 O(n)。
+先手最终得分即 `(S + lead[0][n-1]) / 2`。由于长度相同的区间只依赖长度少 1 的区间，只需维护一个按左端点索引的一维滚动数组。时间复杂度为 $`O(n^2)`$，空间复杂度为 $`O(n)`$。
 
 ```python
 def first_player_score(values: list[int]) -> int:
@@ -238,15 +412,43 @@ def first_player_score(values: list[int]) -> int:
     return (sum(values) + lead[0]) // 2
 ```
 
+<details>
+<summary>English Original</summary>
+
+Let `S` be the sum of all values. The two final scores add up to `S`, so a player's score is `(S + lead) / 2`, where
+`lead` is their score minus the other player's, and maximising one score is the same as maximising the lead. Let
+`lead[l][r]` be the largest lead the player to move can reach on `values[l..r]`. With one value the lead is that
+value, `lead[l][l] = values[l]`. Otherwise the mover takes `values[l]` or `values[r]`, after which the opponent is the
+player to move on the shorter segment, so
+
+```text
+lead[l][r] = max(values[l] - lead[l+1][r], values[r] - lead[l][r-1])
+```
+
+and the first player's score is `(S + lead[0][n-1]) / 2`. Segments of one length depend only on segments of the length
+before, so one row indexed by the left end is enough. The time is O(n^2) and the space O(n).
+
+</details>
+
 ### 追问
 
-- Part 1 改成半径为 `k` 的窗口：用二维前缀和，每个窗口的和都能在 O(1) 时间内算出，所以对任意 `k`，时间都是 `O(rows * cols)`。
-- Part 2 增加第四种指令 `B`，不转向，向后退一格：只需要改 step 函数和可替换的指令集合。
-- Part 3 改成求最大的全 1 矩形：对每一行求高度直方图，再用单调栈。
-- Part 4 中数的个数是偶数时：先手的得分不会低于后手。先手可以取走所有下标为偶数的数，也可以取走所有下标为奇数的数，哪一组的和大就取哪一组。
+- Part 1 改为半径为 `k` 的窗口：使用二维前缀和（2D prefix sum），可在 $`O(1)`$ 时间内求得任意窗口之和，因此对任意 `k` 总时间复杂度仍为 `O(rows * cols)`。
+- Part 2 增加第四种指令 `B`（不转向，后退一格）：只需修改 `step` 函数和可替换指令集合。
+- Part 3 改为求最大全 1 矩形：逐行维护高度直方图（histogram），再用单调栈（monotonic stack）求解。
+- Part 4 序列长度为偶数时：先手一定不会输给后手——先手可以强制取走全部偶数下标元素或全部奇数下标元素，只需比较两组之和并选择较大的一组即可。
 
 <details>
-<summary>检查（可运行）</summary>
+<summary>English Original</summary>
+
+- Part 1 with a window of radius `k`: a two-dimensional prefix sum gives each window sum in O(1), so the time is `O(rows * cols)` for any `k`.
+- Part 2 with a fourth command `B` that moves one cell backward without turning: only the step function and the set of replacement commands change.
+- Part 3 for the largest rectangle of ones: a histogram of heights per row and a monotonic stack.
+- Part 4 with an even number of values: the first player never scores less than the second, by taking every value at even positions or every value at odd positions.
+
+</details>
+
+<details>
+<summary>验证代码（可运行）</summary>
 
 ```python
 import random

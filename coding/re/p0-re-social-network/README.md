@@ -187,21 +187,19 @@ out. (Copying only the outer dict is not even correct: its sets would still be t
 Most of that copy repeats the previous one, because between two snapshots only a few edges change. So we
 store the changes instead of the states. The *version* of a change is the number of snapshots taken before
 it; snapshot `s` then contains exactly the changes with version at most `s`, and the state of an edge at
-snapshot `s` is the state set by its last change with version at most `s` (no such change: no edge). For
-every pair that has ever been an edge we keep the versions of its changes and the state after each.
-Versions are only ever appended in non-decreasing order, so each list is sorted and `bisect_right` finds
-that last change in O(log h). `snapshot()` only increments the version counter. A user needs one number,
+snapshot `s` is the state set by its last change with version at most `s` (no such change: no edge). For every pair that has ever been an edge we keep a single history list of `(version, state)` entries in `_history`.
+Versions are only ever appended in non-decreasing order, so each list is sorted by version and `bisect_right`
+(with `key=lambda e: e[0]`) finds that last change in O(log h). `snapshot()` only increments the version counter. A user needs one number,
 the version at which it was registered: it belongs to snapshot `s` if that number is at most `s`.
 
-```python
+```py
 import bisect
 
 
 class SocialNetwork:
-    def __init__(self):
-        self._joined = {}    # user -> version at which it was registered
-        self._versions = {}  # (follower, followee) -> versions of its changes, non-decreasing
-        self._states = {}    # (follower, followee) -> state after each of those changes
+    def __init__(self) -> None:
+        self._joined: dict[str, int] = {}  # user -> version at which it was registered
+        self._history: dict[tuple[str, str], list[tuple[int, bool]]] = {}  # (u, v) -> [(version, state), ...]
         self._n_snapshots = 0  # also the version of a change made now
 
     def add_user(self, user_id: str) -> None:
@@ -210,32 +208,27 @@ class SocialNetwork:
             raise ValueError(f"user already exists: {user_id!r}")
         self._joined[user_id] = self._n_snapshots
 
-    def _check(self, snapshot_id, *users):
+    def _check(self, snapshot_id: int, *users: str) -> None:
         if not 0 <= snapshot_id < self._n_snapshots:  # warning: the current version is not a snapshot yet
             raise ValueError(f"unknown snapshot: {snapshot_id!r}")
         for user_id in users:
             if user_id not in self._joined or self._joined[user_id] > snapshot_id:
                 raise ValueError(f"unknown user at snapshot {snapshot_id}: {user_id!r}")
 
-    def _state(self, key, version):
+    def _state(self, key: tuple[str, str], version: int) -> bool:
         # we find the last change of the pair at or before this version
-        versions = self._versions.get(key, [])
-        i = bisect.bisect_right(versions, version)  # warning: bisect_right, a change with this very version counts
-        return i > 0 and self._states[key][i - 1]  # warning: of several changes in one version, the last one wins
+        hist = self._history.get(key, ())
+        i = bisect.bisect_right(hist, version, key=lambda e: e[0])  # warning: bisect_right, a change with this very version counts
+        return hist[i - 1][1] if i > 0 else False  # warning: of several changes in one version, the last one wins
 
-    def _set_edge(self, follower, followee, state):
-        key = (follower, followee)
-        self._versions.setdefault(key, []).append(self._n_snapshots)
-        self._states.setdefault(key, []).append(state)
-
-    def _update(self, follower, followee, state):
+    def _update(self, follower: str, followee: str, state: bool) -> None:
         if follower not in self._joined or followee not in self._joined:
             raise ValueError("unknown user")
-        states = self._states.get((follower, followee))
-        live = bool(states) and states[-1]  # the newest change is the live state, no search needed
+        hist = self._history.get((follower, followee))
+        live = hist[-1][1] if hist else False  # the newest change is the live state, no search needed
         if follower == followee or live == state:  # warning: self-follow, repeated follow, unfollow of a non-edge are no-ops
             return
-        self._set_edge(follower, followee, state)
+        self._history.setdefault((follower, followee), []).append((self._n_snapshots, state))
 
     def follow(self, follower: str, followee: str) -> None:
         """follower starts following followee. Raises ValueError if follower or followee is
@@ -266,28 +259,43 @@ class SocialNetwork:
 ### Part 2
 
 A list query needs the pairs that may be edges at snapshot `s` without looking at the rest of the network.
-We index, per user, everyone it has ever followed and everyone who has ever followed it; a change adds to
-both indices in O(1), and an unfollow removes nothing, because an earlier snapshot may still hold the edge.
-`get_following(u, s)` tests each pair of `u`'s index at `s` with Part 1's binary search and sorts the
-survivors. From here on, each part subclasses the previous one under the same name `SocialNetwork`.
+We extend `SocialNetwork` in place with two per-user indices, `_out` and `_in`, initialized to empty sets in
+`add_user` so lookups never insert missing keys: each `follow` adds to both indices in O(1), and an `unfollow`
+removes nothing, because an earlier snapshot may still hold the edge. `get_following(u, s)` tests each pair of
+`u`'s index at `s` with Part 1's binary search and sorts the survivors.
 
-```python
-from collections import defaultdict
+```py
+class SocialNetwork:
+    def __init__(self) -> None:
+        self._joined: dict[str, int] = {}
+        self._history: dict[tuple[str, str], list[tuple[int, bool]]] = {}
+        self._n_snapshots = 0
+        self._out: dict[str, set[str]] = {}  # user -> users it has ever followed
+        self._in: dict[str, set[str]] = {}   # user -> users that have ever followed it
 
+    def add_user(self, user_id: str) -> None:
+        if user_id in self._joined:
+            raise ValueError(f"user already exists: {user_id!r}")
+        self._joined[user_id] = self._n_snapshots
+        self._out[user_id] = set()
+        self._in[user_id] = set()
 
-class SocialNetwork(SocialNetwork):
-    def __init__(self):
-        super().__init__()
-        self._out = defaultdict(set)  # user -> users it has ever followed
-        self._in = defaultdict(set)   # user -> users that have ever followed it
+    def _update(self, follower: str, followee: str, state: bool) -> None:
+        if follower not in self._joined or followee not in self._joined:
+            raise ValueError("unknown user")
+        hist = self._history.get((follower, followee))
+        live = hist[-1][1] if hist else False
+        if follower == followee or live == state:
+            return
+        self._history.setdefault((follower, followee), []).append((self._n_snapshots, state))
+        if state:  # warning: kept after an unfollow, an earlier snapshot may hold the edge
+            self._out[follower].add(followee)
+            self._in[followee].add(follower)
 
-    def _set_edge(self, follower, followee, state):
-        super()._set_edge(follower, followee, state)
-        self._out[follower].add(followee)  # warning: kept after an unfollow, an earlier snapshot may hold the edge
-        self._in[followee].add(follower)
+    # _check, _state, follow, unfollow, snapshot, is_following unchanged from Part 1
 
-    def _following_at(self, user_id, snapshot_id):
-        return [v for v in self._out.get(user_id, ()) if self._state((user_id, v), snapshot_id)]
+    def _following_at(self, user_id: str, snapshot_id: int) -> list[str]:
+        return [v for v in self._out[user_id] if self._state((user_id, v), snapshot_id)]
 
     def get_following(self, user_id: str, snapshot_id: int) -> list[str]:
         """Users whom user_id followed at snapshot snapshot_id, sorted by user id ascending.
@@ -299,7 +307,7 @@ class SocialNetwork(SocialNetwork):
         """Users who followed user_id at snapshot snapshot_id, sorted by user id ascending.
         Raises ValueError under the same conditions as is_following()."""
         self._check(snapshot_id, user_id)
-        return sorted(u for u in self._in.get(user_id, ()) if self._state((u, user_id), snapshot_id))
+        return sorted(u for u in self._in[user_id] if self._state((u, user_id), snapshot_id))
 ```
 
 ### Part 3
@@ -309,12 +317,14 @@ Every followee `c` of every followee `f` of `user_id`, all taken at snapshot `s`
 it, which is its score. `heapq.nsmallest` with the key `(-score, user id)` returns the k best in
 O(C log k) for C candidates, without sorting all of them, and returns all of them when k is at least C.
 
-```python
+```py
 import heapq
 from collections import Counter
 
 
-class SocialNetwork(SocialNetwork):
+class SocialNetwork:
+    # Parts 1 and 2 unchanged; add recommend()
+
     def recommend(self, user_id: str, snapshot_id: int, k: int) -> list[str]:
         """The k best candidates for user_id at snapshot snapshot_id, ranked by score
         descending, ties broken by user id ascending. Returns fewer than k entries if fewer
@@ -322,6 +332,8 @@ class SocialNetwork(SocialNetwork):
         # we give one point to every followee c of every followee f of user_id, all at snapshot_id
         # f lists each c at most once, so c's points count the distinct f that follow it
         self._check(snapshot_id, user_id)
+        if k <= 0:
+            return []
         direct = set(self._following_at(user_id, snapshot_id))
         score = Counter()
         for f in direct:
@@ -335,26 +347,118 @@ class SocialNetwork(SocialNetwork):
 
 Only an edge that changed between the two snapshots can differ. With `lo < hi`, those are the changes with
 version in `(lo, hi]`, that is, the calls made after snapshot `lo` was taken and before snapshot `hi` was.
-We append the pair of every change to one global log and record, at each snapshot, the length of the log
-so far; the changes in question are then one slice of the log. Each distinct pair in the slice is
+We append the pair of every change to one global log in `_update` and record, at each `snapshot()`, the length
+of the log so far; the changes in question are then one slice of the log. Each distinct pair in the slice is
 evaluated at both snapshots with Part 1's binary search. `snapshot()` stays O(1): it appends one integer.
+Below is the complete, runnable `SocialNetwork` combining Parts 1–4.
 
 ```python
-class SocialNetwork(SocialNetwork):
-    def __init__(self):
-        super().__init__()
-        self._log = []      # the pair of every change, in call order
-        self._log_end = []  # snapshot id -> len(self._log) when that snapshot was taken
+import bisect
+import heapq
+from collections import Counter
 
-    def _set_edge(self, follower, followee, state):
-        super()._set_edge(follower, followee, state)
+
+class SocialNetwork:
+    def __init__(self) -> None:
+        self._joined: dict[str, int] = {}  # user -> version at which it was registered
+        self._history: dict[tuple[str, str], list[tuple[int, bool]]] = {}  # (u, v) -> [(version, state), ...]
+        self._n_snapshots = 0  # also the version of a change made now
+        self._out: dict[str, set[str]] = {}  # user -> users it has ever followed
+        self._in: dict[str, set[str]] = {}   # user -> users that have ever followed it
+        self._log: list[tuple[str, str]] = []  # the pair of every change, in call order
+        self._log_end: list[int] = []  # snapshot id -> len(self._log) when that snapshot was taken
+
+    def add_user(self, user_id: str) -> None:
+        """Registers a new user. Raises ValueError if user_id already exists."""
+        if user_id in self._joined:
+            raise ValueError(f"user already exists: {user_id!r}")
+        self._joined[user_id] = self._n_snapshots
+        self._out[user_id] = set()
+        self._in[user_id] = set()
+
+    def _check(self, snapshot_id: int, *users: str) -> None:
+        if not 0 <= snapshot_id < self._n_snapshots:  # warning: the current version is not a snapshot yet
+            raise ValueError(f"unknown snapshot: {snapshot_id!r}")
+        for user_id in users:
+            if user_id not in self._joined or self._joined[user_id] > snapshot_id:
+                raise ValueError(f"unknown user at snapshot {snapshot_id}: {user_id!r}")
+
+    def _state(self, key: tuple[str, str], version: int) -> bool:
+        # we find the last change of the pair at or before this version
+        hist = self._history.get(key, ())
+        i = bisect.bisect_right(hist, version, key=lambda e: e[0])  # warning: bisect_right, a change with this very version counts
+        return hist[i - 1][1] if i > 0 else False  # warning: of several changes in one version, the last one wins
+
+    def _update(self, follower: str, followee: str, state: bool) -> None:
+        if follower not in self._joined or followee not in self._joined:
+            raise ValueError("unknown user")
+        hist = self._history.get((follower, followee))
+        live = hist[-1][1] if hist else False  # the newest change is the live state, no search needed
+        if follower == followee or live == state:  # warning: self-follow, repeated follow, unfollow of a non-edge are no-ops
+            return
+        self._history.setdefault((follower, followee), []).append((self._n_snapshots, state))
+        if state:  # warning: kept after an unfollow, an earlier snapshot may hold the edge
+            self._out[follower].add(followee)
+            self._in[followee].add(follower)
         self._log.append((follower, followee))
+
+    def follow(self, follower: str, followee: str) -> None:
+        """follower starts following followee. Raises ValueError if follower or followee is
+        not a registered user. follower == followee is a no-op, and so is a call for a pair
+        that already follows."""
+        self._update(follower, followee, True)
+
+    def unfollow(self, follower: str, followee: str) -> None:
+        """follower stops following followee. Raises ValueError if follower or followee is
+        not a registered user. A call for a pair that does not follow is a no-op."""
+        self._update(follower, followee, False)
 
     def snapshot(self) -> int:
         """Records the current users and edges and returns the new snapshot's id: 0 on the
         first call, then 1, 2, ... Later calls never change what an earlier snapshot holds."""
+        # we close the current version; nothing is copied
         self._log_end.append(len(self._log))  # one integer, still O(1)
-        return super().snapshot()
+        self._n_snapshots += 1
+        return self._n_snapshots - 1
+
+    def is_following(self, follower: str, followee: str, snapshot_id: int) -> bool:
+        """Whether follower followed followee at snapshot snapshot_id. Raises ValueError if
+        snapshot() has not returned snapshot_id, or if follower or followee was not yet
+        registered when that snapshot was taken."""
+        self._check(snapshot_id, follower, followee)
+        return self._state((follower, followee), snapshot_id)
+
+    def _following_at(self, user_id: str, snapshot_id: int) -> list[str]:
+        return [v for v in self._out[user_id] if self._state((user_id, v), snapshot_id)]
+
+    def get_following(self, user_id: str, snapshot_id: int) -> list[str]:
+        """Users whom user_id followed at snapshot snapshot_id, sorted by user id ascending.
+        Raises ValueError under the same conditions as is_following()."""
+        self._check(snapshot_id, user_id)
+        return sorted(self._following_at(user_id, snapshot_id))  # warning: sets have no reliable order, we sort
+
+    def get_followers(self, user_id: str, snapshot_id: int) -> list[str]:
+        """Users who followed user_id at snapshot snapshot_id, sorted by user id ascending.
+        Raises ValueError under the same conditions as is_following()."""
+        self._check(snapshot_id, user_id)
+        return sorted(u for u in self._in[user_id] if self._state((u, user_id), snapshot_id))
+
+    def recommend(self, user_id: str, snapshot_id: int, k: int) -> list[str]:
+        """The k best candidates for user_id at snapshot snapshot_id, ranked by score
+        descending, ties broken by user id ascending. Returns fewer than k entries if fewer
+        candidates exist. Raises ValueError under the same conditions as is_following()."""
+        # we give one point to every followee c of every followee f of user_id, all at snapshot_id
+        # f lists each c at most once, so c's points count the distinct f that follow it
+        self._check(snapshot_id, user_id)
+        if k <= 0:
+            return []
+        direct = set(self._following_at(user_id, snapshot_id))
+        score = Counter()
+        for f in direct:
+            for c in self._following_at(f, snapshot_id):
+                if c != user_id and c not in direct:  # warning: exclude the user itself and accounts it already follows
+                    score[c] += 1
+        return heapq.nsmallest(k, score, key=lambda c: (-score[c], c))  # warning: ties broken by user id ascending
 
     def diff(self, snapshot_a: int, snapshot_b: int) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
         """Returns (added, removed): the edges present at snapshot_b but not at snapshot_a, and
@@ -364,7 +468,7 @@ class SocialNetwork(SocialNetwork):
         self._check(snapshot_a)
         self._check(snapshot_b)
         # we only look at pairs changed after the earlier snapshot and before the later one
-        lo, hi = sorted((snapshot_a, snapshot_b))
+        lo, hi = min(snapshot_a, snapshot_b), max(snapshot_a, snapshot_b)
         changed = set(self._log[self._log_end[lo]:self._log_end[hi]])  # warning: a pair may change many times, test it once
         added, removed = [], []
         for key in changed:

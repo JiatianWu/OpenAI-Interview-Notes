@@ -10,15 +10,33 @@
 
 ## 题目
 
-题目给出两个小型任务调度器，一个基于线程，一个基于 `asyncio`。*任务*（job）包括一个函数及其位置参数和关键字参数、一个 `run_at` 时间（任务可以开始的最早时钟读数），以及一个*状态*（status）。任务结束之前，状态是 `PENDING`。任务结束后，如果函数正常返回，状态变为 `COMPLETED`，返回值存入 `result`；如果函数抛出 `Exception`，状态变为 `FAILED`，这个异常存入 `error`。`clock` 是一个不带参数的可调用对象，返回以秒为单位的当前时间，这样测试可以手动把时间往前推，不必真的等待。每个部分都有三个 bug，全都在调度器类里；用户报告描述的是其中第一个。
+题目给出两个小型任务调度器，一个基于线程，一个基于 `asyncio`。
 
-### 第一部分：线程版调度器
+- **任务（job）与状态流转**：每个任务包含目标函数及其位置参数和关键字参数、最早允许启动的时钟读数 `run_at`，以及*状态*（status）。执行完成前状态为 `PENDING`；正常返回时状态变为 `COMPLETED` 并将返回值存入 `result`；抛出 `Exception` 时状态变为 `FAILED` 并将异常对象存入 `error`。
+- **可注入时钟（`clock`）**：`clock` 为无参可调用对象，返回以秒为单位的当前时间，便于测试手动推进虚拟时间而不必真实等待。
 
-- `submit(job)` 把任务加入一个按 `run_at` 排序的最小堆（min-heap）。
-- `run_due()` 从堆中取出所有满足 `run_at <= clock()` 的任务，为每个任务启动一个守护线程（daemon thread），并返回启动的这些线程。`run_at` 相同的任务按提交顺序启动；`started` 按任务离开堆的顺序记录这些任务。
-- 即使多个线程同时调用 `run_due()`，每个任务也必须恰好离开堆一次，而且只能在到期之后离开。
-- `start(poll)` 在一个后台线程上每隔 `poll` 秒调用一次 `run_due()`，`stop()` 结束这个线程。
-- `run_due` 发现某个任务已经到期之后、把它从堆中取出之前，会调用 `checkpoint`。`checkpoint` 默认什么也不做；测试替换掉它，就能让几个线程正好停在这个位置。
+两个部分各自藏有三个 bug，全部位于调度器类内部；每部分的用户报告描述了其中的第一个 bug。
+
+<details>
+<summary>English Original</summary>
+
+Two small job schedulers are given, one built on threads and one on `asyncio`. A *job* is a function with
+positional and keyword arguments, a `run_at` time (the earliest clock reading at which it may start) and a
+*status*: `PENDING` until it has finished, then `COMPLETED` if the function returned normally, with its return
+value stored in `result`, or `FAILED` if it raised an `Exception`, with that exception stored in `error`.
+A `clock` is a zero-argument callable returning the current time in seconds, so a test can move time forward
+by hand instead of waiting. Each part has three bugs, all of them inside the scheduler class; a user report
+describes the first one.
+
+</details>
+
+### Part 1 —— 线程版调度器
+
+- `submit(job)` 将任务加入按 `run_at` 排序的最小堆（min-heap）。
+- `run_due()` 从堆中取出所有满足 `run_at <= clock()` 的到期任务，为每个任务启动一个守护线程（daemon thread），并返回启动的线程列表。`run_at` 相同的任务按提交顺序启动；`started` 按任务离开堆的顺序记录这些任务。
+- 即使多个线程并发调用 `run_due()`，每个任务也必须恰好离开堆一次，且只能在到期之后离开。
+- `start(poll)` 在后台线程上每隔 `poll` 秒调用一次 `run_due()`，`stop()` 终止该后台线程。
+- `run_due` 发现堆顶任务已到期后、将其弹出堆之前，会调用 `checkpoint`。默认情况下 `checkpoint` 什么也不做；测试可以替换它，使多个线程精准停在堆顶检查与弹出之间。
 
 ```python
 import heapq
@@ -118,21 +136,41 @@ def test_runs_a_due_job():
 test_runs_a_due_job()
 ```
 
-> **Bug 报告。** 任务的函数一旦抛出异常，这个任务就永远停在 `PENDING`：既没标成完成，也没标成失败，唯一的痕迹是 stderr 上的一段 traceback。其他方面看起来都正常。
+> **Bug 报告**：任务的函数一旦抛出异常，这个任务就会永远停留在 `PENDING` 状态——既没标成完成，也没标成失败，唯一的痕迹只是 stderr 上的一段 traceback。其他方面看起来都正常。
 
-找出这三个 bug。对每个 bug，都要：
+请找出全部三个 bug。对每个 bug：
 
-- 写一个测试，它在上面的代码上失败，修复 bug 之后通过；
-- 说明这个 bug 会导致什么，以及为什么会这样；
-- 用最小的改动修复它，并保持类的接口不变。
+- 编写一个测试：在上面的原始代码上失败，修复该 bug 后通过；
+- 说明该 bug 会导致什么现象及其根因；
+- 用最小的改动修复它，并保持类的对外接口不变。
 
-### 第二部分：`asyncio` 版调度器
+<details>
+<summary>English Original</summary>
 
-`Job` 和 `Status` 与第一部分相同，只是 `func` 是协程函数（coroutine function）。
+`submit(job)` adds a job to a min-heap ordered by `run_at`. `run_due()` removes every job with
+`run_at <= clock()` from the heap and starts one daemon thread for each; it returns the started threads.
+Jobs with equal `run_at` start in the order they were submitted, and `started` records the jobs in the order
+they left the heap. A job must leave the heap exactly once and only once it is due, even when several threads
+call `run_due()` at the same time. `start(poll)` calls `run_due()` every `poll` seconds on a background
+thread, and `stop()` ends that thread. `run_due` calls `checkpoint` after it has seen that a job is due and
+before it removes the job; `checkpoint` does nothing unless a test replaces it, so a test can hold several
+threads at that exact point.
 
-- `submit(job)` 把任务加入按 `(run_at, 提交序号)` 排序的最小堆。
-- `run()` 是一个协程。它每隔 `poll` 秒为每个满足 `run_at <= clock()` 的任务启动一个 `asyncio` task；堆里没有等待的任务、也没有还在运行的 task 时，它就返回。
-- `run()` 等待期间，事件循环（event loop）必须一直能运行其他 task。
+> **Bug report.** If a job's function throws, the job stays `PENDING` forever: it is never marked as done or
+> as failed, and the only trace is a traceback on stderr. Everything else seems fine.
+
+Find the three bugs. For each, write a test that fails against the code above and passes once the bug is
+fixed, say what the bug does and why, and fix it with the smallest change that keeps the class's interface.
+
+</details>
+
+### Part 2 —— `asyncio` 版调度器
+
+`Job` 和 `Status` 与 Part 1 相同，只是 `func` 为协程函数（coroutine function）。
+
+- `submit(job)` 将任务加入按 `(run_at, 提交序号)` 排序的最小堆。
+- `run()` 是一个协程：每隔 `poll` 秒为每个满足 `run_at <= clock()` 的到期任务启动一个 `asyncio` 任务（task）；当堆里没有等待的任务、且也没有正在运行的 task 时返回。
+- `run()` 等待期间，事件循环（event loop）必须保持空闲以调度其他 task。
 
 ```python
 import asyncio
@@ -171,28 +209,58 @@ class AsyncScheduler:
             time.sleep(self.poll)
 ```
 
-> **Bug 报告。** 我提交了任务，也调用了 `await scheduler.run()`，可是好像什么也没发生：任务的状态一直是 `PENDING`，我的函数也从没打印过任何东西。Python 打印了一条关于协程的 `RuntimeWarning`，但我看不懂它要我做什么。
+> **Bug 报告**：我提交了任务并调用 `await scheduler.run()`，但好像什么也没发生——任务状态一直停在 `PENDING`，我的函数也从未打印过任何输出。Python 报了一条关于协程的 `RuntimeWarning`，但我看不懂它想要我做什么。
 
-找出这三个 bug，按第一部分的要求处理。
+请找出这三个 bug，并按 Part 1 的要求逐一测试与修复。
+
+<details>
+<summary>English Original</summary>
+
+`Job` and `Status` are those of Part 1, except that `func` is a coroutine function. `submit(job)` adds a job
+to a min-heap ordered by `(run_at, submission number)`. `run()` is a coroutine that, every `poll` seconds,
+starts an `asyncio` task for every job with `run_at <= clock()`, and returns once no job is waiting in the
+heap and no task is still running. While `run()` waits, the event loop must stay free to run other tasks.
+
+> **Bug report.** I submit jobs and call `await scheduler.run()`, and nothing seems to happen: the jobs'
+> statuses stay `PENDING` and none of my functions ever prints anything. Python prints a
+> `RuntimeWarning` about a coroutine, but I do not know what it wants from me.
+
+Find the three bugs and handle them as in Part 1.
+
+</details>
 
 ## 参考解答
 
 <details>
 <summary>展开参考解答</summary>
 
-动手前值得和面试官确认两个约定。第一，函数抛出异常的任务就此结束：状态为 `FAILED`，异常保存下来，不重试。第二，`run_at` 相同的任务按提交顺序启动。下面的测试从不等待真实时间，也不指望碰巧出现某种线程交错。`FakeClock` 让线程版的测试结果精确；每读一次就走一格的时钟，让 `asyncio` 版的随机测试同样精确；`checkpoint` 把线程停在竞争发生的那一刻。可能睡眠或卡住的测试都设了超时，所以出错的测试会报告失败，而不是卡死。
+动手前值得与面试官确认两个约定：第一，抛出异常的任务就此终结（状态置为 `FAILED` 并保留异常，不做重试）；第二，`run_at` 相同的任务按提交顺序依次启动。
 
-### 第一部分：三个 bug
+下面的测试既不依赖真实墙钟时间，也不指望碰巧出现某种线程交错：`FakeClock` 让线程版测试精确可控，每读取一次递增一格的步进时钟让 `asyncio` 版的随机测试同样精确，而 `checkpoint` 钩子把线程精准停在竞态发生的临界点。所有可能阻塞或挂起的测试均加了超时限制，确保出错时快速失败而非卡死。
 
-下表每一行都是一个针对公开接口的测试，修复前后各运行一次。
+<details>
+<summary>English Original</summary>
 
-| 测试 | 原样给出的类 | 指向 |
+Two conventions are worth confirming before touching anything: a job whose function raises is final, with
+status `FAILED` and the exception kept, rather than retried; and jobs with equal `run_at` start in submission
+order. The tests below never wait on real time or hope for an interleaving. `FakeClock` makes the threaded
+tests exact, a clock that ticks once per reading does the same for the `asyncio` randomized test, and
+`checkpoint` holds threads at the one instant where the race lives. A test that can sleep or hang runs under a
+timeout, so a failing test fails instead of freezing.
+
+</details>
+
+### Part 1 —— 三个 bug
+
+下表每一行对应一个针对公开接口的测试，修复前后各运行一次：
+
+| 测试 | 原始代码表现 | 对应根因 |
 | --- | --- | --- |
-| 时刻 1 有一个抛出 `ValueError` 的任务，时刻 2 有一个正常的任务；把时钟推进到 2，再 join 这些线程 | 失败的任务仍是 `PENDING`，`error` 没有设置，它的线程打印了 traceback | bug 1，没有异常处理 |
-| 提交两个 `run_at` 相同的任务 | 第二次 `submit` 抛出 `TypeError` | bug 2，堆里的元素 |
-| 一个已到期的任务和一个未到期的任务；两个线程在 `run_due` 里停在“是否到期”和“取出”之间 | 两个任务都运行了，包括未到期的那个 | bug 3，没有锁 |
+| 时刻 1 有一个抛出 `ValueError` 的任务，时刻 2 有一个正常任务；将时钟推进到 2 并等待线程结束 | 失败任务仍停留在 `PENDING` 且 `error` 未设置，其线程向 stderr 打印了 traceback | Bug 1：缺少异常处理 |
+| 提交两个 `run_at` 相同的任务 | 第二次 `submit` 抛出 `TypeError` | Bug 2：堆元素元组可比性问题 |
+| 一个已到期任务和一个未到期任务；两个线程在 `run_due` 中停在“检查到期”与“弹出堆顶”之间 | 两个任务全部执行，包括未到期的未来任务 | Bug 3：缺少互斥锁 |
 
-**Bug 1：`_run` 假定函数一定会正常返回。** `job.func(...)` 抛出异常时，异常会让 `_run` 直接退出，所以 `job.status = Status.COMPLETED` 这一行不会执行，也没有别的地方记录结果。线程随之结束，它的 traceback 交给 `threading.excepthook`，由后者打印出来。这样一来，这个 `PENDING` 和“还没到期”就无法区分了。修复方法是在调用外面捕获 `Exception`，把它保存下来，并设置最终状态。其他任务不受影响，因为每个任务都有自己的线程。
+**Bug 1：`_run` 假定任务函数一定会正常返回。** 当 `job.func(...)` 抛出异常时，异常直接中止 `_run` 的执行，`job.status = Status.COMPLETED` 永远不会运行，也没有任何代码记录失败状态；线程异常退出后，traceback 被交给 `threading.excepthook` 打印到 stderr。于是该任务的 `PENDING` 状态与“尚未到期”完全无法区分。修复方法是用 `try / except Exception` 包裹调用，记录 `job.error` 并设置终态 `FAILED`（其余任务因各自运行在独立线程中而不受影响）。
 
 ```py
 try:
@@ -204,13 +272,17 @@ else:
     job.status = Status.COMPLETED
 ```
 
-**Bug 2：堆里的元素是 `(run_at, job)`。** `heapq` 用 `<` 给元素排序，而元组是逐个元素比较的：只有第一个元素相等时，Python 才会比较第二个。`Job` 没有定义任何顺序，所以两个 `run_at` 相同的任务会在 `heappush`（或之后的 `heappop`）里抛出 `TypeError`。这个 bug 要等两个任务的时刻相同才会暴露；而时间取整到分钟之后，这种情况很常见。给 `Job` 加上 `__lt__` 可以避免崩溃，但时刻相同的任务谁先谁后就要碰运气了，因为堆不是稳定的。把单调递增的提交序号放在元组的第二位，每个元素就互不相同，比较永远进行不到 `Job`，时刻相同的任务也按先进先出排序。
+**Bug 2：堆元素是 `(run_at, job)`。** `heapq` 使用 `<` 比较堆元素，而 Python 元组按位依次比较：只有第一位 `run_at` 相等时才会去比较第二位。由于 `Job` 未定义大小比较，两个 `run_at` 相同的任务在 `heappush`（或后续 `heappop`）时会抛出 `TypeError`。只要任务时间按分钟等粒度对齐，这个平时隐藏的 bug 就会立刻暴露。
+
+仅给 `Job` 实现 `__lt__` 虽能避免崩溃，却无法保证同 `run_at` 任务的顺序（堆排序本身不稳定）。在元组第二位加入单调递增的提交序号 `seq` 后，所有元素都严格互异，比较永远不会落到 `Job` 对象上，同时也天然保证了同到期时间任务的先进先出（FIFO）顺序。
 
 ```py
 heapq.heappush(self._heap, (job.run_at, next(self._seq), job))   # warning: seq is unique, so the Job is never compared
 ```
 
-**Bug 3：查看堆顶和取出是两步。** 循环先判断 `self._heap[0][0] <= now`，几行之后才调用 `heappop`。在这两步之间，别的线程可能取走同一个任务。假设有一个已到期的任务 A 和一个未到期的任务 B，两个线程都看到堆顶是 A。一个线程弹出了 A；另一个线程已经判定“堆顶到期”，于是弹出当前的堆顶，也就是 B，把它提前启动了。没有 `checkpoint` 钩子时，这种交错要靠运气才会出现；有了它，测试就能强制制造这种交错。修复方法是用一把锁包住整个“查看并弹出”的循环。`submit` 也要获取同一把锁，因为 `heappush` 会修改循环正在读取的列表。线程在释放锁之后才启动，因为任务的函数本身也可能调用 `submit`。
+**Bug 3：检查堆顶（peek）与弹出（pop）分为两步。** 循环先判断 `self._heap[0][0] <= now`，几行之后才调用 `heappop`，中间存在明显的检查-使用（TOCTOU）竞态窗口：假设堆里有一个已到期任务 A 和一个未到期任务 B，两个线程同时看到堆顶 A 到期；第一个线程弹出 A 后，第二个线程基于过时的判断继续执行 `heappop`，把此时升到堆顶的未来任务 B 弹出并提前执行。
+
+没有 `checkpoint` 钩子时这种交错靠运气触发，有了它测试就能确定性地复现。修复方法是用同一把互斥锁保护整个“查看并弹出”循环以及 `submit`（`heappush` 会修改循环正在读取的底层列表）；同时在释放锁**之后**再启动工作线程，避免任务函数内部递归调用 `submit` 时造成死锁。
 
 ```py
 with self._lock:                       # warning: peek and pop are one step, or two callers share one peek
@@ -220,29 +292,68 @@ with self._lock:                       # warning: peek and pop are one step, or 
         _, _, job = heapq.heappop(self._heap)
 ```
 
-### 第二部分：三个 bug
+<details>
+<summary>English Original</summary>
 
-| 测试 | 原样给出的类 | 指向 |
+Each row is a test against the public interface, run before and after the fix.
+
+| Test | The class as given | Points to |
 | --- | --- | --- |
-| 一个已到期的任务；调用 `run()`，然后等 50 ms | 任务一直是 `PENDING`，并出现 `RuntimeWarning: coroutine ... was never awaited` | bug 1，从未调度 |
-| 把 `time.sleep` 换成一个记录器；一个 5 ms 后到期的任务 | 记录器收到了调用 | bug 2，阻塞式 sleep |
-| 一个耗时 30 ms 的任务；在 `run()` 返回的那一刻读它的状态 | `PENDING` | bug 3，没有地方等待运行中的任务 |
+| a job raising `ValueError` at time 1, a healthy job at time 2; advance to 2 and join the threads | the failing job is still `PENDING` with `error` unset, and its thread printed a traceback | bug 1, no exception handling |
+| submit two jobs with the same `run_at` | the second `submit` raises `TypeError` | bug 2, heap entries |
+| one job due and one not due; two threads in `run_due` held between "is it due" and "remove it" | both jobs run, the future one included | bug 3, no lock |
 
-前两个测试特意写成不受第三个 bug 影响：第一个测试在 `run()` 返回之后再等一会儿，第二个测试只统计调用次数。验证代码一次修复一个 bug，表明每个测试都恰好在自己对应的 bug 修好时变绿。
+**Bug 1: `_run` assumes the function returns.** When `job.func(...)` raises, the exception unwinds `_run`,
+so the line `job.status = Status.COMPLETED` never executes and nothing else records the outcome. The thread
+ends with its traceback sent to `threading.excepthook`, which prints it. The `PENDING` status is then
+indistinguishable from "not due yet". The fix catches `Exception` around the call, stores it, and sets the
+terminal status. The other jobs are unaffected, since each job has its own thread.
 
-**Bug 1：`self._execute(job)` 只是构造了一个协程。** 调用 `async def` 函数时，函数体一行也不会执行，调用只返回一个协程对象；要等有代码 await 它，或者把它包装成 task，函数体才会运行。单独一条调用语句会把这个对象直接丢掉，CPython 随后警告它“从未被 await”。派发时必须把协程变成 task，事件循环才会运行它。
+**Bug 2: heap entries are `(run_at, job)`.** `heapq` orders entries with `<`, and tuples compare element by
+element: only when the first elements are equal does Python compare the second ones, and `Job` defines no
+ordering, so two jobs with the same `run_at` raise `TypeError` in `heappush` (or later in `heappop`). The bug
+hides until two jobs share a time, which is common once times are rounded to the minute. Giving `Job` an
+`__lt__` would stop the crash but leave the order of ties to chance, because a heap is not stable. A
+monotonically increasing submission number as the second element makes every entry distinct, never reaches
+the `Job`, and orders ties first-in first-out.
+
+**Bug 3: peeking and removing are two steps.** The loop tests `self._heap[0][0] <= now` and, a few lines
+later, calls `heappop`. Between the two, another thread can take the same job. With one due job A and one
+future job B, two threads both see A at the top; one pops A, and the other, having decided "the top is due",
+pops whatever is on top now, which is B, and starts it early. Without the `checkpoint` hook this would
+need luck to happen, with it the interleaving is forced. One lock around the whole peek-and-pop loop fixes it,
+and `submit` takes the same lock because `heappush` modifies the list that the loop is reading. The threads
+are started after the lock is released, since a job's function may itself call `submit`.
+
+</details>
+
+### Part 2 —— 三个 bug
+
+| 测试 | 原始代码表现 | 对应根因 |
+| --- | --- | --- |
+| 一个已到期任务；调用 `run()` 后等待 50 ms | 任务一直停留在 `PENDING`，并触发 `RuntimeWarning: coroutine ... was never awaited` | Bug 1：协程未被调度 |
+| 将 `time.sleep` 替换为记录器；一个 5 ms 后到期的任务 | 记录器捕获到了 `time.sleep` 调用 | Bug 2：阻塞式睡眠 |
+| 一个耗时 30 ms 的任务；在 `run()` 返回瞬间读取其状态 | 状态仍为 `PENDING` | Bug 3：未等待运行中的任务 |
+
+前两个测试特意设计为不受 Bug 3 干扰：第一个在 `run()` 返回后再等待 50 ms，第二个只统计 `time.sleep` 的调用次数。验证代码逐一修复这三个 bug，展示每个测试恰好在对应 bug 修复时转绿。
+
+**Bug 1：`self._execute(job)` 只构造了协程对象，并未调度执行。** 调用 `async def` 函数时函数体不会执行任何一行，仅返回一个协程对象；只有被 `await` 或包装为 task 时才会真正运行。裸写一条调用语句会立刻丢弃该协程对象，CPython 随即发出“was never awaited”警告。派发时必须用 `asyncio.create_task` 将其转为 task 交给事件循环调度。
 
 ```py
 task = asyncio.create_task(self._execute(job))   # warning: calling a coroutine function only builds it
 ```
 
-**Bug 2：协程里的 `time.sleep`。** 事件循环只在一个线程上运行。`time.sleep(poll)` 阻塞的正是这个线程，所以它睡眠期间，其他 task 都无法推进：已派发的 task 不会开始，正在运行的任务也不能从自己的 `await` 处继续。修好 bug 1 之后，症状变成任务启动得晚，而且跟着 `poll` 的节奏一起卡顿。换成 `await asyncio.sleep(poll)` 之后，挂起的只有 `run()` 本身，控制权交还给事件循环。测试不需要测量时间就能发现这个 bug：它记录每一次对 `time.sleep` 的调用，而正确的调度器一次也不会调用。
+**Bug 2：在协程中使用阻塞的 `time.sleep`。** 事件循环运行在单线程上，`time.sleep(poll)` 会直接阻塞整个线程，睡眠期间所有其他 task 都无法推进——新派发的 task 无法启动，运行中的任务也无法从自身的 `await` 恢复。修好 Bug 1 后，症状表现为任务启动延迟、整体以 `poll` 为步长卡顿。改用 `await asyncio.sleep(poll)` 仅挂起 `run()` 本身并将控制权交还事件循环。该测试无需依赖耗时测量，直接通过拦截并计数 `time.sleep` 调用来检测问题——正确的调度器调用次数必须为 0。
 
 ```py
 await asyncio.sleep(self.poll)         # warning: time.sleep would freeze every task on the loop
 ```
 
-**Bug 3：`run()` 不再关注自己的 task。** 最后一个任务一派发，循环 `while self._heap` 就结束了，而这个任务才刚刚开始。于是任务还在运行，`run()` 就返回了，调用方的 `asyncio.run` 会取消剩下的所有 task。这些 task 也没有保存在任何地方：事件循环对 task 只保留弱引用，没有其他引用的 task 可能在运行完之前就被垃圾回收。`create_task` 的文档也要求保留强引用。修复方法是把每个 task 存进一个集合，直到它完成；只要堆或集合不为空，就继续循环。用循环而不是在最后一次派发后调用一次 `gather`，还能处理运行中的任务又提交新任务的情况。
+**Bug 3：`run()` 派发后不再跟踪运行中的 task。** 这里存在两重隐患：
+- 最后一个任务刚一派发，`while self._heap` 就会立刻结束，`run()` 在任务仍在执行时提前返回，随后调用方的 `asyncio.run` 会直接取消所有未完成的 task。
+- 派发出的 task 没有被保存在任何地方；事件循环对 task 只保留弱引用（weak reference），缺乏强引用的 task 可能在完成前被垃圾回收（`create_task` 官方文档明确要求调用方持有强引用）。
+
+修复方法是把每个 task 存入集合 `self._tasks` 并注册完成回调 `self._tasks.discard`，同时将循环条件改为 `while self._heap or self._tasks`。相比在循环结束后仅调用一次 `asyncio.gather`，保持循环还能自然支持运行中的任务继续调用 `submit` 提交后续任务。
 
 ```py
 while self._heap or self._tasks:       # warning: running jobs count as work; they may submit more
@@ -251,14 +362,65 @@ while self._heap or self._tasks:       # warning: running jobs count as work; th
     task.add_done_callback(self._tasks.discard)
 ```
 
+<details>
+<summary>English Original</summary>
+
+| Test | The class as given | Points to |
+| --- | --- | --- |
+| one due job; call `run()`, then wait 50 ms | the job stays `PENDING`; a `RuntimeWarning: coroutine ... was never awaited` is raised | bug 1, never scheduled |
+| replace `time.sleep` with a recorder; one job due in 5 ms | the recorder is called | bug 2, blocking sleep |
+| one job that takes 30 ms; read its status the moment `run()` returns | `PENDING` | bug 3, nothing waits for running jobs |
+
+The first two tests are written so that they do not depend on the third bug: the first waits after `run()`
+returns, the second only counts calls. The checks repair the bugs one at a time and show each test turning
+green exactly when its own bug is gone.
+
+**Bug 1: `self._execute(job)` only builds a coroutine.** Calling an `async def` function runs none of its
+body; it returns a coroutine object, and the body runs only when something awaits it or wraps it in a task. A
+bare call statement discards the object, and CPython then warns that it "was never awaited". The dispatch
+has to turn the coroutine into a task, which is what makes the event loop run it.
+
+**Bug 2: `time.sleep` in a coroutine.** The event loop runs on one thread. `time.sleep(poll)` blocks that
+thread, so no other task makes progress while it sleeps: dispatched tasks do not start, running jobs do not
+resume from their own `await`. With bug 1 repaired, the symptom becomes jobs that start late and stall in
+lockstep with `poll`. The replacement `await asyncio.sleep(poll)` suspends only `run()` and hands control back
+to the loop. The test detects the bug without measuring time: it records every call to `time.sleep`, and a
+correct scheduler makes none.
+
+**Bug 3: `run()` stops looking at its tasks.** The loop `while self._heap` ends the moment the last job is
+dispatched, although that job has only just started. `run()` then returns while jobs are running, and the
+caller's `asyncio.run` cancels whatever is left. The tasks are also held nowhere: the event loop keeps only
+weak references to tasks, so a task that nothing else references can be garbage-collected before it finishes,
+and the documentation of `create_task` asks for a strong reference. The fix keeps every task in a set until it
+is done, and loops while the heap or the set is non-empty. Looping, rather than one `gather` after the last
+dispatch, also covers a running job that submits another job.
+
+</details>
+
 ### 追问
 
-- 没有任务到期时，轮询也会白白醒来。改为在 `threading.Condition`（或 `asyncio` 的 event）上一直等到最早的 `run_at`，既能去掉空转的唤醒，也能去掉最多 `poll` 秒的延迟。
-- 每个任务一个线程，线程数没有上限；`ThreadPoolExecutor` 可以限制并发数。在 `asyncio` 版里，任务的函数如果会阻塞，应该放进 `loop.run_in_executor` 执行。
-- 计算延迟应该用 `time.monotonic`。校正系统时间时，`time.time` 或 `datetime.now` 会跳变，导致任务提前或推迟触发。
-- 在堆里取消一个任务是 `O(n)`；只把它标记为已取消，等弹出时再跳过，则是 `O(1)`。
-- `asyncio.TaskGroup`（Python 3.11）提供结构化的等待。但某个 task 抛出异常时，它会取消同组的其他 task，所以 `_execute` 里的 `except Exception` 仍要保留。
-- 带退避的重试，以及把堆持久化，让等待中的任务在重启后依然保留。
+- **消除轮询空转**：固定间隔轮询在没有任务到期时也会白白唤醒，且带来最高 `poll` 秒的触发延迟；改用 `threading.Condition`（或 `asyncio.Event`）精准等待至堆顶最早的 `run_at`，可同时消除空转唤醒与轮询延迟。
+- **并发上限与阻塞函数隔离**：每任务开一个线程会导致线程数无界膨胀，可用 `ThreadPoolExecutor` 限制并发度；在 `asyncio` 版本中，若任务函数含阻塞操作，应通过 `loop.run_in_executor` 移出事件循环线程。
+- **单调时钟**：计算相对延迟应优先使用 `time.monotonic`；系统校时（NTP 同步）会导致 `time.time` 或 `datetime.now` 发生回拨或跳变，使任务提前或延迟触发。
+- **惰性取消（lazy cancellation）**：直接从堆中删除指定任务需要 `O(n)`；仅标记任务为已取消并在弹出堆顶时跳过，可将取消降为 `O(1)`。
+- **结构化并发**：Python 3.11 的 `asyncio.TaskGroup` 提供结构化等待，但组内任一 task 抛异常会连带取消同组其余 task，因此 `_execute` 中的 `except Exception` 仍须保留。
+- **可靠性增强**：为失败任务增加带退避（backoff）的重试策略，以及对堆中待执行任务做持久化以支持进程重启恢复。
+
+<details>
+<summary>English Original</summary>
+
+- Polling wakes up when nothing is due; a `threading.Condition` (or an `asyncio` event) waited on until the
+  earliest `run_at` removes both the idle wake-ups and the up-to-`poll` lateness.
+- A thread per job is unbounded; a `ThreadPoolExecutor` caps concurrency, and a job's blocking function inside
+  the `asyncio` version belongs in `loop.run_in_executor`.
+- `time.monotonic` is the right clock for delays; `time.time` or `datetime.now` jumps when the system clock is
+  corrected, which fires jobs early or late.
+- Cancelling a job is `O(n)` on a heap; marking it cancelled and skipping it when it is popped is `O(1)`.
+- `asyncio.TaskGroup` (Python 3.11) gives structured waiting, but it cancels the siblings of a task that
+  raises, so the `except Exception` in `_execute` stays.
+- Retries with backoff, and persisting the heap so that pending jobs survive a restart.
+
+</details>
 
 <details>
 <summary>原样给出的类的运行结果、修复后的完整文件与验证代码（可运行）</summary>

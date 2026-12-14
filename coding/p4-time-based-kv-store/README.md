@@ -245,11 +245,10 @@ assert tm.get("probe-1", 140.0) == 70.0
 
 ### Part 2
 
-`set`/`get` reach for the clock exactly when `timestamp` is `None`; an
-explicit `timestamp` of `0` or `0.0` is a real value, not "missing", which is why the check is `is None`
-and not a falsiness check. From here on, each part *subclasses* the previous one under the same name
-`TimeMap`, overriding only what changes and delegating to `super()` for the rest, so Part 1's `bisect`
-logic is written once and reused, not repeated.
+`set`/`get` reach for the clock exactly when `timestamp` is `None`; an explicit `timestamp` of `0` or
+`0.0` is a real value, not "missing", which is why the check is `is None` and not a falsiness check. We
+evolve `TimeMap` in place: add an optional `clock` (defaulting to `RealClock`) to `__init__`, and resolve
+`timestamp is None` at the top of `set` and `get`, keeping Part 1's `bisect` logic intact.
 
 ```python
 import time
@@ -260,35 +259,54 @@ class RealClock:
         return time.time()
 
 
-class TimeMap(TimeMap):
+class TimeMap:
     def __init__(self, clock: Any = None) -> None:
-        super().__init__()
+        self._timestamps: dict[str, list[float]] = {}
+        self._values: dict[str, list[Any]] = {}
         self._clock = clock if clock is not None else RealClock()
 
     def set(self, key: str, value: Any, timestamp: float | None = None) -> None:
         # warning: "is None", not a falsiness check, a timestamp of 0 is a real value
-        super().set(key, value, self._clock.now() if timestamp is None else timestamp)
+        if timestamp is None:
+            timestamp = self._clock.now()
+        timestamps = self._timestamps.setdefault(key, [])
+        values = self._values.setdefault(key, [])
+        pos = bisect.bisect_left(timestamps, timestamp)  # where timestamp belongs, also for a late arrival
+        if pos < len(timestamps) and timestamps[pos] == timestamp:
+            values[pos] = value  # warning: same timestamp as an existing entry, the later call wins
+            return
+        timestamps.insert(pos, timestamp)
+        values.insert(pos, value)
 
     def get(self, key: str, timestamp: float | None = None) -> Any | None:
-        return super().get(key, self._clock.now() if timestamp is None else timestamp)
+        if timestamp is None:
+            timestamp = self._clock.now()
+        timestamps = self._timestamps.get(key)
+        if not timestamps:
+            return None
+        pos = bisect.bisect_right(timestamps, timestamp)  # warning: not bisect_left, an exact match still counts
+        if pos == 0:
+            return None
+        return self._values[key][pos - 1]
 ```
 
 ```python
 clock = ManualClock(start=1000.0)
-tm = TimeMap(clock=clock)
-tm.set("probe-1", 68.0)
+tm2 = TimeMap(clock=clock)
+tm2.set("probe-1", 68.0)
 clock.advance(40.0)
-tm.set("probe-1", 71.5)
-assert tm.get("probe-1") == 71.5
-assert tm.get("probe-1", 1000.0) == 68.0
+tm2.set("probe-1", 71.5)
+assert tm2.get("probe-1") == 71.5
+assert tm2.get("probe-1", 1000.0) == 68.0
 ```
 
 ### Part 3
 
 Once every recorded timestamp for a key is guaranteed larger than the one before it, `set` no longer needs
 `bisect_left` plus `list.insert` — the new entry is always the last one, so a plain `append` is enough,
-turning the per-call cost from $O(n)$ into $O(1)$ amortized. `get` needs no change: the inherited one still
-works, because the two lists stay sorted.
+turning the per-call cost from $O(n)$ into $O(1)$ amortized. `get` stays unchanged, because the two lists
+remain sorted; we evolve `TimeMap` in place by adding `self._last` and replacing `bisect_left` + `insert`
+in `set` with the `last + 1` nudge and `append`.
 
 Rejecting a non-increasing timestamp with an exception instead would keep every recorded timestamp a
 genuine clock reading, but leave the retry-or-drop decision to the caller. The `last(key) + 1` rule never
@@ -299,10 +317,12 @@ further ahead of the clock instead of catching up, and a `get` that omits `times
 (integer nanoseconds from `time.time_ns()`) makes each nudge negligible, so the clock does catch up.
 
 ```python
-class TimeMap(TimeMap):
+class TimeMap:
     def __init__(self, clock: Any = None) -> None:
-        super().__init__(clock)
+        self._timestamps: dict[str, list[float]] = {}
+        self._values: dict[str, list[Any]] = {}
         self._last: dict[str, float] = {}  # key -> last recorded timestamp
+        self._clock = clock if clock is not None else RealClock()
 
     def set(self, key: str, value: Any, timestamp: float | None = None) -> float:
         # we nudge every timestamp past the last one, so the new entry is always the last: append, O(1)
@@ -316,6 +336,17 @@ class TimeMap(TimeMap):
         self._values.setdefault(key, []).append(value)
         self._last[key] = timestamp
         return timestamp
+
+    def get(self, key: str, timestamp: float | None = None) -> Any | None:
+        if timestamp is None:
+            timestamp = self._clock.now()
+        timestamps = self._timestamps.get(key)
+        if not timestamps:
+            return None
+        pos = bisect.bisect_right(timestamps, timestamp)  # warning: not bisect_left, an exact match still counts
+        if pos == 0:
+            return None
+        return self._values[key][pos - 1]
 ```
 
 ```python
@@ -338,7 +369,7 @@ CPython's GIL never interrupts a single bytecode, but it can switch threads betw
 "read `last`, then write it back" leaves exactly such a gap: two threads that both read `last(key)` as
 100.0, each with a clock reading of 100.0, both record 101.0.
 
-Both locking strategies subclass Part 3's `TimeMap` again and only wrap `super().set` and `super().get` in
+Both locking strategies subclass Part 3's `TimeMap` and only wrap `super().set` and `super().get` in
 a lock, so what is protected is the sequence already written in Part 3, and `clock.now()` is read inside
 the lock too. Read before waiting for the lock, a call that read the clock first could reach the lock
 second, and would then be nudged to `last(key) + 1` although the clock never moved back. The simpler
@@ -497,7 +528,7 @@ def cross_check(cls, nudge, seed, n_ops=200):
     return counts
 
 
-classes = {"Part 2": (TimeMap.__bases__[0], False),       # the class Part 3's TimeMap subclasses
+classes = {"Part 2": (type(tm2), False),                  # Part 2's TimeMap, from the example above
            "Part 3": (TimeMap, True), "per-key lock": (ThreadSafeTimeMap, True), "global lock": (GlobalLockTimeMap, True)}
 for name, (cls, nudge) in classes.items():
     totals = sum((cross_check(cls, nudge, seed) for seed in range(300)), Counter())
@@ -506,7 +537,7 @@ for name, (cls, nudge) in classes.items():
 ```
 
 A thread switch forced into every read-modify-write gap, instead of waiting for the scheduler to land in
-one: `time.sleep(0)` releases the GIL, so after `YieldingDict.get` or `setdefault` has read, another thread
+one: `time.sleep(1e-4)` releases the GIL, so after `YieldingDict.get` or `setdefault` has read, another thread
 runs before the caller uses what it read. Part 3's `TimeMap`, and a per-key-lock variant whose lock
 registry is not guarded, break a guarantee in almost every trial (a repeated timestamp, or a `get` that
 finds a timestamp whose value is not appended yet and raises `IndexError`); the two locked classes never do.
@@ -518,12 +549,12 @@ import sys
 class YieldingDict(dict):
     def get(self, key, default=None):
         found = super().get(key, default)
-        time.sleep(0)   # releases the GIL: another thread runs before the caller acts on `found`
+        time.sleep(1e-4)   # releases the GIL: another thread runs before the caller acts on `found`
         return found
 
     def setdefault(self, key, default=None):
         found = super().setdefault(key, default)
-        time.sleep(0)
+        time.sleep(1e-4)
         return found
 
 

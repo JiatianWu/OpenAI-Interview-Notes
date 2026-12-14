@@ -32,6 +32,26 @@ P_2 = P_1 W_2 = \begin{pmatrix} 5 & 1 \\ 3 & 1 \end{pmatrix}
 
 用 PyTorch 完成下面四个部分。
 
+<details>
+<summary>English Original</summary>
+
+`W` is a floating-point tensor of shape `(N, D, D)` with $N \ge 1$. It holds $N$ square matrices
+$W_0, W_1, \dots, W_{N-1}$ of size $D \times D$, where `W[i]` is $W_i$. The $i$-th *prefix product* is
+the product of the first $i + 1$ matrices, taken from left to right:
+
+$$P_i = W_0 W_1 \cdots W_i, \qquad i = 0, 1, \dots, N-1,$$
+
+so $P_0 = W_0$ and $P_i = P_{i-1} W_i$ for $i \ge 1$. The output is a tensor `P` of shape `(N, D, D)`
+with `P[i]` equal to $P_i$. All $N$ prefix products are returned. For example, with $N = 3$ and $D = 2$:
+
+$`\displaystyle W_0 = \begin{pmatrix} 1 & 1 \\ 0 & 1 \end{pmatrix},\qquad W_1 = \begin{pmatrix} 2 & 0 \\ 0 & 1 \end{pmatrix},\qquad W_2 = \begin{pmatrix} 1 & 0 \\ 3 & 1 \end{pmatrix}`$
+
+$`\displaystyle P_0 = W_0 = \begin{pmatrix} 1 & 1 \\ 0 & 1 \end{pmatrix},\qquad P_1 = P_0 W_1 = \begin{pmatrix} 2 & 1 \\ 0 & 1 \end{pmatrix},\qquad P_2 = P_1 W_2 = \begin{pmatrix} 5 & 1 \\ 3 & 1 \end{pmatrix}`$
+
+Implement the following four parts in PyTorch.
+
+</details>
+
 ### Part 1 —— 用下标赋值实现前向传播
 
 **(a)** 实现 `prefix_products_inplace(W)`，返回上面定义的 `P`。用 `P = torch.empty_like(W)` 分配输出，再在 `for` 循环里用 `P[i] = P[i - 1] @ W[i]` 填充它。下标赋值会直接改写已有张量 `P` 的内存。这类操作称为*原地*（in-place）操作。
@@ -41,7 +61,7 @@ def prefix_products_inplace(W: torch.Tensor) -> torch.Tensor:
     """W: float tensor of shape (N, D, D). Returns P of shape (N, D, D) with P[i] = W[0] @ ... @ W[i]."""
 ```
 
-**(b)** 对用 `requires_grad=True` 创建的张量，PyTorch 的自动微分引擎 *autograd* 会记录作用在它上面的运算。对标量 `loss` 调用 `loss.backward()` 时，autograd 沿着记录下来的运算反向应用链式法则，并把 `loss` 对 `W` 的梯度存进 `W.grad`。在 autograd 下，(a) 中的函数会失败：
+**(b)** 对于通过 `requires_grad=True` 创建的张量，PyTorch 的自动微分引擎 *autograd* 会记录作用在它上面的运算。对标量 `loss` 调用 `loss.backward()` 时，autograd 沿着记录下来的运算反向应用链式法则，并把 `loss` 对 `W` 的梯度存进 `W.grad`。在 autograd 下，(a) 中的函数会失败：
 
 ```py
 W = torch.randn(4, 3, 3, requires_grad=True)
@@ -53,9 +73,33 @@ loss.backward()
 
 解释 PyTorch 为什么报这个错。
 
+<details>
+<summary>English Original</summary>
+
+**(a)** Implement `prefix_products_inplace(W)`. Allocate the output with `P = torch.empty_like(W)` and
+fill it in a `for` loop with `P[i] = P[i - 1] @ W[i]`. Indexed assignment overwrites the memory of the
+existing tensor `P`. Operations of this kind are called *in-place* operations.
+
+**(b)** PyTorch's automatic differentiation engine, *autograd*, records the operations applied to a
+tensor created with `requires_grad=True`. When `loss.backward()` is called on a scalar `loss`, it
+applies the chain rule backwards through the recorded operations and stores the gradient of `loss`
+with respect to `W` in `W.grad`. Under autograd, the function from (a) fails.
+
+Explain why PyTorch raises this error.
+
+</details>
+
 ### Part 2 —— autograd 能够求导的前向传播
 
 把函数改写成不含任何原地操作的 `prefix_products(W)`，让 Part 1(b) 的代码能正常运行，并且 `W.grad` 里得到正确的梯度。
+
+<details>
+<summary>English Original</summary>
+
+Rewrite the function as `prefix_products(W)` without any in-place operation, so that the code of
+Part 1(b) runs and `W.grad` holds the correct gradient.
+
+</details>
 
 ### Part 3 —— 手写反向传播
 
@@ -70,6 +114,22 @@ def prefix_products_backward(W: torch.Tensor, P: torch.Tensor, G: torch.Tensor) 
 ```
 
 验证结果可以用两种方法：一是和 autograd 对 Part 2 的函数算出的 `W.grad` 比较；二是和中心有限差分 $\bigl(L(W + \varepsilon E) - L(W - \varepsilon E)\bigr) / 2\varepsilon$ 比较，其中 $E$ 只在一个位置上为 1，其余位置为 0。
+
+<details>
+<summary>English Original</summary>
+
+Let $L$ be a scalar loss that depends on all the $P_i$. The *upstream gradient* $G_i = \partial L / \partial P_i$
+is given. It has the same shape as $P_i$, and its entry $(a, b)$ is $`\partial L / \partial (P_i)_{ab}`$.
+Without using autograd, derive a formula for $\partial L / \partial W_i$ and implement it.
+
+Besides `W`, `P`, `G` and the returned tensor, the function may hold only a constant number of
+$D \times D$ matrices at any time: its working memory is $O(D^2)$ for every $N$.
+
+Verify the result against the `W.grad` that autograd computes for the function of Part 2, or against
+central finite differences $\bigl(L(W + \varepsilon E) - L(W - \varepsilon E)\bigr) / 2\varepsilon$, where
+$E$ is 1 in a single entry and 0 elsewhere.
+
+</details>
 
 ### Part 4 —— Hillis–Steele 并行扫描
 
@@ -91,12 +151,50 @@ x_i \leftarrow x_{i-s}\, x_i ,
 
 **(b)** 推导并实现这个扫描的反向传播：给定 `G`，在 $\lceil \log_2 N \rceil$ 轮内返回 $\partial L / \partial W$。
 
+<details>
+<summary>English Original</summary>
+
+The loop of Parts 1–3 performs $N - 1$ products one after another, because step $i$ needs the result of
+step $i - 1$. Matrix multiplication is associative, so the same prefix products can be computed in
+$\lceil \log_2 N \rceil$ rounds with the Hillis–Steele scan. Start from $x_i = W_i$. Round
+$k = 0, 1, 2, \dots$ uses the stride $s = 2^k$ and is executed while $s < N$. In one round, simultaneously
+for every $i \ge s$,
+
+$$x_i \leftarrow x\_{i-s}\\, x_i ,$$
+
+where the right-hand side uses the values from before the round, and the entries with $i < s$ stay
+unchanged. After the last round $x_i = P_i$. The products inside one round do not depend on each other
+and can run in parallel. For $N = 4$:
+
+| | $x_0$ | $x_1$ | $x_2$ | $x_3$ |
+| --- | --- | --- | --- | --- |
+| start | $W_0$ | $W_1$ | $W_2$ | $W_3$ |
+| after $s = 1$ | $W_0$ | $W_0 W_1$ | $W_1 W_2$ | $W_2 W_3$ |
+| after $s = 2$ | $W_0$ | $W_0 W_1$ | $W_0 W_1 W_2$ | $W_0 W_1 W_2 W_3$ |
+
+**(a)** Implement `scan_forward(W)`, which returns the same `P` as Part 2. Each round must be a single
+batched matrix multiplication, with no Python loop over $i$.
+
+**(b)** Derive and implement the backward pass of this scan: given `G`, return $\partial L / \partial W$
+in $\lceil \log_2 N \rceil$ rounds.
+
+</details>
+
 ## 参考解答
 
 <details>
 <summary>展开参考解答</summary>
 
 动手写代码前，先和面试官确认两件事。第一，“原地”是指填充一个输出张量（下文按这种理解），还是直接覆盖 `W` 本身。第二，乘积是否从左往右算。如果顺序相反，下面所有的转置都要换到另一边。
+
+<details>
+<summary>English Original</summary>
+
+Two things to confirm with the interviewer before coding: whether "in place" means filling an output
+tensor (assumed here) or overwriting `W` itself, and whether the products run left to right. The
+opposite order moves every transpose below to the other side.
+
+</details>
 
 ### Part 1
 
@@ -117,6 +215,24 @@ def prefix_products_inplace(W: torch.Tensor) -> torch.Tensor:
 乘法 `A @ B` 的反向传播需要 `A` 和 `B` 的值，所以 autograd 会保留对它们的引用，这些引用称为*保存的张量*（saved tensors）。保存的是引用，不是拷贝。`P[i - 1]` 是一个*视图*（view），也就是与 `P` 共享内存的张量。每个张量都有一个*版本计数器*（version counter），每次原地写入都会让它加一；视图和它所属的张量共用同一个计数器。`backward()` 读取保存的张量时，会把当前的计数器值和保存时的值比较。`P[i - 1]` 保存之后，赋值 `P[i] = ...` 又让 `P` 的计数器加了一，所以比较失败，autograd 抛出这个错误。
 
 这个检查以张量为单位，而不是以元素为单位。在这个循环里，保存过的那些行后来从没被覆盖，所以梯度其实本来是对的；但 autograd 无法知道这一点，它宁可报错，也不冒险悄悄返回错误的梯度。如果循环覆盖的是 `W[i]` 本身，反向传播需要的旧 $W_i$ 就真的丢了。
+
+<details>
+<summary>English Original</summary>
+
+The backward pass of a product `A @ B` needs the values of `A` and `B`, so autograd keeps references
+to them, called *saved tensors*. They are references, not copies. `P[i - 1]` is a *view*: a tensor that
+shares its memory with `P`. Every tensor has a *version counter* that is incremented by each in-place
+write, and a view shares the counter of the tensor it views. When `backward()` reads a saved tensor, it
+compares the current counter with the value at the time of saving. The assignment `P[i] = ...` has
+incremented the counter of `P` after `P[i - 1]` was saved, so the comparison fails and autograd raises
+the error.
+
+The check works per tensor, not per entry. In this loop the rows that were saved are never overwritten,
+so the gradient would in fact have been correct, but autograd cannot know that and refuses rather than
+risk returning a wrong gradient silently. If the loop overwrote `W[i]` itself, the old $W_i$ that the
+backward pass needs would really be lost.
+
+</details>
 
 ### Part 2
 
@@ -143,7 +259,7 @@ $W_i$ 只用到一次，是 $P_i = P_{i-1} W_i$ 的右因子，因此
 
 $`\displaystyle \frac{\partial L}{\partial W_i} = P_{i-1}^\top A_i \quad (i \ge 1), \qquad \frac{\partial L}{\partial W_0} = A_0 .`$
 
-一个从 $i = N - 1$ 倒序到 $0$ 的循环就能算出全部结果，代价是 $O(N D^3)$，和前向传播相同。每个 $A_i$ 只用来算 $A_{i-1}$ 和 $\partial L / \partial W_i$，所以除了输出之外，只需要保留一个 $D \times D$ 矩阵 `carry`，满足内存限制。
+一个从 $i = N - 1$ 倒序到 $1$ 的循环（最后再写 `dW[0] = grad_P`）就能算出全部结果，代价是 $O(N D^3)$，和前向传播相同。每个 $A_i$ 只用来算 $A_{i-1}$ 和 $\partial L / \partial W_i$，所以除了输出之外，只需要保留一个始终存放 $A_i$ 的 $D \times D$ 矩阵 `grad_P`，满足内存限制。
 
 ```python
 def prefix_products_backward(W: torch.Tensor, P: torch.Tensor, G: torch.Tensor) -> torch.Tensor:
@@ -152,14 +268,40 @@ def prefix_products_backward(W: torch.Tensor, P: torch.Tensor, G: torch.Tensor) 
     # for Y = A @ B we have dA = dY @ B.T and dB = A.T @ dY
     # P[i] feeds the loss and P[i+1] = P[i] @ W[i+1], so A_i = G[i] + A_{i+1} @ W[i+1].T
     # W[i] is the right factor of P[i] = P[i-1] @ W[i], so dW[i] = P[i-1].T @ A_i, and dW[0] = A_0
+    N = W.shape[0]
     dW = torch.empty_like(W)  # (N, D, D)
-    carry = torch.zeros_like(W[0])  # (D, D), holds A_i
-    for i in reversed(range(W.shape[0])):
-        carry = carry + G[i]  # (D, D), warning: a sum, because P[i] feeds the loss AND P[i+1]
-        dW[i] = carry if i == 0 else P[i - 1].T @ carry  # (D, D), warning: i == 0 has no left factor
-        carry = carry @ W[i].T  # (D, D), the part of A_i that flows on to P[i-1]
+    grad_P = G[-1]  # (D, D), always holds A_i (total gradient arriving at P[i])
+    for i in range(N - 1, 0, -1):
+        dW[i] = P[i - 1].T @ grad_P  # (D, D)
+        grad_P = G[i - 1] + grad_P @ W[i].T  # (D, D), warning: a sum, because P[i-1] feeds the loss AND P[i]
+    dW[0] = grad_P  # (D, D), warning: i == 0 has no left factor; also handles N == 1 cleanly
     return dW
 ```
+
+<details>
+<summary>English Original</summary>
+
+Write $\bar{X} = \partial L / \partial X$ for any matrix $X$. For a single product $Y = AB$ we have
+$Y_{ab} = \sum_c A_{ac} B_{cb}$, so the chain rule gives
+$`\bar{A}_{ac} = \sum_b \bar{Y}_{ab} B_{cb}`$ and $`\bar{B}_{cb} = \sum_a A_{ac} \bar{Y}_{ab}`$, that is
+
+$$\bar{A} = \bar{Y} B^\top, \qquad \bar{B} = A^\top \bar{Y}.$$
+
+In the forward pass $P_i$ is used twice: by the loss, which contributes $G_i$, and as the left factor of
+$P_{i+1} = P_i W_{i+1}$. The total gradient $A_i$ arriving at $P_i$ is the sum of both contributions:
+
+$$A\_{N-1} = G\_{N-1}, \qquad A_i = G_i + A\_{i+1} W\_{i+1}^\top .$$
+
+$W_i$ is used once, as the right factor of $P_i = P_{i-1} W_i$, hence
+
+$$\frac{\partial L}{\partial W_i} = P\_{i-1}^\top A_i \quad (i \ge 1), \qquad \frac{\partial L}{\partial W_0} = A_0 .$$
+
+One loop from $i = N - 1$ down to $1$ (followed by `dW[0] = grad_P`) computes everything in $O(N D^3)$,
+the cost of the forward pass. Each $A_i$ is needed only to form $A_{i-1}$ and $\partial L / \partial W_i$,
+so a single $D \times D$ matrix `grad_P` (always holding $A_i$) is kept besides the output, which meets
+the memory limit.
+
+</details>
 
 ### Part 4
 
@@ -171,16 +313,15 @@ def scan_forward(W: torch.Tensor) -> tuple[torch.Tensor, list]:
     # after the round with stride s, entry i holds the product of the last min(i + 1, 2s) matrices ending at i
     X, tape, stride = W, [], 1  # (N, D, D)
     while stride < W.shape[0]:
-        Y = X.clone()  # (N, D, D), warning: read from X, write to Y; never update X in place
+        tape.append((stride, X))
         # warning: lower indices on the LEFT, matmul does not commute
         # (diagonal test matrices would hide a swapped order)
-        Y[stride:] = X[:-stride] @ X[stride:]  # (N - s, D, D) @ (N - s, D, D) => (N - s, D, D)
-        tape.append((stride, X))
-        X, stride = Y, 2 * stride
+        X = torch.cat([X[:stride], X[:-stride] @ X[stride:]], dim=0)  # (N, D, D), pure out-of-place
+        stride *= 2
     return X, tape
 ```
 
-每一轮的核心是 `Y[stride:] = X[:-stride] @ X[stride:]` 这一行，它是先把题面规则写成循环、再压缩成一行得到的。照着规则逐个位置写，一轮就是下面的第一个循环；第二个循环是两摞矩阵做 `@` 时 PyTorch 实际完成的计算：
+每一轮的核心是批量乘法 `X[:-stride] @ X[stride:]`，再用 `torch.cat` 拼在保持不变的前缀 `X[:stride]` 后面（全程非原地操作，即使交给 autograd 也能直接求导）。它是先把题面规则写成循环、再压缩成一行得到的。照着规则逐个位置写，一轮就是下面的第一个循环；第二个循环是对两组堆叠的矩阵做 `@` 时 PyTorch 实际完成的计算：
 
 ```py
 # one round of scan_forward, written as a loop over the entries it updates
@@ -203,7 +344,7 @@ for k in range(A.shape[0]):
 右因子 X[s:][k]     X2    X3    X4    X5
 ```
 
-形状为 `(N - s, D, D)` 的张量是 $N - s$ 个 $D \times D$ 矩阵叠成的一摞。两摞矩阵做 `@` 时，PyTorch 把第一维当作批次，让第 $k$ 个矩阵乘第 $k$ 个矩阵，也就是第二个循环。代入 `A = X[:-s]`、`B = X[s:]`，它和第一个循环逐项相同，所以整个循环可以写成一次批量矩阵乘法。两种写法的结果相同，区别在于：循环由 Python 一次算一个乘法，批量矩阵乘法则一次调用就把整轮交给底层，同一轮的乘法可以并行执行。这也是题目要求每一轮只用一次批量矩阵乘法的原因。
+形状为 `(N - s, D, D)` 的张量是由 $N - s$ 个 $D \times D$ 矩阵组成的矩阵堆叠（stack）。对两组堆叠的矩阵做 `@` 时，PyTorch 把第一维当作批次，让第 $k$ 个矩阵乘第 $k$ 个矩阵，也就是第二个循环。代入 `A = X[:-s]`、`B = X[s:]`，它和第一个循环逐项相同，所以整个循环可以写成一次批量矩阵乘法。两种写法的结果相同，区别在于：循环由 Python 一次算一个乘法，批量矩阵乘法则一次调用就把整轮交给底层，同一轮的乘法可以并行执行。这也是题目要求每一轮只用一次批量矩阵乘法的原因。
 
 反向。从最后一轮到第一轮逐轮回退。一轮运算把 $X$ 映射为 $Y$：$`j < s`$ 时 $Y_j = X_j$，$`j \ge s`$ 时 $Y_j = X_{j-s} X_j$。已知 $H = \partial L / \partial Y$，则 $X_j$ 每用到一次，就按单次乘法的规则得到一项：
 
@@ -225,15 +366,84 @@ def scan_backward(tape: list, G: torch.Tensor) -> torch.Tensor:
     return H
 ```
 
-扫描的计算量是 $O(N \log N \cdot D^3)$，而顺序循环是 $O(N D^3)$；扫描只有 $\lceil \log_2 N \rceil$ 个相互依赖的步骤，顺序循环有 $N$ 个；扫描的 tape 要保存 $\lceil \log_2 N \rceil$ 个和 `W` 一样大的数组。只有同一轮内的乘法真正并行执行时，扫描才更快。
+扫描的计算量是 $O(N \log N \cdot D^3)$，而顺序循环是 $O(N D^3)$；扫描只有 $\lceil \log_2 N \rceil$ 个相互依赖的步骤，顺序循环有 $N$ 个；供反向传播使用的、保存中间结果的 `tape` 需要存储 $\lceil \log_2 N \rceil$ 个和 `W` 一样大的数组。只有同一轮内的乘法真正并行执行时，扫描才更快。
+
+<details>
+<summary>English Original</summary>
+
+Forward. By induction, after the round with stride $s$, entry $i$ holds the product of the last
+$\min(i + 1, 2s)$ matrices ending at index $i$: $x_{i-s}$ holds the block ending at $i - s$, $x_i$ holds
+the adjacent block of $s$ matrices ending at $i$, and their product joins the two. After the last round
+$2s \ge N$, so entry $i$ holds $P_i$.
+
+The core of each round is the batched product `X[:-stride] @ X[stride:]`, concatenated after the unchanged
+prefix `X[:stride]` with `torch.cat` (purely out-of-place, so even autograd could differentiate through
+`scan_forward`). It comes from writing the rule of the
+round as a loop and compressing the loop into one line. Written entry by entry, one round is the first loop
+above; the second loop is what PyTorch computes when `@` gets two stacks of matrices.
+
+In the first loop $i$ runs from $s$ to $N - 1$ and touches three contiguous runs of indices: it writes `Y[i]`,
+which is `Y[s:]`, reads the right factors `X[i]`, which is `X[s:]`, and the left factors `X[i - s]`, which are
+$X_0, \dots, X_{N-1-s}$, that is `X[:-s]`, everything but the last $s$. All three have length $N - s$ and line
+up position by position: iteration $k$, with $i = s + k$, uses entry $k$ of each. For $N = 6$ and $s = 2$:
+
+```text
+iteration k        0     1     2     3
+writes Y[s:][k]    Y2    Y3    Y4    Y5
+left X[:-s][k]     X0    X1    X2    X3
+right X[s:][k]     X2    X3    X4    X5
+```
+
+A tensor of shape `(N - s, D, D)` is a stack of $N - s$ matrices of size $D \times D$. For two such stacks, `@`
+treats the first axis as a batch and multiplies matrix $k$ by matrix $k$, which is the second loop. With
+`A = X[:-s]` and `B = X[s:]` it is the first loop term by term, so the whole loop is one batched matmul. Both
+give the same result. The loop runs one product at a time in Python, while the batched call hands the whole
+round to the backend, where the products of one round can run in parallel. That is why each round has to be a
+single batched matmul.
+
+Backward. Undo the rounds from last to first. One round maps $X$ to $Y$ with $Y_j = X_j$ for $j < s$ and
+$Y_j = X_{j-s} X_j$ for $j \ge s$. Given $H = \partial L / \partial Y$, entry $X_j$ receives one term for
+each place where it is used, by the rule for a single product:
+
+$$\bar{X}\_j = \underbrace{H_j}\_{j \< s} + \underbrace{X\_{j-s}^\top H_j}\_{j \ge s} + \underbrace{H\_{j+s} X\_{j+s}^\top}\_{j + s \< N} .$$
+
+The scan does $O(N \log N \cdot D^3)$ work instead of $O(N D^3)$, in $\lceil \log_2 N \rceil$ dependent
+steps instead of $N$, and its tape stores $\lceil \log_2 N \rceil$ arrays of the size of `W`. It is
+faster only when the products of a round really run in parallel.
+
+</details>
 
 ### 追问
 
 - 把 Part 3 封装成 `torch.autograd.Function`，让 autograd 调用你写的 `backward`（代码见下）。`forward` 内部不记录任何运算，所以在那里可以用下标赋值。如果 `forward` 原地修改了某个输入，必须用 `ctx.mark_dirty` 声明。
-- 降低 tape 的内存：在反向传播时重新计算各轮，或者改用 Blelloch 的 work-efficient 扫描，它的计算量是 $O(N)$，轮数约为 $2 \log_2 N$。
+- 降低 `tape` 的内存开销：在反向传播时重新计算各轮，或者改用 Blelloch 的工作量高效（work-efficient）扫描，它的计算量是 $O(N)$，轮数约为 $2 \log_2 N$。
 - 实际用途：线性递推 $h_t = A_t h_{t-1} + b_t$ 就是对二元组 $(A_t, b_t)$ 做前缀扫描，所用的运算满足结合律。线性循环网络和状态空间模型正是这样沿序列维度并行训练的。
 - 排序和中位数的反向传播。设 $f(x) = \mathrm{sort}(x) / \mathrm{median}(x)$，其中 $x \in \mathbb{R}^n$，$`n`$ 为奇数，且各分量互不相同。记 $\pi$ 为满足 $`\mathrm{sort}(x)_k = x_{\pi(k)}`$ 的置换，$`m = x_{\pi((n-1)/2)}`$ 为中位数。局部来看 $f$ 是一个置换再除以其中一个分量，所以对上游梯度 $v$，第 $k$ 个输出把 $v_k / m$ 送回 $x_{\pi(k)}$，中位数所在的分量还额外得到 $`-\sum_k v_k \, \mathrm{sort}(x)_k / m^2`$。代价是排序的 $O(n \log n)$；有并列时 $\pi$ 不唯一，$`f`$ 在那里不可导（代码见验证部分）。
-- 取 $D = 1$，Part 3–4 就变成一维版本：对标量 $x_1, \dots, x_n$（$`n \le 2 \times 10^5`$）求前缀积，并由上游梯度 $g$ 算出 $dx$。Part 3 的同一个 carry 递推已经能算出它，而且只用乘法，所以不需要除法；即使某个 $x_i = 0$，$`dx`$ 也依然正确。
+- 取 $D = 1$，Part 3–4 就变成一维版本：对标量 $x_1, \dots, x_n$（$`n \le 2 \times 10^5`$）求前缀积，并由上游梯度 $g$ 算出 $dx$。Part 3 的同一个 `grad_P` 递推已经能算出它，而且只用乘法，所以不需要除法；即使某个 $x_i = 0$，$`dx`$ 也依然正确。
+
+<details>
+<summary>English Original</summary>
+
+- Package Part 3 as a `torch.autograd.Function`, so that autograd calls your `backward` (code below).
+  Inside `forward` nothing is recorded, so indexed assignment is allowed there. If `forward` modifies
+  one of its inputs in place, it must declare this with `ctx.mark_dirty`.
+- Reduce the memory of the tape: recompute the rounds during the backward pass, or use the
+  work-efficient scan of Blelloch, with $O(N)$ work in about $2 \log_2 N$ rounds.
+- Where this is used: a linear recurrence $h_t = A_t h_{t-1} + b_t$ is a prefix scan over an associative
+  operation on the pairs $(A_t, b_t)$, which is how linear recurrent networks and state-space models
+  are trained in parallel along the sequence.
+- Backward through a sort and a median. Let $f(x) = \mathrm{sort}(x) / \mathrm{median}(x)$ for $x \in \mathbb{R}^n$ with
+  $n$ odd and distinct entries, let $\pi$ be the permutation with $`\mathrm{sort}(x)_k = x_{\pi(k)}`$, and let
+  $m = x_{\pi((n-1)/2)}$ be the median. Locally $f$ is a permutation divided by one of the entries, so for an
+  upstream gradient $v$ the output $k$ sends $v_k / m$ back to $x_{\pi(k)}$, and the median entry also receives
+  $`-\sum_k v_k \, \mathrm{sort}(x)_k / m^2`$. This costs $O(n \log n)$ for the sort; at ties $\pi$ is not unique and
+  $f$ is not differentiable there (code in the checks).
+- Setting $D = 1$ turns Parts 3–4 into a 1D variant — prefix products of scalars $x_1, \dots, x_n$ with
+  $n \le 2 \times 10^5$, and $dx$ from an upstream gradient $g$ — and the same `grad_P` recurrence of Part 3
+  already computes it using only multiplication, so no division is needed and $dx$ stays correct even
+  where some $x_i = 0$.
+
+</details>
 
 <details>
 <summary>验证代码与 torch.autograd.Function 封装（可运行）</summary>
@@ -296,7 +506,7 @@ for N in (1, 2, 5, 8, 11):                                      # includes lengt
     assert len(tape) == (N - 1).bit_length()                    # ceil(log2 N) rounds
 assert torch.autograd.gradcheck(PrefixProducts.apply, (W,))
 
-# Follow-up: D = 1 is the 1D vector variant; the same carry recurrence needs no division and stays
+# Follow-up: D = 1 is the 1D vector variant; the same grad_P recurrence needs no division and stays
 # correct where x_i = 0.
 x_vec = torch.tensor([[[2.]], [[0.]], [[3.]], [[-1.]]], dtype=torch.float64, requires_grad=True)
 g_vec = torch.randn(4, 1, 1, dtype=torch.float64)

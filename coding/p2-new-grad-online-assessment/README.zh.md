@@ -10,25 +10,33 @@
 
 ## 题目
 
-本题是四道相互独立的题目，每道都由系统用隐藏的测试用例自动评分，各部分之间没有依赖。每道题都按给出的签名实现成一个函数。
+本题包含四道相互独立的子题，每道题均由系统通过隐藏测试用例自动评分，各部分之间互不依赖。请按给定的函数签名逐一实现。
+
+<details>
+<summary>English Original</summary>
+
+Four independent problems, each auto-graded against hidden tests; no part builds on another. Solve each as a
+function with the stated signature.
+
+</details>
 
 ### Part 1 —— 函数图上游走的终点
 
-*有向图*（directed graph）的节点用整数标识（不一定连续，可以是负数），*边*（edge）`u -> v` 是有向的。允许 `u = v`，这样的边叫*自环*（self-loop）。本题的图里每个节点最多有一条出边，所以边用两个等长列表给出，长度不超过 `2 * 10**5`：第 `i` 条边从 `from_ids[i]` 指向 `to_ids[i]`，`from_ids` 里的值两两不同。只出现在 `to_ids` 里、或者两个列表里都没有的节点，没有出边。
+给定一张*有向图*（directed graph），节点以整数标识（不一定连续，可为负数），*边*（edge）`u -> v` 是有向的；允许 `u = v`，此类边称为*自环*（self-loop）。图中每个节点至多只有一条出边，因此所有边由两个等长列表给出（长度不超过 `2 * 10**5`）：第 `i` 条边从 `from_ids[i]` 指向 `to_ids[i]`，且 `from_ids` 中的元素两两不同。仅出现在 `to_ids` 中、或两个列表中均未出现的节点没有出边。
 
-从节点 `start` 出发的*游走*（walk）是节点序列 `w_0 = start, w_1, w_2, ...`，其中 `w_{t+1}` 是 `w_t` 唯一一条出边的终点。游走在第一个满足下面任一条件的 `w_t` 处停止：
+从节点 `start` 出发的*游走*（walk）是一个节点序列 `w_0 = start, w_1, w_2, ...`，其中 `w_{t+1}` 是 `w_t` 唯一出边指向的节点。游走在首次满足以下任一条件的 `w_t` 处停止：
 
 - `w_t` 没有出边；
-- `w_t` 出边的终点 `w` 已经出现在 `w_0, ..., w_t` 中。
+- `w_t` 出边指向的节点 `w` 已经出现在 `w_0, ..., w_t` 中。
 
-返回最后这个节点 `w_t`。在第二种情况下，它是游走闭合成环前的最后一个节点，而不是环的入口。自环算作长度为 1 的环：如果游走走到的节点唯一的出边是自环，游走就停在这个节点。
+请返回这个终止节点 `w_t`。在第二种情况下，返回的是游走即将闭合成环前的最后一个节点，而非环的入口节点。自环视为长度为 1 的环：当游走到达一个唯一出边为自环的节点时，游走直接停在该节点。
 
 ```py
 def walk_end(from_ids: list[int], to_ids: list[int], start: int) -> int:
     """len(from_ids) == len(to_ids) <= 2 * 10**5; from_ids are distinct."""
 ```
 
-例子：边为 `7 -> 12`、`12 -> 40`、`40 -> 3`、`3 -> 12`、`90 -> 7`、`8 -> 8`。
+示例：边为 `7 -> 12`、`12 -> 40`、`40 -> 3`、`3 -> 12`、`90 -> 7`、`8 -> 8`。
 
 ```text
 walk_end(..., 90) -> 3    游走：90, 7, 12, 40, 3；3 的出边指回已访问过的 12
@@ -37,11 +45,41 @@ walk_end(..., 8)  -> 8    8 的唯一出边是自环
 walk_end(..., 55) -> 55   节点 55 没有出边
 ```
 
+<details>
+<summary>English Original</summary>
+
+A *directed graph* has nodes identified by integers (not necessarily consecutive, possibly negative) and
+directed *edges* `u -> v`, where `u = v` is allowed (a *self-loop*). In this graph every node has at most one
+outgoing edge, so the edges are given as two parallel lists: the `i`-th edge goes from `from_ids[i]` to
+`to_ids[i]`, and the values in `from_ids` are pairwise distinct. A node that appears only in `to_ids`, or in
+neither list, has no outgoing edge.
+
+The *walk* from a node `start` is the sequence of nodes `w_0 = start, w_1, w_2, ...` where `w_{t+1}` is the
+head of the unique edge leaving `w_t`. The walk stops at the first `w_t` for which either
+
+- `w_t` has no outgoing edge, or
+- the head `w` of the edge leaving `w_t` already occurs among `w_0, ..., w_t`.
+
+Return that last node `w_t`. In the second case this is the node just before the walk would close a cycle,
+not the node where the cycle begins. A self-loop is a cycle of length one: a walk that reaches a node whose only
+edge is a self-loop stops at that node.
+
+Example: edges `7 -> 12`, `12 -> 40`, `40 -> 3`, `3 -> 12`, `90 -> 7`, `8 -> 8`.
+
+```text
+walk_end(..., 90) -> 3    walk: 90, 7, 12, 40, 3; the edge from 3 leads back to 12, already visited
+walk_end(..., 3)  -> 40   walk: 3, 12, 40; the edge from 40 leads back to 3
+walk_end(..., 8)  -> 8    the only edge from 8 is a self-loop
+walk_end(..., 55) -> 55   node 55 has no outgoing edge
+```
+
+</details>
+
 ### Part 2 —— 覆盖四种类型的四点路径
 
-给定一张无向简单图（没有自环，也没有重边），节点是 `0, ..., n - 1`（`1 <= n <= 50`），边表 `edges` 由无序点对组成，最多有 250 条边。节点 `v` 的*类型*（type）是 `types[v]`，取 `{0, 1, 2, 3}` 中的一个值。
+给定一张无向简单图（无自环、无重边），节点编号为 `0, ..., n - 1`（`1 <= n <= 50`），边表 `edges` 包含至多 250 条无序点对。每个节点 `v` 带有一种*类型*（type）`types[v]`，取值为 `{0, 1, 2, 3}` 之一。
 
-*4 点路径*（4-path）是由四个两两不同的节点组成的序列 `(v_1, v_2, v_3, v_4)`，其中 `v_i` 和 `v_{i+1}` 相邻（`i = 1, 2, 3`）。如果 `types[v_1], ..., types[v_4]` 是 `0, 1, 2, 3` 的一个排列（每个数正好出现一次），就说这条路径*覆盖*（covering）了全部类型。序列是有序的：`(v_1, v_2, v_3, v_4)` 和它的反向序列 `(v_4, v_3, v_2, v_1)` 是两条不同的 4 点路径。返回覆盖全部类型的 4 点路径的条数。
+*4 点路径*（4-path）是由四个两两不同的节点组成的有序序列 `(v_1, v_2, v_3, v_4)`，其中对 `i = 1, 2, 3`，`v_i` 与 `v_{i+1}` 相邻。若 `types[v_1], ..., types[v_4]` 恰好是 `0, 1, 2, 3` 的一个排列（每种类型各出现一次），则称该路径*覆盖全部类型*（covering）。路径是有序的：`(v_1, v_2, v_3, v_4)` 与其反向序列 `(v_4, v_3, v_2, v_1)` 计为两条不同的 4 点路径。请返回覆盖全部类型的 4 点路径总数。
 
 ```py
 def count_typed_paths(n: int, edges: list[tuple[int, int]], types: list[int]) -> int:
@@ -49,19 +87,39 @@ def count_typed_paths(n: int, edges: list[tuple[int, int]], types: list[int]) ->
     4-node paths whose four nodes have four different types."""
 ```
 
-例子：`n = 6`，`types = [0, 1, 2, 3, 0, 3]`，`edges = [(0,1), (1,2), (2,3), (3,4), (2,5), (4,1)]`。答案是 `14`：不区分方向时，共有七条覆盖全部类型的 4 点路径，即 `(0,1,2,3)`、`(0,1,2,5)`、`(4,1,2,3)`、`(4,1,2,5)`、`(1,2,3,4)`、`(2,1,4,3)` 和 `(2,3,4,1)`，每条路径和它的反向序列各算一次。序列 `(0,1,4,3)` 没有覆盖全部类型，因为节点 `4` 和节点 `0` 的类型相同。
+示例：`n = 6`，`types = [0, 1, 2, 3, 0, 3]`，`edges = [(0,1), (1,2), (2,3), (3,4), (2,5), (4,1)]`。答案为 `14`：不区分方向时共有七条覆盖全部类型的 4 点路径，分别是 `(0,1,2,3)`、`(0,1,2,5)`、`(4,1,2,3)`、`(4,1,2,5)`、`(1,2,3,4)`、`(2,1,4,3)` 和 `(2,3,4,1)`，每条路径连同其反向序列各计一次。序列 `(0,1,4,3)` 不满足条件，因为节点 `4` 与节点 `0` 的类型相同。
+
+<details>
+<summary>English Original</summary>
+
+An undirected simple graph (no loops, no repeated edges) has nodes `0, ..., n - 1` and an edge list `edges`
+of unordered pairs. Node `v` carries a *type* `types[v]` in `{0, 1, 2, 3}`.
+
+A *4-path* is a sequence `(v_1, v_2, v_3, v_4)` of four pairwise distinct nodes such that `v_i` and `v_{i+1}`
+are adjacent for `i = 1, 2, 3`. It is *covering* if `types[v_1], ..., types[v_4]` are the numbers `0, 1, 2, 3`
+in some order, each exactly once. Sequences are ordered: `(v_1, v_2, v_3, v_4)` and its reverse
+`(v_4, v_3, v_2, v_1)` are two different 4-paths. Return the number of covering 4-paths.
+
+Example: `n = 6`, `types = [0, 1, 2, 3, 0, 3]`, `edges = [(0,1), (1,2), (2,3), (3,4), (2,5), (4,1)]`.
+The answer is `14`: there are seven covering 4-paths up to reversal, namely
+`(0,1,2,3)`, `(0,1,2,5)`, `(4,1,2,3)`, `(4,1,2,5)`, `(1,2,3,4)`, `(2,1,4,3)` and `(2,3,4,1)`, and each is counted
+together with its reverse. The sequence `(0,1,4,3)` is not covering because `4` has the same type as `0`.
+
+</details>
 
 ### Part 3 —— 直线上的邻居吞食
 
-`families` 是由字母组成的字符串，`sizes` 是与它等长的正整数列表，长度 `m` 满足 `1 <= m <= 20`。生物从左到右编号，从 0 开始；第 `i` 个生物属于家族 `families[i]`，大小是 `sizes[i]`。模拟按*轮*（round）进行。每一轮都基于这一轮开始时的那一排生物，大小也取那一刻的值。
+`families` 是由字母组成的字符串，`sizes` 是与其等长的正整数列表，长度 `m` 满足 `1 <= m <= 20`。所有生物排成一列，从左到右按 0 开始编号：第 `i` 个生物属于家族 `families[i]`，大小为 `sizes[i]`。模拟按*轮*（round）进行，每一轮均基于该轮开始时的队列状态以及那一刻的大小快照。
 
-每一轮里，按 `i = 0, 1, ..., m - 1` 的顺序依次处理各个位置。每个生物要么*空闲*（free），要么*已参与*（used）。一轮开始时所有生物都空闲；生物吞食别的生物或被吞食后，就变为已参与。处理位置 `i` 时：
+每一轮按 `i = 0, 1, ..., m - 1` 的顺序依次处理各位置。每个生物处于*空闲*（free）或*已参与*（used）两种状态之一：本轮开始时所有生物均为空闲；一旦吞食其他生物或被吞食，即变为已参与。处理位置 `i` 时：
 
-1. 如果生物 `i` 已参与，什么也不做。
-2. 否则，检查生物 `i` 的邻居 `j`（`j = i - 1` 或 `j = i + 1`，如果存在）。如果 `j` 空闲、和生物 `i` 属于不同家族，并且大小严格小于生物 `i`，就称 `j` 是*可吞食的*（edible）。
-3. 如果左邻居可吞食，生物 `i` 吞食左邻居；否则，如果右邻居可吞食，生物 `i` 吞食右邻居；否则什么也不做。`i` 吞食 `j` 后，两者都变为已参与，之后会移除 `j`。
+1. 若生物 `i` 已参与，则什么也不做。
+2. 否则检查生物 `i` 的邻居 `j`（`j = i - 1` 或 `j = i + 1`，若存在）：当 `j` 处于空闲状态、与生物 `i` 属于不同家族、且大小严格小于生物 `i` 时，称 `j` 为*可吞食的*（edible）。
+3. 若左邻居可吞食，生物 `i` 吞食左邻居；否则若右邻居可吞食，生物 `i` 吞食右邻居；否则什么也不做。一旦 `i` 吞食 `j`，两者均标记为已参与，且 `j` 将在本轮结束时被移除。
 
-一轮结束时，所有被吞食的生物都从这一排中移除，每个吞食者的大小加上它吞食的那个生物的大小。如果这一轮至少发生了一次吞食，就在新的一排上开始下一轮；否则模拟结束。模拟结束后，以 `"<family> <size>"` 的形式返回最大生物的家族和大小；有多个生物并列最大时，取最左边的那个。
+一轮结束时，所有被吞食的生物都会从队列中移除，每个吞食者的大小都会加上被它吞食的那个生物的大小。若本轮至少发生了一次吞食，则在更新后的队列上开始下一轮；否则模拟终止。
+
+模拟结束后，以 `"<family> <size>"` 格式返回最大生物的家族与大小；若有多个生物并列最大，取最左侧的那个。
 
 ```py
 def last_standing(families: str, sizes: list[int]) -> str:
@@ -69,10 +127,10 @@ def last_standing(families: str, sizes: list[int]) -> str:
     Returns "<family> <size>" of the largest organism once no eating event can occur."""
 ```
 
-例子：`families = "ABABBCA"`，`sizes = [4, 2, 5, 3, 1, 6, 2]`。
+示例：`families = "ABABBCA"`，`sizes = [4, 2, 5, 3, 1, 6, 2]`。
 
 ```text
-第 1 轮   这一排：A4 B2 A5 B3 B1 C6 A2
+第 1 轮   队列：A4 B2 A5 B3 B1 C6 A2
   i=0  A4：没有左邻居；右邻居 B2 空闲、家族不同、更小        -> A4 吞食 B2
   i=1  B2：已参与
   i=2  A5：左邻居 B2 已参与；右邻居 B3 空闲、家族不同、更小  -> A5 吞食 B3
@@ -80,20 +138,68 @@ def last_standing(families: str, sizes: list[int]) -> str:
   i=4  B1：左邻居 B3 已参与；右邻居 C6 更大                  -> 什么也不做
   i=5  C6：左邻居 B1 空闲、家族不同、更小                    -> C6 吞食 B1
   i=6  A2：左邻居 C6 已参与；没有右邻居                      -> 什么也不做
-  新的一排：A6 A8 C7 A2   （A2 对 C6 来说也是可吞食的，但左邻居优先）
-第 2 轮   这一排：A6 A8 C7 A2
+  新队列：A6 A8 C7 A2   （A2 对 C6 来说也是可吞食的，但左邻居优先）
+第 2 轮   队列：A6 A8 C7 A2
   i=0  A6：右邻居 A8 家族相同                                -> 什么也不做
   i=1  A8：左邻居家族相同；右邻居 C7 空闲、家族不同、更小    -> A8 吞食 C7
   i=2  C7：已参与
   i=3  A2：左邻居 C7 已参与                                  -> 什么也不做
-  新的一排：A6 A15 A2
+  新队列：A6 A15 A2
 第 3 轮   没有发生吞食，模拟结束。
 last_standing("ABABBCA", [4, 2, 5, 3, 1, 6, 2]) == "A 15"
 ```
 
+<details>
+<summary>English Original</summary>
+
+`families` is a string and `sizes` a list of positive integers of the same length `m <= 20`. Organism `i`
+(0-indexed, left to right) belongs to the family `families[i]` and has size `sizes[i]`. The simulation runs in
+*rounds*; a round is defined on the line of organisms as it stands at the start of the round, with sizes taken
+as they are at that moment.
+
+In a round, positions `i = 0, 1, ..., m - 1` are processed in this order. Each organism is either *free* or
+*used*; all start free, and an organism becomes used when it eats or is eaten. When position `i` is processed:
+
+1. If organism `i` is used, nothing happens.
+2. Otherwise, call a neighbour `j` (`j = i - 1` or `j = i + 1`, if it exists) *edible* if it is free, belongs
+   to a different family, and is strictly smaller than organism `i`.
+3. If the left neighbour is edible, organism `i` eats it. Otherwise, if the right neighbour is edible, organism
+   `i` eats that one. Otherwise nothing happens. When `i` eats `j`, both become used, and `j` will be removed.
+
+At the end of the round, every eaten organism is removed from the line and every eater's size is increased
+by the size of the organism it ate. If the round had at least one eating event, another round starts on the
+new line; otherwise the simulation stops. Return the family and size of the largest organism as
+`"<family> <size>"`; if several share the largest size, take the leftmost.
+
+Example: `families = "ABABBCA"`, `sizes = [4, 2, 5, 3, 1, 6, 2]`.
+
+```text
+Round 1   line: A4 B2 A5 B3 B1 C6 A2
+  i=0  A4: no left neighbour; right B2 is free, other family, smaller      -> A4 eats B2
+  i=1  B2: used
+  i=2  A5: left B2 is used; right B3 is free, other family, smaller         -> A5 eats B3
+  i=3  B3: used
+  i=4  B1: left B3 is used; right C6 is larger                             -> nothing
+  i=5  C6: left B1 is free, other family, smaller -> C6 eats B1
+  i=6  A2: left C6 is used; no right neighbour                             -> nothing
+  new line: A6 A8 C7 A2           (A2 was also edible for C6, but the left neighbour has priority)
+Round 2   line: A6 A8 C7 A2
+  i=0  A6: right A8 is the same family                                     -> nothing
+  i=1  A8: left is the same family; right C7 is free, other family, smaller -> A8 eats C7
+  i=2  C7: used
+  i=3  A2: left C7 is used                                                 -> nothing
+  new line: A6 A15 A2
+Round 3   no event; stop.
+last_standing("ABABBCA", [4, 2, 5, 3, 1, 6, 2]) == "A 15"
+```
+
+</details>
+
 ### Part 4 —— 最便宜的配色计划
 
-一家店连续 `n` 天（`1 <= n <= 10**5`）每天挂一条横幅。横幅的颜色是青（cyan，`C`）、品红（magenta，`M`）或黄（yellow，`Y`）。三个价格列表 `cyan`、`magenta`、`yellow` 的长度都是 `n`，分别给出对应颜色的横幅每天的价格：第 `d` 天青色横幅的价格是 `cyan[d]`，品红色是 `magenta[d]`，黄色是 `yellow[d]`。每个价格都在 1 到 `10**9` 之间。连续两天不能挂同一种颜色。*计划*（plan）为每一天选定一种颜色，它的*总价*（price）是各天价格之和。返回总价最小的计划，用长度为 `n` 的字符串表示，第 `d` 个字母是第 `d` 天的颜色。如果有多个计划的总价都是最小值，返回字典序（lexicographic order）最小的那个（从第一天起逐天比较，`C < M < Y`）。
+一家商店连续 `n` 天（`1 <= n <= 10**5`）每天悬挂一条横幅，颜色可选青（cyan，`C`）、品红（magenta，`M`）或黄（yellow，`Y`）。三个长度为 `n` 的列表 `cyan`、`magenta`、`yellow` 分别给出对应颜色在每天的价格（每个价格均在 `1` 到 `10**9` 之间）：第 `d` 天三种颜色的价格依次为 `cyan[d]`、`magenta[d]`、`yellow[d]`。相邻两天不能悬挂同一种颜色。
+
+一个*计划*（plan）为每一天指定一种颜色，其*总价*（price）为各天价格之和。请返回总价最小的计划，表示为长度为 `n` 的字符串（第 `d` 个字符为第 `d` 天的颜色）。若有多个计划同为最小总价，返回字典序（lexicographic order）最小的那个（从第 0 天起逐天比较，`C < M < Y`）。
 
 ```py
 def cheapest_colours(cyan: list[int], magenta: list[int], yellow: list[int]) -> str:
@@ -101,23 +207,53 @@ def cheapest_colours(cyan: list[int], magenta: list[int], yellow: list[int]) -> 
     of minimum total price as a string over C, M, Y; among equal prices, the alphabetically smallest string."""
 ```
 
-例子：`cyan = [1, 5, 6, 9]`，`magenta = [5, 8, 5, 5]`，`yellow = [6, 3, 1, 8]` 时，答案是 `"CMYM"`，总价 `1 + 8 + 1 + 5 = 15`。计划 `"CYCM"` 的总价也是 `1 + 3 + 6 + 5 = 15`，没有更便宜的计划，而 `"CMYM"` 的字典序更小。
+示例：`cyan = [1, 5, 6, 9]`，`magenta = [5, 8, 5, 5]`，`yellow = [6, 3, 1, 8]` 的答案为 `"CMYM"`，总价为 `1 + 8 + 1 + 5 = 15`。计划 `"CYCM"` 的总价同样为 `1 + 3 + 6 + 5 = 15`，没有更便宜的计划，而 `"CMYM"` 字典序更小。
+
+<details>
+<summary>English Original</summary>
+
+A shop hangs one banner each day for `n` days. A banner is cyan (`C`), magenta (`M`) or yellow (`Y`), and the three
+price lists `cyan`, `magenta` and `yellow` give the price of a banner of that colour on each day: on day `d` a cyan
+banner costs `cyan[d]`, a magenta one `magenta[d]` and a yellow one `yellow[d]`. The same colour may not be hung on
+two consecutive days. A *plan* picks one colour for every day, and its *price* is the sum of the daily prices.
+Return a plan of minimum price as a string of `n` letters, the `d`-th letter being the colour of day `d`. If several
+plans have the minimum price, return the one that comes first alphabetically (compare day by day from the first
+day; `C < M < Y`).
+
+Example: `cyan = [1, 5, 6, 9]`, `magenta = [5, 8, 5, 5]`, `yellow = [6, 3, 1, 8]` gives `"CMYM"`. Its price is
+`1 + 8 + 1 + 5 = 15`; the plan `"CYCM"` also costs `1 + 3 + 6 + 5 = 15`, no plan is cheaper, and `"CMYM"` comes
+first alphabetically.
+
+</details>
 
 ## 参考解答
 
 <details>
 <summary>展开参考解答</summary>
 
-动手写代码前，值得逐个部分确认下面几点：
+动手写代码前，值得逐部分确认以下边界与细节：
 
-- Part 1：游走遇到已访问的节点时返回哪个节点（返回当前节点，而不是重复出现的那个）；`start` 本身可能没有出边；自环会让游走停在自环所在的节点。
-- Part 2：一条路径和它的反向序列分别计数。
-- Part 3：大小按每轮开始时的值比较，并且左邻居优先。被吞食的生物立即移除还是在一轮结束时移除，结果都一样，因为吞食过或被吞食过的生物在这一轮里不再参与。
-- Part 4：几个最便宜的计划并列时，从第一天起按字典序决定。
+- **Part 1**：游走遇到已访问节点时返回哪一个（返回当前节点，而非重复访问的那个）；`start` 本身可能没有出边；自环会使游走直接停在自身节点。
+- **Part 2**：一条路径与其反向序列分别计数。
+- **Part 3**：按每轮开始时的大小比较，且左邻居优先。实际上，被吞食的生物立即移除还是在本轮结束时统一移除结果完全等价——因为吞食者与被吞食者均已标记为已参与，本轮不会再参与任何比较。
+- **Part 4**：多个最小总价计划并列时，从第一天起按字典序打破并列。
+
+<details>
+<summary>English Original</summary>
+
+Worth confirming before coding, part by part: in Part 1, which node is returned when the walk meets a visited
+node (the current one, not the repeated one), that `start` itself may have no outgoing edge and that a
+self-loop ends the walk at its own node; in Part 2, that a path and its reverse are counted separately; in
+Part 3, that sizes are compared at the start of the round and that the left neighbour has priority (removing
+an eaten organism at once instead of at the end of the round gives the same result, because an organism that
+has eaten or been eaten takes no further part in that round); in Part 4, that ties between cheapest plans are
+broken alphabetically from the first day on.
+
+</details>
 
 ### Part 1
 
-用字典按起点索引所有边，然后模拟游走，同时维护已访问节点的集合。每个节点最多加入一次，所以时间是 O(E)。
+用哈希表（字典）按起点索引所有出边，随后模拟游走，并用集合记录已访问节点。每个节点至多加入集合一次，时间复杂度为 $O(E)$。
 
 ```python
 def walk_end(from_ids: list[int], to_ids: list[int], start: int) -> int:
@@ -134,15 +270,23 @@ def walk_end(from_ids: list[int], to_ids: list[int], start: int) -> int:
     return current  # warning: also covers a start node that has no outgoing edge
 ```
 
+<details>
+<summary>English Original</summary>
+
+Index the edges by tail in a dictionary and simulate the walk, keeping the set of visited nodes. Each node is
+added once, so the time is O(E).
+
+</details>
+
 ### Part 2
 
-固定路径中间的那条边 `(b, c)`，两个方向都要考虑。两个端点必须补上 `b` 和 `c` 没有的那两种类型，所以只需要关心类型：设 `x`、`y` 是缺少的两种类型。要么第一个节点的类型是 `x`、最后一个节点的类型是 `y`，要么反过来。记 `nbr_count[v][t]` 为 `v` 的邻居中类型为 `t` 的个数，那么以 `(b, c)` 为中间边的这类路径的条数是：
+固定路径中间的那条边 `(b, c)`（两个方向均需枚举）。两个端点必须补足 `b` 和 `c` 缺少的另外两种类型，记这两种缺失类型为 `x`、`y`：要么首节点类型为 `x` 且尾节点类型为 `y`，要么反过来。记 `nbr_count[v][t]` 为节点 `v` 的邻居中类型为 `t` 的数量，则以有向边 `(b, c)` 为中间边的合法路径数为：
 
 ```text
 nbr_count[b][x] * nbr_count[c][y] + nbr_count[b][y] * nbr_count[c][x]
 ```
 
-四种类型互不相同，所以两个端点既不会彼此重合，也不会和 `b`、`c` 重合，不需要做减法。对每条边的两个方向求和，总时间是 O(n + E)。在 n = 50 时，直接暴力枚举全部 n^4 个四元组也可行（大约 600 万个）；另一种标准做法是对“到目前为止用过的类型集合”做动态规划。上面的公式写起来最短。
+由于四个节点的类型两两不同，两个端点既不会彼此重合，也不会与 `b`、`c` 重合，无需做任何容斥或去重扣减。对每条边的两个方向累加，总时间复杂度为 $O(n + E)$。在 $n = 50$ 的数据范围下，直接暴力枚举全部 $n^4$ 个四元组（约 600 万）也可行，另一种标准解法是对“已使用类型集合”做状态压缩动态规划（dynamic programming）；但上述枚举中间边的公式最为简洁。
 
 ```python
 def count_typed_paths(n: int, edges: list[tuple[int, int]], types: list[int]) -> int:
@@ -169,11 +313,36 @@ def count_typed_paths(n: int, edges: list[tuple[int, int]], types: list[int]) ->
     return n_paths
 ```
 
-例子的计算过程（`types = [0, 1, 2, 3, 0, 3]`）：中间边 `{1, 2}` 两端的类型是 1 和 2，缺少类型 0 和 3。节点 1 有两个类型为 0 的邻居（0 和 4），没有类型为 3 的邻居；节点 2 有两个类型为 3 的邻居（3 和 5），没有类型为 0 的邻居。所以每个方向贡献 `2*2 + 0*0 = 4`，两个方向合计 8。中间边 `{2, 3}`、`{1, 4}`、`{3, 4}` 各贡献 2，`{0, 1}` 和 `{2, 5}` 贡献 0，总和是 14。
+示例追踪（`types = [0, 1, 2, 3, 0, 3]`）：中间边 `{1, 2}` 的端点类型为 1 和 2，缺少类型 0 和 3。节点 1 有两个类型为 0 的邻居（0 和 4）、零个类型为 3 的邻居；节点 2 有两个类型为 3 的邻居（3 和 5）、零个类型为 0 的邻居。因此每个方向贡献 `2*2 + 0*0 = 4`，双向合计 8。中间边 `{2, 3}`、`{1, 4}`、`{3, 4}` 各贡献 2，`{0, 1}` 和 `{2, 5}` 各贡献 0，总计 14。
+
+<details>
+<summary>English Original</summary>
+
+Fix the middle edge `(b, c)` of the path, in both orientations. The two end nodes must supply the two types
+that `b` and `c` do not have, so only the types matter: let `x`, `y` be those two missing types. Either the
+first node has type `x` and the last has type `y`, or the other way round. With `nbr_count[v][t]` the number of
+neighbours of `v` of type `t`, the number of such paths with middle `(b, c)` is
+
+```text
+nbr_count[b][x] * nbr_count[c][y] + nbr_count[b][y] * nbr_count[c][x]
+```
+
+The end nodes cannot coincide with each other or with `b`, `c`, because the four types are different, so no
+subtraction is needed. Summing over both orientations of every edge costs O(n + E). A brute force over all
+n^4 tuples is already feasible at n = 50 (about 6 million tuples), and a dynamic programme over the
+set of types used so far is the other standard route; the formula above is the shortest.
+
+Trace of the example (`types = [0, 1, 2, 3, 0, 3]`): the middle edge `{1, 2}`, with types 1 and 2, misses
+types 0 and 3. Node 1 has two type-0 neighbours (0 and 4) and no type-3 neighbour, node 2 has two type-3
+neighbours (3 and 5) and no type-0 neighbour, so each orientation contributes `2*2 + 0*0 = 4`, for 8
+in total. The middle edges `{2, 3}`, `{1, 4}` and `{3, 4}` contribute 2 each, and `{0, 1}`, `{2, 5}`
+contribute 0; the sum is 14.
+
+</details>
 
 ### Part 3
 
-输入最多有 20 个生物，而每个发生了吞食的轮次至少移除一个生物，所以发生吞食的轮次最多 19 轮，每轮的工作量是 O(m)，直接模拟就够了。规则用 `taken` 标记数组按字面实现。每个变大的生物都已参与（`taken` 为真），所以按每轮开始时的大小比较，和按当前大小比较结果相同，增长可以留到这一轮结束时再加上。
+输入至多包含 20 个生物，而每轮只要发生吞食就会至少移除一个生物，因此有效轮数不超过 19 轮，每轮耗时 $O(m)$，直接按规则模拟即可。代码用 `taken` 布尔数组标记本轮已参与的生物；由于每个变大的吞食者都已被标记为 `taken`，按本轮开始时的大小比较与按实时大小比较完全等价，大小增长统一留到本轮结束后再结算即可。
 
 ```python
 def last_standing(families: str, sizes: list[int]) -> str:
@@ -211,15 +380,27 @@ def last_standing(families: str, sizes: list[int]) -> str:
     return f"{family[best]} {size[best]}"
 ```
 
+<details>
+<summary>English Original</summary>
+
+The input has at most 20 organisms and every round with an event removes at least one, so there are at most
+19 eventful rounds of O(m) work: direct simulation is enough. The rule is implemented literally with a
+`taken` flag array; because every organism that grew is `taken`, comparing sizes at the start of the round is
+the same as comparing current sizes, and the growth can be applied when the round ends.
+
+</details>
+
 ### Part 4
 
-给颜色编号 `C = 0, M = 1, Y = 2`。设 `tail[d][c]` 为第 `d` 天挂颜色 `c` 时，第 `d..n-1` 天的最小总价。最后一天之后不用再付钱，所以 `tail` 的第 `n` 行全是 0；对 `d < n`，有
+给三种颜色编号 `C = 0, M = 1, Y = 2`，定义后缀动态规划表 `tail[d][c]` 为第 `d` 天选择颜色 `c` 时，第 `d..n-1` 天的最小总价。最后一天之后无需再付费，因此边界行 `tail[n]` 全为 0；对 `d < n`，状态转移方程为：
 
 ```text
 tail[d][c] = price(c, d) + min(tail[d+1][q] for q != c)
 ```
 
-其中 `price(c, d)` 是颜色 `c` 的价格列表里第 `d` 天的值。计划的最小总价就是 `tail[0][c]` 中最小的那个。要在最便宜的计划里取字典序最小的一个，就从前往后走。假设前 `d` 天已经定好，是某个最便宜计划的开头。与前一天不同的颜色 `q` 能让计划保持最便宜，当且仅当 `tail[d][q]` 在允许的颜色里最小。在满足条件的颜色里取字母顺序最靠前的那个，得到的字符串就最小，因为所有计划长度相同，字符串在第一个不同的位置比较大小。时间和空间都是 O(n)。
+其中 `price(c, d)` 为颜色 `c` 在第 `d` 天的价格，整个计划的最小总价即为 `min(tail[0][c])`。
+
+为了在所有最优计划中取出字典序最小的一个，只需从第 0 天起正向贪心构造：假设前 `d` 天已固定为某个最优计划的前缀，那么与前一天不同的颜色 `q` 能够保持总价最优，当且仅当 `tail[d][q]` 在允许的颜色中最小；在这些颜色中取字典序最靠前的即可得到全局字典序最小的字符串（所有计划等长，字典序由首个不同位置决定）。时间和空间复杂度均为 $O(n)$。
 
 ```python
 COLOURS = "CMY"
@@ -249,15 +430,44 @@ def cheapest_colours(cyan: list[int], magenta: list[int], yellow: list[int]) -> 
     return "".join(plan)
 ```
 
+<details>
+<summary>English Original</summary>
+
+Number the colours `C = 0, M = 1, Y = 2` and let `tail[d][c]` be the minimum price of days `d..n-1` when day `d`
+shows colour `c`. After the last day nothing is left to pay, so row `n` of `tail` is all zeros, and for `d < n`
+
+```text
+tail[d][c] = price(c, d) + min(tail[d+1][q] for q != c)
+```
+
+where `price(c, d)` is the entry of colour `c`'s list on day `d`. The minimum price of a plan is the smallest
+`tail[0][c]`. To get the alphabetically first plan among the cheapest, walk forwards. Suppose the first `d` days are
+already fixed as the start of some cheapest plan. A colour `q` different from the previous day's keeps the plan
+cheapest exactly when `tail[d][q]` is the smallest among the allowed colours, and the alphabetically first such
+colour gives the smallest string, because all plans have the same length and strings are compared at their first
+difference. Time and space are O(n).
+
+</details>
+
 ### 追问
 
-- Part 1 在同一张图上有很多个起点：沿游走路径做记忆化，每个节点的答案只算一次。
-- Part 2 推广到 `k` 种类型、`k` 个节点的路径：对（节点，已用类型集合）做动态规划。
-- Part 3 把吞食顺序改成右邻居优先：哪些输入的结果会改变？
-- Part 4 推广到 `m` 种颜色：保留后一天最小的两个值，时间仍是 O(nm)。
+- **Part 1（同图多起点查询）**：沿游走路径做记忆化（memoization），使每个节点的答案只计算一次。
+- **Part 2（推广到 `k` 种类型、`k` 个节点的路径）**：对二元组 `(当前节点, 已用类型集合)` 做动态规划。
+- **Part 3（改为右邻居优先）**：若将吞食优先级改为右邻居优先，哪些输入的结果会发生变化？
+- **Part 4（推广到 `m` 种颜色）**：每一步只维护后一天最小和次小的两个状态值，时间复杂度仍可保持在 $O(nm)$。
 
 <details>
-<summary>检查（可运行）</summary>
+<summary>English Original</summary>
+
+- Part 1 for many starts on the same graph: compute each node's answer once with memoisation along the walk.
+- Part 2 with `k` types and paths of `k` nodes: dynamic programme over (node, set of types used).
+- Part 3 with the eating order reversed (right neighbour first): which inputs change their result?
+- Part 4 with `m` colours, still O(nm) by keeping the two smallest values of the following day.
+
+</details>
+
+<details>
+<summary>验证代码（可运行）</summary>
 
 ```python
 import random

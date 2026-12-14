@@ -10,11 +10,11 @@
 
 ## 题目
 
-一个集群的机器组成一棵有根树。每台机器只能给自己的*父节点*（parent）或某个*子节点*（child）发消息，机器之间没有别的通信渠道，特别是两个兄弟节点之间不能直接通信。通信是异步的：发送消息只是把它放进队列，接收方的 `receive_message` 会在之后某个无法预知的时刻才运行。本题在下面这个模拟网络上进行，代码完整给出，后面每个 Part 都会用到。
+一个集群的机器组成一棵有根树。每台机器只能给自己的*父节点*（parent）或某个*子节点*（child）发消息，机器之间没有其他通信渠道，特别是两个兄弟节点（sibling）之间不能直接通信。通信是异步的：发送消息只是将其放入队列，接收方的 `receive_message` 会在之后某个无法预知的时刻运行。本题在下面这个模拟网络上进行，代码完整给出，后面每个 Part 都会用到。
 
-- `run(max_rounds)` 按轮投递消息。每一轮取出队列里当前的全部消息，用网络自己的随机数生成器打乱，再按打乱后的顺序逐条调用目标机器的 `receive_message`，所以投递顺序和发送顺序无关。投递期间，处理函数 `receive_message` 自己也可以调用 `send_async_message`；这些新消息排进下一轮，不会加入正在投递的这一轮，所以消息不可能在发送之前就被处理。队列为空时 `run()` 停止；为了防止某个处理函数无休止地发消息，`run()` 最多运行 `max_rounds` 轮。
-- `Node(node_id, parent_id, children_ids, network)` 是给定的骨架，每个 Part 都写它的子类。`node_id` 是这台机器的 id，`parent_id` 是父节点的 id（只有根节点的是 `None`），`children_ids` 是各个子节点的 id，`network` 是发消息用的 `Network` 实例。
-- `on_tick()` 只在 Part 3 用到：`UnreliableNetwork.run()` 每轮调用它一次。在那之前用不到它，上面的基础 `Network` 也从不调用它。
+- `run(max_rounds)` 按轮投递消息。每一轮取出队列里当前的全部消息，用网络自带的随机数生成器打乱，再按打乱后的顺序逐条调用目标机器的 `receive_message`，因此投递顺序与发送顺序无关。投递期间，处理函数 `receive_message` 自己也可以调用 `send_async_message`；这些新消息排进下一轮，绝不会加入正在投递的这一轮，从而保证消息不可能在发送之前被处理。队列为空时 `run()` 停止；为了防止某个处理函数无限发消息，`run()` 最多运行 `max_rounds` 轮。
+- `Node(node_id, parent_id, children_ids, network)` 是给定的节点骨架，每个 Part 均需继承它。`node_id` 是本机 id，`parent_id` 是父节点 id（仅根节点为 `None`），`children_ids` 是各子节点 id 列表，`network` 是发送消息所用的 `Network` 实例。
+- `on_tick()` 仅在 Part 3 使用：`UnreliableNetwork.run()` 每轮会调用它一次；在此之前用不到它，基础 `Network` 也从不调用它。
 
 ```python
 import random
@@ -75,9 +75,9 @@ class Node:
         base Network above never calls it."""
 ```
 
-`message` 可以是你选的任意 Python 对象，比如字符串、元组或小 dict。这个模拟环境从不检查、也不序列化消息，所以消息的格式完全由你决定。发起查询的一方直接在根节点上调用 `receive_message(None, ...)`，就好像这是一条“从集群外部”发来的消息。只有这一次调用的 `from_id` 是 `None`；其他机器发来的消息，`from_id` 永远不是 `None`。
+`message` 可以是你选择的任意 Python 对象（例如字符串、元组或小型字典）。这个模拟环境从不检查也不序列化消息，因此消息格式完全由你决定。发起查询的一方直接在根节点上调用 `receive_message(None, ...)`，就像这是一条“来自集群外部”的消息；只有这一次调用的 `from_id` 为 `None`，其他机器发来的消息 `from_id` 永远不为 `None`。
 
-下面例子里用到的树有 8 台机器：
+下面例子里用到的树包含 8 台机器：
 
 ```text
         A
@@ -89,15 +89,44 @@ class Node:
             H
 ```
 
+<details>
+<summary>English Original</summary>
+
+A cluster's machines form a rooted tree. Each machine can send a message only to its *parent* or to
+one of its *children*; there is no other channel between machines, and in particular two siblings
+cannot talk directly. Communication is asynchronous: sending a message only queues it, and the
+receiving machine's `receive_message` runs at some later, unpredictable time. The exercise runs on
+the simulated network above (`Network` and `Node`), given in full and used by every part below.
+
+A `message` can be any Python object you choose — a string, a tuple, a small dict; this simulation
+never inspects or serialises it, so its shape is entirely up to you. The process that starts a query
+calls `receive_message(None, ...)` directly on the root, exactly as if it were a message "from
+outside the cluster"; `from_id` is `None` only for that one call, never for a message from another
+machine.
+
+The tree used in the examples below has 8 machines:
+
+```text
+        A
+     /  |  \
+    B   C   D
+   / \      |
+  E   F     G
+            |
+            H
+```
+
+</details>
+
 ### Part 1 —— 统计集群机器数
 
-写一个 `Node` 的子类，实现 `receive_message`：`Network.run()` 返回之后，根节点自己的 `result` 属性保存着集群里的机器总数，包括根节点本身。
+实现一个 `Node` 子类及其 `receive_message` 方法，使 `Network.run()` 返回后，根节点的 `result` 属性保存整个集群的机器总数（包含根节点本身）：
 
-- 计数从根节点收到最初的 `receive_message(None, ...)` 调用时开始。
-- 没有子节点的机器立即响应，不联系任何机器。
-- 有子节点的机器把请求转发给所有子节点，等它们全部响应之后，加上自己的 1，再把总数汇报给自己的父节点。如果这台机器就是根节点，就把总数存进 `result`，不发给任何机器。
-- 子节点可能以任意顺序响应，代码不能假设某种特定顺序。
-- 如果根节点自己没有子节点，计数结果就是 1。
+- 计数从根节点收到最初的 `receive_message(None, ...)` 调用时启动。
+- 没有子节点的机器立即响应，不联系其他任何机器。
+- 有子节点的机器将请求转发给所有子节点，并等待全部子节点都响应后再加 1（计入自身），将总数汇报给父节点；若当前机器是根节点，则把总数存入 `self.result`，不向任何节点发送响应。
+- 子节点可能以任意顺序响应，代码不能假设任何特定到达顺序。
+- 若根节点本身没有子节点，计数结果为 1。
 
 ```py
 class CountingNode(Node):
@@ -106,17 +135,45 @@ class CountingNode(Node):
         the whole cluster."""
 ```
 
-以上面这棵树为例：`A` 把请求转发给 `B`、`C`、`D`。`C` 是叶子，立刻发回 `1`。`B` 把请求转发给叶子 `E` 和 `F`，等两者都响应之后（不论谁先到），向 `A` 汇报 `1 + 1 + 1 = 3`。`D` 把请求转发给 `G`，`G` 再转发给 `H`；`H` 发回 `1`，`G` 汇报 `1 + 1 = 2`，`D` 汇报 `1 + 2 = 3`。`A` 收齐 `B`、`C`、`D` 的响应之后（不论先后），算出 `1 + 3 + 1 + 3 = 8`，这就是 `A.result`。
+以上面这棵树为例：
+
+- `A` 将请求转发给 `B`、`C`、`D`；
+- `C` 是叶子，立刻发回 `1`；
+- `B` 转发给叶子 `E` 和 `F`，待两者均响应后（不论先后）向 `A` 汇报 `1 + 1 + 1 = 3`；
+- `D` 转发给 `G`，`G` 再转发给 `H`；`H` 发回 `1`，`G` 汇报 `1 + 1 = 2`，`D` 汇报 `1 + 2 = 3`；
+- `A` 收齐 `B`、`C`、`D` 的响应后（不论先后），计算 `1 + 3 + 1 + 3 = 8` 并写入 `A.result`。
+
+<details>
+<summary>English Original</summary>
+
+Implement `receive_message` on a `Node` subclass so that, once `Network.run()` returns, the root's
+own `result` attribute holds the number of machines in the cluster, including the root itself.
+
+- The count starts when the root receives the initial `receive_message(None, ...)` call.
+- A machine with no children answers immediately, without contacting anyone.
+- A machine with children forwards the request to all of them and waits until every one of them has
+  answered before adding 1 for itself and reporting the total to its own parent — or, if it is the
+  root, storing it in `result` instead of sending it anywhere.
+- Children may answer in any order, and the code must not assume a particular one.
+- If the root itself has no children, the count is 1.
+
+On the tree above: `A` forwards to `B`, `C`, `D`. `C` is a leaf and answers `1` right away. `B`
+forwards to `E` and `F`, both leaves, and once both have answered — in whichever order they arrive —
+reports `1 + 1 + 1 = 3` to `A`. `D` forwards to `G`, which forwards to `H`; `H` answers `1`, `G`
+reports `1 + 1 = 2`, and `D` reports `1 + 2 = 3`. Once `A` has heard from `B`, `C` and `D`, in
+whatever order, it computes `1 + 3 + 1 + 3 = 8`, which is `A.result`.
+
+</details>
 
 ### Part 2 —— 汇总拓扑结构
 
-沿用 Part 1 的“向下请求、向上汇聚”流程，但这次收集的不是机器数，而是整棵树的形状，结果写成*拓扑字符串*（topology string）。机器 id 是字符串，不含 `(`、`)` 和 `,` 这三个字符。以机器 `x` 为根的子树，拓扑字符串这样构成：
+沿用 Part 1 的“向下请求、向上汇聚”流程，但这次收集的不是机器数，而是整棵树的形状，表示为*拓扑字符串*（topology string）。机器 id 是不包含 `(`、`)` 和 `,` 的字符串。以机器 `x` 为根的子树，其拓扑字符串定义如下：
 
-- `x` 没有子节点时，就是 `x` 本身；
-- 否则依次是 `x`、`(`、以各个子节点为根的子树的拓扑字符串（用 `,` 分隔，不加空格）、`)`；
-- 子节点按 id 从小到大排列（id 按字符串比较），与它们在 `children_ids` 里的顺序无关，也与响应到达的先后无关。
+- 若 `x` 没有子节点，则为 `x` 本身；
+- 否则依次拼接 `x`、`(`、各子节点的子树拓扑字符串（用 `,` 分隔，不含空格）、`)`；
+- 子节点按 id 从小到大排列（按字符串字典序比较），与它们在 `children_ids` 中的顺序及响应到达的先后均无关。
 
-例如，机器 `1` 有子节点 `2` 和 `3`，`2` 有子节点 `4` 和 `5`，`3` 只有一个子节点 `6`，那么这棵子树的拓扑字符串就是 `1(2(4,5),3(6))`。`Network.run()` 返回之后，根节点的 `result` 属性必须保存整个集群的拓扑字符串。
+例如，机器 `1` 有子节点 `2` 和 `3`，`2` 有子节点 `4` 和 `5`，`3` 只有单个子节点 `6`，则其拓扑字符串为 `1(2(4,5),3(6))`。`Network.run()` 返回后，根节点的 `result` 属性必须保存整个集群的拓扑字符串。
 
 ```py
 class TopologyNode(Node):
@@ -127,12 +184,29 @@ class TopologyNode(Node):
 
 在上面这棵树上，结果是 `"A(B(E,F),C,D(G(H)))"`。
 
+<details>
+<summary>English Original</summary>
+
+Do the same downward-request, upward-aggregation as Part 1, but gather the shape of the whole tree
+instead of a count, as a *topology string*. Machine ids are strings that contain none of the characters
+`(`, `)` and `,`. The topology string of the subtree rooted at machine `x` is `x` itself if `x` has no
+children. Otherwise it is `x`, then `(`, then the topology strings of its children's subtrees separated
+by `,` with no spaces, then `)`. The children appear in increasing order of id (ids compared as strings),
+whatever order they are listed in `children_ids` or answer in. For instance, machine `1` with children `2`
+and `3`, where `2` has children `4` and `5` and `3` has the single child `6`, is `1(2(4,5),3(6))`. Once
+`Network.run()` returns, the root's `result` attribute must hold the topology string of the whole
+cluster.
+
+On the tree above, the result is `"A(B(E,F),C,D(G(H)))"`.
+
+</details>
+
 ### Part 3 —— 消息重复与丢失
 
-现在请求和响应都可能被投递多次，也可能根本没有送达。`Network` 增加了两个彼此独立、对每条消息分别生效的概率，以及一个逻辑时钟，完整代码见下。
+现在请求和响应都可能被投递多次，也可能完全丢失。`Network` 扩展为 `UnreliableNetwork`，增加了两个彼此独立、对每条消息分别生效的概率参数以及一个逻辑时钟（logical clock），完整代码见下：
 
-- `send_async_message(from_id, to_id, message)` 以概率 `drop_prob` 丢弃消息：丢弃的消息不进队列，永远不会投递。没被丢弃的消息，再以概率 `duplicate_prob` 复制一份：队列里多出一份互不相干的副本，这一次发送就会让 `receive_message` 运行两次。
-- `run(max_rounds, idle_rounds_to_stop)` 每轮结束后对每个已注册的节点调用一次 `on_tick()`，队列恰好为空的轮也照样调用。这是模型里唯一的时间概念，节点靠它发现某个子节点沉默太久，并向它重发。队列连续 `idle_rounds_to_stop` 轮为空，或者已经运行满 `max_rounds` 轮，`run()` 就停止，以先满足的条件为准。
+- `send_async_message(from_id, to_id, message)` 以概率 `drop_prob` 丢弃消息（不入队，永远不会被投递）；未被丢弃的消息再以概率 `duplicate_prob` 产生一份独立副本一并入队，使这一次发送触发目标的 `receive_message` 运行两次。
+- `run(max_rounds, idle_rounds_to_stop)` 每轮结束后对每个已注册节点调用一次 `on_tick()`（即使该轮队列为空也照常调用）。这是模型中唯一的时间概念，节点靠它检测某个子节点沉默过久并触发重发。当队列连续 `idle_rounds_to_stop` 轮为空，或累计运行满 `max_rounds` 轮时，`run()` 停止（以先满足者为准）。
 
 ```python
 class UnreliableNetwork(Network):
@@ -175,16 +249,16 @@ class UnreliableNetwork(Network):
         return rounds
 ```
 
-`run()` 无法判断一次查询是否已经完成，只能把队列连续 `idle_rounds_to_stop` 轮为空当作结束。被丢弃的消息不会在队列里留下任何东西，所以还在等响应的机器必须在远少于这么多个 tick 的时间内重发，否则 `run()` 会在结果产生之前就返回。
+`run()` 无法直接判断一次查询是否已经完成，只能把队列连续 `idle_rounds_to_stop` 轮为空视为结束。被丢弃的消息不会在队列里留下任何痕迹，因此仍在等待响应的机器必须在远小于 `idle_rounds_to_stop` 的 tick 间隔内重发，否则 `run()` 会在结果产生之前就提前返回。
 
-重新实现 Part 1 和 Part 2，让它们在 `UnreliableNetwork` 上运行时最终结果仍然正确。现在每次查询都带一个 `request_id`，它只属于这一次调用，由发起查询的一方选定，也就是在根节点上调用 `receive_message(None, ...)` 的调用方。
+请重新实现 Part 1 和 Part 2，使它们在 `UnreliableNetwork` 上运行时仍能得到正确结果。现在每次查询都会携带一个唯一的 `request_id`，由发起查询的调用方（即在根节点上调用 `receive_message(None, ...)` 的一方）指定。实现需满足以下四条规则：
 
-- 机器收到请求时，如果这个 `request_id` 已经处理完，必须重发为它缓存的答案，而不是重新计算。
-- 机器收到请求时，如果这个 `request_id` 还在处理中，必须忽略这个重复请求，而不是再开始一次汇聚。
-- 同一个子节点的答案不能计入两次：对同一个 `request_id`，同一个子节点发来的两条响应不能都并入总数。
-- 对某个 `request_id`，如果机器在若干个 tick 内都没有收到某个子节点的响应，就必须只向这个子节点重发请求，而不是再向所有子节点重发。
+- **已完成请求的缓存重放**：机器收到请求时，若该 `request_id` 已处理完毕，必须直接重发缓存的答案，而不能重新计算。
+- **进行中请求的去重**：机器收到请求时，若该 `request_id` 仍在处理中，必须忽略此重复请求，而不能重新启动一轮汇聚。
+- **子节点响应幂等性**：同一个子节点的答案不能被计入两次——针对同一 `request_id`，来自同一子节点的多条响应不得重复并入汇总结果。
+- **按子节点粒度的超时重发**：针对某个 `request_id`，若机器在若干 tick 内未收到某个子节点的响应，则只向该子节点重发请求，而不能向所有子节点广播重发。
 
-某个 `request_id` 的查询完成后，结果存进根节点的 `self.results[request_id]`。`on_tick()` 由 `UnreliableNetwork.run()` 每轮调用一次：某个子节点对某个 `request_id` 太久没有响应时，就在这里向它重发请求。
+某个 `request_id` 的查询完成后，最终结果存入根节点的 `self.results[request_id]`。`on_tick()` 由 `UnreliableNetwork.run()` 每轮调用一次：当某个子节点针对某 `request_id` 等待超时时，在其中向该子节点重发请求。
 
 ```py
 class RobustNode(Node):
@@ -198,18 +272,63 @@ class RobustNode(Node):
         been pending too long for some request_id."""
 ```
 
-以上面这棵树为例，取 `drop_prob = duplicate_prob = 0.2`，先发起查询（例如调用 `root.receive_message(None, ("request", "count", "q1"))`），再运行 `network.run()`。网络的随机种子取 0 到 999 中的任何一个，`root.results["q1"]` 都必须等于 `8`，和 Part 1 的结果一样。
+以上面这棵树为例，取 `drop_prob = duplicate_prob = 0.2`，先发起查询（例如调用 `root.receive_message(None, ("request", "count", "q1"))`），再运行 `network.run()`。对于 0 到 999 中的任意随机种子，`root.results["q1"]` 都必须等于 `8`，与 Part 1 的结果一致。
+
+<details>
+<summary>English Original</summary>
+
+Requests and responses can now be delivered more than once, or not at all. `Network` gains two
+independent per-message probabilities and a logical clock (`UnreliableNetwork` above).
+
+`run()` cannot tell whether a query has finished: it treats `idle_rounds_to_stop` consecutive rounds
+with an empty queue as the end. A dropped message leaves nothing in the queue, so a machine that is
+still waiting for an answer has to resend well within that many ticks, or `run()` returns before the
+result exists.
+
+Redo Part 1 and Part 2 so the final result is still correct when running on an `UnreliableNetwork`.
+Every query now carries a `request_id`, unique to that one invocation, chosen by whoever starts it
+(the caller that invokes `receive_message(None, ...)` on the root).
+
+- A machine that receives a request whose `request_id` it has already finished must resend its
+  cached answer for that request, not recompute it.
+- A machine that receives a request whose `request_id` it is still working on must ignore the
+  duplicate rather than starting a second aggregation.
+- A machine must not count the same child's answer twice: two responses from the same child for the
+  same `request_id` must not both be folded into the total.
+- If a machine has not heard back from one of its children for a given `request_id` within some
+  number of ticks, it must resend the request to that child alone, not to every child again.
+
+On the tree above, with `drop_prob = duplicate_prob = 0.2`, after a start call such as
+`root.receive_message(None, ("request", "count", "q1"))` followed by `network.run()`,
+`root.results["q1"]` must equal `8`, exactly as in Part 1, for every network seed from 0 to 999.
+
+</details>
 
 ## 参考解答
 
 <details>
 <summary>展开参考解答</summary>
 
-动手前先和面试官确认两件事。第一，同一台机器是否需要同时处理两个不同的查询；下面假设需要，因为支持它没有额外成本。第二，每个请求的状态能否永久保留；下面假设可以，因为这是逻辑练习，不是长期运行的服务。
+动手前先与面试官确认两件事：
+
+- **并发查询**：同一台机器是否需要同时处理两个不同的查询？下文假设需要，因为支持它没有额外复杂度成本。
+- **状态保留期**：每个请求的状态能否永久保留在内存中？下文假设可以，因为这是算法逻辑题而非长期运行的线上服务。
+
+<details>
+<summary>English Original</summary>
+
+Confirm with the interviewer whether the same machine ever needs to answer two different queries at
+once (assumed yes below, since it costs nothing extra) and whether keeping per-request state forever
+is acceptable (assumed yes, this is a logic exercise, not a long-running service).
+
+</details>
 
 ### Part 1
 
-Part 1 和 Part 2 的流程相同：向下广播请求，再向上汇聚答案，只有合并规则不同。所以这个流程只写一次，以 `query_type` 为键，每种查询配一对函数：`leaf_value(node)` 给出没有子节点的机器贡献的值；`combine(node, child_values)` 给出有子节点的机器在所有子节点都响应之后算出的值，`child_values` 按子节点 id 从小到大排列。
+Part 1 和 Part 2 的通信流程完全相同（向下广播请求、向上汇聚答案），区别仅在于合并规则。因此可以把这套树上消息传递骨架只写一次，以 `query_type` 为键，为每种查询配置一对函数：
+
+- `leaf_value(node)`：没有子节点的叶子机器直接贡献的值；
+- `combine(node, child_values)`：有子节点的机器在收齐所有子节点响应后算出的值，其中 `child_values` 已按子节点 id 升序排列。
 
 ```python
 # we write the shape once: broadcast a request down, aggregate the answers back up
@@ -267,11 +386,26 @@ QUERIES["count"] = (
 CountingNode = QueryNode  # Part 1: start it with ("request", "count")
 ```
 
-这里记下每个答案来自哪个子节点，而不是只往累计总数上加。在可靠网络上计数，这两种做法没有区别；但 Part 2 要靠它把答案按 id 从小到大排好，Part 3 要靠它认出重复的答案。
+这里专门记录每个答案来自哪个子节点，而不是直接累加到运行总数中。在可靠网络上做计数时，两种做法并无差别；但按子节点记录既能让 Part 2 把答案按 id 升序整理，也能让 Part 3 识别重复响应。
+
+<details>
+<summary>English Original</summary>
+
+Parts 1 and 2 are the same shape — broadcast a request down, aggregate the answers back up — with
+only the combining rule different, so write that shape once, keyed by a `query_type`, and configure
+it with a pair of functions: `leaf_value(node)` for what a childless machine contributes, and
+`combine(node, child_values)` for what a machine with children computes once every child has answered,
+with the values listed in increasing order of child id.
+
+Recording which child each answer came from, instead of just adding to a running total, makes no
+difference to a count on a reliable network. Part 2 needs it to put the answers back into
+increasing id order, and Part 3 needs it to recognise a repeated answer.
+
+</details>
 
 ### Part 2
 
-拓扑查询只需要换一对函数：叶子贡献它自己的 id；合并时把子节点的拓扑字符串用逗号连起来，外面再包上节点 id。上面的 `child_values` 已经按 id 从小到大排好了。
+拓扑查询只需要更换一对函数：叶子节点贡献自身 id；合并时将各子节点的拓扑字符串用逗号连接，外层套上当前节点的 id 与括号。前面的 `child_values` 已经按子节点 id 升序排好。
 
 ```python
 QUERIES["topology"] = (
@@ -281,15 +415,24 @@ QUERIES["topology"] = (
 TopologyNode = QueryNode      # Part 2: the same class, started with ("request", "topology")
 ```
 
+<details>
+<summary>English Original</summary>
+
+The topology query needs only a different pair of functions: a leaf contributes its own id, and combining
+wraps a node's id around its children's topology strings, joined by commas, which `child_values` above
+already produces in increasing id order.
+
+</details>
+
 ### Part 3
 
-每个 `request_id` 各保存三份状态：
+每个 `request_id` 各自维护三份状态：
 
-- 汇聚是否已经 `done`，以及算出的 `value`；
-- 还没响应的子节点集合 `pending`，以及目前收到的答案，答案和 `QueryNode` 里一样按子节点 id 存放；
-- 每个还没响应的子节点，上一次向它发请求时的 tick。
+- 汇聚是否已经 `done`，以及最终算出的 `value`；
+- 尚未响应的子节点集合 `pending`，以及目前收到的答案 `answers`（与 `QueryNode` 一样按子节点 id 索引，绝不直接做 `+=`）；
+- 每个尚未响应的子节点上一次收到本机发送请求时的 tick（`last_sent`）。
 
-`RobustNode` 和 Part 1、2 一样，从 `QUERIES` 里查 `leaf_value` 和 `combine` 这两个函数，变的只是包在它们外面的状态机。
+`RobustNode` 沿用 Part 1、2 的 `QUERIES` 表查询 `leaf_value` 和 `combine`，改变的只是包裹在外的容错状态机。
 
 ```python
 class RobustNode(Node):
@@ -370,16 +513,73 @@ class RobustNode(Node):
                     state["last_sent"][child] = self._tick
 ```
 
-重放的消息不会改变已经记录的内容。重复的请求永远不会引发第二次广播：汇聚还在进行时，它被忽略；汇聚 `done` 之后，直接用缓存作答。接受一条响应时，发送它的子节点就从 `pending` 里移除，所以这个子节点之后发来的每一份副本都会被丢弃，不管是网络造成的重复，还是重试引出的重放。这样，每个子节点恰好进入 `combine` 一次。超时只向仍在 `pending` 里的子节点重发。如果丢失的是某台机器自己发出的响应，重试到达时这台机器已经 `done`，它直接重放 `state["value"]`，不再询问自己的子节点。因此，一次运行最终只可能得到可靠网络上会得到的那个值。
+**正确性与幂等性（idempotency）。** 任何重放的消息都不会篡改已经记录的状态：
 
-查询能以很高的概率终止，但不能保证一定终止。只要根节点还没完成，就一定有某台机器还有未响应的子节点，它每隔 `TIMEOUT` 个 tick 重发一次；所以如果网络一直运行下去，查询以概率 1 完成。但 `run()` 在连续 `idle_rounds_to_stop = 30` 轮没有消息之后就会放弃，而要出现这种情况，至少要连续丢失十次重发，概率在 `drop_prob ** 10` 这个量级：0.2 时可以忽略（约 $10^{-7}$），0.5 时就不能忽略了（约 $10^{-3}$）。在那棵 8 台机器的树上取 `drop_prob = duplicate_prob = 0.5`，10000 个种子里有 6 个在返回时 `results` 里还没有结果（但从来不会有错误的结果）；改用 `idle_rounds_to_stop=100` 后，它们全部能完成。
+- **重复请求**：汇聚进行中收到重复请求直接忽略，绝不触发第二次广播；汇聚 `done` 后收到重复请求则直接返回缓存的 `state["value"]`。
+- **重复响应**：首次接受某子节点的响应时会立刻将其从 `pending` 中移除，此后该子节点再发来的副本（无论是网络复制还是重发触发的缓存重放）都会被丢弃，确保每个子节点恰好参与一次 `combine`。
+- **选择性重试与缓存接力**：超时仅向仍在 `pending` 中的子节点重发。若丢失的是某台机器向上发送的响应，父节点的重试会送达一台已 `done` 的机器，该机器直接重放 `state["value"]`，无需再打扰其子树。
+
+因此，一次运行最终能收敛到的结果，只可能是可靠网络下应得的那唯一正确值。
+
+**概率性终止。** 查询能以极高概率终止，但无法保证确定性终止。只要根节点尚未完成，就一定存在某台机器仍有 `pending` 子节点，并每隔 `TIMEOUT` 个 tick 重发一次；若网络无限运行下去，查询会以概率 1 完成。
+
+然而 `run()` 会在队列连续 `idle_rounds_to_stop = 30` 轮为空后提前退出，这意味着只要连续丢掉至少 10 次重发就会中止——其概率量级为 `drop_prob ** 10`：在 `0.2` 时几乎可以忽略（约 $10^{-7}$），但在 `0.5` 时则不可忽视（约 $10^{-3}$）。在那棵 8 节点树上取 `drop_prob = duplicate_prob = 0.5` 时，10,000 个随机种子中有 6 个返回时 `results` 尚无结果（但绝不会产生错误结果）；将 `idle_rounds_to_stop` 放宽到 `100` 后，全部种子均可顺利完成。
+
+<details>
+<summary>English Original</summary>
+
+Three pieces of state are kept per `request_id`: whether the aggregation is already `done`, and
+with what `value`; the children still `pending`, together with the answers received so far, keyed by
+child id as in `QueryNode`; and, for each pending child, the tick at which it was last asked.
+`RobustNode` looks up the same `leaf_value` and `combine` functions in `QUERIES` as Parts 1 and 2 —
+only the state machine wrapped around them changes.
+
+No replayed message changes what has been recorded. A duplicate request never starts a second broadcast: it is ignored
+while the aggregation is in progress and answered from the cache once it is `done`. Accepting a
+response removes its sender from `pending`, so every later copy from that child — a network
+duplicate, or the replay triggered by a retry — is dropped, and each child enters `combine` exactly
+once. A timeout resends only to children still in `pending`; if the lost message was a machine's own
+response, the retry reaches a machine that is already `done`, which replays `state["value"]` without
+asking its children again. The only value a run can settle on is therefore the one a reliable network
+would produce.
+
+Termination holds with high probability, not with certainty. While the root is unfinished, some
+machine has a pending child and resends every `TIMEOUT` ticks, so on a network that kept running the
+query would finish with probability 1. `run()`, however, gives up after `idle_rounds_to_stop = 30`
+silent rounds, which takes at least ten lost resends in a row: on the order of `drop_prob ** 10`,
+negligible at 0.2 (about $10^{-7}$) but not at 0.5 (about $10^{-3}$). On the 8-machine tree with
+`drop_prob = duplicate_prob = 0.5`, 6 of 10,000 seeds return with no entry in `results` — never
+with a wrong one — and with `idle_rounds_to_stop=100` all of them finish.
+
+</details>
 
 ### 追问
 
-- 宕机的机器和只是变慢或丢消息的机器不同：无论父节点重试多少次，它都不会响应。要区分这两种情况，需要另一套机制，比如心跳或租约，这超出了本题范围。
-- 在深度为 $d$ 的树上，没有故障时一次查询需要 $2d$ 轮；最慢路径上每丢一条消息，最多再多花 `TIMEOUT` 轮。固定的 `TIMEOUT = 3` 比深子树的往返时间短，所以父节点也会向只是还在计算的子节点重发请求（这些请求会被忽略，无害但浪费）：一条深度 100 的链在完全不丢消息时会发出 3586 条消息，而 200 条就够了。
-- 同时进行两个查询，现有代码不用修改就能支持，因为 `_state` 和 `results` 都以 `request_id` 为键；调用方只需要选两个不同的 id。如果状态由所有查询共用，就会出问题：例如整台机器共用一个 `visited` 标志，第二个查询的请求就会被当成重复请求丢掉。
-- 用真正的线程并发处理请求：如果一台机器的 `receive_message` 和 `on_tick` 可能同时在多个线程上运行，“先检查、后操作”的步骤就会出现竞态。同一个请求的两份副本可能都发现没有状态，于是各广播一次；同一个子节点的两条响应也可能都通过 `pending` 检查，于是都被计入。给每台机器的 `_state` 配一把锁，处理一条消息的全过程都持有它。`send` 只是入队，所以持锁发送不会死锁，前提是网络的队列本身是线程安全的（例如 `queue.Queue`）。
+- **区分节点宕机与网络慢/丢包**：宕机的机器无论父节点重试多少次都不会响应，这与仅仅变慢或丢消息不同；要区分两者需要额外机制，例如*心跳*（heartbeat）或*租约*（lease），超出本题范围。
+- **轮数复杂度与过早重试开销**：在深度为 $d$ 的树上，无故障时一次查询需要 $2d$ 轮；最慢路径上每丢一条消息最多额外增加 `TIMEOUT` 轮。固定的 `TIMEOUT = 3` 短于深子树的往返时间，因此父节点会向仍在正常计算的子节点过早重发请求（虽会被忽略且不影响正确性，但浪费带宽）：一条深度 100 的链在完全不丢包时共发出 3,586 条消息，而理论上只需 200 条。
+- **并发多查询**：现有代码无需修改即可同时处理多个进行中的查询，因为 `_state` 和 `results` 均按 `request_id` 隔离，调用方只需传入不同的 id。若使用跨查询共享的状态（例如整台机器共用单个 `visited` 标志），第二个查询就会被误判为重复请求而丢弃。
+- **多线程并发安全**：若同一台机器的 `receive_message` 和 `on_tick` 可能在多个真实线程上并发执行，“先检查、后操作”（check-then-act）步骤会产生*竞态条件*（race condition）——同一请求的两份副本可能同时发现无状态而各自广播一次，同一子节点的两条响应也可能同时通过 `pending` 检查而被重复计入。解法是为每台机器的 `_state` 配一把互斥锁，在整个处理函数执行期间持锁；由于 `send` 只是将消息入队，只要底层网络队列本身线程安全（如 `queue.Queue`），持锁调用 `send` 不会引发*死锁*（deadlock）。
+
+<details>
+<summary>English Original</summary>
+
+- A crashed machine, as opposed to a merely slow or lossy one, never answers no matter how many times
+  its parent retries; telling the two apart needs a separate mechanism such as heartbeats or a lease,
+  which is out of scope here.
+- On a tree of depth $d$ a fault-free query takes $2d$ rounds, and each lost message on the slowest path
+  adds at most `TIMEOUT` more. The fixed `TIMEOUT = 3` is shorter than a deep subtree's round trip, so
+  parents also re-ask children that are merely still working (ignored, harmless, but wasteful): a chain
+  of depth 100 sends 3,586 messages without any loss, where 200 would do.
+- Two queries in flight at once already work unmodified, since `_state` and `results` are both keyed
+  by `request_id`; the caller only has to pick two different ids. State shared by all queries would break
+  this: a machine-wide `visited` flag makes the second query's request look like a duplicate and be dropped.
+- Concurrent requests with real threads: if a machine's `receive_message` and `on_tick` can run on several
+  threads at once, the check-then-act steps race. Two copies of one request can both find no state and both
+  broadcast, and two responses from one child can both pass the `pending` test and both be counted. Guard a
+  machine's `_state` with one lock held for the whole handler. Since `send` only enqueues, holding the lock
+  during a send cannot deadlock, provided the network's queue is itself thread-safe (`queue.Queue`).
+
+</details>
 
 <details>
 <summary>验证代码（可运行）</summary>

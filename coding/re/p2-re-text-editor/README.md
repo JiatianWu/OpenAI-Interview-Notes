@@ -178,7 +178,7 @@ for Part 4 rather than operational transformation.
 The buffer is a Python `list` of characters, not a `str`; slice assignment does the shifting for both
 `insert` and `delete`, each $O(n)$ in the number of characters that move.
 
-```python
+```py
 class TextBuffer:
     def __init__(self, text: str = "") -> None:
         """Starts with these initial contents."""
@@ -218,83 +218,80 @@ class TextBuffer:
 
 ### Part 2
 
-`insert` and `delete` are redefined and reattached to `TextBuffer`, keeping each Part self-contained;
-`_stacks` lazily creates the two lists, since Part 1's `__init__` doesn't know them. `undo`/`redo`
-replay through the *original* `insert`/`delete`, so reversing an edit is never itself recorded.
+Evolve `TextBuffer` in place: add `_undo` and `_redo` stacks to `__init__` and split the raw buffer
+mutations into `_raw_insert` and `_raw_delete`. Public `insert` and `delete` delegate to them and push
+non-empty edits onto `_undo` (clearing `_redo`); `undo` and `redo` replay through
+`_raw_insert`/`_raw_delete`, so reversing an edit is never itself recorded.
 
-```python
-# we keep the Part 1 methods: undo and redo replay through them, so reversing an edit is never recorded
-_insert_without_undo = TextBuffer.insert
-_delete_without_undo = TextBuffer.delete
+```py
+class TextBuffer:
+    def __init__(self, text: str = "") -> None:
+        self._chars = list(text)
+        self._undo: list[tuple[str, int, str]] = []
+        self._redo: list[tuple[str, int, str]] = []
 
+    # __len__, text, read unchanged from Part 1
 
-def _stacks(self):
-    # warning: Part 1's __init__ does not know the stacks, so we create them on first use
-    if not hasattr(self, "_undo_stack"):
-        self._undo_stack, self._redo_stack = [], []
-    return self._undo_stack, self._redo_stack
+    def _raw_insert(self, pos: int, text: str) -> None:
+        if not 0 <= pos <= len(self):
+            raise IndexError(f"insert position {pos} out of range for length {len(self)}")
+        self._chars[pos:pos] = text
 
+    def _raw_delete(self, start: int, end: int) -> str:
+        if not 0 <= start <= end <= len(self):
+            raise IndexError(f"delete range [{start}, {end}) out of range for length {len(self)}")
+        removed = "".join(self._chars[start:end])
+        del self._chars[start:end]
+        return removed
 
-def insert(self, pos: int, text: str) -> None:
-    _insert_without_undo(self, pos, text)
-    undo_stack, redo_stack = _stacks(self)
-    if text:  # warning: an empty insert changes nothing, so it is not recorded
-        undo_stack.append(("insert", pos, text))
-        redo_stack.clear()  # a new edit discards the pending redos
+    def insert(self, pos: int, text: str) -> None:
+        self._raw_insert(pos, text)
+        if text:  # warning: an empty insert changes nothing, so it is not recorded
+            self._undo.append(("insert", pos, text))
+            self._redo.clear()  # a new edit discards the pending redos
 
+    def delete(self, start: int, end: int) -> str:
+        removed = self._raw_delete(start, end)
+        if removed:
+            self._undo.append(("delete", start, removed))
+            self._redo.clear()
+        return removed
 
-def delete(self, start: int, end: int) -> str:
-    removed = _delete_without_undo(self, start, end)
-    undo_stack, redo_stack = _stacks(self)
-    if removed:
-        undo_stack.append(("delete", start, removed))
-        redo_stack.clear()
-    return removed
+    def undo(self) -> bool:
+        """Reverses the most recent recorded insert/delete. Returns whether there was one to reverse."""
+        if not self._undo:
+            return False
+        kind, pos, payload = self._undo.pop()
+        if kind == "insert":
+            self._raw_delete(pos, pos + len(payload))
+        else:
+            self._raw_insert(pos, payload)
+        self._redo.append((kind, pos, payload))
+        return True
 
-
-def undo(self) -> bool:
-    """Reverses the most recent recorded insert/delete. Returns whether there was one to reverse."""
-    undo_stack, redo_stack = _stacks(self)
-    if not undo_stack:
-        return False
-    kind, pos, payload = undo_stack.pop()
-    # we apply the inverse operation
-    if kind == "insert":
-        _delete_without_undo(self, pos, pos + len(payload))
-    else:
-        _insert_without_undo(self, pos, payload)
-    redo_stack.append((kind, pos, payload))
-    return True
-
-
-def redo(self) -> bool:
-    """Re-applies the most recently undone operation. Returns whether there was one to redo."""
-    undo_stack, redo_stack = _stacks(self)
-    if not redo_stack:
-        return False
-    kind, pos, payload = redo_stack.pop()
-    # we apply the operation again
-    if kind == "insert":
-        _insert_without_undo(self, pos, payload)
-    else:
-        _delete_without_undo(self, pos, pos + len(payload))
-    undo_stack.append((kind, pos, payload))
-    return True
-
-
-TextBuffer.insert = insert
-TextBuffer.delete = delete
-TextBuffer.undo = undo
-TextBuffer.redo = redo
+    def redo(self) -> bool:
+        """Re-applies the most recently undone operation. Returns whether there was one to redo."""
+        if not self._redo:
+            return False
+        kind, pos, payload = self._redo.pop()
+        if kind == "insert":
+            self._raw_insert(pos, payload)
+        else:
+            self._raw_delete(pos, pos + len(payload))
+        self._undo.append((kind, pos, payload))
+        return True
 ```
 
 ### Part 3
 
-`suggest` rebuilds the trie from scratch each call: tokenize the current text, count with `Counter`,
-insert each word letter by letter, storing its count at the last node. A query walks to the prefix's
-node ($`O(\lvert \text{prefix} \rvert)`$), depth-first-collects that subtree, and sorts the $m$ words it
-found: $O(n + m \log m)$ for a buffer of $n$ characters. Frequent queries would keep the trie between
-calls and update it inside `insert`/`delete` instead.
+`TextBuffer` keeps a lazily built trie in `self._trie`, invalidated (`self._trie = None`) inside
+`_raw_insert` and `_raw_delete` whenever the text actually changes — which automatically stays in sync
+with `undo`/`redo` and handles words splitting or merging across edit boundaries without error-prone
+incremental trie surgery. When `self._trie` is `None`, `suggest` tokenizes the current text, counts with
+`Counter`, and builds the trie once ($O(n)$ for a buffer of $n$ characters); consecutive queries without
+edits reuse the cached trie directly, walking to the prefix node ($`O(\lvert \text{prefix} \rvert)`$),
+collecting its subtree, and sorting the $m$ matches in $O(m \log m)$. Below is the complete, runnable
+`TextBuffer` combining Parts 1–3.
 
 ```python
 import re
@@ -304,9 +301,7 @@ WORD_RE = re.compile(r"[A-Za-z]+")
 
 
 class _TrieNode:
-    __slots__ = ("children", "count")
-
-    def __init__(self):
+    def __init__(self) -> None:
         self.children: dict[str, "_TrieNode"] = {}
         self.count = 0  # warning: 0 unless this node ends a word that occurs in the buffer
 
@@ -321,33 +316,111 @@ def _build_trie(word_counts: Counter) -> _TrieNode:
     return root
 
 
-def suggest(self, prefix: str, k: int) -> list[str]:
-    """Up to k words of the buffer's current vocabulary that start with prefix, highest frequency
-    first, ties broken by string order (uppercase before lowercase)."""
-    if k < 0:
-        raise ValueError(f"k must be >= 0, got {k}")
-    # first we rebuild the trie from the current text, so deleted words drop out
-    node = _build_trie(Counter(WORD_RE.findall(self.text())))
-    # then we walk down to the node of the prefix
-    for ch in prefix:
-        if ch not in node.children:
+class TextBuffer:
+    def __init__(self, text: str = "") -> None:
+        """Starts with these initial contents."""
+        self._chars = list(text)  # warning: a list, not a str, so an edit does not copy the whole text
+        self._undo: list[tuple[str, int, str]] = []
+        self._redo: list[tuple[str, int, str]] = []
+        self._trie: _TrieNode | None = None  # None means dirty; rebuilt lazily on next suggest()
+
+    def __len__(self) -> int:
+        """The current length, in characters."""
+        return len(self._chars)
+
+    def text(self) -> str:
+        """The entire contents, equivalent to read(0, len(self))."""
+        return "".join(self._chars)
+
+    def read(self, start: int, end: int) -> str:
+        """Returns [start, end) without modifying the buffer. Same bounds as delete."""
+        if not 0 <= start <= end <= len(self):
+            raise IndexError(f"read range [{start}, {end}) out of range for length {len(self)}")
+        return "".join(self._chars[start:end])
+
+    def _raw_insert(self, pos: int, text: str) -> None:
+        if not 0 <= pos <= len(self):
+            raise IndexError(f"insert position {pos} out of range for length {len(self)}")
+        self._chars[pos:pos] = text  # we insert by slice assignment, no separate loop
+        if text:
+            self._trie = None  # invalidate cached trie on any real mutation (including undo/redo)
+
+    def _raw_delete(self, start: int, end: int) -> str:
+        if not 0 <= start <= end <= len(self):
+            raise IndexError(f"delete range [{start}, {end}) out of range for length {len(self)}")
+        removed = "".join(self._chars[start:end])
+        del self._chars[start:end]
+        if removed:
+            self._trie = None
+        return removed
+
+    def insert(self, pos: int, text: str) -> None:
+        """Inserts text so its first character lands at offset pos, shifting every character
+        currently at or after pos to the right by len(text). Requires 0 <= pos <= len(self);
+        raises IndexError otherwise."""
+        self._raw_insert(pos, text)
+        if text:  # warning: an empty insert changes nothing, so it is not recorded
+            self._undo.append(("insert", pos, text))
+            self._redo.clear()  # a new edit discards the pending redos
+
+    def delete(self, start: int, end: int) -> str:
+        """Removes the half-open range [start, end) and returns the removed text ("" if start == end).
+        Requires 0 <= start <= end <= len(self); raises IndexError otherwise."""
+        removed = self._raw_delete(start, end)
+        if removed:
+            self._undo.append(("delete", start, removed))
+            self._redo.clear()
+        return removed
+
+    def undo(self) -> bool:
+        """Reverses the most recent recorded insert/delete. Returns whether there was one to reverse."""
+        if not self._undo:
+            return False
+        kind, pos, payload = self._undo.pop()
+        if kind == "insert":
+            self._raw_delete(pos, pos + len(payload))
+        else:
+            self._raw_insert(pos, payload)
+        self._redo.append((kind, pos, payload))
+        return True
+
+    def redo(self) -> bool:
+        """Re-applies the most recently undone operation. Returns whether there was one to redo."""
+        if not self._redo:
+            return False
+        kind, pos, payload = self._redo.pop()
+        if kind == "insert":
+            self._raw_insert(pos, payload)
+        else:
+            self._raw_delete(pos, pos + len(payload))
+        self._undo.append((kind, pos, payload))
+        return True
+
+    def suggest(self, prefix: str, k: int) -> list[str]:
+        """Up to k words of the buffer's current vocabulary that start with prefix, highest frequency
+        first, ties broken by string order (uppercase before lowercase)."""
+        if k < 0:
+            raise ValueError(f"k must be >= 0, got {k}")
+        if k == 0:
             return []
-        node = node.children[ch]
-    # then we collect every word of its subtree
-    matches: list[tuple[str, int]] = []
+        if self._trie is None:
+            self._trie = _build_trie(Counter(WORD_RE.findall(self.text())))
+        node = self._trie
+        for ch in prefix:
+            if ch not in node.children:
+                return []
+            node = node.children[ch]
+        matches: list[tuple[str, int]] = []
 
-    def collect(n: _TrieNode, built: str) -> None:
-        if n.count:
-            matches.append((built, n.count))
-        for ch, child in n.children.items():
-            collect(child, built + ch)
+        def collect(n: _TrieNode, built: str) -> None:
+            if n.count:
+                matches.append((built, n.count))
+            for ch, child in n.children.items():
+                collect(child, built + ch)
 
-    collect(node, prefix)
-    matches.sort(key=lambda item: (-item[1], item[0]))  # warning: frequency first, then string order
-    return [word for word, _ in matches[:k]]
-
-
-TextBuffer.suggest = suggest
+        collect(node, prefix)
+        matches.sort(key=lambda item: (-item[1], item[0]))  # warning: frequency first, then string order
+        return [word for word, _ in matches[:k]]
 ```
 
 ### Part 4
@@ -366,28 +439,35 @@ gap get different positions and a later insert between those two characters stil
 import bisect
 import random
 from fractions import Fraction
+from typing import NamedTuple
 
 RAND_DENOM = 2 ** 32
 
 
+class _Entry(NamedTuple):
+    pos: Fraction
+    char_id: tuple[str, int]
+    ch: str
+
+
 class CRDTDoc:
     # every character gets a position, a Fraction strictly between its two visible neighbours (0 and 1 are the ends)
-    # with (site, seq) to make it unique, a position never refers to another operation
+    # with char_id=(site, seq) to make it unique, a position never refers to another operation
     # so the state is two sets, the inserts applied and the ids deleted, and text() depends only on these sets
     def __init__(self, site_id: str) -> None:
         """A single replica, starting from an empty document."""
         self.site_id = site_id
         self._counter = 0
-        self._entries = []  # (pos, site, seq, ch) tuples, kept sorted
-        self._inserted = set()  # (site, seq) of inserts already applied
-        self._deleted = set()  # (site, seq) of characters deleted on any replica
+        self._entries: list[_Entry] = []  # kept sorted by (pos, char_id, ch)
+        self._inserted: set[tuple[str, int]] = set()  # char_id of inserts already applied
+        self._deleted: set[tuple[str, int]] = set()  # char_id of characters deleted on any replica
 
-    def _live(self) -> list:
-        return [entry for entry in self._entries if (entry[1], entry[2]) not in self._deleted]
+    def _live(self) -> list[_Entry]:
+        return [entry for entry in self._entries if entry.char_id not in self._deleted]
 
     def text(self) -> str:
         """This replica's current visible document."""
-        return "".join(entry[3] for entry in self._live())
+        return "".join(entry.ch for entry in self._live())
 
     def local_insert(self, index: int, ch: str) -> object:
         """Inserts one character (len(ch) == 1) at visible index (0 <= index <= len(text())) as a
@@ -397,12 +477,12 @@ class CRDTDoc:
         live = self._live()
         if not 0 <= index <= len(live):
             raise IndexError(f"insert index {index} out of range for length {len(live)}")
-        left = live[index - 1][0] if index > 0 else Fraction(0)
-        right = live[index][0] if index < len(live) else Fraction(1)
+        left = live[index - 1].pos if index > 0 else Fraction(0)
+        right = live[index].pos if index < len(live) else Fraction(1)
         # warning: a random point in the gap, not the midpoint, so two replicas filling the same gap differ
         pos = left + (right - left) * Fraction(random.randint(1, RAND_DENOM - 1), RAND_DENOM)
         self._counter += 1
-        op = ("insert", pos, self.site_id, self._counter, ch)
+        op = ("insert", _Entry(pos, (self.site_id, self._counter), ch))
         self.apply(op)
         return op
 
@@ -412,7 +492,7 @@ class CRDTDoc:
         live = self._live()
         if not 0 <= index < len(live):
             raise IndexError(f"delete index {index} out of range for length {len(live)}")
-        op = ("delete", live[index][1], live[index][2])
+        op = ("delete", live[index].char_id)
         self.apply(op)
         return op
 
@@ -420,15 +500,16 @@ class CRDTDoc:
         """Applies an operation returned by local_insert/local_delete on some replica (including
         this one). apply is idempotent: applying the same operation twice has no further effect."""
         if op[0] == "insert":
-            _, pos, site, seq, ch = op
-            if (site, seq) in self._inserted:  # warning: a replayed insert changes nothing
+            entry = op[1]
+            if entry.char_id in self._inserted:  # warning: a replayed insert changes nothing
                 return
-            self._inserted.add((site, seq))
-            bisect.insort(self._entries, (pos, site, seq, ch))
-        else:
-            _, site, seq = op
+            self._inserted.add(entry.char_id)
+            bisect.insort(self._entries, entry)
+        elif op[0] == "delete":
             # warning: the id may arrive before the insert that creates the character
-            self._deleted.add((site, seq))
+            self._deleted.add(op[1])
+        else:
+            raise ValueError(f"unknown operation: {op!r}")
 ```
 
 Two replicas that have applied the same operations hold the same two sets, so they sort the same
@@ -492,8 +573,14 @@ assert ex.suggest("", 3) == ["the", "cat", "mat"]
 assert ex.delete(4, 8) == "cat " and ex.suggest("ca", 5) == []
 
 ex = TextBuffer("apple Zoo apple Zoo bee")
+assert ex.suggest("", 0) == [] and ex._trie is None      # k == 0 returns early without building
 assert ex.suggest("", 3) == ["Zoo", "apple", "bee"]      # tied counts: uppercase sorts first
-assert ex.suggest("", 0) == [] and ex.suggest("z", 5) == []
+cached_trie = ex._trie
+assert cached_trie is not None and ex.suggest("z", 5) == [] and ex._trie is cached_trie
+ex.insert(len(ex), " zebra")
+assert ex._trie is None and ex.suggest("z", 5) == ["zebra"]
+assert ex.undo() and ex._trie is None and ex.suggest("z", 5) == []
+assert ex.redo() and ex._trie is None and ex.suggest("z", 5) == ["zebra"]
 expect(ValueError, ex.suggest, "", -1)
 
 
@@ -687,7 +774,7 @@ def random_trial_4(seed, n_replicas=3, rounds=40, dup_chance=0.3):
                 index, ch = rng.randint(0, n), rng.choice("abc")
                 op = rep.local_insert(index, ch)
                 assert rep.text()[index] == ch        # warning: a local edit lands where it was asked to
-                seen[i].add((op[2], op[3]))
+                seen[i].add(op[1].char_id)
                 stats["ins"] += 1
             else:
                 index, before = rng.randint(0, n - 1), rep.text()
@@ -703,8 +790,8 @@ def random_trial_4(seed, n_replicas=3, rounds=40, dup_chance=0.3):
             k = rng.randint(1, len(q))
             for op in q[:k]:
                 if op[0] == "insert":
-                    seen[j].add((op[2], op[3]))
-                elif (op[1], op[2]) not in seen[j]:
+                    seen[j].add(op[1].char_id)
+                elif op[1] not in seen[j]:
                     stats["late_delete"] += 1         # this deletion overtook its own character
                 reps[j].apply(op)
                 if rng.random() < dup_chance:

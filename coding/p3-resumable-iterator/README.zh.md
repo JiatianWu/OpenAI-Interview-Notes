@@ -10,35 +10,89 @@
 
 ## 题目
 
-*可恢复迭代器*（resumable iterator）和普通的 Python 迭代器一样逐个产出元素，但它还能用 `get_state()` 导出当前位置，之后再用 `set_state(state)` 从这个位置接着产出，效果和从没停下过完全一样。本题分六个部分。
+*可恢复迭代器*（resumable iterator）像普通 Python 迭代器一样逐个产出元素，同时支持用 `get_state()` 导出当前位置，并在之后用 `set_state(state)` 恢复到该位置继续迭代，效果与从未中断完全一致。本题共分六个部分。
 
-*状态*（state）是 `get_state()` 返回的值。调用方把状态当作不透明的（opaque）值：可以保存它、复制它、让它经过 `json.dumps` / `json.loads` 往返，再把它交回 `set_state`，除此之外不对它做任何事。下面的每个迭代器都满足：
+*状态*（state）是 `get_state()` 返回的值。调用方将其视为不透明（opaque）对象：只允许保存、复制、经由 `json.dumps` / `json.loads` 往返传输，以及传回 `set_state`，不得依赖或修改其内部结构。下文所有迭代器均须满足：
 
 - `get_state()` 不会移动迭代器。
-- 状态保存之后，即使保存它的迭代器继续前进了，或者已经*耗尽*（exhausted，没有剩余元素），这个状态也仍然有效；把它交给同一份数据上新建的迭代器，它同样有效。
-- `set_state` 可以让迭代器后退，也可以让它前进，已经抛出过 `StopIteration` 之后也可以调用。调用之后，下一次 `__next__` 产出这个状态对应的元素；如果状态对应的是耗尽位置，就抛出 `StopIteration`。
+- 状态保存后，即使原迭代器继续前进或已*耗尽*（exhausted，即无剩余元素），该状态依然有效；将其交给同一份数据上新建的迭代器同样有效。
+- `set_state` 支持向前跳转也支持向后回退，且在已抛出 `StopIteration` 后仍可调用。调用后，下一次 `__next__` 产出该状态对应的元素；若该状态对应耗尽位置，则抛出 `StopIteration`。
 
-状态的形式由各个迭代器自己规定，都是由非负 `int` 组成的 `tuple`。列表迭代器（Part 3、5、6）遍历嵌套 $d$ 层的数据，普通列表的 $d = 1$。连续取 $d$ 次下标得到的 $\text{items}[i_1][i_2] \cdots [i_d]$ 是一个元素。元素按*下标元组*（index tuple）$`(i_1, \ldots, i_d)`$ 的字典序产出，对矩阵来说就是逐行产出。列表迭代器的状态就是这种下标元组：
+每个迭代器都会约定自身的状态格式，统一为非负 `int` 组成的 `tuple`。列表迭代器（Part 3、5、6）遍历嵌套 $d$ 层的数据（普通一维列表为 $d = 1$）：连续取 $d$ 次下标得到的 $\text{items}[i_1][i_2] \cdots [i_d]$ 是一个元素，所有元素按*下标元组*（index tuple）$`(i_1, \ldots, i_d)`$ 的字典序产出（二维矩阵即逐行产出）。其状态定义如下：
 
-- `get_state()` 返回由 $d$ 个 `int` 组成的 `tuple`，也就是下一次 `__next__` 要产出的元素的下标元组。没有剩余元素时，则返回 $(\text{len}(\text{items}), 0, \ldots, 0)$。
-- 对给定的数据，满足下面任一条件的元组是*规范*（canonical）的：它就是上面的耗尽元组；或者在每一层 $k$ 都有 $0 \le i_k < \text{len}(L_k)$，其中 $L_k$ 是依次用 $i_1, \ldots, i_{k-1}$ 取下标得到的列表（$`L_1`$ 就是 `items`）。规范元组正好就是 `get_state()` 可能返回的那些元组。第二个条件排除了两种情况：指向空列表的内部，以及指向非空列表的末尾。这两种情况下，位置其实都已经移到了下一个元素上。例如，各行是 `[[5, 7], [2]]` 时，产出 7 之后的位置是 `(1, 0)`，所以 `(0, 2)` 不是规范的；各行是 `[[], [4]]` 时，第 0 行是空的，所以 `(0, 0)` 不是规范的。
+- **返回值**：`get_state()` 返回由 $d$ 个 `int` 组成的 `tuple`，即下一次 `__next__` 将产出的元素的下标元组；若已无剩余元素，则返回耗尽元组 $(\text{len}(\text{items}), 0, \ldots, 0)$。
+- **规范状态（canonical）**：对给定数据，一个元组满足以下任一条件即为规范状态（恰好对应 `get_state()` 所有可能返回的值）：
+  1. 它等于上述耗尽元组；
+  2. 在每一层 $k$ 均满足 $0 \le i_k < \text{len}(L_k)$，其中 $L_k$ 是依次按 $i_1, \ldots, i_{k-1}$ 取下标得到的列表（$`L_1`$ 即 `items`）。
+- **排除非规范位置**：条件 2 排除了“指向空列表内部”和“指向非空列表末尾”两种情况——在这两种情况下，位置实际上已经前进到下一个有效元素。例如，对于 `[[5, 7], [2]]`，产出 `7` 后的位置是 `(1, 0)`，因此 `(0, 2)` 不是规范状态；对于 `[[], [4]]`，第 0 行为空，因此 `(0, 0)` 不是规范状态。
 
-`set_state(state)` 按下面的顺序检查：
+`set_state(state)` 按以下顺序校验：
 
-1. 出现下面任一情况时抛出 `TypeError`：`state` 既不是元组也不是列表；`state` 的长度不等于这个迭代器自己的状态长度（列表迭代器是 $d$，文件迭代器是 1）；`state` 里有元素不是 `int`（`bool` 不算 `int`）。
-2. 类型检查通过后，如果 `state` 对这个迭代器自己的数据不是规范的，抛出 `ValueError`。
+1. 出现以下任一情况时抛出 `TypeError`：`state` 既不是 `tuple` 也不是 `list`；`state` 的长度不等于该迭代器的状态长度（列表迭代器为 $d$，文件迭代器为 1）；`state` 中存在非 `int` 元素（`bool` 不算 `int`）。
+2. 类型检查通过后，若 `state` 对该迭代器自身的数据不满足规范条件，抛出 `ValueError`。
 
-状态被拒绝时，迭代器留在原来的位置。`set_state` 像接受元组一样接受列表，因为状态经过 `json.dumps` / `json.loads` 往返之后会变成列表。
+状态被拒绝时，迭代器保持原位置不变。`set_state` 同样接受 `list`，因为状态经过 `json.dumps` / `json.loads` 往返后会变成 `list`。
 
-`set_state` 只拿状态和接收它的迭代器自己的数据比对，所以一个实例上保存的状态可以交给另一个实例。两份数据*形状*（shape）相同，是指每一层上对应的每个列表长度都相同，元素可以不同。形状相同时，接下来的迭代和在原实例上继续迭代完全一样。形状不同时，只有状态在新数据上是规范的，`set_state` 才接受它，之后从它在新数据里指向的元素继续。构造迭代器之后再修改它遍历的列表，不在这份约定的范围内。
+由于 `set_state` 仅以接收方迭代器自身的数据为校验基准，一个实例上保存的状态可以交给另一个实例使用：
+
+- **相同形状（shape）**：若两份数据在每一层对应的每个列表长度都相同（元素值可以不同），恢复后迭代行为与在原实例上继续完全一致。
+- **不同形状**：仅当该状态在新数据下仍为规范状态时才会被接受，随后从它在新数据中指向的元素继续迭代。
+- 构造迭代器后再修改底层列表属于未定义行为，不在本约定范围内。
+
+<details>
+<summary>English Original</summary>
+
+A *resumable iterator* produces items one at a time like an ordinary Python iterator, but can also
+export its position with `get_state()` and later use `set_state(state)` to continue from that position,
+exactly as if it had never stopped. Work through the following six parts.
+
+A *state* is a value returned by `get_state()`. A caller treats it as opaque: it may store it, copy it,
+send it through `json.dumps` / `json.loads` and hand it back to `set_state`, nothing else. For every
+iterator below:
+
+- `get_state()` does not move the iterator.
+- A saved state stays valid after the iterator that saved it has moved on or has become *exhausted* (no
+  item remains), and on a fresh iterator over the same data.
+- `set_state` may move backward or forward, including after `StopIteration` has been raised. The next
+  `__next__` call then produces the item the state stands for, or raises `StopIteration` if the state
+  stands for the exhausted position.
+
+Each iterator fixes the form of its states: a `tuple` of non-negative `int`s. The list iterators (Parts 3,
+5 and 6) walk data nested $d$ levels deep ($d = 1$ for a plain list): what $d$ indexing steps reach,
+$\text{items}[i_1][i_2] \cdots [i_d]$, is an item, and items are produced in lexicographic order of their
+*index tuples* $(i_1, \ldots, i_d)$ — for a matrix, row by row. Their states are such tuples:
+
+- `get_state()` returns the index tuple of the item the next `__next__` call will produce, a `tuple` of
+  $d$ `int`s. Once no item remains, it returns $(\text{len}(\text{items}), 0, \ldots, 0)$ instead.
+- A tuple is *canonical* for given data if it is that exhausted tuple, or if at every level $k$,
+  $0 \le i_k < \text{len}(L_k)$, where $L_k$ is the list reached by indexing $i_1, \ldots, i_{k-1}$
+  ($L_1$ is `items`). These are exactly the tuples `get_state()` can return. The second condition rules out pointing into an empty list and
+  pointing at the end of a non-empty one: in both cases the position has already moved on to the next
+  item. For example, with rows `[[5, 7], [2]]` the position after 7 is `(1, 0)`, so `(0, 2)` is not
+  canonical; with rows `[[], [4]]`, `(0, 0)` is not canonical because row 0 is empty.
+
+`set_state(state)` checks, in this order: `TypeError` if `state` is not a tuple or a list, its length is
+not that of the iterator's own states ($d$ for a list iterator, 1 for the file iterator), or an element
+is not an `int` (a `bool` does not count as an `int`); otherwise `ValueError` if `state` is not canonical
+for this iterator's own data. A rejected state leaves the iterator where it was. A list is accepted like a
+tuple, because a state that goes through `json.dumps` / `json.loads` comes back as a list.
+
+Because `set_state` judges a state only against the receiving iterator's own data, a state saved on one
+instance can be given to another. On data of the same *shape* — every corresponding list, at every
+level, has the same length; the items may differ — iteration continues exactly as it would have on the
+original. On data of another shape, the state is accepted only if it is canonical there, and iteration
+then continues from the item it points to in that data. Modifying a list after constructing an iterator
+over it is outside this contract.
+
+</details>
 
 ### Part 1 —— 抽象接口
 
-定义抽象基类 `ResumableIterator`，下面的每个迭代器都继承它。它把 `__iter__`、`__next__`、`get_state` 和 `set_state` 声明为抽象方法，这些方法遵守上面的约定：
+定义抽象基类 `ResumableIterator`，下文所有迭代器均继承该类。它将 `__iter__`、`__next__`、`get_state` 和 `set_state` 声明为抽象方法，遵循上述约定：
 
-- `__next__()` 返回下一个元素；没有剩余元素时抛出 `StopIteration`。
-- `get_state()` 返回描述当前位置的元组，这个元组可以复制，也可以做 JSON 序列化。
-- `set_state(state)` 移到 `state` 描述的位置，在上面规定的情况下抛出 `TypeError` 或 `ValueError`。
+- `__next__()` 返回下一个元素；无剩余元素时抛出 `StopIteration`。
+- `get_state()` 返回描述当前位置的可复制、可 JSON 序列化的元组。
+- `set_state(state)` 移动至 `state` 描述的位置；不合法时按上述规则抛出 `TypeError` 或 `ValueError`。
 
 ```py
 class ResumableIterator(ABC):
@@ -58,21 +112,29 @@ class ResumableIterator(ABC):
         """Moves to the position state describes. Raises TypeError or ValueError as specified above."""
 ```
 
+<details>
+<summary>English Original</summary>
+
+Define `ResumableIterator`, an abstract base class that every iterator below inherits from, declaring
+`__iter__`, `__next__`, `get_state`, and `set_state` as abstract methods with the contract above.
+
+</details>
+
 ### Part 2 —— 先写测试
 
-在写任何迭代器之前，先写测试辅助函数 `check_resumable`，它要对所有 `ResumableIterator` 都适用。`make_iterator()` 每次调用都返回一个新的迭代器，遍历的都是同一份数据；`expected` 是列表，列出这份数据产出的全部元素。`make_iterator()` 构造的迭代器违反上面的约定时，`check_resumable` 抛出异常。它从不查看状态的内部：不比较状态，不对状态取下标，也不修改状态，只把保存下来的状态交回给 `set_state`。它必须做到：
+在实现任何具体迭代器之前，先编写通用测试辅助函数 `check_resumable`，使其适用于所有 `ResumableIterator`。每次调用 `make_iterator()` 都会返回一个遍历同一份数据的新迭代器，`expected` 是该数据产出的完整元素列表；若迭代器违反上述约定，`check_resumable` 抛出异常。该函数绝不查看状态的内部结构（不比较、不取下标、不修改），只将保存的状态交回给 `set_state`，并必须完成以下四项检查：
 
-1. 在第一个元素之前保存一次状态，之后每产出一个元素保存一次，最后一个元素之后也要保存；
-2. 等保存状态的迭代器跑到耗尽之后，把每个保存的状态恢复到一个新的迭代器上，检查迭代器接着产出的元素恰好是 `expected[k:]`（保存这个状态时已经消耗了 `k` 个元素），然后抛出 `StopIteration`，并且之后每次调用都抛出 `StopIteration`；
-3. 把每个保存的状态恢复到保存它的那个迭代器上，这时那个迭代器已经耗尽；
-4. 随机调用一串 `next`、`get_state` 和 `set_state`，用一个只知道 `expected` 中当前位置的模型核对每个元素；途中保存的状态之后也会拿来恢复，所以刚恢复完就保存的状态也能测到。
+1. 在第一个元素之前、每产出一个元素之后以及最后一个元素之后，分别保存一次状态；
+2. 待原迭代器耗尽后，将每个保存的状态依次恢复到新迭代器上，验证剩余产出恰好等于 `expected[k:]`（`k` 为保存该状态时已消耗的元素个数），随后抛出 `StopIteration` 且持续抛出；
+3. 将每个保存的状态恢复到已耗尽的原迭代器自身上并做同样验证；
+4. 随机执行一串 `next`、`get_state` 与 `set_state` 操作，用仅跟踪 `expected` 当前下标的模型校验每次产出；途中保存的状态后续也会被随机恢复，从而覆盖“刚恢复完立即保存”的场景。
 
 ```py
 def check_resumable(make_iterator: Callable[[], ResumableIterator], expected: list) -> None:
     """Raises if the iterators make_iterator() builds break the contract on the data that yields expected."""
 ```
 
-例子：
+示例：
 
 ```text
 expected = [4, 7, 9]
@@ -82,11 +144,44 @@ expected = [4, 7, 9]
 新迭代器，set_state(s3)：next -> StopIteration
 ```
 
-如果迭代器记住了自己已经耗尽，而 `set_state` 又不清除这个记录，它能通过第 2 步，但通不过第 3 步。
+如果迭代器内部记录了自己“已耗尽”的标志，而在 `set_state` 中未清除该标志，它能通过第 2 步，但会在第 3 步失败。
+
+<details>
+<summary>English Original</summary>
+
+Before any iterator exists, write `check_resumable`, a test helper that works for every
+`ResumableIterator`. `make_iterator()` returns a new iterator over the same data on every call, and
+`expected` is the full list of items that data produces. The helper raises an exception if the iterators
+break the contract above. It never looks inside a state: it does not compare, index or modify one, it
+only passes saved states back to `set_state`. It must:
+
+1. save a state before the first item, after every item, and after the last one;
+2. restore each saved state on a fresh iterator, after the iterator that saved it has run to exhaustion,
+   and check that the remaining items are exactly `expected[k:]` (`k` items were consumed when the state
+   was saved), followed by `StopIteration`, which then keeps being raised;
+3. restore each saved state on the iterator that saved it, which is exhausted by then;
+4. run a random sequence of `next`, `get_state` and `set_state` calls, checking every item against a
+   model that knows only the position in `expected`; states saved along the way are restored later too,
+   so a state saved right after a restore is tested as well.
+
+Example:
+
+```text
+expected = [4, 7, 9]
+saved states: s0 (before 4), s1 (after 4), s2 (after 7), s3 (after 9)
+
+fresh iterator, set_state(s1):  next -> 7, next -> 9, next -> StopIteration
+fresh iterator, set_state(s3):  next -> StopIteration
+```
+
+An iterator that remembers it has run dry and does not forget that in `set_state` passes step 2 and
+fails step 3.
+
+</details>
 
 ### Part 3 —— 一维列表
 
-`items` 是任意长度的普通 Python 列表，可以为空。实现 `ResumableListIterator(items)`，它按顺序产出 `items[0], items[1], ...`。
+`items` 是任意长度的普通 Python 列表（可以为空）。实现 `ResumableListIterator(items)`，按顺序产出 `items[0], items[1], ...`。
 
 ```py
 class ResumableListIterator(ResumableIterator):
@@ -94,7 +189,7 @@ class ResumableListIterator(ResumableIterator):
         """items may be empty."""
 ```
 
-例子：
+示例：
 
 ```text
 items = [68, 71, 74, 70, 73, 69]
@@ -111,9 +206,39 @@ next -> 69
 next -> StopIteration
 ```
 
+<details>
+<summary>English Original</summary>
+
+`items` is a plain Python list of any length, possibly empty. Implement `ResumableListIterator(items)`;
+it produces `items[0], items[1], ...` in order.
+
+Example:
+
+```text
+items = [68, 71, 74, 70, 73, 69]
+
+next -> 68
+next -> 71
+next -> 74
+state = get_state()      # (3,)
+next -> 70
+set_state(state)
+next -> 70                # produced again
+next -> 73
+next -> 69
+next -> StopIteration
+```
+
+</details>
+
 ### Part 4 —— 文件的行
 
-实现 `ResumableFileIterator(path)`。`path` 指向一个 UTF-8 文本文件，迭代器每次调用产出文件的一行。每行是一个 `str`，保留行尾的 `"\n"`；如果文件不以换行结尾，最后一行就没有 `"\n"`。只有 `"\n"` 算行分隔符。状态是 `(offset,)`，`offset` 是从文件开头到下一行开头的字节数；没有剩余的行之后，状态是 `(size,)`，`size` 是文件的字节数。满足下面任一条件时状态是规范的：`offset` 等于 `0` 或 `size`；或者 `offset` 在两者之间，并且它前面的那个字节是 `"\n"`。迭代器在两次调用之间一直打开着文件，并提供 `close()` 方法。构造迭代器之后再修改文件，不在这份约定的范围内。
+实现 `ResumableFileIterator(path)`，逐行读取 `path` 指向的 UTF-8 文本文件：
+
+- **行格式**：每次调用产出一行 `str`，保留行尾的 `"\n"`（若文件不以换行符结尾，则最后一行不含 `"\n"`）；仅以 `"\n"` 作为行分隔符。
+- **状态格式**：状态为 `(offset,)`，其中 `offset` 是从文件开头到下一行开头的字节偏移；无剩余行时状态为 `(size,)`（`size` 为文件总字节数）。
+- **规范条件**：当 `offset` 等于 `0` 或 `size`，或者位于两者之间且其前一个字节为 `"\n"` 时，状态才是规范的。
+- **资源管理**：迭代器在多次调用期间保持文件打开，并提供 `close()` 方法。构造迭代器后再修改文件不在本约定范围内。
 
 ```py
 class ResumableFileIterator(ResumableIterator):
@@ -137,9 +262,37 @@ get_state()               # (14,)：已耗尽
 set_state((5,))           # ValueError：第 4 个字节是 "h"，不是换行
 ```
 
+<details>
+<summary>English Original</summary>
+
+Implement `ResumableFileIterator(path)`. It produces the lines of the UTF-8 text file at `path`, one
+per call, as `str`s that keep their trailing `"\n"` (the last line has none if the file does not end
+with a newline). Lines are separated by `"\n"` only. A state is `(offset,)`, where `offset` is the number
+of bytes from the start of the file to the start of the next line; once no line remains it is `(size,)`
+for a file of `size` bytes. A state is canonical if `offset` is `0` or `size`, or lies between the two
+and the byte just before it is `"\n"`. The iterator keeps the file open between calls and has a
+`close()` method. Changing the file after constructing the iterator is outside the contract.
+
+Example, for a file whose 14 bytes are `ab`, a newline, a newline, `héllo` (`é` takes two bytes), a
+newline and `end`:
+
+```text
+next -> "ab\n"
+next -> "\n"
+state = get_state()      # (4,)
+next -> "héllo\n"
+set_state(state)
+next -> "héllo\n"        # produced again
+next -> "end"
+get_state()               # (14,) -- exhausted
+set_state((5,))           # ValueError: byte 4 is "h", not a newline
+```
+
+</details>
+
 ### Part 5 —— 二维列表（矩阵）
 
-`items` 是列表的列表，里面的每个列表叫作*行*（row）。任何一行都可以为空，包括第一行、最后一行，也可以所有行都为空。实现 `Resumable2DIterator(items)`，它先产出 `items[0]` 的元素，然后是 `items[1]` 的元素，以此类推，空行全部跳过。
+`items` 是列表的列表（每个内层列表称作*行*，row）；任意一行均可为空，包括第一行、最后一行或全部为空。实现 `Resumable2DIterator(items)`，依次产出 `items[0]`、`items[1]` 等各行元素，并跳过所有空行。
 
 ```py
 class Resumable2DIterator(ResumableIterator):
@@ -147,7 +300,7 @@ class Resumable2DIterator(ResumableIterator):
         """items is a list of lists; a row may be empty."""
 ```
 
-例子：
+示例：
 
 ```text
 items = [[7, 2], [], [9], [], [3, 5, 1]]
@@ -165,11 +318,40 @@ next -> StopIteration
 get_state()               # (5, 0)：已耗尽
 ```
 
-`Resumable2DIterator([[], []])` 什么也不产出；它的 `get_state()` 从一开始就是 `(2, 0)`。
+`Resumable2DIterator([[], []])` 不产出任何元素；它的 `get_state()` 从一开始就是 `(2, 0)`。
+
+<details>
+<summary>English Original</summary>
+
+`items` is a list of lists (*rows*); any row may be empty, including the first, the last, or all of
+them. Implement `Resumable2DIterator(items)`; it produces the elements of `items[0]`, then `items[1]`,
+and so on, skipping every empty row.
+
+Example:
+
+```text
+items = [[7, 2], [], [9], [], [3, 5, 1]]
+
+next -> 7
+next -> 2
+state = get_state()      # (2, 0) -- already past the empty row 1, pointing at the 9 in row 2
+next -> 9
+set_state(state)
+next -> 9                 # produced again
+next -> 3
+next -> 5
+next -> 1
+next -> StopIteration
+get_state()               # (5, 0) -- exhausted
+```
+
+`Resumable2DIterator([[], []])` produces nothing; its `get_state()` is `(2, 0)` from the start.
+
+</details>
 
 ### Part 6 —— 任意深度的嵌套列表
 
-`items` 嵌套了 `depth` 层（$`\text{depth} = d \ge 1`$）。连续取 `depth` 次下标得到的东西就是一个元素，即使它本身也是列表。任何一层的列表都可以为空。实现 `ResumableNestedIterator(items, depth)`。`depth=1` 时，它的行为和 Part 3 的迭代器完全相同；`depth=2` 时，和 Part 5 的迭代器完全相同。
+`items` 嵌套了 `depth` 层（$`\text{depth} = d \ge 1`$）：连续取 `depth` 次下标所到达的对象即为一个元素，即使它本身也是列表。任意一层的列表都可以为空。实现 `ResumableNestedIterator(items, depth)`：当 `depth=1` 时行为与 Part 3 完全一致，当 `depth=2` 时行为与 Part 5 完全一致。
 
 ```py
 class ResumableNestedIterator(ResumableIterator):
@@ -177,7 +359,7 @@ class ResumableNestedIterator(ResumableIterator):
         """items is nested depth levels deep, depth >= 1; a list at any level may be empty."""
 ```
 
-`depth=3` 的例子：
+`depth=3` 的示例：
 
 ```text
 items = [
@@ -198,16 +380,59 @@ next -> 6
 next -> StopIteration
 ```
 
+<details>
+<summary>English Original</summary>
+
+`items` is nested `depth` levels deep ($\text{depth} = d \ge 1$): whatever `depth` indexing steps reach
+is an item, even if it is itself a list. A list at any level may be empty. Implement
+`ResumableNestedIterator(items, depth)`; with `depth=1` or `depth=2` it behaves exactly like Part 3's or
+Part 5's iterator.
+
+Example with `depth=3`:
+
+```text
+items = [
+    [[5, 3], []],
+    [],
+    [[], [9, 1]],
+    [[6]],
+]
+
+next -> 5
+next -> 3
+state = get_state()      # (2, 1, 0) -- skipped items[0][1], items[1] and items[2][0], all empty
+next -> 9
+set_state(state)
+next -> 9                 # produced again
+next -> 1
+next -> 6
+next -> StopIteration
+```
+
+</details>
+
 ## 参考解答
 
 <details>
 <summary>展开参考解答</summary>
 
-动手前值得和面试官确认几件事：状态是否必须经得起 JSON 往返，`set_state` 是否必须拒绝 `get_state` 永远不会返回的状态（这两点这里都假定为是）；对文件迭代器，返回的行是文本还是字节，什么算一行的结束（这里假定是 UTF-8 文本，只认 `"\n"`）。
+动手前值得与面试官确认以下几点：
+
+- 状态是否必须支持 JSON 序列化往返，以及 `set_state` 是否必须拒绝 `get_state` 永远不会返回的状态（本题均假定为是）。
+- 对文件迭代器，返回的行是文本（`str`）还是字节（`bytes`），以及行分隔符的定义（本题假定为 UTF-8 文本，仅识别 `"\n"`）。
+
+<details>
+<summary>English Original</summary>
+
+Worth confirming first: whether a state has to survive a JSON round trip and whether `set_state` must
+reject states that `get_state` could never return (both assumed here), and, for the file, whether lines
+come back as text or bytes and what ends a line (assumed: UTF-8 text, `"\n"` only).
+
+</details>
 
 ### Part 1
 
-基类不含任何逻辑，只承载约定；所有迭代器共用同一个类型检查函数。
+抽象基类不含业务逻辑，仅定义接口约定；所有迭代器共用同一个状态类型检查函数 `_check_int_tuple`。
 
 ```python
 from abc import ABC, abstractmethod
@@ -239,9 +464,20 @@ def _check_int_tuple(state, length: int) -> tuple:
     return tuple(state)  # warning: a state that went through JSON arrives as a list
 ```
 
+<details>
+<summary>English Original</summary>
+
+The base class carries no logic, only the contract; the type check is shared by all the iterators.
+
+</details>
+
 ### Part 2
 
-约定承诺的行为，不需要知道状态是什么就能检验：消耗 $k$ 个元素之后保存的状态，必须让同一份数据上的任何迭代器回到位置 $k$，所以剩下的元素就是 `expected[k:]`。因此，这个辅助函数用的模型只是一个位置。它先在每个位置各保存一次状态，等保存状态的迭代器跑到末尾之后，才恢复这些状态。这样能查出三种错误：状态引用了迭代器内部的可变数据，`get_state` 移动了迭代器，以及耗尽位置上的差一错误。在已经耗尽的那个迭代器上恢复，能查出没有清掉的“已结束”标志。随机游走又补上了三种情况：跳到更靠后的位置，同一个状态恢复两次，以及恢复之后再保存的状态。
+接口约定本身无需了解状态内部结构即可验证：消耗 $k$ 个元素后保存的状态，必须能将同一份数据上的任意迭代器恢复到位置 $k$，使剩余产出恰好为 `expected[k:]`。因此，测试模型只需跟踪一个位置下标即可，并通过四个阶段捕获常见缺陷：
+
+- **全位置采样后延迟恢复**：先在每个位置依次保存状态，待原迭代器完全耗尽后再恢复到新迭代器——可捕获状态共享内部可变对象、`get_state` 误移动迭代器、以及耗尽位置差一错误（off-by-one）。
+- **在已耗尽的原迭代器上恢复**：可捕获 `set_state` 忘记清除“已耗尽”内部标志的错误。
+- **随机游走（random walk）**：随机交错调用 `next`、`get_state` 和 `set_state`，额外覆盖向前跳转、同一状态多次恢复以及“恢复后立即再保存”等路径。
 
 ```python
 import random
@@ -299,9 +535,23 @@ def check_resumable(make_iterator: Callable[[], ResumableIterator], expected: li
     check_rest(it, pos)
 ```
 
+<details>
+<summary>English Original</summary>
+
+What the contract promises is checkable without knowing what a state is: a state saved after $k$ items
+have been consumed must bring any iterator over the same data back to position $k$, so what remains is
+`expected[k:]`. The helper therefore keeps a model that is only a position. It saves a state at every
+position first and restores them only after the saving iterator has run to the end, which catches a
+state that aliases mutable data of the iterator, a `get_state` that moves the iterator, and an
+off-by-one at the exhausted position. Restoring on the exhausted iterator itself catches a leftover
+"done" flag; the random walk adds forward jumps, one state restored twice, and states saved after a
+restore.
+
+</details>
+
 ### Part 3
 
-只用一个下标，每次调用加一；下标等于 `len(items)` 就是耗尽状态。
+只需维护一个位置下标，每次 `__next__` 递增 1；下标等于 `len(items)` 时即表示耗尽状态。
 
 ```python
 class ResumableListIterator(ResumableIterator):
@@ -330,9 +580,18 @@ class ResumableListIterator(ResumableIterator):
         self._pos = pos
 ```
 
+<details>
+<summary>English Original</summary>
+
+One index, advanced by one on every call; `len(items)` is the exhausted state.
+
+</details>
+
 ### Part 4
 
-文件迭代器的位置本来就是一个数，也就是下一行的字节偏移：`readline` 推进它，`tell` 读出它。所以 `get_state` 只需要一次调用，耗尽状态 `(size,)` 也不需要特殊处理。状态里不放文件句柄。`set_state` 只接受行首的偏移，判断方法是读一下偏移前面的那一个字节，所以不管文件多大，代价都是 $O(1)$；`__next__` 的代价是 $`O(L)`$，$`L`$ 是这一行的长度。
+文件迭代器的位置天然就是一个整数——下一行的字节偏移：`readline()` 负责推进偏移，`tell()` 负责读取偏移，因此 `get_state()` 只需单次调用，耗尽状态 `(size,)` 也无需特殊分支，且状态中不包含文件句柄。
+
+`set_state` 仅允许跳转到行首偏移，只需读取 `offset - 1` 处的一个字节判断其是否为 `b"\n"`，无论文件多大时间复杂度均为 $O(1)$；`__next__` 的时间复杂度为 $`O(L)`$，其中 $`L`$ 为该行字节长度。
 
 ```python
 import os
@@ -375,9 +634,20 @@ class ResumableFileIterator(ResumableIterator):
         self._file.seek(offset)
 ```
 
+<details>
+<summary>English Original</summary>
+
+The position of a file iterator is already a number: the byte offset of the next line, which
+`readline` advances and `tell` reports, so `get_state` is a single call and the exhausted state `(size,)`
+needs no special case. The file handle stays out of the state. `set_state` accepts an offset only at a
+line start, found with one one-byte read before it, so it costs $O(1)$ however large the file is;
+`__next__` costs $O(\text{length of the line})$.
+
+</details>
+
 ### Part 5
 
-用两个下标 `_outer` 和 `_inner`。构造时和每次 `__next__` 之后都运行 `_skip_empty`，所以这对下标始终是规范的，`get_state` 直接把它读出来就行。如果改成等到 `__next__` 开头才跳过空行，Part 5 的例子里产出 2 之后，状态会停在 `(0, 2)`，而 `set_state` 必须拒绝这个状态。
+维护两个下标 `_outer` 和 `_inner`。在构造时以及每次 `__next__` 之后立即调用 `_skip_empty`，保证这对下标始终处于规范状态，`get_state` 直接返回即可。如果改为在 `__next__` 开头才惰性跳过空行，在 Part 5 示例中产出 `2` 之后状态会停留在 `(0, 2)`，而这是一个 `set_state` 必须拒绝的非规范状态。
 
 ```python
 class Resumable2DIterator(ResumableIterator):
@@ -417,9 +687,18 @@ class Resumable2DIterator(ResumableIterator):
         self._outer, self._inner = outer, inner
 ```
 
+<details>
+<summary>English Original</summary>
+
+Two indices, `_outer` and `_inner`. `_skip_empty` runs at construction and after every `__next__`, so the
+pair is always canonical and `get_state` just reads it off. Skipping lazily at the start of `__next__`
+instead would leave `(0, 2)` behind after the 2 in the Part 5 example, a state `set_state` must reject.
+
+</details>
+
 ### Part 6
 
-把 Part 5 的做法推广，就得到一个由 `(container, index)` 帧（frame）组成的栈，每层一帧；栈为空表示已耗尽。`_advance` 靠*数层数*（`len(self._stack) < self.depth`）决定要不要继续往下一层走，而不是用 `isinstance(x, list)` 判断。`depth=1` 时，`[[], [], []]` 里有三个元素，它们碰巧都是空列表；`isinstance` 判断会把这三个元素都当成空分支跳过。
+将 Part 5 的做法推广到任意深度，即维护一个由 `(container, index)` 帧（frame）构成的栈，每层对应一帧；栈为空表示已耗尽。`_advance` 通过*统计层数*（`len(self._stack) < self.depth`）决定是否继续向内层下钻，而不是检查 `isinstance(x, list)`：例如当 `depth=1` 时，`[[], [], []]` 包含三个碰巧都是空列表的元素，若用 `isinstance` 判断则会误将它们全部当作空分支跳过。
 
 ```python
 class ResumableNestedIterator(ResumableIterator):
@@ -482,14 +761,52 @@ class ResumableNestedIterator(ResumableIterator):
         self._stack = stack
 ```
 
-设共有 $N$ 个元素，各层列表的总数是 $`M`$。`_advance` 对每个列表只压栈、出栈各一次，所以完整遍历一遍的总工作量是 $O(N + M)$；不过，单次 `__next__` 如果要跳过一长串空列表，仍可能花 $O(M)$。`get_state` 和 `set_state` 的代价是 $O(\text{depth})$；不管元素有多少，迭代器额外保存的状态都只有 $O(\text{depth})$。先展平成一个列表再复用 Part 3 更简单，但要多占 $O(N)$ 内存，而且它的状态是展平后的单个位置，不是约定要求的下标元组。
+设总元素数为 $N$、各层列表总数为 $`M`$：
+
+- **遍历复杂度**：`_advance` 对每个列表最多入栈、出栈各一次，因此完整遍历的总时间复杂度为 $O(N + M)$；单次 `__next__` 若需跨越一长串空列表，最坏仍可能耗时 $O(M)$。
+- **状态与空间复杂度**：`get_state` 和 `set_state` 均为 $O(\text{depth})$；无论元素总数多大，迭代器额外空间始终为 $O(\text{depth})$。
+- **对比预展平方案**：先展平为一维列表再复用 Part 3 虽然更简单，但需要 $O(N)$ 额外内存，且其状态是展平后的单一偏移量，不符合约定要求的下标元组格式。
+
+<details>
+<summary>English Original</summary>
+
+Part 5 generalizes to a stack of `(container, index)` frames, one per level; an empty stack means
+exhausted. `_advance` decides whether to descend by *counting* levels (`len(self._stack) < self.depth`),
+not by testing `isinstance(x, list)`: at `depth=1`, `[[], [], []]` holds three items that happen to be
+empty lists, and an `isinstance` test would skip all three as empty branches.
+
+A full pass does $O(N + M)$ work in total for $N$ items and $M$ lists at all levels, because `_advance`
+pushes and pops each list once; a single `__next__` can still cost $O(M)$ when it has to skip a long run
+of empty lists. `get_state` and `set_state` cost $O(\text{depth})$, and the iterator keeps
+$O(\text{depth})$ extra state however many items there are. Flattening into one list and reusing Part 3
+is simpler, but costs $O(N)$ memory, and its state, a single flat position, is not the index tuple the
+contract asks for.
+
+</details>
 
 ### 追问
 
-- 要把序列化也测到，可以给 `check_resumable` 加一个 `transport` 函数，每个保存的状态在恢复之前都先经过它（`lambda s: json.loads(json.dumps(s))`）；这样，只有保持 `tuple` 类型才能用的状态就会测试失败。
-- 要拒绝在形状不同的数据上保存的状态，可以在构造时计算形状的指纹（例如对所有列表的长度求哈希），把它放进状态，在 `set_state` 里比对。
-- 生成器对象不能复制，也不能 pickle（`TypeError: cannot pickle 'generator' object`）。所以普通生成器写的遍历要恢复，只能重新运行一遍，丢掉之前已经产出的所有元素。
-- 这几个类只用到 `len()` 和下标访问，所以不用修改就能处理元组和 NumPy 数组：产出的元素是 NumPy 标量，状态仍然是普通的 `int`。
+- **测试序列化兼容性**：给 `check_resumable` 增加一个 `transport` 回调参数，让每个保存的状态在恢复前都经过它（例如 `lambda s: json.loads(json.dumps(s))`），这样只接受 `tuple` 而拒绝 `list` 的实现便会立即暴露。
+- **校验数据形状一致性**：若要拒绝在不同形状数据上保存的状态，可在构造时计算数据形状的指纹（如各层列表长度的哈希值）并写入状态中，在 `set_state` 时核对。
+- **为何不用生成器（generator）**：Python 生成器对象既不可复制也不可 pickle（`TypeError: cannot pickle 'generator' object`），因此普通生成器实现要恢复状态，只能从头重跑并丢弃之前已产出的全部元素。
+- **泛化容器支持**：上述实现只依赖 `len()` 和下标索引，无需修改即可直接迭代元组（`tuple`）和 NumPy 数组（产出 NumPy 标量，而状态保持为普通 Python `int`）。
+
+<details>
+<summary>English Original</summary>
+
+- To cover serialization as well, give `check_resumable` a `transport` function applied to every saved
+  state before it is restored (`lambda s: json.loads(json.dumps(s))`); a state that only works as a
+  `tuple` then fails.
+- To reject a state saved on differently shaped data, compute a fingerprint of the shape at
+  construction (for example a hash of every list's length), put it in the state, and compare it in
+  `set_state`.
+- A generator object cannot be copied or pickled (`TypeError: cannot pickle 'generator' object`), so a
+  plain generator traversal can only be restored by rerunning it and discarding every item it had
+  already produced.
+- The classes only use `len()` and indexing, so tuples and NumPy arrays work unchanged: items come out
+  as NumPy scalars, while the state stays plain `int`s.
+
+</details>
 
 <details>
 <summary>验证代码（可运行）</summary>

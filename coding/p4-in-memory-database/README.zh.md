@@ -10,15 +10,39 @@
 
 ## 题目
 
-实现一个 `Database` 类，它把表保存在内存里，每个查询都通过直接调用方法来完成。这道题里没有任何需要解析的 SQL 文本，参数直接传给 Python 方法。一张*表*（table）有一组固定的、有顺序的列名，在用 `create_table` 建表时一次定好。之后插入这张表的每一行都是一个 Python `dict`，键恰好是这些列名；行里的每个值是 Python 的 `int`、`str` 或 `None`（`None` 表示“这一行在这一列没有值”）。
+实现一个 `Database` 类，将表保存在内存中，所有查询均通过直接调用 Python 方法完成——本题不涉及任何 SQL 文本解析，参数直接传入方法即可。一张*表*（table）拥有一组固定且有序的列名，在调用 `create_table` 时一次性确定；之后插入该表的每一行都是一个 Python `dict`，键恰好与表列名完全一致，每个值为 `int`、`str` 或 `None`（`None` 表示“该行在此列无值”）。
 
-下面凡是接收表名或列名的方法，只要这张表不存在，或者这张表没有这一列，都抛出 `KeyError`。这也适用于 `select` 的 `columns`、`where`、`order_by` 里出现的列名，即使表是空的也一样。`create_table` 遇到同名的表已经存在时，也抛出 `KeyError`。`insert` 按下面的顺序检查参数 `row`：先检查 `row` 的每个键是不是表里的列，不是就抛出 `KeyError`；再检查表的每一列是不是都是 `row` 的键，不是就抛出 `ValueError`。所以，如果一行既缺了一列，又带了一个不认识的列，抛出的是 `KeyError`，而不是 `ValueError`。
+参数校验与异常规则如下：
+
+- 凡接收表名或列名的方法，只要表不存在或表中不存在该列，均抛出 `KeyError`（包括 `select` 的 `columns`、`where`、`order_by` 中出现的列名，即便表为空）。
+- `create_table` 遇到同名表已存在时，同样抛出 `KeyError`。
+- `insert` 按固定顺序校验 `row`：先检查 `row` 中每个键是否都属于该表的列（存在未知列则抛出 `KeyError`），再检查表的每一列是否都出现在 `row` 中（缺少列则抛出 `ValueError`）。因此，如果一行既缺列又包含未知列，抛出的是 `KeyError` 而非 `ValueError`。
+
+<details>
+<summary>English Original</summary>
+
+Implement a `Database` class that keeps its tables in memory and answers every query through a
+direct method call: there is no SQL text to parse anywhere in this problem, arguments are passed
+straight to Python methods instead. A *table* has a fixed, ordered list of column names, chosen once
+when it is created with `create_table`; every row inserted into it afterwards is a Python `dict` with
+exactly those keys, and every value in a row is a Python `int`, a `str`, or `None` (meaning "this row
+has no value in this column").
+
+Every method below that takes a table name or a column name raises `KeyError` if that table, or that
+column of that table, does not exist; this includes a column named in `select`'s `columns`, `where` or
+`order_by`, even on an empty table. `create_table` also raises `KeyError` if a table with that name
+already exists. `insert` checks its `row` argument in this order: first that every key of `row` is one
+of the table's columns (`KeyError` if not), then that every column of the table is a key of `row`
+(`ValueError` if not) — so a row that is both missing a column and carries an unknown one raises
+`KeyError`, not `ValueError`.
+
+</details>
 
 ### Part 1 —— 建表、插入、投影
 
-- `create_table(table, columns)` 新建一张空表，列名和列的顺序都与 `columns` 一致。
-- `insert(table, row)` 把 `row` 的一份拷贝追加到表里。
-- `select(table, columns)` 返回表里的每一行，结果是 dict 的列表，按行的插入顺序排列。每行只保留 `columns` 里的列；`columns` 为 `None` 时保留表的所有列，按建表时定下的列顺序排列。
+- `create_table(table, columns)` 新建一张空表，列名与顺序均与 `columns` 一致。
+- `insert(table, row)` 将 `row` 的一份副本追加到表中（后续修改调用方的 `row` 字典不影响已存数据）。
+- `select(table, columns)` 按插入顺序返回表中的每一行（字典列表）。每行仅投影保留 `columns` 指定的列；若 `columns` 为 `None`，则按建表时的列顺序返回全部列。
 
 ```py
 class Database:
@@ -55,13 +79,40 @@ db.select("employees", ["id", "name"])
 #  {"id": 105, "name": "Eli"}, {"id": 106, "name": "Fo"}, {"id": 107, "name": "Gia"}, {"id": 108, "name": "Hu"}]
 ```
 
+<details>
+<summary>English Original</summary>
+
+For example:
+
+```text
+db = Database()
+db.create_table("employees", ["id", "name", "dept", "salary"])
+for row in [
+    {"id": 101, "name": "Ana", "dept": "eng", "salary": 95000},
+    {"id": 102, "name": "Bo", "dept": "sales", "salary": 71000},
+    {"id": 103, "name": "Cy", "dept": "eng", "salary": 88000},
+    {"id": 104, "name": "Dee", "dept": "ops", "salary": 60000},
+    {"id": 105, "name": "Eli", "dept": "eng", "salary": 88000},
+    {"id": 106, "name": "Fo", "dept": "sales", "salary": 71000},
+    {"id": 107, "name": "Gia", "dept": "ops", "salary": None},
+    {"id": 108, "name": "Hu", "dept": "ops", "salary": None},
+]:
+    db.insert("employees", row)
+
+db.select("employees", ["id", "name"])
+# [{"id": 101, "name": "Ana"}, {"id": 102, "name": "Bo"}, {"id": 103, "name": "Cy"}, {"id": 104, "name": "Dee"},
+#  {"id": 105, "name": "Eli"}, {"id": 106, "name": "Fo"}, {"id": 107, "name": "Gia"}, {"id": 108, "name": "Hu"}]
+```
+
+</details>
+
 ### Part 2 —— 用 WHERE 过滤
 
-`select` 增加一个 `where` 参数，它是由 `(column, operator, value)` 条件组成的列表，`operator` 是 `"="`、`"!="`、`"<"`、`"<="`、`">"`、`">="` 之一。规则如下：
+`select` 新增 `where` 参数，接收由 `(column, operator, value)` 条件组成的列表，其中 `operator` 为 `"="`、`"!="`、`"<"`、`"<="`、`">"`、`">="` 之一。规则如下：
 
-- 只保留所有条件都成立的行（条件之间是 AND 关系）；`where` 为 `None` 或 `[]` 时不过滤。
-- 只要这一行在 `column` 上的值是 `None`，或者 `value` 本身是 `None`，这个条件就为假。这对每种运算符都成立，包括 `"="`；所以一行在某一列上没有值时，关于这一列的任何条件都不会匹配，连 `("salary", "!=", 60000)` 也不匹配。
-- 两边都不是 `None` 时，同类型的两个值按 Python 的规则比较；不同类型时，`int` 永远不等于 `str`，并且任何 `int` 都小于任何 `str`。所以对 salary 是 `int` 的每一行，`("salary", "<", "0")` 都成立。
+- 仅保留满足全部条件的行（各条件间为 AND 关系）；`where` 为 `None` 或 `[]` 时不进行过滤。
+- 只要行中 `column` 对应的值为 `None`，或比较目标 `value` 为 `None`，该条件一律判定为假（对所有运算符成立，包括 `"="` 与 `"!="`）。因此，某列为 `None` 的行不会匹配该列上的任何条件，连 `("salary", "!=", 60000)` 也不匹配。
+- 两边均非 `None` 时，同类型按 Python 规则比较；跨类型比较时，`int` 永不等于 `str`，且任意 `int` 均小于任意 `str`（因此对 `salary` 为 `int` 的每一行，`("salary", "<", "0")` 都成立）。
 
 ```py
 def select(self, table: str, columns: list[str] | None = None,
@@ -77,16 +128,39 @@ db.select("employees", ["name"], where=[("dept", "=", "eng"), ("salary", ">=", 9
 # [{"name": "Ana"}]
 
 db.select("employees", ["name"], where=[("salary", "<", 70000)])
-# [{"name": "Dee"}]：Gia 和 Hu 的 salary 是 None，"<" 对他们永远不会匹配
+# [{"name": "Dee"}]：Gia 和 Hu 的 salary 是 None，"<" 对这两行永不匹配
 ```
+
+<details>
+<summary>English Original</summary>
+
+`select` grows a `where` parameter: a list of `(column, operator, value)` conditions, all of which must
+hold (combined with AND). `operator` is one of `"="`, `"!="`, `"<"`, `"<="`, `">"`, `">="`. A condition
+is false whenever the row's value in `column`, or `value` itself, is `None` — this holds for every
+operator, including `"="`, so a row with no value in a column never matches a condition on that
+column, not even `("salary", "!=", 60000)`. When neither side is `None`, two values of the same type
+compare as Python compares them, while an `int` never equals a `str` and every `int` is smaller than
+every `str` (so `("salary", "<", "0")` holds for every row whose salary is an `int`).
+
+Continuing the table of Part 1:
+
+```text
+db.select("employees", ["name"], where=[("dept", "=", "eng"), ("salary", ">=", 90000)])
+# [{"name": "Ana"}]
+
+db.select("employees", ["name"], where=[("salary", "<", 70000)])
+# [{"name": "Dee"}]   -- Gia's and Hu's salary is None, so "<" never matches for them
+```
+
+</details>
 
 ### Part 3 —— 用 ORDER BY 排序
 
-`select` 增加一个 `order_by` 参数，它是由 `(column, ascending)` 对组成的列表，最重要的列排在最前面。规则如下：
+`select` 新增 `order_by` 参数，接收由 `(column, ascending)` 对组成的列表，优先级最高的列排在最前面。规则如下：
 
-- `ascending` 为 `True` 表示这一列升序，为 `False` 表示降序；`order_by` 为 `None` 或 `[]` 时保持插入顺序。
-- 在 `order_by` 的每一列上都打平的行，保持它们之间原来的插入顺序。
-- 在同一列内，值按 Part 2 的比较规则排序，`None` 算作比任何 `int` 和任何 `str` 都小。结合这一列的方向，就是：这一列升序时 `None` 排在最前面，降序时排在最后面。
+- `ascending` 为 `True` 表示升序，`False` 表示降序；`order_by` 为 `None` 或 `[]` 时保持原插入顺序。
+- 在所有 `order_by` 列上均相等的行，保持它们原本的相对插入顺序（稳定排序）。
+- 单列内部按 Part 2 的顺序比较，且 `None` 视为小于任意 `int` 与任意 `str`。结合该列的排序方向：升序时 `None` 排在最前，降序时 `None` 排在最后。
 
 ```py
 def select(self, table, columns=None, where=None,
@@ -112,11 +186,42 @@ def select(self, table, columns=None, where=None,
 # dept "sales"：71000、71000（Bo 排在 Fo 前面：插入顺序）
 ```
 
+<details>
+<summary>English Original</summary>
+
+`select` grows an `order_by` parameter: a list of `(column, ascending)` pairs, the most significant
+column first. `ascending` is `True` for ascending order on that column and `False` for descending order.
+Rows that tie on every `order_by` column keep their relative insertion order. Within one
+column, values are ordered as in Part 2 and `None` counts as smaller than every `int` and every `str`,
+so combined with that column's direction, `None` values come first when it is ascending and last when
+it is descending.
+
+Sorting by a single column:
+
+```text
+[r["name"] for r in db.select("employees", order_by=[("salary", True)])]
+# ["Gia", "Hu", "Dee", "Bo", "Fo", "Cy", "Eli", "Ana"]     -- None first, ascending
+```
+
+Sorting by department ascending, and within each department by salary descending:
+
+```text
+[r["name"] for r in db.select("employees", order_by=[("dept", True), ("salary", False)])]
+# ["Ana", "Cy", "Eli", "Dee", "Gia", "Hu", "Bo", "Fo"]
+# dept "eng": 95000, 88000, 88000 (Cy before Eli: insertion order)
+# dept "ops": 60000, then None, None (Gia before Hu; None sorts last because the column is descending)
+# dept "sales": 71000, 71000 (Bo before Fo: insertion order)
+```
+
+</details>
+
 ### Part 4 —— 索引
 
-`create_index(table, column, kind)` 用 `table` 里已有的行，在 `column` 上建一个索引；之后每次 `insert` 都要让这张表的所有索引保持最新。`kind` 有两种：`"hash"` 用于 `"="` 条件，`"sorted"` 用于 `"<"`、`"<="`、`">"` 和 `">="` 条件。如果这张表在这一列上已经有同一 `kind` 的索引，`create_index` 就重建它。
+`create_index(table, column, kind)` 基于 `table` 中已有的数据在 `column` 上建立索引，且后续每次 `insert` 都必须同步更新该表的所有索引：
 
-不管有没有匹配的索引，`select` 返回的行都一样，顺序也一样，变化的只是工作量。只要 `where` 里有一个条件能用上索引（它的列上有与它的运算符匹配的索引），`select` 就不能扫描表里的每一行，即使同一个 `where` 里的其他条件都没有索引可用。`"!="` 条件，以及列上没有匹配索引的条件，总是逐行检查。
+- `kind` 支持两种类型：`"hash"` 用于加速 `"="` 等值查询，`"sorted"` 用于加速 `"<"`、`"<="`、`">"`、`">="` 范围查询。
+- 若该表的 `(column, kind)` 上已存在索引，`create_index` 将其重建。
+- **行为等价与避免全表扫描**：无论是否存在可用索引，`select` 返回的行集合及顺序必须完全一致，改变的只是查询工作量——只要 `where` 中至少有一个条件能命中匹配索引，即使其余条件无索引可用，`select` 也不能扫描整张表。`"!="` 以及列上无匹配索引的条件始终逐行检查。
 
 ```py
 def create_index(self, table: str, column: str, kind: str) -> None:
@@ -131,23 +236,53 @@ db.select("employees", ["name"], where=[("dept", "=", "eng")])
 # [{"name": "Ana"}, {"name": "Cy"}, {"name": "Eli"}]：和 create_index 之前返回的行相同
 ```
 
+<details>
+<summary>English Original</summary>
+
+`create_index(table, column, kind)` builds an index on `column`, from the rows already in `table`;
+every `insert` afterwards keeps every index of that table up to date. `kind` is `"hash"`, which serves
+`"="` conditions, or `"sorted"`, which serves `"<"`, `"<="`, `">"` and `">="` conditions. `select`
+returns the same rows, in the same order, whether or not a matching index exists — only how much work
+it does can change: if at least one condition of `where` names an indexed column with a matching
+operator, `select` must not scan every row of the table, even when the other conditions of the same
+`where` are not backed by an index. `"!="`, and a condition on a column without a matching index, are always checked row by row.
+
+```text
+db.create_index("employees", "dept", "hash")
+db.create_index("employees", "salary", "sorted")
+
+db.select("employees", ["name"], where=[("dept", "=", "eng")])
+# [{"name": "Ana"}, {"name": "Cy"}, {"name": "Eli"}]     -- same rows as before create_index
+```
+
+</details>
+
 ## 参考解答
 
 <details>
 <summary>展开参考解答</summary>
 
-动手前值得和面试官确认两件事。第一，`where` 是结构化的条件，还是任意的回调函数：这里假设是前者，因为 Part 4 需要查看一个条件用的是哪一列、哪个运算符。第二，缺失值应该怎样处理，`int` 和 `str` 比较时又该怎样处理。
+动手前值得与面试官确认两点：第一，`where` 是结构化条件列表还是任意回调函数（callback）——这里采用前者，因为 Part 4 需要检查每个条件涉及的列与运算符；第二，缺失值（`None`）的处理规则，以及 `int` 与 `str` 跨类型比较的语义。
+
+<details>
+<summary>English Original</summary>
+
+Worth confirming up front: whether `where` should be structured conditions (assumed here, since
+Part 4 needs to inspect which column and operator a condition uses) or an arbitrary callback; and
+how a missing value and an `int` compared with a `str` should behave.
+
+</details>
 
 ### Part 1
 
-`create_table` 记下 schema 和一个空的行列表；`insert` 按题面规定的顺序用 schema 校验 `row`，然后存入它的一份拷贝；`select` 对每一行做一次字典推导。`_check_names` 在这里写一次，后面 `where`、`order_by` 和 `create_index` 都复用它。
+`create_table` 记录表结构（schema）并初始化空行列表；`insert` 按题面规定的先后顺序依据 schema 校验 `row`，再存入其浅拷贝副本；`select` 对每行执行一次字典推导完成列投影。辅助函数 `_check_names` 在这里写一次，后续 `where`、`order_by` 和 `create_index` 均直接复用。
 
-```python
+```py
 from typing import Any
 
 
 class Database:
-    def __init__(self):
+    def __init__(self) -> None:
         self._schemas: dict[str, list[str]] = {}  # table -> column names, in schema order
         self._rows: dict[str, list[dict[str, Any]]] = {}  # table -> rows, in insertion order
 
@@ -190,11 +325,22 @@ def _check_names(schema: list[str], table: str, names: list[str]) -> None:
             raise KeyError(f"no such column in {table!r}: {col!r}")
 ```
 
+<details>
+<summary>English Original</summary>
+
+`create_table` records the schema and an empty row list; `insert` checks `row` against it in the
+stated order and stores a copy; `select` is one dict comprehension per row. `_check_names` is written
+once here and reused later for `where`, `order_by` and `create_index`.
+
+</details>
+
 ### Part 2-3
 
-`_sort_key` 把一个值映射成元组，这个元组编码了题面规定的整个顺序：`None` 最小，其次是所有 `int`，最后是所有 `str`。元组里的 `isinstance` 标志先把 `int` 和 `str` 分开，所以这两个值本身永远不会直接比较，也就不会抛出 `TypeError`。`_matches` 在任一边是 `None` 时返回 `False`，否则对两个键应用运算符，所以 `5 = "5"` 为假，`5 != "5"` 为真。多列排序就是做 $o$ 次稳定排序，每个 `order_by` 列一次，从**最不重要**的列排到**最重要**的列。`sorted` 是稳定的，所以后一轮不会打乱前一轮定下的相对顺序，在所有列上都打平的行保持插入顺序。
+直接在 `Database.select` 中就地演进，新增 `where` 与 `order_by` 参数。`_sort_key` 将任意值映射为编码完整序关系的元组：`None` 最小，其次是所有 `int`，最后是所有 `str`。元组中的 `isinstance` 标志位先将 `int` 与 `str` 区分开，因此底层不会直接比较 `int` 和 `str`，避免了 `TypeError`。`_matches` 在任一侧为 `None` 时直接返回 `False`，否则对两个排序键应用对应运算符，从而使 `5 = "5"` 为假、`5 != "5"` 为真。
 
-```python
+多列排序通过 $o$ 轮稳定排序实现：按每个 `order_by` 列从**最不重要**到**最重要**依次调用 `sorted`。由于 Python 的 Timsort 是稳定排序，后一轮不会破坏前一轮已经确定的次级顺序，而在所有排序列上都相同的行也自然保留了原始插入顺序。
+
+```py
 import operator
 
 OPERATORS = {
@@ -214,49 +360,87 @@ def _matches(actual: int | str | None, op: str, target: int | str | None) -> boo
     return OPERATORS[op](_sort_key(actual), _sort_key(target))
 
 
-def _filtered_rows(self, table: str, where: list[tuple[str, str, Any]]) -> list[dict[str, Any]]:
-    # warning: overridden by Part 4
-    return [row for row in self._rows[table]
-            if all(_matches(row[col], op, value) for col, op, value in where)]
+class Database:
+    # __init__, create_table, _schema, insert unchanged from Part 1
 
+    def select(self, table: str, columns: list[str] | None = None,
+               where: list[tuple[str, str, int | str | None]] | None = None,
+               order_by: list[tuple[str, bool]] | None = None) -> list[dict[str, int | str | None]]:
+        """Same as Part 2, but sorts the returned rows by order_by; order_by=None (or []) keeps
+        insertion order."""
+        schema = self._schema(table)
+        columns = list(columns) if columns is not None else list(schema)
+        where, order_by = list(where or []), list(order_by or [])
+        _check_names(schema, table, columns + [col for col, _, _ in where] + [col for col, _ in order_by])
+        for _, op, _ in where:  # warning: validated up front, even for an empty table
+            if op not in OPERATORS:
+                raise ValueError(f"unknown operator: {op!r}")
 
-def select(self, table: str, columns: list[str] | None = None,
-           where: list[tuple[str, str, int | str | None]] | None = None,
-           order_by: list[tuple[str, bool]] | None = None) -> list[dict[str, int | str | None]]:
-    """Same as Part 2, but sorts the returned rows by order_by; order_by=None (or []) keeps
-    insertion order."""
-    schema = self._schema(table)
-    columns = list(columns) if columns is not None else list(schema)
-    where, order_by = list(where or []), list(order_by or [])
-    _check_names(schema, table, columns + [col for col, _, _ in where] + [col for col, _ in order_by])
-    for _, op, _ in where:  # warning: validated up front, even for an empty table
-        if op not in OPERATORS:
-            raise ValueError(f"unknown operator: {op!r}")
-
-    # first filter
-    rows = self._filtered_rows(table, where)
-    # then one stable sort per column, from the least significant column to the most significant one
-    for col, ascending in reversed(order_by):
-        # warning: reverse=, not a negated key, since a str has no -x
-        rows = sorted(rows, key=lambda row: _sort_key(row[col]), reverse=not ascending)
-    return [{col: row[col] for col in columns} for row in rows]  # warning: project after filter and sort
-
-
-Database._filtered_rows = _filtered_rows
-Database.select = select
+        # first filter
+        rows = [row for row in self._rows[table]
+                if all(_matches(row[col], op, value) for col, op, value in where)]
+        # then one stable sort per column, from the least significant column to the most significant one
+        for col, ascending in reversed(order_by):
+            # warning: reverse=, not a negated key, since a str has no -x
+            rows = sorted(rows, key=lambda row: _sort_key(row[col]), reverse=not ascending)
+        return [{col: row[col] for col in columns} for row in rows]  # warning: project after filter and sort
 ```
 
-不用索引时，有 $w$ 个条件的过滤是 $O(n \cdot w)$；排序共 $o$ 轮，每轮对剩下的 $m$ 行排序，是 $O(m \log m)$。合起来是 $O(n \cdot w + m \log m \cdot o)$。
+不使用索引时，包含 $w$ 个条件的过滤耗时 $O(n \cdot w)$；对存活的 $m$ 行执行 $o$ 轮排序共耗时 $O(m \log m \cdot o)$，总体时间复杂度为 $O(n \cdot w + m \log m \cdot o)$。
+
+<details>
+<summary>English Original</summary>
+
+We evolve `Database.select` in place to accept `where` and `order_by`. `_sort_key` maps a value to a tuple
+that encodes the statement's whole order: `None` first, then every `int`, then every `str`. The `isinstance`
+flag separates an `int` from a `str`, so the two values themselves are never compared and nothing raises
+`TypeError`. `_matches` answers `False` when either side is `None` and otherwise applies the operator to
+the two keys, which makes `5 = "5"` false and `5 != "5"` true. Sorting by several columns is $o$ stable
+sorts, one per `order_by` column, run from the **least** significant column to the **most** significant
+one: `sorted` is stable, so a later pass never disturbs the relative order an earlier pass decided, and
+rows that tie on every column keep insertion order.
+
+Without an index, filtering is $O(n \cdot w)$ for $w$ conditions, and each of the $o$ sorting passes is
+$O(m \log m)$ on the $m$ surviving rows: $O(n \cdot w + m \log m \cdot o)$ altogether.
+
+</details>
 
 ### Part 4
 
-索引和 `_rows` 放在一起，由 `create_index` 建立，由 `insert` 保持最新。`"hash"` 索引是一个 `dict`，把每个值映射到具有这个值的行位置，行位置按插入顺序排列。`"sorted"` 索引是由 `(_sort_key(value), position)` 对组成的列表，用 `bisect.insort` 保持有序（标准库没有平衡树）；`insort` 要把后面的每个元素都后移一位，所以每次插入是 $O(n)$。这个索引存的是键而不是原值，所以同一个索引里可以同时放 `int` 和 `str`；`None` 不满足任何范围运算符，不放进这个索引。改写后的 `_filtered_rows` 只要发现有条件拿 `None` 作比较，就直接返回 `[]`。否则，它取 `where` 里第一个能用索引的条件，从索引里读出匹配的行位置，把它们排序，恢复插入顺序（`"sorted"` 索引的一段是按值排序的），然后只在这些行上检查其他条件。`select` 本来就调用 `self._filtered_rows`，所以不用改。
+在 `__init__` 中新增 `self._indexes`（由 `create_table` 为每张表初始化空字典），由 `create_index` 构建索引，并在 `insert` 中同步更新该表的所有索引：
+
+- **`"hash"` 索引**：`dict`，将每个值映射到包含该值的行号列表（天然按插入顺序排列）。
+- **`"sorted"` 索引**：由 `(_sort_key(value), pos)` 二元组组成的有序列表，通过 `bisect.insort` 维护（Python 标准库无平衡树；`insort` 需要移动后续所有元素，因此单次插入为 $O(n)$）。存入 `_sort_key` 而非原值，使同一索引可以混存 `int` 和 `str`；`None` 永不满足任何范围比较，直接跳过不入索引。
+
+过滤逻辑拆入辅助方法 `_filtered_rows` 供 `select` 调用：若任一条件与 `None` 比较，直接短路返回 `[]`；否则选取 `where` 中第一个能命中索引的条件，从索引取出候选行号并重新排序以恢复插入顺序（有序索引的切片是按值排列的），最后仅在这些候选行上逐行校验剩余条件。下面是合并 Part 1–4 的完整可运行 `Database` 实现。
 
 ```python
 import bisect
+import operator
+from typing import Any
 
+OPERATORS = {
+    "=": operator.eq, "!=": operator.ne,
+    "<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge,
+}
 RANGE_OPS = ("<", "<=", ">", ">=")
-_insert_without_indexes = Database.insert  # Part 1's insert, unchanged
+
+
+def _check_names(schema: list[str], table: str, names: list[str]) -> None:
+    for col in names:
+        if col not in schema:
+            raise KeyError(f"no such column in {table!r}: {col!r}")
+
+
+def _sort_key(value: int | str | None) -> tuple:
+    # we encode the whole order in a tuple: None first, then every int, then every str
+    return (0,) if value is None else (1, isinstance(value, str), value)  # warning: never compares int with str
+
+
+def _matches(actual: int | str | None, op: str, target: int | str | None) -> bool:
+    if actual is None or target is None:  # warning: None fails every operator, "!=" included
+        return False
+    return OPERATORS[op](_sort_key(actual), _sort_key(target))
 
 
 def _add_to_index(index: dict | list, kind: str, value: int | str | None, pos: int) -> None:
@@ -266,62 +450,139 @@ def _add_to_index(index: dict | list, kind: str, value: int | str | None, pos: i
         bisect.insort(index, (_sort_key(value), pos))  # warning: O(n) per insert, it shifts every later entry
 
 
-def insert(self, table: str, row: dict[str, int | str | None]) -> None:
-    _insert_without_indexes(self, table, row)
-    pos = len(self._rows[table]) - 1
-    for (col, kind), index in getattr(self, "_indexes", {}).get(table, {}).items():
-        _add_to_index(index, kind, self._rows[table][pos][col], pos)
+class Database:
+    def __init__(self) -> None:
+        self._schemas: dict[str, list[str]] = {}  # table -> column names, in schema order
+        self._rows: dict[str, list[dict[str, Any]]] = {}  # table -> rows, in insertion order
+        self._indexes: dict[str, dict[tuple[str, str], dict | list]] = {}  # table -> (col, kind) -> index
 
+    def create_table(self, table: str, columns: list[str]) -> None:
+        """Creates an empty table with these columns, in this order."""
+        if table in self._schemas:
+            raise KeyError(f"table already exists: {table!r}")
+        self._schemas[table] = list(columns)  # we copy the column list
+        self._rows[table] = []
+        self._indexes[table] = {}
 
-def create_index(self, table: str, column: str, kind: str) -> None:
-    """kind is "hash" or "sorted". Rebuilds the index if one already exists for this (column, kind)."""
-    schema = self._schema(table)
-    _check_names(schema, table, [column])
-    if kind not in ("hash", "sorted"):
-        raise ValueError(f"unknown index kind: {kind!r}")
-    if not hasattr(self, "_indexes"):  # warning: lazy init, Database.__init__ predates indexes
-        self._indexes = {}
-    index = {} if kind == "hash" else []
-    for pos, row in enumerate(self._rows[table]):
-        _add_to_index(index, kind, row[column], pos)
-    self._indexes.setdefault(table, {})[(column, kind)] = index
+    def _schema(self, table: str) -> list[str]:
+        if table not in self._schemas:
+            raise KeyError(f"no such table: {table!r}")
+        return self._schemas[table]
 
+    def insert(self, table: str, row: dict[str, int | str | None]) -> None:
+        """Appends a copy of row to table."""
+        schema = self._schema(table)
+        # warning: unknown columns are checked first, so a row with both problems raises KeyError
+        extra = set(row) - set(schema)
+        if extra:
+            raise KeyError(f"no such column(s) in {table!r}: {sorted(extra)}")
+        missing = set(schema) - set(row)
+        if missing:
+            raise ValueError(f"row is missing column(s) for {table!r}: {sorted(missing)}")
+        stored = dict(row)  # warning: a copy, so mutating the caller's dict is safe
+        pos = len(self._rows[table])
+        self._rows[table].append(stored)
+        for (col, kind), index in self._indexes[table].items():
+            _add_to_index(index, kind, stored[col], pos)
 
-def _filtered_rows(self, table: str, where: list[tuple[str, str, Any]]) -> list[dict[str, Any]]:
-    # we take the first condition an index can serve, then check the other conditions on its rows only
-    if any(value is None for _, _, value in where):
-        return []  # that condition is false on every row
-    indexes = getattr(self, "_indexes", {}).get(table, {})
-    candidates, remaining = self._rows[table], where
-    for i, (col, op, value) in enumerate(where):
-        if op == "=" and (col, "hash") in indexes:
-            positions = indexes[(col, "hash")].get(value, [])
-        elif op in RANGE_OPS and (col, "sorted") in indexes:
-            entries = indexes[(col, "sorted")]
-            search = bisect.bisect_right if op in ("<=", ">") else bisect.bisect_left
-            cut = search(entries, _sort_key(value), key=lambda entry: entry[0])
-            lo, hi = (0, cut) if op in ("<", "<=") else (cut, len(entries))
-            positions = sorted(pos for _, pos in entries[lo:hi])  # warning: restores insertion order
-        else:
-            continue
-        candidates = [self._rows[table][pos] for pos in positions]
-        remaining = where[:i] + where[i+1:]
-        break
-    return [row for row in candidates
-            if all(_matches(row[col], op, value) for col, op, value in remaining)]
+    def create_index(self, table: str, column: str, kind: str) -> None:
+        """kind is "hash" or "sorted". Rebuilds the index if one already exists for this (column, kind)."""
+        schema = self._schema(table)
+        _check_names(schema, table, [column])
+        if kind not in ("hash", "sorted"):
+            raise ValueError(f"unknown index kind: {kind!r}")
+        index: dict | list = {} if kind == "hash" else []
+        for pos, row in enumerate(self._rows[table]):
+            _add_to_index(index, kind, row[column], pos)
+        self._indexes[table][(column, kind)] = index
 
+    def _filtered_rows(self, table: str, where: list[tuple[str, str, Any]]) -> list[dict[str, Any]]:
+        # we take the first condition an index can serve, then check the other conditions on its rows only
+        if any(value is None for _, _, value in where):
+            return []  # that condition is false on every row
+        indexes = self._indexes[table]
+        candidates, remaining = self._rows[table], where
+        for i, (col, op, value) in enumerate(where):
+            if op == "=" and (col, "hash") in indexes:
+                positions = indexes[(col, "hash")].get(value, [])
+            elif op in RANGE_OPS and (col, "sorted") in indexes:
+                entries = indexes[(col, "sorted")]
+                search = bisect.bisect_right if op in ("<=", ">") else bisect.bisect_left
+                cut = search(entries, _sort_key(value), key=lambda entry: entry[0])
+                lo, hi = (0, cut) if op in ("<", "<=") else (cut, len(entries))
+                positions = sorted(pos for _, pos in entries[lo:hi])  # warning: restores insertion order
+            else:
+                continue
+            candidates = [self._rows[table][pos] for pos in positions]
+            remaining = where[:i] + where[i + 1:]
+            break
+        return [row for row in candidates
+                if all(_matches(row[col], op, value) for col, op, value in remaining)]
 
-Database.insert = insert
-Database.create_index = create_index
-Database._filtered_rows = _filtered_rows
+    def select(self, table: str, columns: list[str] | None = None,
+               where: list[tuple[str, str, int | str | None]] | None = None,
+               order_by: list[tuple[str, bool]] | None = None) -> list[dict[str, int | str | None]]:
+        """Returns every matching row of table, sorted by order_by and projected to columns (all
+        columns in schema order if columns is None)."""
+        schema = self._schema(table)
+        columns = list(columns) if columns is not None else list(schema)
+        where, order_by = list(where or []), list(order_by or [])
+        _check_names(schema, table, columns + [col for col, _, _ in where] + [col for col, _ in order_by])
+        for _, op, _ in where:  # warning: validated up front, even for an empty table
+            if op not in OPERATORS:
+                raise ValueError(f"unknown operator: {op!r}")
+
+        # first filter
+        rows = self._filtered_rows(table, where)
+        # then one stable sort per column, from the least significant column to the most significant one
+        for col, ascending in reversed(order_by):
+            # warning: reverse=, not a negated key, since a str has no -x
+            rows = sorted(rows, key=lambda row: _sort_key(row[col]), reverse=not ascending)
+        return [{col: row[col] for col in columns} for row in rows]  # warning: project after filter and sort
 ```
 
-用 `"hash"` 索引处理 `"="` 条件，平均代价是 $O(1)$，再加上 $k$ 个匹配行的 $O(k)$，而不是 $O(n)$。用 `"sorted"` 索引处理范围条件，代价是 $O(\log n)$，再加上收集并重新排序匹配行的 $O(k \log k)$。在两万行的表上实测：走索引的等值查询比全表扫描快三个数量级以上；匹配 100 行的范围查询走索引，快约两个数量级；往带两个索引的表里 `insert`，比往不带索引的表里插入慢几倍。
+用 `"hash"` 索引处理 `"="` 条件，平均代价为 $O(1) + O(k)$（$`k`$ 为匹配行数），而非全表扫描的 $O(n)$；用 `"sorted"` 索引处理范围查询，代价为 $O(\log n) + O(k \log k)$（二分定位加恢复插入顺序）。在 20,000 行的表上实测：带哈希索引的等值查询比全表扫描快三个数量级以上；匹配 100 行的范围查询走有序索引快约两个数量级；同时维护两个索引时，`insert` 耗时比无索引表慢数倍。
+
+<details>
+<summary>English Original</summary>
+
+We add `self._indexes` to `__init__` (initialized per table in `create_table`), build indexes in
+`create_index`, and update every index of the table inside `insert`. A `"hash"` index is a `dict` from
+value to the row positions with that value, in insertion order; a `"sorted"` index is a list of
+`(_sort_key(value), position)` pairs kept sorted by `bisect.insort` (the standard library has no balanced
+tree), which shifts every later element and so costs $O(n)$ per insert. Storing the key instead of the raw
+value lets one index hold `int`s and `str`s side by side; `None` never satisfies a range operator and is
+left out. Filtering moves into `_filtered_rows`, called by `select`: it returns `[]` at once if any
+condition compares against `None`; otherwise it takes the first condition in `where` that an index can
+serve, reads the matching positions from the index, sorts them back into insertion order (a slice of the
+sorted index is ordered by value), and checks the other conditions on just those rows. Below is the
+complete, runnable `Database` combining Parts 1–4.
+
+A `"="` served by a `"hash"` index costs $O(1)$ average plus $O(k)$ for the $k$ matches, instead of
+$O(n)$; a range served by a `"sorted"` index costs $O(\log n)$ plus $O(k \log k)$ to gather and re-sort
+the matches. On a table of 20,000 rows, an indexed equality lookup measured more than three orders of
+magnitude faster than a full scan, and an indexed range lookup that matches 100 rows about two orders
+of magnitude faster; an `insert` into the table with both indexes measured several times slower than
+into the table without them.
+
+</details>
 
 ### 追问
 
-- `where` 只能用 AND 组合条件；要支持 OR 和括号，就要把扁平的条件列表换成表达式树。顶层 AND 里的任何一项仍然可以走索引；OR 只有在每个分支都能走索引时才能用索引，做法是取各分支行位置的并集。
-- 真正的查询规划器会估计每个条件会保留多少行，也就是条件的*选择率*（selectivity），并优先使用能排除最多行的索引；而 `_filtered_rows` 总是取它在 `where` 里找到的第一个能用索引的条件。
+- **支持 OR 与括号**：当前 `where` 仅支持 AND 扁平列表；若要支持 OR 与括号嵌套，需改用表达式树（expression tree）。顶层 AND 的任一子条件依然可以走索引；OR 则只有在每个分支都能命中索引时才能利用索引，做法是对各分支返回的行号集合取并集。
+- **基于选择性的查询规划**：真实的查询规划器（query planner）会估算每个条件过滤后保留的行数比例，即*选择性*（selectivity），优先选用过滤力度最大的索引；而 `_filtered_rows` 只是简单取 `where` 中找到的第一个可走索引的条件。
+
+<details>
+<summary>English Original</summary>
+
+- `where` only combines conditions with AND; OR and parentheses need an expression tree instead of a
+  flat list. An index can still serve any top-level AND term, and an OR only when every branch can be
+  served, by taking the union of the positions.
+- A real query planner estimates how many rows each condition would keep (its *selectivity*) and picks
+  the index that removes the most rows first; `_filtered_rows` instead always takes the first indexable
+  condition it finds in `where`.
+
+</details>
 
 <details>
 <summary>验证代码（可运行）</summary>

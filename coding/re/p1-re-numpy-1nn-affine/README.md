@@ -167,11 +167,11 @@ import numpy as np
 def predict_1nn(X_train: np.ndarray, y_train: np.ndarray, X_query: np.ndarray) -> np.ndarray:
     """Shapes: X_train (n, d) float, y_train (n,) int, X_query (m, d) float.
     Returns the predicted labels, shape (m,)."""
-    # dist_sq = (X_query - X_train)^2 = X_query^2 + X_train^2 - 2 * X_query * X_train
-    train_norm = np.sum(X_train**2, axis=1)  # (n,), warning: we sum up each matrix first to avoid O(mnd) space in dist_sq
-    query_norm = np.sum(X_query**2, axis=1)  # (m,)
+    # dist_sq = ||q - x||^2 = ||q||^2 + ||x||^2 - 2 q·x
+    train_sq = np.sum(X_train**2, axis=1)  # (n,), warning: sum each matrix first to avoid O(mnd) space in dist_sq
+    query_sq = np.sum(X_query**2, axis=1)  # (m,)
 
-    dist_sq = query_norm[:, None] + train_norm[None, :] - 2 * X_query @ X_train.T  # (m, 1) + (1, n) - (m, n) => (m, n)
+    dist_sq = query_sq[:, None] + train_sq[None, :] - 2 * X_query @ X_train.T  # (m, 1) + (1, n) - (m, n) => (m, n)
     # warning: the matrix multiplication is @, not *
     # warning: without [:, None] the sum fails if m != n, and if m == n it adds |q_j|^2 to column j
     # rounding can leave entries such as -7e-15, harmless for argmin; clip at 0 before any sqrt
@@ -201,11 +201,13 @@ def predict_1nn_l1(X_train: np.ndarray, y_train: np.ndarray, X_query: np.ndarray
     Returns the predicted labels, shape (m,). The queries are processed `block` rows at a time."""
     # dist_l1 = sum_k |q_k - x_k|, and |q_k - x_k| has no q_k * x_k term to move into a matrix product
     # so we form the differences themselves, but only for `block` queries at a time to cap the memory
-    nearest_idx = np.empty(len(X_query), dtype=np.intp)  # (m,)
+    nearest_idx = np.empty(len(X_query), dtype=int)  # (m,)
     for start in range(0, len(X_query), block):  # a loop over blocks of queries, not over points
-        diff = X_query[start:start + block, None, :] - X_train[None, :, :]  # (B, 1, d) - (1, n, d) => (B, n, d)
-        dist_l1 = np.sum(np.abs(diff), axis=2)  # (B, n, d) => (B, n), warning: abs before the sum, |sum| is not sum of |.|
-        nearest_idx[start:start + block] = np.argmin(dist_l1, axis=1)  # (B,), the first minimum is the tie rule
+        end = start + block
+        diff = X_query[start:end, None, :] - X_train[None, :, :]  # (B, 1, d) - (1, n, d) => (B, n, d)
+        np.abs(diff, out=diff)  # in-place abs avoids holding two (B, n, d) arrays at once
+        dist_l1 = diff.sum(axis=2)  # (B, n, d) => (B, n), warning: abs before the sum, |sum| is not sum of |.|
+        nearest_idx[start:end] = np.argmin(dist_l1, axis=1)  # (B,), the first minimum is the tie rule
     return y_train[nearest_idx]  # (m,), warning: we need the label, not the index
 ```
 
@@ -248,19 +250,16 @@ a weight of shape `(n, d)`, which is $W_1$, and computes `x @ weight.T + bias`.
 ```python
 def affine_layer(X_train: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Builds the layer from X_train of shape (n, d). Returns W of shape (d, n) and b of shape (n,)."""
-    # in this case we use argmax to retrieve the index (softmax prob), the opposite of the direct prediction (argmin of distance)
-    # a natural way is to take -(X_query - X_train)^2 = -X_query^2 - X_train^2 + 2 * X_query * X_train
-    # we find that X_query @ W + b == 2 * X_query @ X_train.T + (-X_query^2 - X_train^2)
-    # so W is 2 * X_train.T, b is -X_train^2
-    # we discard -X_query^2 because it doesn't affect which X_train index an X_query would retrieve
+    # -(||q - x||^2) = -||q||^2 + (2 q·x - ||x||^2); drop -||q||^2 (constant across training points for a given q)
+    # -> logits = X_query @ W + b with W = 2 * X_train.T and b = -||X_train||^2
     return 2 * X_train.T, -np.sum(X_train**2, axis=1)  # (d, n), (n,), warning: W is the transpose of W_1
 
 
 def softmax(logits: np.ndarray) -> np.ndarray:
-    """logits (m, n)"""
-    logits = logits - logits.max(axis=1, keepdims=True)  # (m, n), warning: the logits grow like |x|^2, exp(1000) is inf
-    exp_logits = np.exp(logits)  # (m, n)
-    return exp_logits / exp_logits.sum(axis=1, keepdims=True)  # (m, n), warning: axis=1, one distribution per query
+    """Softmax over the last axis; works for both 1D (n,) and 2D (m, n)."""
+    logits = logits - logits.max(axis=-1, keepdims=True)  # warning: logits grow like |x|^2, exp(1000) is inf
+    exp_logits = np.exp(logits)
+    return exp_logits / exp_logits.sum(axis=-1, keepdims=True)  # warning: axis=-1, one distribution per query
 
 
 def predict_1nn_affine(X_train: np.ndarray, y_train: np.ndarray,
@@ -399,7 +398,8 @@ predict_1nn_l1(big_train, np.arange(500), big_query, block=8)
 assert tracemalloc.get_traced_memory()[1] < 4e6
 tracemalloc.stop()
 
-# Softmax: large logits stay finite; two distinct logits can become a tie
+# Softmax: large logits stay finite (1D and 2D); two distinct logits can become a tie
+assert np.allclose(softmax(np.array([1872., 1873.])), [0.26894142, 0.73105858])
 assert np.allclose(softmax(np.array([[1872., 1873.]])), [[0.26894142, 0.73105858]])
 tiny = np.array([[-1e-17, 0.0]])
 assert np.argmax(tiny, axis=1)[0] == 1 and softmax(tiny).tolist() == [[0.5, 0.5]]

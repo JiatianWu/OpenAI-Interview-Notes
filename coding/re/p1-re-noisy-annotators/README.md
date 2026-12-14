@@ -250,7 +250,9 @@ def peer_agreement(labels: pd.DataFrame) -> pd.DataFrame:
     peer_ones = per_item.transform("sum") - labels["label"]  # (L,), warning: without the subtraction j votes with its peers
     # 2 * ones - n_peers is > 0 for a peer majority of 1, < 0 for one of 0, and 0 for a tie or no peer
     margin = 2 * peer_ones - n_peers  # (L,)
-    rows = labels[margin != 0].assign(peer=(margin[margin != 0] > 0).astype(int))  # (L', 4)
+    valid = margin != 0  # (L,)
+    rows = labels[valid].copy()  # (L', 3)
+    rows["peer"] = (margin[valid] > 0).astype(int)  # (L',)
     rows["agree"] = rows["label"] == rows["peer"]  # (L',)
     out = rows.groupby("annotator_id")["agree"].agg(n_compared="size", agreement="mean")  # (A, 2)
     # balanced: the agreement on the rows the peers call 0 and on those they call 1, averaged
@@ -356,7 +358,7 @@ def item_evidence(labels: pd.DataFrame, annotators: pd.DataFrame) -> pd.Series:
     alpha = labels["annotator_id"].map(annotators["sensitivity"])  # (A,) => (L,)
     beta = labels["annotator_id"].map(annotators["specificity"])  # (L,)
     log_lr = np.where(labels["label"] == 1, np.log(alpha / (1 - beta)), np.log((1 - alpha) / beta))  # (L,)
-    return pd.Series(log_lr, index=labels.index).groupby(labels["item_id"]).sum()  # (L,) => (n,)
+    return labels.assign(log_lr=log_lr).groupby("item_id")["log_lr"].sum()  # (L,) => (n,)
 
 
 def dawid_skene(labels: pd.DataFrame, n_iter: int = 200, tol: float = 1e-4
@@ -368,17 +370,21 @@ def dawid_skene(labels: pd.DataFrame, n_iter: int = 200, tol: float = 1e-4
     # over the rows of j, with p_i = P(y_i = 1 | labels of i), and prior = mean of p_i
     # e-step: log(p_i / (1 - p_i)) = log(prior / (1 - prior)) + evidence_i
     posterior = labels.groupby("item_id")["label"].mean()  # (n,), we start from the soft majority vote
+    y = labels["label"]  # (L,)
     for _ in range(n_iter):
         # m-step, the expected confusion counts of every annotator
         p = labels["item_id"].map(posterior)  # (n,) => (L,)
-        rows = labels.assign(p=p, q=1 - p, tp=p * labels["label"], tn=(1 - p) * (1 - labels["label"]))  # (L, 7)
+        q = 1 - p  # (L,)
+        rows = labels.assign(p=p, q=q, tp=p * y, tn=q * (1 - y))  # (L, 7)
         sums = rows.groupby("annotator_id")[["p", "q", "tp", "tn"]].sum()  # (A, 4)
         annotators = pd.DataFrame({"sensitivity": (sums["tp"] + 1) / (sums["p"] + 2),   # warning: add-one, or a lazy
                                    "specificity": (sums["tn"] + 1) / (sums["q"] + 2)})  # annotator gives log(0)
-        prior = posterior.mean()
+        prior = float(posterior.mean())
         # e-step
         evidence = item_evidence(labels, annotators)  # (n,)
-        new_posterior = 1 / (1 + np.exp(-(evidence + np.log(prior / (1 - prior)))))  # (n,)
+        p_clip = np.clip(prior, 1e-12, 1 - 1e-12)  # warning: guard single-class collapse (prior in {0, 1})
+        logit = np.clip(evidence + np.log(p_clip / (1 - p_clip)), -500, 500)  # (n,), avoid exp overflow
+        new_posterior = 1 / (1 + np.exp(-logit))  # (n,)
         change = np.max(np.abs(new_posterior - posterior))
         posterior = new_posterior
         if change < tol:
@@ -394,8 +400,10 @@ def ds_training_set(labels: pd.DataFrame) -> pd.DataFrame:
     # |tanh(e / 2)| = |2 * sigmoid(e) - 1| is 0 for an item its labels leave at even odds, near 1 for a clear one
     items, _, _ = dawid_skene(labels)
     evidence = items["evidence"]  # (n,)
-    return pd.DataFrame({"item_id": evidence.index, "label": (evidence > 0).astype(int).to_numpy(),
-                         "weight": np.abs(np.tanh(evidence / 2)).to_numpy()})  # (n, 3)
+    return pd.DataFrame({
+        "label": (evidence > 0).astype(int),
+        "weight": np.abs(np.tanh(evidence / 2)),
+    }).reset_index()  # (n, 3)
 ```
 
 At `seed=0` EM puts the prior at 0.172 (the true training rate is 0.159). The two lazy annotators get
@@ -529,6 +537,14 @@ for _ in range(40):
         assert np.allclose(annotators["sensitivity"], [sens[a] for a in annotators.index])
         assert np.allclose(annotators["specificity"], [spec[a] for a in annotators.index])
         assert np.allclose(items["evidence"], [ev[i] for i in items.index])
+    else:
+        items, annotators, prior = dawid_skene(small, n_iter=5, tol=0.0)
+        assert np.isfinite(items.to_numpy()).all() and np.isfinite(annotators.to_numpy()).all() and np.isfinite(prior)
+
+# degenerate single-class labels stay finite without NaN or runtime warnings
+all_zero = toy.assign(label=0)
+items0, anns0, prior0 = dawid_skene(all_zero)
+assert np.isfinite(items0.to_numpy()).all() and np.isfinite(anns0.to_numpy()).all() and np.isfinite(prior0)
 
 # the pipelines on generated data
 for seed in range(5):

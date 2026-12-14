@@ -10,119 +10,391 @@
 
 ## 题目
 
-一座灯塔立在海里，到一条笔直长岸线的垂直距离是 $d > 0$。沿岸线建立坐标，记 $x_0$ 为岸上离灯塔最近那一点的坐标。灯塔射出一束细光。从灯塔向岸线作垂线，光束的方向用光束与这条垂线的夹角 $\Theta$ 表示。$`\Theta`$ 在 $`(-\pi/2,\; \pi/2)`$ 上均匀分布，所以光束总能照到岸上。岸上的探测器记录光束落点的坐标 $X$。各次闪光相互独立，每次的 $d$ 和 $x_0$ 都相同。
+一座灯塔矗立在海中，到一条笔直长海岸线的垂直距离为 $d > 0$。沿海岸线建立一维坐标，记 $x_0$ 为岸上离灯塔最近那一点的坐标。
 
-下面是 $d = 2$、$`x_0 = -3`$ 的例子，单位是公里：
+- **光束方向**：灯塔射出一束细光；从灯塔向海岸线作垂线，光束方向由它与这条垂线的夹角 $\Theta$ 描述。$`\Theta`$ 在 $`(-\pi/2,\; \pi/2)`$ 上均匀分布，因此光束总会照到海岸线上。
+- **落点观测**：海岸线上的探测器记录光束落点的坐标 $X$。各次闪光相互独立，且每次的 $d$ 与 $x_0$ 保持不变。
+
+下面是 $d = 2$、$`x_0 = -3`$ 的例子（单位为公里）：
 
 ```text
-theta =  0       光束垂直射向岸线     x = -3 + 2 *  0.00  =  -3.00
+theta =  0       光束垂直射向海岸线    x = -3 + 2 *  0.00  =  -3.00
 theta =  pi/4    tan(theta) =  1.00   x = -3 + 2 *  1.00  =  -1.00
 theta = -1.45    tan(theta) = -8.24   x = -3 + 2 * -8.24  = -19.48
 theta =  1.52    tan(theta) = 19.67   x = -3 + 2 * 19.67  =  36.34
 ```
 
-四个部分都只要求推导，不需要写代码。
+以下四个部分均只要求给出推导，不需要写代码。
+
+<details>
+<summary>English Original</summary>
+
+A lighthouse stands in the sea at perpendicular distance $d > 0$ from a long straight shore. Put a
+coordinate on the shore and let $x_0$ be the coordinate of the shore point nearest the lighthouse. The
+lamp sends out a narrow beam; its direction is described by the angle $\Theta$ between the beam and the
+perpendicular from the lighthouse to the shore, and $\Theta$ is uniform on $`(-\pi/2,\; \pi/2)`$, so the beam
+always reaches the shore. Detectors along the shore record the coordinate $X$ of the point where it lands.
+Successive flashes are independent, with the same $d$ and $x_0$ every time.
+
+Example with $d = 2$ and $x_0 = -3$, in kilometres:
+
+```text
+theta =  0       beam perpendicular to the shore   x = -3 + 2 *  0.00  =  -3.00
+theta =  pi/4    tan(theta) =  1.00                x = -3 + 2 *  1.00  =  -1.00
+theta = -1.45    tan(theta) = -8.24                x = -3 + 2 * -8.24  = -19.48
+theta =  1.52    tan(theta) = 19.67                x = -3 + 2 * 19.67  =  36.34
+```
+
+Each of the four parts asks for a derivation. There is nothing to implement.
+
+</details>
 
 ### Part 1 —— 一次闪光落在哪里
 
-推导 $X$ 的分布函数 $F(x) = P(X \le x)$ 和密度 $f$。把 $X$ 写成 $x_0 + dZ$，其中随机变量 $Z$ 的分布既不依赖 $x_0$，也不依赖 $`d`$；给出 $Z$ 的密度，并说出这个分布族的名称。$`X`$ 的中位数和四分位数在哪里？$`F`$ 的尾部衰减得有多快？
+推导 $X$ 的累积分布函数（CDF）$`F(x) = P(X \le x)`$ 与概率密度函数（PDF）$`f(x)`$。将 $X$ 写成 $x_0 + dZ$，其中随机变量 $Z$ 的分布既不依赖 $x_0$，也不依赖 $d$；给出 $Z$ 的概率密度函数，并说出这一分布族的名称。$`X`$ 的中位数和四分位数分别在哪里？$`F`$ 的尾部衰减得有多快？
+
+<details>
+<summary>English Original</summary>
+
+Derive the distribution function $F(x) = P(X \le x)$ and the density $f$ of $X$. Write $X$ as $x_0 + dZ$
+for a random variable $Z$ whose law depends on neither $x_0$ nor $d$, give the density of $Z$, and name
+the family. Where are the median and the quartiles of $X$, and how fast does the tail of $F$ decay?
+
+</details>
 
 ### Part 2 —— 对多次闪光取平均
 
-$E[X]$ 存在吗？再设 $X_1, \dots, X_n$ 是 $n$ 次闪光的落点，对每个 $n$ 求样本均值 $\bar X_n = \frac1n \sum_{i=1}^{n} X_i$ 的精确分布。用 $\bar X_n$ 定位灯塔，这个结果说明了什么？常见的论证认为“取平均能把误差缩小到原来的 $1/\sqrt n$”，它在哪一步失效了？
+$E[X]$ 存在吗？再设 $X_1, \dots, X_n$ 是 $n$ 次闪光的落点，对任意 $n$ 求样本均值 $\bar X_n = \frac1n \sum_{i=1}^{n} X_i$ 的精确分布。用 $\bar X_n$ 来定位灯塔，这一结论说明了什么？常见的“取平均能把误差缩小到原来的 $1/\sqrt n$”这一论证，究竟在哪一步失效了？
+
+<details>
+<summary>English Original</summary>
+
+Does $E[X]$ exist? Then let $X_1, \dots, X_n$ be the positions of $n$ flashes and find the exact
+distribution of the sample mean $\bar X_n = \frac1n \sum_{i=1}^{n} X_i$ for every $n$. What does the answer
+say about using $\bar X_n$ to locate the lighthouse, and which step of the usual "averaging shrinks the
+error by $\sqrt n$" argument fails?
+
+</details>
 
 ### Part 3 —— 真正会收敛的估计量
 
-这一部分里 $d$ 已知、$`x_0`$ 未知，唯一的数据是记录下来的 $n$ 个落点，角度观测不到。对一列估计量 $T_n = T_n(X_1, \dots, X_n)$：如果它依概率收敛到 $x_0$，就称它是*相合*（consistent）的；如果 $`\sqrt n\;(T_n - x_0)`$ 依分布收敛到 $`N(0,\; v)`$，就称它的*渐近方差*（asymptotic variance）是 $v$。在相合的估计量里，$`v`$ 越小越好。比较的基准是 $\theta = x_0$ 处的 *Fisher 信息*（Fisher information）$`I = E\bigl[(\partial_\theta \ln f(X; \theta))^{2}\bigr]`$，其中 $`f(\cdot\;; \theta)`$ 是把 Part 1 密度中的 $x_0$ 换成 $\theta$ 后得到的密度。渐近方差 $v = 1/I$ 的估计量称为*有效*（efficient）的。
+本部分中 $d$ 已知、$`x_0`$ 未知，唯一观测数据是记录到的 $n$ 个落点，角度不可观测。相关定义如下：
 
-给出 $x_0$ 的两个相合估计量，分别证明它们相合，算出 $I$ 和每个估计量的渐近方差，并说明哪一个是有效的，另一个差多少。
+- **相合（consistent）**：若一列估计量 $T_n = T_n(X_1, \dots, X_n)$ 依概率收敛到 $x_0$，则称其为*相合*的。
+- **渐近方差（asymptotic variance）**：若 $`\sqrt n\;(T_n - x_0)`$ 依分布收敛到 $`N(0,\; v)`$，则称该估计量的*渐近方差*为 $v$；在所有相合估计量中，$`v`$ 越小越好。
+- **费雪信息（Fisher information）**：作为比较基准，定义 $\theta = x_0$ 处的费雪信息为 $`I = E\bigl[(\partial_\theta \ln f(X; \theta))^{2}\bigr]`$，其中 $`f(\cdot\;; \theta)`$ 是将 Part 1 密度中的 $x_0$ 替换为 $\theta$ 得到的概率密度函数。
+- **有效（efficient）**：渐近方差达到 $v = 1/I$ 的估计量称为*有效*的。
+
+请给出 $x_0$ 的两个相合估计量，分别证明其相合性，计算 $I$ 及两个估计量各自的渐近方差，并说明哪一个是有效的、另一个相差多少。
+
+<details>
+<summary>English Original</summary>
+
+For this part $d$ is known, $x_0$ is not, and the $n$ recorded positions are the only data; the angles are
+not observed. Call a sequence of estimators $T_n = T_n(X_1, \dots, X_n)$ *consistent* if
+$T_n \to x_0$ in probability, and say it has *asymptotic variance* $v$ if
+$`\sqrt n\;(T_n - x_0)`$ converges in distribution to $`N(0,\; v)`$; among consistent estimators,
+smaller $v$ is better. The benchmark is the *Fisher information*
+$I = E\bigl[(\partial_\theta \ln f(X; \theta))^{2}\bigr]$ at $\theta = x_0$, where $`f(\cdot\;; \theta)`$ is
+the density of Part 1 with $x_0$ replaced by $\theta$; an estimator with $v = 1/I$ is called *efficient*.
+
+Give two consistent estimators of $x_0$, prove that each one is consistent, compute $I$ and the asymptotic
+variance of each estimator, and say which one is efficient and by how much the other misses.
+
+</details>
 
 ### Part 4 —— 模拟要验证出什么
 
-假设现在用数值模拟检验上面三个结论：随机抽取角度，再算出落点。这三个结论是 $`X`$ 的分布、$`\bar X_n`$ 的分布，以及 Part 3 中估计量的收敛速度。对每个结论，说出你会测量哪个量，以及你的推导预测这个量是多少。用 $R$ 次重复的均方误差 $\frac1R \sum_{r=1}^{R} (T^{(r)} - x_0)^{2}$ 来衡量，在这里并不合适：说明原因，并给出一个靠得住的误差度量。
+假设现在用数值模拟检验上述三个结论（随机抽取角度并计算落点）：
+
+1. $X$ 的分布；
+2. $\bar X_n$ 的分布；
+3. Part 3 中各估计量的收敛速度。
+
+对以上每项，请说明你要测量的统计量以及理论推导预测该统计量的数值。此外，在 $R$ 次重复实验上计算均方误差（MSE）$`\frac1R \sum_{r=1}^{R} (T^{(r)} - x_0)^{2}`$ 在此处并不合适：请说明原因，并给出一个表现稳定的替代误差度量。
+
+<details>
+<summary>English Original</summary>
+
+Suppose the three conclusions above are now checked numerically, by drawing angles and forming the landing
+positions. For each of them — the law of $X$, the law of $\bar X_n$, the rate at which the estimators of
+Part 3 converge — name the quantity you would measure and the number your derivation predicts for it. The
+mean-squared error $\frac1R \sum_{r=1}^{R} (T^{(r)} - x_0)^{2}$ over $R$ repetitions is a poor
+instrument here; say why, and give a measure of error that behaves.
+
+</details>
 
 ## 参考解答
 
 <details>
 <summary>展开参考解答</summary>
 
-先和面试官确认两件事：光束在*角度*上均匀分布，而不是落点均匀分布；Part 3 里未知的只有 $x_0$。给出每个数时，都要说明它是精确值、渐近极限，还是模拟估计。
+推导前先与面试官确认两点：
+
+- 光束是在*角度*上均匀分布，而不是落点位置均匀分布；
+- Part 3 中未知参数只有 $x_0$（$`d`$ 已知）。
+
+此外，给出每个数值时都要说明它是精确值、渐近极限，还是模拟估计值。
+
+<details>
+<summary>English Original</summary>
+
+Settle two things with the interviewer first: the beam is uniform in *angle*, not in landing position, and
+in Part 3 only $x_0$ is unknown. Say of every number whether it is exact, an asymptotic limit or a
+simulation estimate.
+
+</details>
 
 ### Part 1
 
-把岸线放在横轴上，灯塔在点 $x_0$ 正上方、高度为 $d$ 的地方。以角度 $\Theta$ 射出的光束，竖直方向走 $d$、水平方向走 $d \tan\Theta$ 后落到岸上，所以 $X = x_0 + d \tan\Theta$。正切函数在 $`(-\pi/2,\; \pi/2)`$ 上严格递增，并且把这个区间一一映射到整条实轴；又因为 $\Theta$ 均匀分布，满足 $P(\Theta \le a) = (a + \pi/2)/\pi$，所以
+把海岸线置于横轴上，灯塔位于点 $x_0$ 正上方高度为 $d$ 处。以角度 $\Theta$ 射出的光束在竖直方向行进 $d$、水平方向行进 $d \tan\Theta$ 后落到岸上，因此 $X = x_0 + d \tan\Theta$。正切函数在 $`(-\pi/2,\; \pi/2)`$ 上是严格递增的双射，映射到整条实轴；又因为 $\Theta$ 均匀分布，满足 $P(\Theta \le a) = (a + \pi/2)/\pi$，所以：
 
 $$F(x) = P\left(\Theta \le \arctan\frac{x - x_0}{d}\right) = \frac{1}{2} + \frac{1}{\pi}\arctan\frac{x - x_0}{d}, \qquad f(x) = F'(x) = \frac{d}{\pi\left(d^{2} + (x - x_0)^{2}\right)} .$$
 
-记 $Z = \tan\Theta$，上式就是 $X = x_0 + dZ$，其中 $Z$ 的密度是 $1/(\pi(1 + z^{2}))$，也就是*标准柯西分布*（standard Cauchy distribution），所以 $`X \sim \mathrm{Cauchy}(x_0,\; d)`$。$`F`$ 关于 $x_0$ 对称，且 $F(x_0) = 1/2$，所以中位数是 $x_0$。又因为 $F(x_0 \pm d) = \frac12 \pm \frac{\arctan 1}{\pi} = \frac12 \pm \frac14$，所以下四分位数和上四分位数分别是 $x_0 - d$ 和 $x_0 + d$。不过尾部很重：$`x \to \infty`$ 时 $1 - F(x) = \frac{1}{\pi}\arctan\frac{d}{x - x_0} \sim \frac{d}{\pi (x - x_0)}$，是 $1/x$ 的量级，而不是正态分布的 $e^{-x^{2}/2}$。几乎擦着岸线、与岸线夹角不到 $\varepsilon$ 的光束，概率只有 $2\varepsilon/\pi$，落点却在 $d \cot\varepsilon \approx d/\varepsilon$ 以外。
+由上式可得该分布的核心性质：
+
+- **标准化与分布族**：记 $Z = \tan\Theta$，则 $X = x_0 + dZ$，其中 $Z$ 的密度为 $1/(\pi(1 + z^{2}))$，即*标准柯西分布*（standard Cauchy distribution），因此 $`X \sim \mathrm{Cauchy}(x_0,\; d)`$。
+- **中位数与四分位数**：$`F`$ 关于 $x_0$ 对称且 $F(x_0) = 1/2$，故中位数为 $x_0$；又因为 $F(x_0 \pm d) = \frac12 \pm \frac{\arctan 1}{\pi} = \frac12 \pm \frac14$，故下四分位数和上四分位数分别为 $x_0 - d$ 与 $x_0 + d$。
+- **重尾衰减**：当 $x \to \infty$ 时，$`1 - F(x) = \frac{1}{\pi}\arctan\frac{d}{x - x_0} \sim \frac{d}{\pi (x - x_0)}`$，按 $1/x$ 阶衰减，远慢于正态分布的 $e^{-x^{2}/2}$。从几何上看，几乎擦着海岸线、与海岸线夹角不到 $\varepsilon$ 的光束虽然概率只有 $2\varepsilon/\pi$，但落点却在 $d \cot\varepsilon \approx d/\varepsilon$ 以外。
+
+<details>
+<summary>English Original</summary>
+
+Put the shore on the horizontal axis and the lighthouse at height $d$ above the point $x_0$. A beam at
+angle $\Theta$ covers $d$ vertically and $d \tan\Theta$ horizontally before it lands, so
+$X = x_0 + d \tan\Theta$. On $`(-\pi/2,\; \pi/2)`$ the tangent is a strictly increasing bijection onto the
+whole line, and $P(\Theta \le a) = (a + \pi/2)/\pi$, so
+
+$$F(x) = P\left(\Theta \le \arctan\frac{x - x_0}{d}\right) = \frac{1}{2} + \frac{1}{\pi}\arctan\frac{x - x_0}{d}, \qquad f(x) = F'(x) = \frac{d}{\pi\left(d^{2} + (x - x_0)^{2}\right)} .$$
+
+With $Z = \tan\Theta$ this reads $X = x_0 + dZ$, where $Z$ has density $1/(\pi(1 + z^{2}))$: the
+*standard Cauchy* distribution, so $`X \sim \mathrm{Cauchy}(x_0,\; d)`$. As $F$ is symmetric about $x_0$ with
+$F(x_0) = 1/2$, the median is $x_0$; and
+$F(x_0 \pm d) = \frac12 \pm \frac{\arctan 1}{\pi} = \frac12 \pm \frac14$, so the lower and upper quartiles
+are $x_0 - d$ and $x_0 + d$. The tail, though, is heavy:
+$1 - F(x) = \frac{1}{\pi}\arctan\frac{d}{x - x_0} \sim \frac{d}{\pi (x - x_0)}$ as $x \to \infty$, of order
+$1/x$ rather than the $e^{-x^{2}/2}$ of a normal law: beams within $\varepsilon$ of grazing the shore
+have probability only $2\varepsilon/\pi$, but land beyond $d \cot\varepsilon \approx d/\varepsilon$.
+
+</details>
 
 ### Part 2
 
-**期望不存在。** 令 $z = x - x_0$，
+**期望不存在。** 令 $z = x - x_0$，有：
 
 $`\displaystyle E\bigl\lvert X - x_0 \bigr\rvert = \frac{d}{\pi}\int_{-\infty}^{\infty} \frac{\lvert z \rvert}{d^{2} + z^{2}}\;dz = \frac{2d}{\pi}\int_{0}^{\infty} \frac{z}{d^{2} + z^{2}}\;dz = \frac{d}{\pi}\Bigl[\ln (d^{2} + z^{2})\Bigr]_{0}^{\infty} = \infty .`$
 
-正部和负部都发散，所以 $E[X]$ 没有定义，而不是等于 $\pm\infty$。对称性也救不了它：在 $x_0 - M$ 和 $x_0 + cM$ 处截断，极限是 $x_0 + \frac{d}{\pi}\ln c$，所以这个值取决于两侧尾部各截到哪里。
+正部和负部同时发散，因此 $E[X]$ 没有定义，而非等于 $\pm\infty$。对称性也无法挽救这一点：若在 $x_0 - M$ 和 $x_0 + cM$ 处截断，极限会变为 $x_0 + \frac{d}{\pi}\ln c$，取决于两侧尾部截断的相对比例。
 
-**样本均值的分布。** 标准柯西变量 $Z$ 的*特征函数*（characteristic function）是 $\varphi_Z(t) = E\bigl[e^{itZ}\bigr] = e^{-\lvert t \rvert}$。从拉普拉斯密度 $g(x) = \frac12 e^{-\lvert x \rvert}$ 出发，它的变换是初等的：$`\int e^{isx} g(x)\;dx = \frac{1}{2}\bigl(\frac{1}{1 - is} + \frac{1}{1 + is}\bigr) = \frac{1}{1 + s^{2}}`$。这个变换对 $s$ 可积，所以由傅里叶反演得到 $`\frac12 e^{-\lvert x \rvert} = \frac{1}{2\pi}\int e^{-isx}(1 + s^{2})^{-1}\;ds`$。取 $x = -t$ 再乘以 2，得到的正是要求的积分：
+**样本均值的分布。** 标准柯西随机变量 $Z$ 的*特征函数*（characteristic function）为 $\varphi_Z(t) = E\bigl[e^{itZ}\bigr] = e^{-\lvert t \rvert}$。可从拉普拉斯密度 $g(x) = \frac12 e^{-\lvert x \rvert}$ 出发：其傅里叶变换可直接初等求得，为 $`\int e^{isx} g(x)\;dx = \frac{1}{2}\bigl(\frac{1}{1 - is} + \frac{1}{1 + is}\bigr) = \frac{1}{1 + s^{2}}`$。该函数关于 $s$ 可积，由傅里叶反演公式得 $`\frac12 e^{-\lvert x \rvert} = \frac{1}{2\pi}\int e^{-isx}(1 + s^{2})^{-1}\;ds`$；令 $x = -t$ 并乘以 2，即得所需积分：
 
 $`\displaystyle e^{-\lvert t \rvert} = \int_{-\infty}^{\infty} e^{ist}\;\frac{ds}{\pi (1 + s^{2})} = \varphi_Z(t).`$
 
-由此得到 $\varphi_X(t) = e^{itx_0}\varphi_Z(dt) = \exp\bigl(itx_0 - d\lvert t \rvert\bigr)$。各次闪光相互独立，所以 $\varphi_{\bar X_n}(t) = \varphi_X(t/n)^{n} = \exp\bigl(itx_0 - d\lvert t \rvert\bigr) = \varphi_X(t)$。特征函数唯一确定分布，因此对每个 $n$ 都有
+由此可得 $\varphi_X(t) = e^{itx_0}\varphi_Z(dt) = \exp\bigl(itx_0 - d\lvert t \rvert\bigr)$。各次闪光相互独立，因此 $\varphi_{\bar X_n}(t) = \varphi_X(t/n)^{n} = \exp\bigl(itx_0 - d\lvert t \rvert\bigr) = \varphi_X(t)$。特征函数唯一确定分布，故对任意 $n$ 均有：
 
 $`\displaystyle \bar X_n \sim \mathrm{Cauchy}(x_0,\; d), \qquad P\bigl(\lvert \bar X_n - x_0 \rvert > 10 d\bigr) = 1 - \frac{2}{\pi}\arctan 10 \approx 6.3\% .`$
 
-一百万次闪光的平均值，分布和一次闪光完全相同。$`\bar X_n`$ 不相合，给它配上 $\sigma/\sqrt n$ 的误差棒也没有意义。
+也就是说，一百万次闪光的样本均值与单次闪光服从完全相同的分布。$`\bar X_n`$ 不是相合估计量，为它附上 $\sigma/\sqrt n$ 的误差棒毫无意义。
 
-失效的是第一步：$`\mathrm{Var}(\bar X_n) = \sigma^{2}/n`$ 和大数定律都要求 $E\lvert X \rvert$ 有限。实际情况是 $P(\lvert X - x_0 \rvert > nd) \approx \frac{2}{\pi n}$：不管 $n$ 是多少，落在离 $x_0$ 超过 $nd$ 处的闪光，期望个数都约为 $2/\pi$；单是其中一次，就能让 $\bar X_n$ 移动 $d$ 的量级。柯西分布是指标为 1 的对称*稳定分布*（stable law）；只有在指标为 1 时，取平均既不会让分布变集中，也不会让它变分散。
+**失效的步骤。** 常规论证在第一步就失效了：$`\mathrm{Var}(\bar X_n) = \sigma^{2}/n`$ 和大数定律都要求 $E\lvert X \rvert < \infty$。实际上，$`P(\lvert X - x_0 \rvert > nd) \approx \frac{2}{\pi n}`$——无论 $n$ 取多大，落在距 $x_0$ 超过 $nd$ 之外的闪光期望个数始终约为 $2/\pi$，而单是其中一次极端闪光，就能把 $\bar X_n$ 拉偏 $d$ 的量级。柯西分布是指标为 1 的对称*稳定分布*（symmetric stable law），恰好处于临界点：取平均既不会让分布收紧，也不会让它扩散。
+
+<details>
+<summary>English Original</summary>
+
+**The expectation does not exist.** With $z = x - x_0$,
+
+$$E\bigl\lvert X - x_0 \bigr\rvert = \frac{d}{\pi}\int\_{-\infty}^{\infty} \frac{\lvert z \rvert}{d^{2} + z^{2}}\\;dz = \frac{2d}{\pi}\int\_{0}^{\infty} \frac{z}{d^{2} + z^{2}}\\;dz = \frac{d}{\pi}\Bigl[\ln (d^{2} + z^{2})\Bigr]\_{0}^{\infty} = \infty .$$
+
+The positive and the negative part both diverge, so $E[X]$ is undefined rather than $\pm\infty$, and
+symmetry does not rescue it: truncating at $x_0 - M$ and $x_0 + cM$ leaves $x_0 + \frac{d}{\pi}\ln c$ in the
+limit, so the value depends on how the two tails are trimmed.
+
+**The law of the sample mean.** For standard Cauchy $Z$ the *characteristic function* is
+$\varphi_Z(t) = E\bigl[e^{itZ}\bigr] = e^{-\lvert t \rvert}$. Start from the Laplace density
+$g(x) = \frac12 e^{-\lvert x \rvert}$, whose transform is elementary:
+$`\int e^{isx} g(x)\;dx = \frac{1}{2}\bigl(\frac{1}{1 - is} + \frac{1}{1 + is}\bigr) = \frac{1}{1 + s^{2}}`$.
+That is integrable in $s$, so Fourier inversion gives
+$`\frac12 e^{-\lvert x \rvert} = \frac{1}{2\pi}\int e^{-isx}(1 + s^{2})^{-1}\;ds`$; read at $x = -t$ and
+doubled, it is exactly the integral wanted:
+
+$$e^{-\lvert t \rvert} = \int\_{-\infty}^{\infty} e^{ist}\\;\frac{ds}{\pi (1 + s^{2})} = \varphi_Z(t).$$
+
+Hence $\varphi_X(t) = e^{itx_0}\varphi_Z(dt) = \exp\bigl(itx_0 - d\lvert t \rvert\bigr)$, and for independent
+flashes $\varphi_{\bar X_n}(t) = \varphi_X(t/n)^{n} = \exp\bigl(itx_0 - d\lvert t \rvert\bigr) = \varphi_X(t)$.
+A characteristic function determines the law, so for every $n$
+
+$$\bar X_n \sim \mathrm{Cauchy}(x_0,\\; d), \qquad P\bigl(\lvert \bar X_n - x_0 \rvert > 10 d\bigr) = 1 - \frac{2}{\pi}\arctan 10 \approx 6.3\\% .$$
+
+The average of a million flashes has exactly the law of one flash; $\bar X_n$ is not consistent, and an
+error bar $\sigma/\sqrt n$ would be meaningless.
+
+The step that fails is the first one: $\mathrm{Var}(\bar X_n) = \sigma^{2}/n$ and the law of large numbers
+both need a finite $E\lvert X \rvert$. What happens instead is that
+$P(\lvert X - x_0 \rvert > nd) \approx \frac{2}{\pi n}$: whatever $n$ is, about $2/\pi$ flashes are expected
+further than $nd$ from $x_0$, and one of those alone moves $\bar X_n$ by order $d$. Cauchy is the symmetric
+stable law of index 1, the one index at which averaging neither concentrates nor spreads.
+
+</details>
 
 ### Part 3
 
-下面两个估计量都是方程 $\sum_i \psi\bigl((X_i - \theta)/d\bigr) = 0$ 的解，只是 $\psi$ 不同；关键全在于 $\psi$ 增长得有多快。样本均值对应 $\psi(r) = r$：落在 $`1000\;d`$ 处的闪光，权重是落在 $d$ 处的闪光的一千倍，这就是 Part 2 的情形。
+下面两个估计量都通过求解方程 $\sum_i \psi\bigl((X_i - \theta)/d\bigr) = 0$ 得到，区别仅在于 $\psi$ 的选择，而关键全在于 $\psi$ 的增长速度。样本均值对应 $\psi(r) = r$：落在 $`1000\;d`$ 处的闪光权重是落在 $d$ 处的闪光的一千倍，这正是 Part 2 失效的根源。
 
 **样本中位数** $\hat m_n = X_{(\lceil n/2 \rceil)}$ 对应 $\psi(r) = \mathrm{sign}(r)$。
 
-*相合性。* 固定 $\varepsilon > 0$，令 $\delta = \frac{1}{\pi}\arctan\frac{\varepsilon}{d} > 0$，于是 $p = 1 - F(x_0 + \varepsilon) = \frac12 - \delta$。如果 $\hat m_n \ge x_0 + \varepsilon$，那么至少一半的闪光落在 $x_0 + \varepsilon$ 或更远处，所以由 Hoeffding 不等式得 $`P(\hat m_n \ge x_0 + \varepsilon) \le P\bigl(\mathrm{Bin}(n,\; p) \ge n/2\bigr) \le e^{-2n\delta^{2}}`$；下侧同理。这个界对 $n$ 可求和，所以由 Borel–Cantelli 引理得 $\hat m_n \to x_0$ 几乎必然成立。整个推导只用到 $F$，不需要任何矩。
-
-*渐近方差。* 记 $B_n$ 为满足 $X_i \le x_0 + u/\sqrt n$ 的闪光个数，则 $`B_n \sim \mathrm{Bin}(n,\; q_n)`$，其中 $q_n = F(x_0 + u/\sqrt n) = \frac12 + \frac{f(x_0) u}{\sqrt n} + o(n^{-1/2})$。这时 $\sqrt n (\hat m_n - x_0) > u$ 当且仅当 $B_n < \lceil n/2 \rceil$；又因为 $q_n(1 - q_n) \to \frac14$，由二项分布的中心极限定理得
+- *相合性*：固定 $\varepsilon > 0$，令 $\delta = \frac{1}{\pi}\arctan\frac{\varepsilon}{d} > 0$，则 $p = 1 - F(x_0 + \varepsilon) = \frac12 - \delta$。若 $\hat m_n \ge x_0 + \varepsilon$，则至少有一半闪光落在 $x_0 + \varepsilon$ 或更远处，由*霍夫丁不等式*（Hoeffding's inequality）得 $`P(\hat m_n \ge x_0 + \varepsilon) \le P\bigl(\mathrm{Bin}(n,\; p) \ge n/2\bigr) \le e^{-2n\delta^{2}}`$；下侧对称。该上界关于 $n$ 可求和，由 Borel–Cantelli 引理可得 $\hat m_n \to x_0$ 几乎必然成立。整个证明只用到 $F$，不需要任何矩。
+- *渐近方差*：记 $B_n$ 为满足 $X_i \le x_0 + u/\sqrt n$ 的闪光数，则 $`B_n \sim \mathrm{Bin}(n,\; q_n)`$，其中 $q_n = F(x_0 + u/\sqrt n) = \frac12 + \frac{f(x_0) u}{\sqrt n} + o(n^{-1/2})$。事件 $\sqrt n (\hat m_n - x_0) > u$ 等价于 $B_n < \lceil n/2 \rceil$；又因 $q_n(1 - q_n) \to \frac14$，由二项分布的中心极限定理（CLT）得：
 
 $`\displaystyle P\bigl(\sqrt n (\hat m_n - x_0) > u\bigr) = P\left(\frac{B_n - n q_n}{\sqrt{n q_n (1 - q_n)}} < -2 f(x_0) u + o(1)\right) \longrightarrow \Phi\bigl(-2 f(x_0) u\bigr),`$
 
-也就是 $`\sqrt n (\hat m_n - x_0) \Rightarrow N\bigl(0,\; 1/(4 f(x_0)^{2})\bigr)`$。代入 $f(x_0) = 1/(\pi d)$，得到 $v_{\mathrm{med}} = \pi^{2} d^{2}/4$，$`\sqrt{v_{\mathrm{med}}/n} = \pi d/(2\sqrt n) \approx 1.57\;d/\sqrt n`$。
+即 $`\sqrt n (\hat m_n - x_0) \Rightarrow N\bigl(0,\; 1/(4 f(x_0)^{2})\bigr)`$。代入 $f(x_0) = 1/(\pi d)$，得到 $v_{\mathrm{med}} = \pi^{2} d^{2}/4$，渐近标准差为 $`\sqrt{v_{\mathrm{med}}/n} = \pi d/(2\sqrt n) \approx 1.57\;d/\sqrt n`$。
 
-**最大似然估计** $\hat\theta_n$ 使下式取最大值：
+**最大似然估计（MLE）** $\hat\theta_n$ 最大化对数似然函数：
 
 $`\displaystyle \ell(\theta) = -\sum_{i=1}^{n} \ln\left(d^{2} + (X_i - \theta)^{2}\right) + \text{常数}, \qquad \ell'(\theta) = \frac{1}{d}\sum_{i=1}^{n} \psi\left(\frac{X_i - \theta}{d}\right), \quad \psi(r) = \frac{2r}{1 + r^{2}} .`$
 
-这里的 $\psi$ 不只是有界，还是*重下降*（redescending）的：$`\lvert r \rvert \to \infty`$ 时 $\psi(r) \to 0$，所以 100 公里外的闪光，拉力比 2 公里外的还小。这不是临时加上的稳健化手段，而是柯西分布的尾部所决定的最优做法。
+这里的 $\psi$ 不仅有界，而且是*重下降*（redescending）的：当 $\lvert r \rvert \to \infty$ 时 $\psi(r) \to 0$，因此 100 公里外的闪光对估计值的拉动作用甚至小于 2 公里外的闪光。这不是人为添加的稳健化技巧，而是柯西分布重尾结构自然导出的最优权重。
 
-*相合性。* 对固定的 $\theta$，对数似然比 $\ln\frac{d^{2} + (X - \theta)^{2}}{d^{2} + (X - x_0)^{2}}$ 是 $X$ 的有界函数；对任何样本，它作为 $\theta$ 的函数都是 $1/d$-Lipschitz 的。所以大数定律不需要任何矩，而且收敛在紧集上是一致的：
+- *相合性*：对固定 $\theta$，对数似然比 $\ln\frac{d^{2} + (X - \theta)^{2}}{d^{2} + (X - x_0)^{2}}$ 是关于 $X$ 的有界函数；对任意样本，它关于 $\theta$ 是 $1/d$-Lipschitz 连续的。因此大数定律无需任何矩，且在任意紧集上一致收敛：
 
 $$\frac{1}{n}\bigl[\ell(\theta) - \ell(x_0)\bigr] \longrightarrow -K(\theta) = -\ln\left(1 + \frac{(\theta - x_0)^{2}}{4 d^{2}}\right) \quad \text{几乎必然},$$
 
-其中 $K$ 是两个分布之间的 Kullback–Leibler 散度，除了在 $\theta = x_0$ 处以外都是正的。对离得很远的 $\theta$，不需要一致性：如果 $\theta > \hat m_n$，那么至少一半的闪光离 $\theta$ 的距离不小于 $\theta - \hat m_n$，于是 $\frac1n \ell(\theta) \le -\frac12 \ln\bigl(d^{2} + (\theta - \hat m_n)^{2}\bigr) - \ln d$；而 $\frac1n \ell(x_0) \to -\ln (4d^{2})$（因为 $E \ln(1 + Z^{2}) = 2 \ln 2$ 有限）。所以 $x_0 \pm 8d$ 之外的每个 $\theta$ 最终都比不过 $x_0$。因此 $\hat\theta_n \to x_0$ 几乎必然成立。
+其中 $K(\theta)$ 是两个分布之间的 KL 散度（Kullback–Leibler divergence），仅在 $\theta = x_0$ 处为零，其余处处为正。对于远离 $x_0$ 的 $\theta$，无需一致收敛性：若 $\theta > \hat m_n$，则至少一半闪光距 $\theta$ 至少为 $\theta - \hat m_n$，于是 $\frac1n \ell(\theta) \le -\frac12 \ln\bigl(d^{2} + (\theta - \hat m_n)^{2}\bigr) - \ln d$；而由 $E \ln(1 + Z^{2}) = 2 \ln 2 < \infty$ 可知 $\frac1n \ell(x_0) \to -\ln (4d^{2})$，因此 $x_0 \pm 8d$ 之外的所有 $\theta$ 最终都不如 $x_0$。由此得 $\hat\theta_n \to x_0$ 几乎必然成立。
 
-*渐近方差。* 把得分函数在 $x_0$ 处展开：$`0 = \ell'(\hat\theta_n) = \ell'(x_0) + \ell''(x_0)(\hat\theta_n - x_0) + \dots`$。$`\ell'(x_0)`$ 的各项有界，所以尽管 $X$ 一个矩都没有，普通的中心极限定理照样适用。由对称性，这些项的均值为零，它们的方差就是 Fisher 信息
+- *渐近方差*：在 $x_0$ 处展开得分函数（score function）得 $`0 = \ell'(\hat\theta_n) = \ell'(x_0) + \ell''(x_0)(\hat\theta_n - x_0) + \dots`$。虽然 $X$ 没有任何矩，但 $\ell'(x_0)$ 的每一项均有界，普通中心极限定理照常适用；由对称性其均值为零，方差即费雪信息：
 
 $`\displaystyle I = \mathrm{Var}\left(\frac{\psi(Z)}{d}\right) = \frac{4}{\pi d^{2}}\int_{-\infty}^{\infty} \frac{z^{2}}{(1 + z^{2})^{3}}\;dz = \frac{4}{\pi d^{2}} \cdot \frac{\pi}{8} = \frac{1}{2 d^{2}} ,`$
 
-同时 $-\frac1n \ell''(x_0) \to I$。所以 $`\sqrt n (\hat\theta_n - x_0) \Rightarrow N(0,\; 1/I)`$，也就是 $v_{\mathrm{mle}} = 2 d^{2}$，$`\sqrt{v_{\mathrm{mle}}/n} = \sqrt 2\;d/\sqrt n`$。这个估计量达到了 $1/I$，是有效的。中位数的效率是 $v_{\mathrm{mle}} / v_{\mathrm{med}} = 8/\pi^{2} \approx 0.81$：要达到同样的精度，中位数需要多 23% 的闪光。
+同时 $-\frac1n \ell''(x_0) \to I$。因此 $`\sqrt n (\hat\theta_n - x_0) \Rightarrow N(0,\; 1/I)`$，即 $v_{\mathrm{mle}} = 2 d^{2}$、$`\sqrt{v_{\mathrm{mle}}/n} = \sqrt 2\;d/\sqrt n`$。最大似然估计达到了克拉美-罗下界 $1/I$，是*有效*估计量；而样本中位数的渐近相对效率为 $v_{\mathrm{mle}} / v_{\mathrm{med}} = 8/\pi^{2} \approx 0.81$，即要达到相同精度，中位数需要多约 23% 的闪光次数。
 
-*如何计算。* 去掉分母后 $\ell'(\theta) = 0$ 是 $2n - 1$ 次多项式方程，根不一定唯一：$`n = 25`$ 时，大约四分之一的样本会让 $\ell$ 有两个或更多局部极大值。所以这个估计量是全局最大值点，而不是这个方程的“那个”根。常用做法是从 $\hat m_n$ 出发跑牛顿法。
+- *数值计算*：去分母后 $\ell'(\theta) = 0$ 是 $2n - 1$ 次多项式方程，实根并不唯一——在 $n = 25$ 时，约四分之一的样本会让 $\ell(\theta)$ 出现两个及以上局部极大值。因此 MLE 应取全局最大值点，而非方程的“唯一”根；工程上通常以样本中位数 $\hat m_n$ 为初值运行牛顿法。
+
+<details>
+<summary>English Original</summary>
+
+Both estimators below solve $\sum_i \psi\bigl((X_i - \theta)/d\bigr) = 0$ for some $\psi$, and everything
+turns on how fast $\psi$ grows. The sample mean is the case $\psi(r) = r$, where a flash at $`1000\;d`$
+carries a thousand times the weight of one at $d$: that is Part 2.
+
+**The sample median** $\hat m_n = X_{(\lceil n/2 \rceil)}$ is the case $\psi(r) = \mathrm{sign}(r)$.
+
+*Consistency.* Fix $\varepsilon > 0$ and put $\delta = \frac{1}{\pi}\arctan\frac{\varepsilon}{d} > 0$, so
+that $p = 1 - F(x_0 + \varepsilon) = \frac12 - \delta$. If $\hat m_n \ge x_0 + \varepsilon$ then at least
+half the flashes landed at $x_0 + \varepsilon$ or beyond, so Hoeffding's inequality gives
+$`P(\hat m_n \ge x_0 + \varepsilon) \le P\bigl(\mathrm{Bin}(n,\; p) \ge n/2\bigr) \le e^{-2n\delta^{2}}`$, and
+symmetrically below. That is summable in $n$, so Borel–Cantelli gives $\hat m_n \to x_0$ almost surely;
+only $F$ entered, no moment.
+
+*Asymptotic variance.* Let $B_n$ count the flashes with $X_i \le x_0 + u/\sqrt n$, so that
+$`B_n \sim \mathrm{Bin}(n,\; q_n)`$ and
+$q_n = F(x_0 + u/\sqrt n) = \frac12 + \frac{f(x_0) u}{\sqrt n} + o(n^{-1/2})$. Now
+$\sqrt n (\hat m_n - x_0) > u$ holds exactly when $B_n < \lceil n/2 \rceil$, and $q_n(1 - q_n) \to \frac14$,
+so the central limit theorem for the binomial gives
+
+$$P\bigl(\sqrt n (\hat m_n - x_0) > u\bigr) = P\left(\frac{B_n - n q_n}{\sqrt{n q_n (1 - q_n)}} \< -2 f(x_0) u + o(1)\right) \longrightarrow \Phi\bigl(-2 f(x_0) u\bigr),$$
+
+that is $`\sqrt n (\hat m_n - x_0) \Rightarrow N\bigl(0,\; 1/(4 f(x_0)^{2})\bigr)`$. With $f(x_0) = 1/(\pi d)$,
+$v_{\mathrm{med}} = \pi^{2} d^{2}/4$ and $`\sqrt{v_{\mathrm{med}}/n} = \pi d/(2\sqrt n) \approx 1.57\;d/\sqrt n`$.
+
+**The maximum likelihood estimator** $\hat\theta_n$ maximises
+
+$$\ell(\theta) = -\sum\_{i=1}^{n} \ln\left(d^{2} + (X_i - \theta)^{2}\right) + \text{const}, \qquad \ell'(\theta) = \frac{1}{d}\sum\_{i=1}^{n} \psi\left(\frac{X_i - \theta}{d}\right), \quad \psi(r) = \frac{2r}{1 + r^{2}} .$$
+
+This $\psi$ is not merely bounded but *redescending*: $\psi(r) \to 0$ as $\lvert r \rvert \to \infty$, so a
+flash 100 km out pulls less than one 2 km out — not an ad-hoc robustification, but what the Cauchy tail
+makes optimal.
+
+*Consistency.* The log-likelihood ratio $\ln\frac{d^{2} + (X - \theta)^{2}}{d^{2} + (X - x_0)^{2}}$ is a
+bounded function of $X$ for fixed $\theta$, and $1/d$-Lipschitz in $\theta$ for any sample, so the law of
+large numbers needs no moment and its convergence is uniform on compact sets:
+
+$$\frac{1}{n}\bigl[\ell(\theta) - \ell(x_0)\bigr] \longrightarrow -K(\theta) = -\ln\left(1 + \frac{(\theta - x_0)^{2}}{4 d^{2}}\right) \quad \text{almost surely},$$
+
+where $K$ is the Kullback–Leibler divergence between the two laws, positive except at $\theta = x_0$. Far
+out no uniformity is needed: if $\theta > \hat m_n$ then half the flashes are at distance
+$\theta - \hat m_n$ or more from $\theta$, so
+$\frac1n \ell(\theta) \le -\frac12 \ln\bigl(d^{2} + (\theta - \hat m_n)^{2}\bigr) - \ln d$, while
+$\frac1n \ell(x_0) \to -\ln (4d^{2})$ since $E \ln(1 + Z^{2}) = 2 \ln 2$ is finite, so every $\theta$ beyond
+$x_0 \pm 8d$ is eventually beaten by $x_0$. Hence $\hat\theta_n \to x_0$ almost surely.
+
+*Asymptotic variance.* Expand the score at $x_0$:
+$0 = \ell'(\hat\theta_n) = \ell'(x_0) + \ell''(x_0)(\hat\theta_n - x_0) + \dots$. The summands of
+$\ell'(x_0)$ are bounded, so the ordinary central limit theorem applies although $X$ has no moments at all;
+they are centred by symmetry, and their variance is the Fisher information
+
+$$I = \mathrm{Var}\left(\frac{\psi(Z)}{d}\right) = \frac{4}{\pi d^{2}}\int\_{-\infty}^{\infty} \frac{z^{2}}{(1 + z^{2})^{3}}\\;dz = \frac{4}{\pi d^{2}} \cdot \frac{\pi}{8} = \frac{1}{2 d^{2}} ,$$
+
+while $-\frac1n \ell''(x_0) \to I$ as well. So $`\sqrt n (\hat\theta_n - x_0) \Rightarrow N(0,\; 1/I)`$ with
+$v_{\mathrm{mle}} = 2 d^{2}$ and $`\sqrt{v_{\mathrm{mle}}/n} = \sqrt 2\;d/\sqrt n`$: the estimator
+attains $1/I$ and is efficient. The median's efficiency is
+$v_{\mathrm{mle}} / v_{\mathrm{med}} = 8/\pi^{2} \approx 0.81$: 23% more flashes for the same precision.
+
+*Computing it.* Cleared of denominators, $\ell'(\theta) = 0$ is a polynomial equation of degree $2n - 1$
+whose roots need not be unique: at $n = 25$, about a quarter of the samples give $\ell$ two or more
+local maxima, so the estimator is the global maximiser and not "the" root; Newton's method started at
+$\hat m_n$ is the usual recipe.
+
+</details>
 
 ### Part 4
 
-**$`X`$ 的分布。** 抽取角度，算出 $X_i = x_0 + d \tan\Theta_i$，再测量经验分布函数与推导出的 $F$ 之间的 Kolmogorov–Smirnov 距离 $D_n = \sup_x \lvert F_n(x) - F(x) \rvert$。预测值与 $F$ 本身无关：只要 $F$ 是对的，$`\sqrt n D_n`$ 就收敛到 Kolmogorov 分布，它的均值是 $`\sqrt{\pi/2}\;\ln 2 \approx 0.869`$，95% 分位点是 $1.358$。如果尺度错了 30%，$`D_n`$ 就会稳定在一个正的常数上，于是 $\sqrt n D_n$ 按 $\sqrt n$ 的速度增长。
+**$`X`$ 的分布。** 抽取均匀角度并计算 $X_i = x_0 + d \tan\Theta_i$，然后测量经验分布函数 $F_n$ 与推导出的 $F$ 之间的*柯尔莫哥洛夫-斯米尔诺夫距离*（Kolmogorov–Smirnov distance）$`D_n = \sup_x \lvert F_n(x) - F(x) \rvert`$。理论预测值与具体的 $F$ 无关：只要 $F$ 正确，$`\sqrt n D_n`$ 就收敛到 Kolmogorov 极限分布，其均值为 $`\sqrt{\pi/2}\;\ln 2 \approx 0.869`$，95% 分位点为 $1.358$。若将尺度参数 $d$ 搞错 30%，$`D_n`$ 会稳定在某个正常数上，导致 $\sqrt n D_n$ 随 $\sqrt n$ 发散。
 
-**$`\bar X_n`$ 的分布。** 这里不该用均方误差：$`E[(X - x_0)^{2}] = \infty`$，所以 $\frac1R \sum_r (\bar X_n^{(r)} - x_0)^{2}$ 随 $R$ 增大没有极限。它由 $R$ 次重复中最大的那一次决定，重复次数越多，它就越往上漂。应该改用*中位绝对误差*（median absolute error）$`\mathrm{med}_r \lvert \bar X_n^{(r)} - x_0 \rvert`$，它只用到一个分位数。因为 $P(\lvert X - x_0 \rvert \le d) = \frac{2}{\pi}\arctan 1 = \frac12$，所以对每个 $n$，它都恰好等于 $d$。
+**$`\bar X_n`$ 的分布。** 这里绝不能用均方误差（MSE）：由于 $E[(X - x_0)^{2}] = \infty$，$`\frac1R \sum_r (\bar X_n^{(r)} - x_0)^{2}`$ 随 $R$ 增大根本没有极限——它完全由 $R$ 次重复中最极端的那一次主导，重复次数越多反而越往上漂。应当改用*中位绝对误差*（median absolute error）$`\mathrm{med}_r \lvert \bar X_n^{(r)} - x_0 \rvert`$，它只依赖分位数。因为 $P(\lvert X - x_0 \rvert \le d) = \frac{2}{\pi}\arctan 1 = \frac12$，对任意 $n$，样本均值对应的中位绝对误差都精确等于 $d$。
 
-**Part 3 的速度。** 用同一个误差度量，在几个不同的 $n$ 上测。由 $`\sqrt n (T_n - x_0) \Rightarrow N(0,\; v)`$ 和 $\Phi^{-1}(3/4) \approx 0.6745$，这个误差约为 $0.6745 \sqrt{v/n}$，也就是中位数 $`1.06\;d/\sqrt n`$、最大似然估计 $`0.954\;d/\sqrt n`$；而样本均值的误差始终是 $d$，不随 $n$ 变化。把 $n$ 乘以 16，前两个误差必须缩小到四分之一，第三个保持不变：这一次对比就能把三个结论区分开。
+**Part 3 估计量的收敛速度。** 用同样的中位绝对误差，在多个不同的样本量 $n$ 上测试。由 $`\sqrt n (T_n - x_0) \Rightarrow N(0,\; v)`$ 与 $\Phi^{-1}(3/4) \approx 0.6745$ 可得，该误差渐近为 $0.6745 \sqrt{v/n}$：
+
+- **样本中位数**：约 $`1.06\;d/\sqrt n`$；
+- **最大似然估计**：约 $`0.954\;d/\sqrt n`$；
+- **样本均值**：恒为 $d$，不随 $n$ 衰减。
+
+把样本量 $n$ 扩大为 16 倍时，前两个估计量的中位绝对误差必须缩小到四分之一，而样本均值保持不变——这一组对照即可同时验证全部三个结论。
+
+<details>
+<summary>English Original</summary>
+
+**The law of $X$.** Draw angles, form $X_i = x_0 + d \tan\Theta_i$, and measure the Kolmogorov–Smirnov
+distance $D_n = \sup_x \lvert F_n(x) - F(x) \rvert$ between the empirical distribution function and the
+derived $F$. The prediction does not depend on $F$: if $F$ is right, $\sqrt n D_n$ converges to the
+Kolmogorov law, whose mean is $`\sqrt{\pi/2}\;\ln 2 \approx 0.869`$ and whose 95th percentile is $1.358$. Get
+the scale wrong by 30% and $D_n$ instead settles at a positive constant, so $\sqrt n D_n$ grows like
+$\sqrt n$.
+
+**The law of $\bar X_n$.** Mean-squared error is the wrong instrument: $E[(X - x_0)^{2}] = \infty$, so
+$\frac1R \sum_r (\bar X_n^{(r)} - x_0)^{2}$ has no limit in $R$ — it is set by the largest of the $R$
+repetitions and drifts up as more arrive. Use the *median absolute error*
+$`\mathrm{med}_r \lvert \bar X_n^{(r)} - x_0 \rvert`$, which needs only a quantile; since
+$P(\lvert X - x_0 \rvert \le d) = \frac{2}{\pi}\arctan 1 = \frac12$, it is exactly $d$, for every $n$.
+
+**The rate of Part 3.** The same measure, at several $n$. From
+$`\sqrt n (T_n - x_0) \Rightarrow N(0,\; v)`$ and $\Phi^{-1}(3/4) \approx 0.6745$ it is about
+$0.6745 \sqrt{v/n}$, that is $`1.06\;d/\sqrt n`$ for the median and $`0.954\;d/\sqrt n`$ for the maximum
+likelihood estimator, against a flat $d$ for the sample mean. Multiplying $n$ by 16 must divide the first
+two by 4 and leave the third alone: that one comparison separates all three conclusions.
+
+</details>
 
 ### 追问
 
-- 如果 $d$ 也未知，由 $Q_1 = x_0 - d$、$`Q_3 = x_0 + d`$ 可以直接得到 $\hat x_0 = (\hat Q_1 + \hat Q_3)/2$ 和 $\hat d = (\hat Q_3 - \hat Q_1)/2$，只需排一次序。两参数的信息矩阵是单位阵的 $\frac{1}{2 d^{2}}$ 倍，所以渐近地看，两个参数互不干扰。
-- 记 $\hat\varphi_n(t) = \frac1n \sum_j e^{itX_j}$。由 $\varphi_X(t) = \exp(itx_0 - d\lvert t \rvert)$ 可知 $-\ln\lvert \hat\varphi_n(t) \rvert / \lvert t \rvert$ 在任何固定的 $t \neq 0$ 处都是 $d$ 的相合估计。辐角只在 $`(-\pi,\; \pi]`$ 里取值，所以 $\arg \hat\varphi_n(t) / t$ 只有在 $\lvert t x_0 \rvert < \pi$ 时才是 $x_0$ 的相合估计。只需扫一遍数据，不用排序。
-- 两个独立标准正态变量之比 $N_1/N_2$ 服从标准柯西分布。只要统计量是一个比值，而分母可能接近零，就会出现同样的 $1/x$ 尾部，多跑几次再取平均也解决不了。
+- **同时估计未知的 $x_0$ 与 $d$**：由四分位数 $Q_1 = x_0 - d$ 和 $Q_3 = x_0 + d$ 可直接构造 $\hat x_0 = (\hat Q_1 + \hat Q_3)/2$ 与 $\hat d = (\hat Q_3 - \hat Q_1)/2$，仅需排序一次。两参数的费雪信息矩阵（Fisher information matrix）为 $\frac{1}{2 d^{2}}$ 倍单位阵，说明渐近意义下两个参数的估计互不干扰。
+- **基于经验特征函数的一趟估计**：记 $\hat\varphi_n(t) = \frac1n \sum_j e^{itX_j}$。由 $\varphi_X(t) = \exp(itx_0 - d\lvert t \rvert)$ 可知，对任意固定的 $t \neq 0$，$`-\ln\lvert \hat\varphi_n(t) \rvert / \lvert t \rvert`$ 都是 $d$ 的相合估计量；由于复数辐角取值于 $`(-\pi,\; \pi]`$，$`\arg \hat\varphi_n(t) / t`$ 仅在 $\lvert t x_0 \rvert < \pi$ 时为 $x_0$ 的相合估计量。该方法只需单遍扫描数据，无需排序。
+- **比值统计量的重尾陷阱**：两个独立标准正态随机变量之比 $N_1/N_2$ 服从标准柯西分布。只要某个统计量写成比值形式且分母可能逼近零，就会出现同样的 $1/x$ 重尾，单纯多次运行取平均也无法消除波动。
+
+<details>
+<summary>English Original</summary>
+
+- If $d$ is unknown as well, $Q_1 = x_0 - d$ and $Q_3 = x_0 + d$ give $\hat x_0 = (\hat Q_1 + \hat Q_3)/2$ and
+  $\hat d = (\hat Q_3 - \hat Q_1)/2$ for one sort; the two-parameter information matrix is
+  $\frac{1}{2 d^{2}}$ times the identity, so the two parameters do not interfere asymptotically.
+- With $\hat\varphi_n(t) = \frac1n \sum_j e^{itX_j}$ and $\varphi_X(t) = \exp(itx_0 - d\lvert t \rvert)$,
+  $-\ln\lvert \hat\varphi_n(t) \rvert / \lvert t \rvert$ is consistent for $d$ at every fixed $t \neq 0$;
+  the argument is read in $`(-\pi,\; \pi]`$, so $\arg \hat\varphi_n(t) / t$ needs
+  $\lvert t x_0 \rvert < \pi$ to be consistent for $x_0$. One pass over the data, no sort.
+- The ratio $N_1/N_2$ of two independent standard normals is standard Cauchy: whenever a statistic is a
+  ratio, a denominator that can come close to zero gives the same $1/x$ tail, and averaging runs will not
+  tame it.
+
+</details>
 
 <details>
 <summary>验证代码（可运行）</summary>

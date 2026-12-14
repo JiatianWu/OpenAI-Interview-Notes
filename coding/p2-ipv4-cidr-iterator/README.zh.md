@@ -10,9 +10,30 @@
 
 ## 题目
 
-IPv4 地址写成用点分隔的四个十进制段，形如 `"a.b.c.d"`。每段的值在 `0` 到 `255` 之间，并且不带前导零：值为 `0` 的段只写一个 `0`。所以 `"1.2.3.4"` 和 `"0.0.0.0"` 合法，`"1.2.03.4"` 和 `"1.2.00.4"` 不合法。这样的地址对应 32 位整数 $a \cdot 2^{24} + b \cdot 2^{16} + c \cdot 2^{8} + d$，地址的大小和迭代顺序都由这个整数决定：`0.0.0.0` 是最小的地址，`255.255.255.255` 是最大的地址。
+IPv4 地址写作由点分隔的四个十进制段 `"a.b.c.d"`。每段取值在 `0` 到 `255` 之间，且不能带前导零（值为 `0` 时仅写作单个 `0`）——因此 `"1.2.3.4"` 和 `"0.0.0.0"` 合法，而 `"1.2.03.4"` 和 `"1.2.00.4"` 不合法。每个地址对应一个 32 位整数 $a \cdot 2^{24} + b \cdot 2^{16} + c \cdot 2^{8} + d$，地址的大小关系与迭代顺序均由此整数决定：`0.0.0.0` 最小，`255.255.255.255` 最大。
 
-用同一个类 `IPV4Iterator` 实现 Part 1 到 Part 5，每个部分都在前一部分的基础上扩展构造函数和迭代行为。Part 6 要求为 IPv6 地址提供同样的接口，写成第二个类 `IPV6Iterator`。Part 7 是一个独立的函数。遇到以下任一情况，构造函数抛出 `ValueError`：参数 `ip_or_cidr` 不能按点恰好拆成四段；某一段的写法不符合上面的形式；某一段的值超过 `255`。每个部分的非法参数都抛出 `ValueError`，所以一个输入同时违反几条规则时，可以由最先执行的那项检查拒绝。
+本题各部分的组织与异常处理约定如下：
+
+- **类与函数**：Part 1 到 Part 5 围绕同一个类 `IPV4Iterator` 逐步扩展构造函数与迭代行为；Part 6 实现支持 IPv6 的同名接口类 `IPV6Iterator`；Part 7 为独立函数 `cidr_cover`。
+- **非法参数校验**：若构造函数收到的 `ip_or_cidr` 不能按点恰好分成四段、某段格式不符合上述要求、或某段数值大于 `255`，均抛出 `ValueError`。本题所有部分的非法参数一律抛出 `ValueError`，因此同时违反多条规则的输入可由最先执行的检查项直接拒绝。
+
+<details>
+<summary>English Original</summary>
+
+An IPv4 address is written as four decimal segments separated by dots, `"a.b.c.d"`. Each segment is
+between `0` and `255`, and is written without a leading zero unless the segment is exactly `0` — so
+`"1.2.3.4"` and `"0.0.0.0"` are valid, `"1.2.03.4"` and `"1.2.00.4"` are not. Such an address
+corresponds to the 32-bit integer $a \cdot 2^{24} + b \cdot 2^{16} + c \cdot 2^{8} + d$, and addresses
+are ordered, and iterated, by this integer: `0.0.0.0` is the smallest possible address and
+`255.255.255.255` is the largest. Implement Parts 1 to 5 as one class, `IPV4Iterator`, where
+each part extends the constructor and the iteration behaviour of the one before it; Part 6 asks for the
+same interface over IPv6 addresses, as a second class, `IPV6Iterator`; Part 7 is a separate function.
+If the constructor's argument `ip_or_cidr` does not split into exactly four such segments, or a segment is
+not written in the form above, or a segment's value exceeds `255`, the constructor raises `ValueError`.
+Every invalid argument in every part raises `ValueError`, so an input that breaks several rules at once
+may be rejected by whichever check runs first.
+
+</details>
 
 ### Part 1 —— 正向迭代
 
@@ -31,7 +52,7 @@ class IPV4Iterator:
         numeric order, up to and including 255.255.255.255. Raises StopIteration afterwards."""
 ```
 
-例如，从 `192.0.2.254` 开始：
+示例（从 `192.0.2.254` 开始）：
 
 ```text
 call 1: 192.0.2.254
@@ -39,6 +60,25 @@ call 2: 192.0.2.255
 call 3: 192.0.3.0    # 最后一段超过 255，向前一段进位
 call 4: 192.0.3.1
 ```
+
+<details>
+<summary>English Original</summary>
+
+`ip_or_cidr` is a bare address (no `/`, that is Part 3's addition). Iterating produces addresses in
+increasing numeric order, one per call, starting from (and including) `ip_or_cidr`, up to and including
+`255.255.255.255`; after that, further calls raise `StopIteration`. If `ip_or_cidr` is already
+`"255.255.255.255"`, exactly that one address is produced.
+
+Example, starting from `192.0.2.254`:
+
+```text
+call 1: 192.0.2.254
+call 2: 192.0.2.255
+call 3: 192.0.3.0    # the last segment overflowed 255, carrying into the segment before it
+call 4: 192.0.3.1
+```
+
+</details>
 
 ### Part 2 —— 反向迭代
 
@@ -51,7 +91,7 @@ class IPV4Iterator:
         including) ip_or_cidr, in decreasing numeric order, down to and including 0.0.0.0."""
 ```
 
-例如，从 `192.0.2.1` 开始，`reverse=True`：
+示例（从 `192.0.2.1` 开始，`reverse=True`）：
 
 ```text
 call 1: 192.0.2.1
@@ -60,26 +100,82 @@ call 3: 192.0.1.255   # 向前一段借位
 call 4: 192.0.1.254
 ```
 
+<details>
+<summary>English Original</summary>
+
+Add `reverse: bool = False`. With `reverse=True`, iterating produces addresses in decreasing numeric
+order, starting from (and including) `ip_or_cidr`, down to and including `0.0.0.0`; after that, further
+calls raise `StopIteration`. If `ip_or_cidr` is already `"0.0.0.0"`, exactly that one address is
+produced.
+
+Example, starting from `192.0.2.1` with `reverse=True`:
+
+```text
+call 1: 192.0.2.1
+call 2: 192.0.2.0
+call 3: 192.0.1.255   # borrowed from the segment before it
+call 4: 192.0.1.254
+```
+
+</details>
+
 ### Part 3 —— 限制在 CIDR 块内
 
-现在 `ip_or_cidr` 也可以写成 `"a.b.c.d/prefix"`，表示一个 *CIDR 块*。`prefix` 是 `0` 到 `32` 之间的整数，和地址段一样不带前导零；写法不符合要求，或者值不在 `0`-`32` 之间时，构造函数抛出 `ValueError`。
+现在 `ip_or_cidr` 也可以写作 `"a.b.c.d/prefix"`，表示一个 *CIDR 块*。`prefix` 是 `0` 到 `32` 之间的整数，同样不能带前导零；格式不合法或超出 `0` 到 `32` 范围时，构造函数抛出 `ValueError`。
 
-把地址看成 32 位整数，它的低 `32 - prefix` 位清零后就是块的*网络地址*（network address）；网络地址的这些低位全部置 1 后，就是*广播地址*（broadcast address）。等价地说，网络地址是地址和*掩码*（mask）按位与的结果，这个掩码的前 `prefix` 位都是 1。块由网络地址到广播地址之间的所有地址组成，两端都包含在内。给定的地址一定在块内，但不一定是网络地址：`203.0.113.100/28` 表示的块是 `203.0.113.96`–`203.0.113.111`。
+将地址视作 32 位整数，将其低 `32 - prefix` 位清零即得到该块的*网络地址*（network address），将网络地址的这些低位全部置 1 即得到*广播地址*（broadcast address）；等价地说，网络地址就是地址与前 `prefix` 位全为 1 的*子网掩码*（mask）按位与的结果。CIDR 块包含从网络地址到广播地址之间的全部地址（含两端）。输入地址必位于块内，但不必是网络地址：例如 `203.0.113.100/28` 表示地址块 `203.0.113.96`–`203.0.113.111`。
 
-带前缀时，不管给的是块内哪个地址，迭代都覆盖整个块：正向从网络地址开始，产生广播地址之后停止；反向从广播地址开始，产生网络地址之后停止。像 Part 1、Part 2 那样的裸地址，仍然从地址本身开始。`/32` 块只有一个地址，就是 `ip_or_cidr` 本身。`/0` 块是整个地址空间：正向从 `0.0.0.0` 走到 `255.255.255.255`，反向则反过来。
+带前缀时，无论输入的是块内哪个地址，迭代都覆盖整个块：正向从网络地址开始、产出广播地址后停止；反向从广播地址开始、产出网络地址后停止。裸地址（Part 1、Part 2）仍从其自身开始。
 
-例如，`203.0.113.100/28` 表示块 `203.0.113.96`–`203.0.113.111`：
+示例（`203.0.113.100/28`，对应块 `203.0.113.96`–`203.0.113.111`）：
 
 ```text
 forward: 203.0.113.96, 203.0.113.97, ..., 203.0.113.111     （16 个地址，从网络地址到广播地址）
 reverse: 203.0.113.111, 203.0.113.110, ..., 203.0.113.96     （16 个地址，从广播地址到网络地址）
 ```
 
-几个特殊的前缀：`IPV4Iterator("198.51.100.77/32")` 只产生 `"198.51.100.77"`；`IPV4Iterator("198.51.100.17/31")` 依次产生 `"198.51.100.16"` 和 `"198.51.100.17"`；`IPV4Iterator("10.20.30.40/0")` 从 `"0.0.0.0"` 开始，正向要一直走到 `"255.255.255.255"` 才停止。
+特殊前缀示例：
+
+- `/32` 块只含单个地址：`IPV4Iterator("198.51.100.77/32")` 只产出 `"198.51.100.77"`；
+- `/31` 块含两个地址：`IPV4Iterator("198.51.100.17/31")` 依次产出 `"198.51.100.16"`、`"198.51.100.17"`；
+- `/0` 块覆盖整个地址空间：`IPV4Iterator("10.20.30.40/0")` 正向从 `"0.0.0.0"` 走到 `"255.255.255.255"`，反向则相反。
+
+<details>
+<summary>English Original</summary>
+
+`ip_or_cidr` may now be `"a.b.c.d/prefix"`, a *CIDR block*: `prefix` is an integer from `0` to `32`,
+written with the same no-leading-zero rule as a segment; if it is not written in this form, or its
+value is outside `0`-`32`, the constructor raises `ValueError`. Given the address's 32-bit integer and
+`prefix`, the block's *network address* is that integer with its low `32 - prefix` bits cleared, and its
+*broadcast address* is the network address with those same low bits set (equivalently, the network
+address is the bitwise AND of the address with the *mask* that has `prefix` leading one bits); the block
+is every address from the network address to the broadcast address, inclusive of both. The given address
+always lies inside the block but need not be its network address: `203.0.113.100/28` is the block
+`203.0.113.96`–`203.0.113.111`. With a prefix, iteration covers the whole block, whatever address was
+given: forward starts at the network address and stops after the broadcast address (inclusive); reverse
+starts at the broadcast address and stops after the network address (inclusive). A bare address, as in
+Parts 1 and 2, still starts at itself. A `/32` block holds exactly one address, `ip_or_cidr` itself. A `/0`
+block is the entire address space: forward runs from `0.0.0.0` to `255.255.255.255`, reverse the other way.
+
+Example, `203.0.113.100/28`, the block `203.0.113.96`–`203.0.113.111`:
+
+```text
+forward: 203.0.113.96, 203.0.113.97, ..., 203.0.113.111     (16 addresses, network address to broadcast address)
+reverse: 203.0.113.111, 203.0.113.110, ..., 203.0.113.96     (16 addresses, broadcast address to network address)
+```
+
+Special prefixes: `IPV4Iterator("198.51.100.77/32")` produces only `"198.51.100.77"`.
+`IPV4Iterator("198.51.100.17/31")` produces `"198.51.100.16"` then `"198.51.100.17"`.
+`IPV4Iterator("10.20.30.40/0")` starts at `"0.0.0.0"` and, forward, does not stop until
+`"255.255.255.255"`.
+
+</details>
 
 ### Part 4 —— 步长
 
-构造函数新增参数 `step: int = 1`。`step` 必须是正整数，`step <= 0` 时抛出 `ValueError`。每次调用 `__next__`，当前位置都沿 `reverse` 选定的方向移动 `step` 个地址；产生的第一个地址仍然是遍历的起点（见 Part 3），不受 `step` 影响。下一个要产生的地址一旦超出允许范围，迭代就停止。允许范围是 `0.0.0.0`–`255.255.255.255`，或者 Part 3 的 CIDR 块。`step` 大于 `1` 时，一步可能直接跳过边界，而不会正好落在边界上；边界以外的地址一个也不会产生。
+构造函数新增参数 `step: int = 1`，要求为正整数（`step <= 0` 时抛出 `ValueError`）。
+
+每次调用 `__next__` 使当前位置沿 `reverse` 指定的方向移动 `step` 个地址；产出的第一个地址仍由遍历起点决定（见 Part 3），不受 `step` 影响。一旦*下一个*待产出地址超出允许范围（整个地址空间 `0.0.0.0`–`255.255.255.255`，或 Part 3 的 CIDR 块），迭代即刻停止——当 `step > 1` 时，单步可能直接跨过边界而不落在边界上，但绝不产出越界地址。
 
 ```py
 class IPV4Iterator:
@@ -104,9 +200,39 @@ class IPV4Iterator:
 
 `IPV4Iterator("203.0.113.16/28", step=0)` 抛出 `ValueError`。
 
+<details>
+<summary>English Original</summary>
+
+Add `step: int = 1`. `step` must be a positive integer; `step <= 0` raises `ValueError`. Each call to
+`__next__` moves the current position `step` addresses in the direction `reverse` selects; the first
+address produced is still the one the walk starts at (Part 3), unaffected by `step`. Iteration stops as soon as the
+*next* address to produce would fall outside the allowed range (`0.0.0.0`–`255.255.255.255`, or the CIDR
+block from Part 3) — a `step` greater than `1` can jump past that boundary without ever landing on it
+exactly, and no address beyond it is ever produced.
+
+Example, block `203.0.113.16/28` (network `203.0.113.16`, broadcast `203.0.113.31`), `step=3`:
+
+```text
+203.0.113.16, 203.0.113.19, 203.0.113.22, 203.0.113.25, 203.0.113.28, 203.0.113.31
+# the next candidate would be 203.0.113.34, past the broadcast address -> StopIteration
+```
+
+Same block, given as `203.0.113.30/28`, with `reverse=True, step=4`:
+
+```text
+203.0.113.31, 203.0.113.27, 203.0.113.23, 203.0.113.19
+# the next candidate would be 203.0.113.15, below the network address 203.0.113.16 -> StopIteration
+```
+
+`IPV4Iterator("203.0.113.16/28", step=0)` raises `ValueError`.
+
+</details>
+
 ### Part 5 —— 批量读取
 
-新增方法 `next_batch(size: int) -> list[str]`。它从当前位置开始返回最多 `size` 个地址，相当于连续调用 `size` 次 `__next__`，把结果收集成一个列表。区别是它自己从不抛出 `StopIteration`：剩下的地址不足 `size` 个时，只返回剩下的这些；一个地址都不剩时，返回空列表。`size` 必须是非负整数，`size < 0` 时抛出 `ValueError`。`size == 0` 时总是返回 `[]`，既不抛出异常，也不移动当前位置，不管迭代器是否已经耗尽。
+新增方法 `next_batch(size: int) -> list[str]`。它从当前位置起返回至多 `size` 个地址，等价于连续调用 `size` 次 `__next__` 并收集为列表，但永远不抛出 `StopIteration`：剩余不足 `size` 个时只返回剩余地址，已耗尽时返回空列表 `[]`。
+
+`size` 必须是非负整数，`size < 0` 时抛出 `ValueError`。当 `size == 0` 时，无论迭代器是否已耗尽，均直接返回 `[]`，既不抛异常也不移动当前位置。
 
 ```py
 class IPV4Iterator:
@@ -116,7 +242,7 @@ class IPV4Iterator:
         Raises ValueError if size < 0."""
 ```
 
-例如，块 `203.0.113.16/28`（16 个地址，`203.0.113.16`–`203.0.113.31`）：
+示例（块 `203.0.113.16/28`，共 16 个地址 `203.0.113.16`–`203.0.113.31`）：
 
 ```text
 it = IPV4Iterator("203.0.113.16/28")
@@ -125,11 +251,37 @@ it.next_batch(100)  -> 剩下的 11 个地址，最后一个是 "203.0.113.31"
 it.next_batch(5)    -> []
 ```
 
+<details>
+<summary>English Original</summary>
+
+Add `next_batch(size: int) -> list[str]`. It returns up to `size` addresses starting at the current
+position, equivalent to `size` consecutive `__next__` calls collected into a list, except that it never
+raises `StopIteration` itself: once the iterator would be exhausted it simply returns fewer than `size`
+addresses, and an empty list once no addresses remain at all. `size` must be a non-negative integer;
+`size < 0` raises `ValueError`. `size == 0` always returns `[]` without raising and without moving the
+current position, regardless of whether the iterator is exhausted.
+
+Example, block `203.0.113.16/28` (16 addresses, `203.0.113.16`–`203.0.113.31`):
+
+```text
+it = IPV4Iterator("203.0.113.16/28")
+it.next_batch(5)    -> ["203.0.113.16", "203.0.113.17", "203.0.113.18", "203.0.113.19", "203.0.113.20"]
+it.next_batch(100)  -> the remaining 11 addresses, ending with "203.0.113.31"
+it.next_batch(5)    -> []
+```
+
+</details>
+
 ### Part 6 —— IPv6
 
-IPv6 地址是一个 128 位整数，写成用冒号分隔的八个*组*（group），每组 16 位。每组写成 1 到 4 个十六进制数字（`0`-`9`、`a`-`f`、`A`-`F`；不区分大小写，允许前导零），所以 `2001:0DB8:0:0:0:0:0:1` 是一个地址。最左边的组是最高的 16 位。地址的大小和迭代顺序都由整数值决定：`::`（全零）是最小的地址，`ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff` 是最大的地址。
+IPv6 地址是一个 128 位整数，写作由冒号分隔的八个 16 位*组*（group）。每组由 1 到 4 个十六进制数字构成（`0`–`9`、`a`–`f`、`A`–`F`，不区分大小写且允许前导零），例如 `2001:0DB8:0:0:0:0:0:1`。最左边的组占据最高 16 位；地址大小与迭代顺序均由 128 位整数值决定，`::`（全零）最小，`ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff` 最大。
 
-地址可以写成*压缩*（compressed）形式：符号 `::` 代表一个或多个连续的、值为 `0` 的组，代表的组数正好把总数补足到八组。`::` 最多出现一次，可以在开头、结尾或中间（`::1`、`1::`、`1::2`，以及单独的 `::`）。`::` 至少代替一组，所以它两边加起来最多写出七组。没有 `::` 时必须正好写出八组。其他写法都不合法，包括：点分十进制的 IPv4 写法、`%eth0` 这样的区域标识（zone id）、方括号、正负号、空白、超过四位的组、空组（如 `:1::2`、`1::2:` 或 `:::`）、出现不止一次的 `::`，以及两边已经写满八组的 `::`。
+地址允许采用*压缩*（compressed）写法：符号 `::` 代表一个或多个连续全零组，补足总计八组。`::` 最多出现一次，可位于开头、结尾或中间（`::1`、`1::`、`1::2` 及单独的 `::`）。由于 `::` 至少省略一组，其两侧合计至多写出七组；不含 `::` 时必须恰好写出八组。以下写法均属非法：
+
+- 点分十进制 IPv4 形式或内嵌 IPv4 尾部；
+- 区域标识（zone id，如 `%eth0`）、方括号、正负号、空白字符；
+- 超过四位的组，或空组（如 `:1::2`、`1::2:`、`:::`）；
+- 出现不止一次 `::`，或已有八个显式组时仍携带 `::`。
 
 迭代器产生的每个地址都写成*规范*（canonical）形式（RFC 5952）：
 
@@ -169,7 +321,7 @@ class IPV6Iterator:
         """As in Part 5."""
 ```
 
-例如，从 `2001:DB8:0:0:0:0:0:FFFE` 开始：
+示例（从 `2001:DB8:0:0:0:0:0:FFFE` 开始）：
 
 ```text
 call 1: 2001:db8::fffe    # 输入本身，写成规范形式
@@ -178,9 +330,59 @@ call 3: 2001:db8::1:0     # 最后一组溢出，向前一组进位；连续零�
 call 4: 2001:db8::1:1
 ```
 
+<details>
+<summary>English Original</summary>
+
+An IPv6 address is a 128-bit integer, written as eight *groups* of 16 bits separated by colons. A group is
+written as 1 to 4 hexadecimal digits (`0`-`9`, `a`-`f`, `A`-`F`; the case is not significant and leading
+zeros are allowed), so `2001:0DB8:0:0:0:0:0:1` is an address. The leftmost group holds the most significant
+16 bits, addresses are ordered, and iterated, by their integer value, `::` (all zero) is the smallest address
+and `ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff` is the largest.
+
+An address may be written in *compressed* form: the sign `::` stands for one or more consecutive groups that
+are all `0`, as many as are needed to make eight groups in total. `::` may appear at most once, and at either
+end or in the middle (`::1`, `1::`, `1::2`, and `::` alone). Because it replaces at least one group, at most
+seven groups are written around it. Without `::` exactly eight groups are written. Anything else is invalid:
+dotted IPv4 notation, a zone id such as `%eth0`, square brackets, a sign, whitespace, a group of more than
+four digits, an empty group (as in `:1::2`, `1::2:` or `:::`), more than one `::`, and a `::` next to eight
+written groups.
+
+Every address the iterator produces is written in *canonical* form (RFC 5952): lowercase hexadecimal, no leading
+zeros in a group (a zero group is `0`), and the single longest run of two or more consecutive zero groups
+replaced by `::`; if several runs have the same longest length, the leftmost is replaced. A single zero group
+is never replaced.
+
+```text
+2001:0db8:0000:0000:0001:0000:0000:0001  ->  2001:db8::1:0:0:1    # two runs of length 2: the leftmost
+2001:db8:0:0:1:0:0:0                     ->  2001:db8:0:0:1::     # the run of length 3 is longer
+2001:db8:0:1:0:1:1:1                     ->  2001:db8:0:1:0:1:1:1 # a lone zero group is kept as 0
+0:0:0:0:0:0:0:0 -> ::      0:0:0:0:0:0:0:1 -> ::1      1:0:0:0:0:0:0:0 -> 1::
+```
+
+`IPV6Iterator` has the interface and behaviour of Parts 1 to 5 with 128 in place of 32: `ip_or_cidr` is an
+address or `"address/prefix"` with `prefix` an integer from `0` to `128` written without a leading zero; the
+network address and broadcast address are obtained by clearing, respectively setting, the low `128 - prefix`
+bits; `reverse`, `step` and `next_batch(size)` are as before, ending at `ffff:...:ffff` or `::` when no
+block is given. The first address produced is the one the walk starts at, as in Part 3 — for a bare
+address `ip_or_cidr` itself — in canonical form whatever way the argument was written. An argument that is
+not of this form raises `ValueError`, as does `step <= 0` or `size < 0`.
+
+Example, starting from `2001:DB8:0:0:0:0:0:FFFE`:
+
+```text
+call 1: 2001:db8::fffe    # the input, in canonical form
+call 2: 2001:db8::ffff
+call 3: 2001:db8::1:0     # the last group overflowed, carrying into the group before it; the zero run is now shorter
+call 4: 2001:db8::1:1
+```
+
+</details>
+
 ### Part 7 —— 用 CIDR 块覆盖一段区间（可选）
 
-给定起始地址 `ip` 和个数 `n`，用 CIDR 块恰好覆盖 `ip`、`ip + 1`、……、`ip + n - 1` 这 `n` 个连续地址：所有块的并集正好是这 `n` 个地址，不多也不少。每个块写成 `"网络地址/prefix"`，其中的地址是这个块自己的网络地址（低 `32 - prefix` 位都是 `0`）。返回块数最少的方案，块按地址从小到大排列。`n` 至少为 `1`，并且最后一个地址不能超过 `255.255.255.255`；不满足这两条，或者 `ip` 不是合法地址时，函数抛出 `ValueError`。
+给定起始地址 `ip` 与数量 `n`，用若干 CIDR 块精确覆盖 `ip`、`ip + 1`、……、`ip + n - 1` 这 `n` 个连续地址：所有块的并集必须恰好等于这 `n` 个地址，不多也不少。每个块写作 `"网络地址/prefix"`（地址为其自身的网络地址，低 `32 - prefix` 位全为 `0`），按地址从小到大返回块数最少的覆盖方案。
+
+要求 `n >= 1` 且最后一个地址不超过 `255.255.255.255`；若不满足这两个条件，或 `ip` 不是合法 IPv4 地址，均抛出 `ValueError`。
 
 ```py
 def cidr_cover(ip: str, n: int) -> list[str]:
@@ -189,7 +391,7 @@ def cidr_cover(ip: str, n: int) -> list[str]:
     if ip is invalid, n < 1, or the last address would exceed 255.255.255.255."""
 ```
 
-例如，从 `10.0.0.3` 到 `10.0.0.9` 的 7 个地址，以及从 `192.168.0.0` 开始的 1000 个地址：
+示例（从 `10.0.0.3` 到 `10.0.0.9` 的 7 个地址，以及从 `192.168.0.0` 开始的 1000 个地址）：
 
 ```text
 cidr_cover("10.0.0.3", 7)  -> ["10.0.0.3/32", "10.0.0.4/30", "10.0.0.8/31"]       # 1 + 4 + 2 个地址
@@ -197,23 +399,57 @@ cidr_cover("192.168.0.0", 1000) -> ["192.168.0.0/23", "192.168.2.0/24", "192.168
                                     "192.168.3.128/26", "192.168.3.192/27", "192.168.3.224/29"]   # 512 + 256 + 128 + 64 + 32 + 8
 ```
 
+<details>
+<summary>English Original</summary>
+
+Given a start address `ip` and a count `n`, cover the `n` consecutive addresses `ip`, `ip + 1`, ...,
+`ip + n - 1` exactly by CIDR blocks: the union of the blocks is those `n` addresses and no others.
+Each block is written `"network_address/prefix"`, where the address is the block's own network address
+(its low `32 - prefix` bits are `0`). Return the fewest blocks that do it, in increasing order of address.
+`n` must be at least `1` and the last address must not exceed `255.255.255.255`; otherwise, or if `ip` is
+not a valid address, the function raises `ValueError`.
+
+Example, 7 addresses from `10.0.0.3` to `10.0.0.9`, and 1000 addresses from `192.168.0.0`:
+
+```text
+cidr_cover("10.0.0.3", 7)  -> ["10.0.0.3/32", "10.0.0.4/30", "10.0.0.8/31"]       # 1 + 4 + 2 addresses
+cidr_cover("192.168.0.0", 1000) -> ["192.168.0.0/23", "192.168.2.0/24", "192.168.3.0/25",
+                                    "192.168.3.128/26", "192.168.3.192/27", "192.168.3.224/29"]   # 512 + 256 + 128 + 64 + 32 + 8
+```
+
+</details>
+
 ## 参考解答
 
 <details>
 <summary>展开参考解答</summary>
 
-动手前值得和面试官确认几点：
+动手前值得与面试官确认以下几点：
 
-- 非法输入是在构造函数里立刻报错（这里的做法），还是等到第一次调用 `__next__` 时才报错。
-- 参数是 CIDR 块时，其中的地址是否必须已经是网络地址（`ipaddress.IPv4Network(s)` 就这样要求），还是可以像这里一样是块内任意地址（`strict=False`）。
-- 遍历一个块时，是像这里一样从网络地址开始覆盖整个块，还是从给定的地址开始。如果是后者，`_cursor` 保持为 `start` 即可。
-- 对 IPv6，是否接受点分的 IPv4 尾部或区域标识（这里一律拒绝）。
+- **校验时机**：非法输入是在构造函数中立即抛出异常（本题做法），还是延迟到第一次调用 `__next__` 时才报错？
+- **CIDR 严格性**：传入 CIDR 块时，地址部分是否必须是网络地址（`ipaddress.IPv4Network(s)` 默认要求），还是允许块内任意地址（如本题的 `strict=False`）？
+- **CIDR 遍历起点**：迭代 CIDR 块时是从网络地址开始覆盖整个块（本题做法），还是从输入地址本身开始（该变体下只需让 `_cursor` 保持为 `start`）？
+- **IPv6 语法边界**：是否接受内嵌点分 IPv4 尾部或区域标识（本题一律拒绝）？
+
+<details>
+<summary>English Original</summary>
+
+Points worth confirming with the interviewer: whether malformed input should raise in the constructor
+right away (assumed here) rather than lazily on the first `__next__`; whether the address of a CIDR seed
+must already be the network address (`ipaddress.IPv4Network(s)` insists on it) or may be any address inside
+the block as here (`strict=False`); and whether the walk over a block covers the whole block, from the
+network address, as here, or starts at the given address — in that variant `_cursor` simply stays at `start`.
+For IPv6, whether a dotted IPv4 tail or a zone id should be accepted (rejected here).
+
+</details>
 
 ### Part 1
 
-把每个地址看成一个 32 位整数，左边的段在高位；格式化时用 24、16、8、0 这四个移位量取出四个字节，把整数转回字符串。地址变成整数之后，“数值递增”就只是 `+= 1`，某一段超过 255 时的进位由加法自动完成，不需要手写逐段进位的逻辑。每次调用用到的状态只有几个整数，所以不管遍历要走多远，`__next__` 每次都只做 $O(1)$ 的工作，对象占用的内存也是 $O(1)$。这一点很重要，因为遍历可能很长：从 `0.0.0.0` 开始，一次完整的正向遍历有 $2^{32} = 4{,}294{,}967{,}296$ 个地址。如果事先把它们全部生成为字符串列表，内存放不下：每个字符串都是一个约 60 字节的独立对象（在 CPython 3.11 上，`sys.getsizeof("255.255.255.255")` 是 64），列表还要为每个字符串存一个 8 字节的指针，整个地址空间需要约 300 GB 量级的内存。
+把每个 IPv4 地址表示为单个大端（big-endian）32 位整数，格式化时依次右移 24、16、8、0 位提取四个字节并转回字符串。转化为整数后，“数值递增”只需执行 `+= 1`，段满 255 时的进位自动完成，无需手写逐段进位逻辑。迭代器只需维护几个整数状态，无论遍历多长，`__next__` 的时间复杂度与对象的空间复杂度均为 $O(1)$。
 
-```python
+这一点至关重要：从 `0.0.0.0` 开始的完整正向遍历共有 $2^{32} = 4{,}294{,}967{,}296$ 个地址，不可能预先生成全部字符串存入列表——每个字符串对象本身约占 60 字节（CPython 3.11 下 `sys.getsizeof("255.255.255.255") == 64`），列表还需为每个元素保存一个 8 字节指针，整个地址空间会消耗约 300 GB 内存。
+
+```py
 import re
 
 OCTET_RE = re.compile(r"\A(0|[1-9][0-9]{0,2})\Z")  # warning: \A and \Z, since $ also matches before a trailing "\n"
@@ -262,40 +498,64 @@ class IPV4Iterator:
         return ans
 ```
 
+<details>
+<summary>English Original</summary>
+
+Treat every address as one 32-bit integer, most significant segment first, and format it back by
+pulling out four bytes with shifts of 24, 16, 8 and 0. Once addresses are integers, "increasing numeric
+order" is just `+= 1`, and a segment carrying past 255 falls out of the addition for free — no manual
+per-segment carry logic is needed. Per-call state is a couple of integers, so `__next__` does $O(1)$ work
+and the object uses $O(1)$ memory regardless of how far the walk has to go; that matters because the walk
+can be long. Starting from `0.0.0.0`, a full forward walk covers $2^{32} = 4{,}294{,}967{,}296$
+addresses, and building them all as a list of strings up front does not fit in memory: each string is a
+separate object of about 60 bytes (`sys.getsizeof("255.255.255.255")` is 64 on CPython 3.11), and the
+list holds an 8-byte pointer to each, so the whole space needs on the order of 300 GB.
+
+</details>
+
 ### Part 2
 
-`reverse` 只改变每次移动的方向。`__next__` 把游标同时和范围的两端比较，哪个方向越界都会停下，所以两个方向共用同一个 `__next__`。
+`reverse` 仅改变每步增量的符号。`__next__` 同时检查游标与区间上下界，任一方向越界都会立即停止，因此正反两个方向可以共用同一个 `__next__`。
 
-```python
-def __init__(self, ip_or_cidr: str, reverse: bool = False) -> None:
-    """reverse=False keeps Part 1's behaviour. reverse=True walks backward from (and
-    including) ip_or_cidr, in decreasing numeric order, down to and including 0.0.0.0."""
-    self._cursor = ip_to_int(ip_or_cidr)
-    self._reverse = reverse
-    self._lo, self._hi = 0, MAX_IP
+```py
+class IPV4Iterator:
+    def __init__(self, ip_or_cidr: str, reverse: bool = False) -> None:
+        """reverse=False keeps Part 1's behaviour. reverse=True walks backward from (and
+        including) ip_or_cidr, in decreasing numeric order, down to and including 0.0.0.0."""
+        self._cursor = ip_to_int(ip_or_cidr)
+        self._reverse = reverse
+        self._lo, self._hi = 0, MAX_IP
 
+    def __iter__(self) -> "IPV4Iterator":
+        return self
 
-def __next__(self) -> str:
-    # we check both ends, so one __next__ stops either direction
-    # warning: self._cursor is a plain Python int, so decrementing past 0 just makes it negative;
-    # it does not wrap around the way a fixed-width unsigned counter would, and this comparison
-    # alone catches the underflow, no separate "would this go negative" check is needed
-    if self._cursor < self._lo or self._cursor > self._hi:
-        raise StopIteration
-    ans = int_to_ip(self._cursor)
-    self._cursor += -1 if self._reverse else 1
-    return ans
-
-
-IPV4Iterator.__init__ = __init__  # attach to the class defined in Part 1
-IPV4Iterator.__next__ = __next__
+    def __next__(self) -> str:
+        # we check both ends, so one __next__ stops either direction
+        # warning: self._cursor is a plain Python int, so decrementing past 0 just makes it negative;
+        # it does not wrap around the way a fixed-width unsigned counter would, and this comparison
+        # alone catches the underflow, no separate "would this go negative" check is needed
+        if self._cursor < self._lo or self._cursor > self._hi:
+            raise StopIteration
+        ans = int_to_ip(self._cursor)
+        self._cursor += -1 if self._reverse else 1
+        return ans
 ```
+
+<details>
+<summary>English Original</summary>
+
+`reverse` only changes the sign of the per-call step; `__next__` compares the cursor against both ends of
+the range, which stops either direction, so both directions share one `__next__`.
+
+</details>
 
 ### Part 3
 
-掩码的低 `32 - prefix` 位是 `0`，其余位是 `1`。把地址的这些低位清零得到网络地址，置 1 得到广播地址。`prefix == 0` 意味着要移位整整 32 位。这在 Python 里没有问题：`0xFFFFFFFF << 32` 只是一个更宽的整数，低 32 位全是 `0`，所以 `start & mask` 已经是 `0`，而 `& 0xFFFFFFFF` 只是让掩码本身保持 32 位宽。在 C 或 Java 里，把 32 位整数移位 32 位是未定义行为，或者值保持不变，`/0` 块就会算错。Part 2 的 `__next__` 完全不用改：它本来就只看 `self._lo`/`self._hi`，现在这两个值来自块，而不是整个地址空间。要改的只有构造函数：带前缀时，游标从块的一端出发，沿着遍历方向离开这一端，而不是从给定的地址出发。
+子网掩码的低 `32 - prefix` 位为 `0`、其余高位为 `1`；将地址的低位清零得网络地址，将低位全置 1 得广播地址。需要注意 `prefix == 0` 时移位量恰好为 32：在 Python 中整数任意精度，`0xFFFFFFFF << 32` 的低 32 位自然全为 `0`（`& 0xFFFFFFFF` 仅将掩码本身截回 32 位）；但在 C 或 Java 中，将 32 位整数移位 32 属于未定义行为或导致结果不变，会算错 `/0` 块。
 
-```python
+Part 2 的 `__next__` 无需任何修改——它本来就只依赖 `self._lo`/`self._hi`，如今上下界来自 CIDR 块而非整个地址空间。只需更新构造函数：带前缀时，游标从所选遍历方向对应的块端点出发，而非从输入地址出发。
+
+```py
 PREFIX_RE = re.compile(r"\A(0|[1-9][0-9]?)\Z")
 
 
@@ -330,77 +590,184 @@ def network_and_broadcast(start: int, prefix: int) -> tuple[int, int]:
     return network, broadcast
 
 
-def __init__(self, ip_or_cidr: str, reverse: bool = False) -> None:
-    start, prefix = parse_ip_or_cidr(ip_or_cidr)
-    self._reverse = reverse
-    if prefix is None:
-        self._lo, self._hi = 0, MAX_IP
-        self._cursor = start  # a bare address walks from itself
-    else:
-        self._lo, self._hi = network_and_broadcast(start, prefix)
-        # warning: a block is walked whole, so the cursor starts at the block's own end, not at start
-        self._cursor = self._hi if reverse else self._lo
+class IPV4Iterator:
+    def __init__(self, ip_or_cidr: str, reverse: bool = False) -> None:
+        start, prefix = parse_ip_or_cidr(ip_or_cidr)
+        self._reverse = reverse
+        if prefix is None:
+            self._lo, self._hi = 0, MAX_IP
+            self._cursor = start  # a bare address walks from itself
+        else:
+            self._lo, self._hi = network_and_broadcast(start, prefix)
+            # warning: a block is walked whole, so the cursor starts at the block's own end, not at start
+            self._cursor = self._hi if reverse else self._lo
 
-
-IPV4Iterator.__init__ = __init__  # attach to the class of Part 1; Part 2's __next__ needs no change
+    # __iter__ and __next__ unchanged from Part 2
 ```
+
+<details>
+<summary>English Original</summary>
+
+The low `32 - prefix` bits of the mask are `0` and the rest are `1`; clearing those bits in the address
+gives the network address, and setting them gives the broadcast address. `prefix == 0` means shifting by
+the full 32 bits. In Python that is harmless: `0xFFFFFFFF << 32` is just a wider integer whose low 32 bits
+are all `0`, so `start & mask` is already `0`, and the `& 0xFFFFFFFF` only keeps the mask itself 32 bits
+wide. In C or Java, shifting a 32-bit integer by 32 is undefined or leaves it unchanged, and the `/0`
+block would come out wrong. `__next__` from Part 2 does not change at all: it already only ever looks at
+`self._lo`/`self._hi`, and those now come from the block instead of the whole address space. Only the
+constructor changes: with a prefix, the cursor starts at the end of the block that the direction walks
+away from, not at the given address.
+
+</details>
 
 ### Part 4
 
-`step` 只改变每次跳跃的距离，边界检查仍然是一个简单的比较：一步跳出 `self._lo`/`self._hi` 时，和步长为 `1` 时一样会被拦下，区别只是它可能跳过边界地址，而不是正好落在上面。
+`step` 仅改变每次推进的跨度，边界检查依然是简单的区间比较：单步跨过 `self._lo`/`self._hi` 时，与步长为 `1` 一样会被拦截，差别仅在于它可能直接跳过端点而非恰好停在端点上。
 
-```python
-def __init__(self, ip_or_cidr: str, reverse: bool = False, step: int = 1) -> None:
-    """step is the number of addresses __next__ advances by on each call, in the direction
-    reverse selects. Raises ValueError if step <= 0."""
-    if step <= 0:
-        raise ValueError(f"step must be a positive integer, got {step}")
-    start, prefix = parse_ip_or_cidr(ip_or_cidr)
-    self._reverse = reverse
-    self._step = step
-    if prefix is None:
-        self._lo, self._hi = 0, MAX_IP
-        self._cursor = start
-    else:
-        self._lo, self._hi = network_and_broadcast(start, prefix)
-        self._cursor = self._hi if reverse else self._lo
+```py
+class IPV4Iterator:
+    def __init__(self, ip_or_cidr: str, reverse: bool = False, step: int = 1) -> None:
+        """step is the number of addresses __next__ advances by on each call, in the direction
+        reverse selects. Raises ValueError if step <= 0."""
+        if step <= 0:
+            raise ValueError(f"step must be a positive integer, got {step}")
+        start, prefix = parse_ip_or_cidr(ip_or_cidr)
+        self._reverse = reverse
+        self._step = step
+        if prefix is None:
+            self._lo, self._hi = 0, MAX_IP
+            self._cursor = start
+        else:
+            self._lo, self._hi = network_and_broadcast(start, prefix)
+            self._cursor = self._hi if reverse else self._lo
 
+    def __iter__(self) -> "IPV4Iterator":
+        return self
 
-def __next__(self) -> str:
-    # a jump past self._lo or self._hi is caught by the same comparison as a jump of 1
-    if self._cursor < self._lo or self._cursor > self._hi:
-        raise StopIteration
-    ans = int_to_ip(self._cursor)
-    self._cursor += -self._step if self._reverse else self._step
-    return ans
-
-
-IPV4Iterator.__init__ = __init__
-IPV4Iterator.__next__ = __next__
+    def __next__(self) -> str:
+        # a jump past self._lo or self._hi is caught by the same comparison as a jump of 1
+        if self._cursor < self._lo or self._cursor > self._hi:
+            raise StopIteration
+        ans = int_to_ip(self._cursor)
+        self._cursor += -self._step if self._reverse else self._step
+        return ans
 ```
+
+<details>
+<summary>English Original</summary>
+
+`step` only changes the size of the per-call jump; the bound check stays a plain comparison, since a
+jump that lands past `self._lo`/`self._hi` is caught the same way a jump of `1` would be, just possibly
+skipping over the exact boundary address instead of landing on it.
+
+</details>
 
 ### Part 5
 
-`next_batch` 就是有上限地连续调用 `__next__`，所以自动继承了上面所有的停止规则，不用重新推导。
+`next_batch` 只是带数量上限地连续调用 `__next__`，从而直接复用上述所有停止条件，无需重复实现边界逻辑。下面是合并 Part 1–5 的完整可运行 `IPV4Iterator` 实现。
 
 ```python
-def next_batch(self, size: int) -> list[str]:
-    """Returns up to size addresses from the current position, in the same order __next__
-    would produce them. Returns fewer than size once fewer remain, [] once none remain.
-    Raises ValueError if size < 0."""
-    if size < 0:
-        raise ValueError(f"size must be non-negative, got {size}")
-    # we drain __next__, so every stopping rule above carries over
-    batch = []
-    for _ in range(size):
-        try:
-            batch.append(next(self))
-        except StopIteration:
-            break
-    return batch
+import re
+
+OCTET_RE = re.compile(r"\A(0|[1-9][0-9]{0,2})\Z")  # warning: \A and \Z, since $ also matches before a trailing "\n"
+PREFIX_RE = re.compile(r"\A(0|[1-9][0-9]?)\Z")
+MAX_IP = (1 << 32) - 1  # 255.255.255.255
 
 
-IPV4Iterator.next_batch = next_batch
+def ip_to_int(ip: str) -> int:
+    # we read the address as one 32-bit integer, a * 2^24 + b * 2^16 + c * 2^8 + d
+    parts = ip.split(".")
+    if len(parts) != 4:
+        raise ValueError(f"expected 4 dot-separated octets, got {ip!r}")
+    value = 0
+    for part in parts:
+        if not OCTET_RE.match(part):
+            raise ValueError(f"bad octet {part!r} in {ip!r}: must be digits with no leading zero")
+        octet = int(part)
+        if octet > 255:
+            raise ValueError(f"octet {octet} out of range 0-255 in {ip!r}")
+        value = (value << 8) | octet  # warning: big-endian, the leftmost octet is the most significant byte
+    return value
+
+
+def int_to_ip(value: int) -> str:
+    # warning: the shifts 24, 16, 8, 0 mirror the order of ip_to_int, swap either one and addresses compare backwards
+    return ".".join(str((value >> shift) & 0xFF) for shift in (24, 16, 8, 0))
+
+
+def parse_prefix(prefix: str) -> int:
+    if not PREFIX_RE.match(prefix):
+        raise ValueError(f"bad prefix {prefix!r}: must be digits with no leading zero")
+    value = int(prefix)
+    if value > 32:
+        raise ValueError(f"prefix {value} out of range 0-32")
+    return value
+
+
+def parse_ip_or_cidr(ip_or_cidr: str) -> tuple[int, int | None]:
+    """Returns (address, prefix), with prefix None for a bare address."""
+    if ip_or_cidr.count("/") > 1:
+        raise ValueError(f"bad CIDR notation: {ip_or_cidr!r}")
+    if "/" in ip_or_cidr:
+        ip, prefix = ip_or_cidr.split("/")
+        return ip_to_int(ip), parse_prefix(prefix)
+    return ip_to_int(ip_or_cidr), None
+
+
+def network_and_broadcast(start: int, prefix: int) -> tuple[int, int]:
+    # the mask has 1 in the top prefix bits and 0 in the low 32 - prefix host bits
+    # we clear the host bits to get the network address, and set them to get the broadcast address
+    n_host_bits = 32 - prefix
+    # warning: prefix == 0 shifts by 32; fine for a Python int (its low 32 bits come out 0),
+    # but a 32-bit int in C/Java shifted by 32 is undefined or unchanged, and /0 comes out wrong
+    mask = (0xFFFFFFFF << n_host_bits) & 0xFFFFFFFF
+    network = start & mask
+    broadcast = network + (1 << n_host_bits) - 1
+    return network, broadcast
+
+
+class IPV4Iterator:
+    def __init__(self, ip_or_cidr: str, reverse: bool = False, step: int = 1) -> None:
+        """ip_or_cidr is an IPv4 address or "a.b.c.d/prefix". Raises ValueError if it is invalid
+        or if step <= 0."""
+        if step <= 0:
+            raise ValueError(f"step must be a positive integer, got {step}")
+        start, prefix = parse_ip_or_cidr(ip_or_cidr)
+        self._reverse = reverse
+        self._step = step
+        if prefix is None:
+            self._lo, self._hi = 0, MAX_IP
+            self._cursor = start  # a bare address walks from itself
+        else:
+            self._lo, self._hi = network_and_broadcast(start, prefix)
+            # warning: a block is walked whole, so the cursor starts at the block's own end, not at start
+            self._cursor = self._hi if reverse else self._lo
+
+    def __iter__(self) -> "IPV4Iterator":
+        return self
+
+    def __next__(self) -> str:
+        # warning: self._cursor is a plain Python int, so stepping past MAX_IP or below 0 does not wrap
+        if self._cursor < self._lo or self._cursor > self._hi:
+            raise StopIteration
+        ans = int_to_ip(self._cursor)
+        self._cursor += -self._step if self._reverse else self._step
+        return ans
+
+    def next_batch(self, size: int) -> list[str]:
+        """Returns up to size addresses from the current position, in the same order __next__
+        would produce them. Returns fewer than size once fewer remain, [] once none remain.
+        Raises ValueError if size < 0."""
+        if size < 0:
+            raise ValueError(f"size must be non-negative, got {size}")
+        # we drain __next__, so every stopping rule above carries over
+        batch = []
+        for _ in range(size):
+            try:
+                batch.append(next(self))
+            except StopIteration:
+                break
+        return batch
 ```
 
 如果调用方在 `len(batch) < size` 时停止读取，就必须用 `size > 0`：`size == 0` 时这个条件是 `0 < 0`，永远不成立，循环一个地址也拿不到，却永远不会结束。
@@ -411,13 +778,30 @@ IPV4Iterator.next_batch = next_batch
 | `__next__` | $O(1)$ | $O(1)$ |
 | `next_batch(size)` | $O(k)$，$`k`$ 为返回的地址数 | $O(k)$ |
 
+<details>
+<summary>English Original</summary>
+
+`next_batch` is a bounded drain of `__next__`, so it inherits every stopping rule above for free instead
+of re-deriving them. Below is the complete, runnable `IPV4Iterator` combining Parts 1–5.
+
+A caller that stops draining once `len(batch) < size` must use `size > 0`: with `size == 0` the test is
+`0 < 0`, never true, and the loop never ends even though nothing is produced.
+
+| Method | Time per call | Extra memory |
+| --- | --- | --- |
+| `__init__` | $O(1)$ | $O(1)$ |
+| `__next__` | $O(1)$ | $O(1)$ |
+| `next_batch(size)` | $O(k)$, $k$ = addresses returned | $O(k)$ |
+
+</details>
+
 ### Part 6
 
-变的只有位宽和文本形式。地址仍然是一个整数，游标仍然是整数，`_lo`/`_hi` 仍然限定遍历的范围，所以 Part 2 到 Part 5 把 `32` 换成 `128` 就能沿用。Python 的 int 是任意精度的，128 位的值不需要任何特殊处理。在使用定长整数的语言里，游标要拆成两个 64 位字：自增是一次带进位的加法，低位字溢出时向高位字进位；边界比较先比较高位字。`next_batch` 只调用 `next(self)`，所以 `IPV6Iterator` 直接借用 Part 5 的函数，不用改。
+变化的只有位宽与文本表示。地址、游标以及 `_lo`/`_hi` 上下界仍然都是单个整数，因此 Part 2 到 Part 5 只需将 `32` 替换为 `128` 即可直接沿用。Python 的 `int` 支持任意精度，128 位运算无需特殊处理；若使用定长整数语言，则需把游标拆为两个 64 位无符号整数（`uint64`），自增时处理低位向高位的进位，边界比较先比高位字。此外，`next_batch` 仅依赖 `next(self)`，实现与 `IPV4Iterator` 完全相同。
 
-解析时先按 `::` 切开。没有 `::` 时，文本必须正好是八组；有一个 `::` 时，两侧分别解析（任何一侧都可以为空），中间零组的个数就是八减去已写出的组数，而且必须至少为一。每一组都用 `[0-9A-Fa-f]{1,4}` 检查，单这一条就排除了正负号、空格、`%`、`.`、过长的组，以及冒号之间的空片段。
+解析时先按 `::` 拆分：不含 `::` 时必须恰好有八组；含一个 `::` 时分别解析左右两侧（任意一侧可为空），中间补足的零组数量等于 `8 - len(left) - len(right)` 且至少为 1。每组用 `[0-9A-Fa-f]{1,4}` 校验，单靠这一正则就能同时拦截正负号、空白、`%`、`.`、超长组以及冒号间的空段。
 
-格式化时扫描八个组，找出所有极大的连续零组，记下长度最大的第一段；这一段长度至少为 2 时，就在它的位置写 `::`。如果把扫描里的 `>` 换成 `>=`，并列时被压缩的就会变成最右边的一段，而这正是 RFC 5952 禁止的。
+格式化时线性扫描八个组，找出所有极长连续零组（maximal run），记录首次出现的最长段；当该段长度至少为 2 时将其替换为 `::`。若将比较条件 `>` 错写为 `>=`，并列最长时会压缩最右侧的零段，违反 RFC 5952 规定。
 
 ```python
 GROUP_RE = re.compile(r"\A[0-9A-Fa-f]{1,4}\Z")
@@ -532,15 +916,53 @@ class IPV6Iterator:
         self._cursor += -self._step if self._reverse else self._step
         return ans
 
-
-IPV6Iterator.next_batch = IPV4Iterator.next_batch  # next_batch only calls next(self), so it is shared as is
+    def next_batch(self, size: int) -> list[str]:
+        """Returns up to size addresses from the current position, in the same order __next__
+        would produce them. Returns fewer than size once fewer remain, [] once none remain.
+        Raises ValueError if size < 0."""
+        if size < 0:
+            raise ValueError(f"size must be non-negative, got {size}")
+        batch = []
+        for _ in range(size):
+            try:
+                batch.append(next(self))
+            except StopIteration:
+                break
+        return batch
 ```
 
-解析和格式化都只看八个组，所以都是 $O(1)$；`__next__` 和 IPv4 一样，时间和内存都是 $O(1)$。完整遍历一个 IPv6 块就是另一回事了：一个 `/64` 块有 $2^{64}$ 个地址，所以调用方必须用 `next_batch` 或 `islice` 给遍历设上限。
+解析和格式化均只需处理固定八个组，因此耗时都是 $O(1)$；`__next__` 与 IPv4 一样，时间与空间复杂度均为 $O(1)$。不过完整遍历整个 IPv6 块则截然不同：单个 `/64` 块就包含 $2^{64}$ 个地址，因此调用方必须使用 `next_batch` 或 `itertools.islice` 限定读取上限。
+
+<details>
+<summary>English Original</summary>
+
+Only the width and the text form change. An address is still one integer, the cursor is still an integer,
+and `_lo`/`_hi` still bound the walk, so Parts 2 to 5 carry over with `32` replaced by `128`. A 128-bit
+value needs no special treatment in Python, whose ints have arbitrary precision; in a language with
+fixed-width integers the cursor becomes two 64-bit words, an increment is an add with carry out of the low
+word, and the bound check compares the high words first. `next_batch` only calls `next(self)`, so it has
+the same implementation as in `IPV4Iterator`.
+
+Parsing splits on `::` first. With no `::` the text must have exactly eight groups; with one, the two sides
+are parsed on their own (either may be empty) and the zero groups between them are whatever is missing from
+eight, which must be at least one. Each group is checked against `[0-9A-Fa-f]{1,4}`, which on its own rules
+out signs, spaces, `%`, `.` and over-long groups, and an empty piece between colons.
+
+Formatting scans the eight groups for maximal runs of zeros, remembers the first run of the greatest length,
+and writes `::` in its place when that length is at least 2. Replacing `>` by `>=` in the scan would move
+the compression to the rightmost run on a tie, which is what RFC 5952 forbids.
+
+Parsing and formatting look at eight groups, so both are $O(1)$, and `__next__` is $O(1)$ time and memory as
+for IPv4. Walking a whole IPv6 block is a different matter: a `/64` holds $2^{64}$ addresses, so a caller
+must bound the walk with `next_batch` or `islice`.
+
+</details>
 
 ### Part 7
 
-从区间的左端开始覆盖。包含 `ip` 的块不可能从 `ip` 之前开始，所以它正好从 `ip` 开始。它的大小 $2^k$ 受两条限制：一是必须对齐，即 $2^k$ 整除这个地址；二是必须放得下，即不超过还没覆盖的地址个数。设 $S$ 是同时满足这两条限制的最大大小。取 $S$ 总是对的。假设某个最优方案的第一块比 $S$ 小，那么凡是起点落在从 `ip` 开始的这 $S$ 个地址里的块，都整个落在这 $S$ 个地址里面：两个对齐的块要么嵌套、要么不相交，而比 $S$ 大的块会违反两条限制之一。于是至少有两个块铺满这 $S$ 个地址，换成一个块就能减少块数。从这个块的末尾开始重复同样的选择，就得到下面的贪心循环。同样的论证还说明，块数最少的方案是唯一的。
+从区间左端逐步向右覆盖。覆盖起点 `ip` 的第一个 CIDR 块不可能从 `ip` 之前开始，因此必定恰好起于 `ip`。该块的大小 $2^k$ 同时受两条约束限制：一是必须对齐（即 $2^k$ 整除当前地址 `cur`），二是不能越界（即 $2^k$ 不超过尚未覆盖的剩余地址数）。
+
+设 $S$ 为同时满足两条约束的最大块大小，贪心地选取 $S$ 始终是最优的：假设存在某个最优覆盖方案的第一块小于 $S$，由于任意两个对齐 CIDR 块要么嵌套、要么不相交，且大于 $S$ 的块必定违反两条约束之一，因此该方案中所有起点落在这 $S$ 个地址内的块都完全包含在这 $S$ 个地址之中——这意味着至少用了两个块才铺满这 $S$ 个地址，直接用大小为 $S$ 的单个块替换即可严格减少块数。从块尾继续重复上述选择即得下面的贪心循环；同一论证也顺带证明了最少块数方案是唯一的。
 
 ```python
 def cidr_cover(ip: str, n: int) -> list[str]:
@@ -565,16 +987,54 @@ def cidr_cover(ip: str, n: int) -> list[str]:
     return ans
 ```
 
-受对齐限制时，块的大小严格增大（这时块的大小等于当前地址最低位的 1 对应的值，放下这个块之后，下一个地址最低位的 1 更高）；受剩余个数限制时，块的大小严格减小（块比剩余个数的一半还大，放下之后剩下的不到一半）。所以最多有 $2 \cdot 32$ 个块，每块一步，每步 $O(1)$。
+在受对齐约束主导的阶段，块大小严格递增（当前块大小等于地址最低位 1 对应的值 `lowbit`，加上该值后新地址的最低位 1 必严格更高）；进入受剩余数量主导的阶段后，块大小严格递减（每块严格大于剩余量的一半，剩余量随之减半以下）。因此最多产生 $2 \cdot 32$ 个块，每轮 $O(1)$，整体时间复杂度为 $O(1)$。
+
+<details>
+<summary>English Original</summary>
+
+Cover the range from its left end. The block that contains `ip` cannot begin before it, so it begins
+exactly at `ip`, and its size $2^k$ is limited twice: it must be aligned, which means $2^k$ divides the
+address, and it must fit in the addresses still uncovered. Let $S$ be the largest size meeting both limits.
+Taking $S$ is always right. If an optimal cover used a smaller first block, every block that starts
+among the $S$ addresses from `ip` would lie inside them (two aligned blocks are either nested or
+disjoint, and a block larger than $S$ would break one of the two limits), so at least two blocks would tile
+those $S$ addresses, and a single block could replace them. Repeating the choice from the end of the block
+gives the greedy loop below. The same argument shows that the cover with the fewest blocks is unique.
+
+The block sizes strictly grow while alignment is the limit (after a block of the lowest-set-bit size, the
+next address has a larger lowest set bit), and strictly shrink once what is left is the limit (a block
+larger than half of what is left leaves less than half). So there are at most $2 \cdot 32$ blocks, one
+$O(1)$ step each.
+
+</details>
 
 ### 追问
 
-- 如果要接受内嵌的 IPv4 尾部（如 `::ffff:192.0.2.1`），就用上面的 IPv4 规则解析最后 32 位；这个尾部在八组里算两组。
-- 同样的贪心把 32 换成 128，就能覆盖 IPv6 区间（最多 $2 \cdot 127$ 个块）。如果区间由首尾两个地址给出，取 `n = last - first + 1`。
-- 如果用一个类同时支持两种地址族，可以根据地址部分是否含有 `:` 来分派，并把位宽和对应的一对解析、格式化函数存在实例上。
-- 如果要在遍历 CIDR 块时排除其中某些子块，遇到被排除的子块就直接跳到它的广播地址之后（反向时往回跳到它的网络地址之前），而不是一次前进一个地址。
-- 遍历多个 CIDR 块的并集，需要先把这些块合并成互不相交、排好序的区间，这样重叠的部分才不会产生两次。
-- 多个调用方同时使用同一个 `IPV4Iterator` 时，会在 `self._cursor` 上产生竞争。给 `__next__` 里的读-改-写加锁，或者给每个线程分配一段预先算好的子区间，都能避免两个调用方拿到同一个地址。
+- **支持内嵌 IPv4 尾部**：若要接受如 `::ffff:192.0.2.1` 这类写法，只需沿用 IPv4 规则解析末尾 32 位，并在八组计数中将其折算为两组。
+- **扩展到 IPv6 区间覆盖**：同一贪心算法把 32 换成 128 即可覆盖任意 IPv6 区间（至多 $2 \cdot 127$ 个块）；若区间由首尾地址给出，则令 `n = last - first + 1`。
+- **双协议族统一类**：若合并为单个类同时支持 IPv4 与 IPv6，可依据地址部分是否含 `:` 进行分派，并在实例中保存对应位宽与解析/格式化函数对。
+- **排除子块遍历**：若遍历 CIDR 块时需要跳过若干排除子块，命中排除子块时可直接将游标跳至该子块广播地址之后（反向时跳至其网络地址之前），避免逐地址空转。
+- **多块并集遍历**：遍历多个 CIDR 块的并集时，应先将各块对应的闭区间排序并合并为互不相交的区间列表，避免重叠地址被重复产出。
+- **并发安全**：多个线程共享同一个 `IPV4Iterator` 时会在 `self._cursor` 上产生竞态；可以对 `__next__` 中的读-改-写操作加锁，或预先把地址区间切分为互不重叠的子区间分配给各线程。
+
+<details>
+<summary>English Original</summary>
+
+- Accepting an embedded IPv4 tail, as in `::ffff:192.0.2.1`, means parsing the last 32 bits with the IPv4
+  rules above; the tail counts as two groups toward the eight.
+- The same greedy covers an IPv6 range with 128 in place of 32 (at most $2 \cdot 127$ blocks). For a range
+  given by its first and last address, take `n = last - first + 1`.
+- One class for both families can dispatch on whether the address part contains `:`, with the width and the
+  parser/formatter pair stored on the instance.
+- To walk a CIDR block while excluding some sub-blocks, skip forward past an excluded sub-block's
+  broadcast (or back past its network address) instead of advancing by one address at a time.
+- Iterating the union of several CIDR blocks needs the blocks merged into disjoint, sorted ranges first,
+  so that overlaps are not produced twice.
+- Concurrent callers of one `IPV4Iterator` race on `self._cursor`; a lock around the read-modify-write in
+  `__next__`, or handing each thread its own pre-computed sub-range, avoids two callers getting the same
+  address.
+
+</details>
 
 <details>
 <summary>验证代码（可运行）</summary>

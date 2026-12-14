@@ -313,9 +313,10 @@ class ParityClassifier(nn.Module):
 ```
 
 ```py
+clf = ParityClassifier()
 labels = digits[:, -1] % 2                          # warning: one label per sequence; the last digit decides
-loss = F.cross_entropy(model(digits), labels)       # logits (B, 2) against labels (B,)
-pred = model(digits).argmax(dim=-1)                 # 0 = even, 1 = odd
+loss = F.cross_entropy(clf(digits), labels)         # logits (B, 2) against labels (B,)
+pred = clf(digits).argmax(dim=-1)                   # 0 = even, 1 = odd
 ```
 
 After 200 steps with the optimiser settings of Part 1 the classifier labels 1000 new numbers without an
@@ -343,11 +344,15 @@ class KVCache:
 
 
 class SelfAttention(nn.Module):
-    def forward(self, x, cache=None, layer=0):
+    def forward(self, x, cache=None, layer: int | None = None):
         T = x.shape[1]                                                  # number of new positions
         q, k, v = ...                                                   # as before, from the T new tokens
         if cache is not None:
+            if layer is None:
+                raise ValueError("layer index is required when cache is provided")
             k, v = cache.update(layer, k, v)                            # k, v now cover positions 0 .. past + T - 1
+        # warning: derive past from this layer's k, NOT cache.length -- cache.length reads layer 0, which is
+        # already updated to past + T by the time layer >= 1 runs (passes n_layer=1, silently breaks n_layer >= 2)
         past = k.shape[2] - T
         scores = q @ k.transpose(-1, -2) / self.d_head ** 0.5           # (B, n_head, T, past + T)
         # warning: new query i sits at absolute position past + i, so take rows past.. of the mask, not rows 0..
@@ -356,7 +361,7 @@ class SelfAttention(nn.Module):
 
 
 class Block(nn.Module):
-    def forward(self, x, cache=None, layer=0):
+    def forward(self, x, cache=None, layer: int | None = None):
         x = x + self.attn(self.ln1(x), cache, layer)                    # pass-through only
         return x + self.mlp(self.ln2(x))
 
@@ -458,12 +463,16 @@ class SelfAttention(nn.Module):
     def split_heads(self, x):  # (B, T, d_model) => (B, n_head, T, d_head)
         return x.unflatten(-1, (self.n_head, self.d_head)).transpose(1, 2)
 
-    def forward(self, x, cache=None, layer=0):
+    def forward(self, x, cache=None, layer: int | None = None):
         T = x.shape[1]  # number of new positions
         # (B, T, d_model) => (B, n_head, T, d_head)
         q, k, v = self.split_heads(self.w_q(x)), self.split_heads(self.w_k(x)), self.split_heads(self.w_v(x))
         if cache is not None:
+            if layer is None:
+                raise ValueError("layer index is required when cache is provided")
             k, v = cache.update(layer, k, v)  # (B, n_head, past + T, d_head), positions 0 .. past + T - 1
+        # warning: derive past from this layer's k, NOT cache.length -- cache.length reads layer 0, which is
+        # already updated to past + T by the time layer >= 1 runs (passes n_layer=1, silently breaks n_layer >= 2)
         past = k.shape[2] - T
         scores = q @ k.transpose(-1, -2) / self.d_head ** 0.5  # (B, n_head, T, d_head) @ (B, n_head, d_head, past + T)
         # warning: new query i sits at absolute position past + i, so we take rows past.. of the mask, not rows 0..
@@ -481,7 +490,7 @@ class Block(nn.Module):
         self.attn = SelfAttention(d_model, n_head, max_len)
         self.mlp = nn.Sequential(nn.Linear(d_model, 4 * d_model), nn.GELU(), nn.Linear(4 * d_model, d_model))
 
-    def forward(self, x, cache=None, layer=0):
+    def forward(self, x, cache=None, layer: int | None = None):
         x = x + self.attn(self.ln1(x), cache, layer)  # (B, T, d_model), the cache is only passed through
         return x + self.mlp(self.ln2(x))  # (B, T, d_model)
 
@@ -627,7 +636,7 @@ assert torch.equal(generate(model, prompts, N_DIGITS, use_cache=True), seq)
 import types
 
 
-def planted_attention(self, x, cache=None, layer=0):
+def planted_attention(self, x, cache=None, layer=None):
     # SelfAttention.forward as given, with bug 3 (v for y) and bug 4 (the fill value) switchable
     T = x.shape[1]
     q, k, v = self.split_heads(self.w_q(x)), self.split_heads(self.w_k(x)), self.split_heads(self.w_v(x))

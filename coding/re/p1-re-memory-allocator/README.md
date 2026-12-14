@@ -95,8 +95,9 @@ some interviewers forbid libraries, so the code below uses only the standard lib
 
 Keep the free blocks in a plain list sorted by start address. `allocate` scans left to right and stops
 at the first block of sufficient size — first fit, by construction. `free` finds the index `i` of the
-first block starting at or after `address`; block `i - 1` is the only possible left neighbour and block
-`i` the only possible right neighbour, which gives the four merge cases directly. The `allocated` map
+first block starting at or after `address`, inserts `[address, size]` at `i`, merges with the right
+neighbour if it touches (keeping `i` valid), and then merges with the left neighbour — handling all four
+merge cases uniformly. The `allocated` map
 is both the validation and the memory of sizes: `address` is a legal argument of `free` exactly when
 it is a key of `allocated`, and the value is the number of bytes to release.
 
@@ -113,14 +114,12 @@ class MemoryAllocator:
         if size <= 0:
             raise ValueError("size must be positive")
         # we scan from the left, so the first block with enough room wins (first fit)
-        for gap in self.gaps:
-            if gap[1] >= size:
-                start = gap[0]
-                if gap[1] == size:
-                    self.gaps.remove(gap)
+        for i, (start, gap_size) in enumerate(self.gaps):
+            if gap_size >= size:
+                if gap_size == size:
+                    del self.gaps[i]
                 else:  # the rest of the block stays free
-                    gap[0] += size
-                    gap[1] -= size
+                    self.gaps[i] = [start + size, gap_size - size]
                 self.allocated[start] = size
                 return start
         raise MemoryError(f"no free block of size >= {size}")
@@ -135,24 +134,16 @@ class MemoryAllocator:
         i = 0
         while i < len(self.gaps) and self.gaps[i][0] < address:
             i += 1
-        # warning: read both flags first, merging into gaps[i - 1] must not disturb index i below
-        merge_left = i > 0 and self.gaps[i - 1][0] + self.gaps[i - 1][1] == address
-        merge_right = i < len(self.gaps) and address + size == self.gaps[i][0]
-        # then the four merge cases
-        if merge_left and merge_right:
-            self.gaps[i - 1][1] += size + self.gaps[i][1]
-            del self.gaps[i]
-        elif merge_left:
-            self.gaps[i - 1][1] += size
-        elif merge_right:
-            self.gaps[i][0] = address
-            self.gaps[i][1] += size
-        else:
-            self.gaps.insert(i, [address, size])
+        # insert first, then merge right (keeps index i valid) and merge left
+        self.gaps.insert(i, [address, size])
+        if i + 1 < len(self.gaps) and self.gaps[i][0] + self.gaps[i][1] == self.gaps[i + 1][0]:
+            self.gaps[i][1] += self.gaps.pop(i + 1)[1]
+        if i > 0 and self.gaps[i - 1][0] + self.gaps[i - 1][1] == self.gaps[i][0]:
+            self.gaps[i - 1][1] += self.gaps.pop(i)[1]
 ```
 
 Both operations cost $O(n)$ time, $n$ the count of free blocks: the scan itself, and — because blocks
-live in a plain list — `list.insert` and `list.remove`, which shift every later element.
+live in a plain list — `list.insert`, `list.pop` and `del`, which shift every later element.
 
 ### Part 2
 
@@ -160,16 +151,17 @@ The two operations ask two different questions. `allocate` asks for the smallest
 among equal sizes the lowest address: that is the first element at or after `(size, 0)` in a list of
 pairs `(size, start)` sorted the way Python compares tuples, size first and address second, so the
 tie-break costs no extra code. `free` asks for the free blocks that end at `address` and start at
-`address + size`: in a list of start addresses, those are the two elements on either side of the slot
-where `address` would go. Neither order answers the other question — the size order has discarded which
-blocks are adjacent — so we keep both, plus a map from start to size. Blocks appear and disappear only
-in `_add` and `_remove`, which update all three together, so the indexes cannot drift apart.
+`address + size`: in a list of `(start, size)` pairs ordered by start address, those are the two elements
+on either side of the slot where `(address, 0)` would go. Neither order answers the other question — the
+size order has discarded which blocks are adjacent — so we keep both symmetric indexes `by_start` and
+`by_size`. Blocks appear and disappear only in `_add` and `_remove`, which update both together, so the
+indexes cannot drift apart.
 
 ```python
 import bisect
 
-# we keep every free block in two sorted indexes over the same set of blocks:
-# starts, by start address, so free() finds the left and right neighbours with one bisect
+# we keep every free block in two symmetric sorted indexes over the same set of blocks:
+# by_start, by (start, size), so free() finds the left and right neighbours with one bisect
 # by_size, by (size, start), so allocate() finds the best fit with one bisect
 # (size, 0) sorts before every block of that size, since addresses are >= 0,
 # so the first pair at or after it is the smallest sufficient size and, among equals, the lowest address
@@ -179,22 +171,19 @@ class BestFitAllocator:
     def __init__(self, capacity: int) -> None:
         if capacity <= 0:
             raise ValueError("capacity must be positive")
-        self.starts = []  # start of every free block, sorted
-        self.size_at = {}  # start -> size of the free block starting there
-        self.by_size = []  # (size, start) of every free block, sorted
-        self.allocated = {}  # address -> size, which also validates free()
+        self.by_start: list[tuple[int, int]] = []  # (start, size) of every free block, sorted
+        self.by_size: list[tuple[int, int]] = []   # (size, start) of every free block, sorted
+        self.allocated: dict[int, int] = {}        # address -> size, which also validates free()
         self._add(0, capacity)
 
     # every change to the free blocks goes through _add and _remove, so the two indexes stay in step
     def _add(self, start: int, size: int) -> None:
-        bisect.insort(self.starts, start)  # warning: O(log n) to find the slot, O(n) to shift the list
+        bisect.insort(self.by_start, (start, size))  # warning: O(log n) to find the slot, O(n) to shift the list
         bisect.insort(self.by_size, (size, start))
-        self.size_at[start] = size
 
     def _remove(self, start: int, size: int) -> None:
-        del self.starts[bisect.bisect_left(self.starts, start)]
+        del self.by_start[bisect.bisect_left(self.by_start, (start, size))]
         del self.by_size[bisect.bisect_left(self.by_size, (size, start))]
-        del self.size_at[start]
 
     def allocate(self, size: int) -> int:
         if size <= 0:
@@ -213,19 +202,19 @@ class BestFitAllocator:
         if address not in self.allocated:
             raise ValueError(f"invalid free({address})")
         size = self.allocated.pop(address)
-        # first we find the neighbours: starts[i - 1] is the only possible left one, starts[i] the only right one
-        i = bisect.bisect_left(self.starts, address)
-        # warning: read both before removing anything, a removal shifts the positions in starts
-        left = self.starts[i - 1] if i > 0 else None
-        right = self.starts[i] if i < len(self.starts) else None
+        # first we find the neighbours: by_start[i - 1] is the only possible left one, by_start[i] the only right one
+        i = bisect.bisect_left(self.by_start, (address, 0))
+        # warning: read both before removing anything, a removal shifts the positions in by_start
+        left = self.by_start[i - 1] if i > 0 else None
+        right = self.by_start[i] if i < len(self.by_start) else None
         # then we merge, so a left merge moves the start down and a right merge only adds size
         start, total = address, size
-        if left is not None and left + self.size_at[left] == address:
-            start, total = left, total + self.size_at[left]
-            self._remove(left, self.size_at[left])
-        if right is not None and address + size == right:
-            total += self.size_at[right]
-            self._remove(right, self.size_at[right])
+        if left is not None and left[0] + left[1] == address:
+            start, total = left[0], total + left[1]
+            self._remove(*left)
+        if right is not None and address + size == right[0]:
+            total += right[1]
+            self._remove(*right)
         self._add(start, total)
 ```
 
@@ -236,6 +225,63 @@ budget for $2 \times 10^5$ calls, but not $O(\log n)$. Each call makes at most t
 insertion per index. With `sortedcontainers.SortedList` in place of both lists (`add` and `remove` in
 place of `insort` and `del`), updates drop to amortized $O(\log n)$; a balanced binary search tree gives
 worst-case $O(\log n)$. Space is $O(n + m)$ for $n$ free and $m$ allocated blocks.
+
+**`SortedList` version** (amortized $O(\log n)$ lookup and update): if the interviewer allows the
+third-party `sortedcontainers` package, swap the two plain lists for `SortedList` — `_add`, `_remove`,
+and the two `bisect_left` calls stay almost identical while every operation runs in amortized $O(\log n)$.
+
+```py
+from sortedcontainers import SortedList
+
+
+class BestFitAllocator:
+    """Two-index best-fit allocator backed by SortedList: amortized O(log n) allocate and free."""
+
+    def __init__(self, capacity: int) -> None:
+        if capacity <= 0:
+            raise ValueError("capacity must be positive")
+        self.by_start = SortedList()         # (start, size) of every free block
+        self.by_size = SortedList()          # (size, start) of every free block
+        self.allocated: dict[int, int] = {}  # address -> size, which also validates free()
+        self._add(0, capacity)
+
+    def _add(self, start: int, size: int) -> None:
+        self.by_start.add((start, size))     # amortized O(log n)
+        self.by_size.add((size, start))
+
+    def _remove(self, start: int, size: int) -> None:
+        self.by_start.remove((start, size))  # amortized O(log n)
+        self.by_size.remove((size, start))
+
+    def allocate(self, size: int) -> int:
+        if size <= 0:
+            raise ValueError("size must be positive")
+        i = self.by_size.bisect_left((size, 0))
+        if i == len(self.by_size):
+            raise MemoryError(f"no free block of size >= {size}")
+        block_size, start = self.by_size[i]
+        self._remove(start, block_size)
+        if block_size > size:
+            self._add(start + size, block_size - size)
+        self.allocated[start] = size
+        return start
+
+    def free(self, address: int) -> None:
+        if address not in self.allocated:
+            raise ValueError(f"invalid free({address})")
+        size = self.allocated.pop(address)
+        i = self.by_start.bisect_left((address, 0))
+        left = self.by_start[i - 1] if i > 0 else None
+        right = self.by_start[i] if i < len(self.by_start) else None
+        start, total = address, size
+        if left is not None and left[0] + left[1] == address:
+            start, total = left[0], total + left[1]
+            self._remove(*left)
+        if right is not None and address + size == right[0]:
+            total += right[1]
+            self._remove(*right)
+        self._add(start, total)
+```
 
 **Extension: first fit in $O(\log n)$.** First fit asks for the lowest address whose size is at least
 `size`, which neither index answers without a scan. One balanced tree ordered by start address can,
@@ -250,8 +296,12 @@ screen allows, so it is a discussion point, not something to write.
 - **Best fit vs first fit.** Best fit leaves the smallest possible remainder, which is often a sliver
   too small for any later request; first fit leaves larger remainders but piles fragments at low
   addresses.
-- **A heap for best fit.** A min-heap by size gives the best fit at the top, but a merge in `free`
-  must remove a neighbour from the middle of the heap, a linear search, so `free` becomes $O(n)$.
+- **Why not a heap for best fit?** A min-heap by size only exposes the *globally smallest* free block,
+  not the smallest block of size `>= size` (no `lower_bound`), so `allocate` would have to pop and re-push
+  every smaller fragment ($O(n \log n)$ worst case). Moreover, merging in `free` must remove arbitrary
+  neighbours from the middle of the heap ($O(n)$ linear search; lazy deletion avoids that scan, yet still
+  cannot fix `allocate`). By contrast, a max-heap with lazy deletion works well in amortized $O(\log n)$
+  for *worst fit* (always taking the largest free block).
 - **Stress test.** Fill memory with random sizes, free the blocks in a random order, and compare with a
   byte-array simulation after every call; random-order frees reach all four merge cases.
 - **Test design.** One test per merge case, the error paths (zero size, interior address, double free,
@@ -275,7 +325,7 @@ def free_blocks(impl):
     """(start, size) of every free block, in address order. Works for both implementations."""
     if hasattr(impl, "gaps"):
         return [tuple(g) for g in impl.gaps]
-    blocks = [(s, impl.size_at[s]) for s in impl.starts]
+    blocks = list(impl.by_start)
     # the two indexes must hold the same blocks
     assert sorted((size, s) for s, size in blocks) == impl.by_size
     return blocks

@@ -19,9 +19,26 @@ def parse_version(version: str) -> tuple[int, int, int]:
     """Parses "{major}.{minor}.{patch}" into (major, minor, patch)."""
 ```
 
+<details>
+<summary>English Original</summary>
+
+A package manager needs to answer two kinds of questions about the packages it manages. Parts 1-3 find
+the earliest published version of one package that supports a given feature, using a slow probe. Part 4
+resolves a full, mutually compatible set of dependency versions for an installation. Every version is a
+string `"{major}.{minor}.{patch}"`, each component a base-10 integer that may carry leading zeros
+(`"103.003.02"` means major 103, minor 3, patch 2); versions are compared numerically as
+`(major, minor, patch)` tuples, never as raw strings.
+
+</details>
+
 ### Part 1 —— 单调支持
 
-`versions` 是同一个包的一组互不相同的版本字符串，顺序任意。`is_supported(version)` 由包注册表（registry）提供：它调用注册表的一个慢速接口，返回这个版本本身是否支持给定特性。每次调用都是一次真实的网络请求，很慢，而且有限速。假设把 `versions` 按数值排序后，`is_supported` 在这个顺序上是单调的：先是一段 `False`，后面跟着一段 `True`，两段都可能为空。实现 `find_earliest_supported_monotone`，返回 `is_supported` 为 `True` 的版本中数值最小的那个；如果没有版本支持该特性，返回 `None`。
+实现 `find_earliest_supported_monotone(versions, is_supported)`，具体要求如下：
+
+- **输入列表**：`versions` 是同一个包的一组互不相同的版本字符串，顺序任意。
+- **慢速探测函数**：`is_supported(version)` 由包注册表（registry）提供，每次调用都是一次真实的网络请求，速度慢且有限速，用于返回该版本本身是否支持给定特性。
+- **单调性假设**：将 `versions` 按数值排序后，假设 `is_supported` 在该顺序上是单调的——先是一段 `False`，后面跟着一段 `True`（两段都可能为空）。
+- **返回值**：返回 `is_supported` 为 `True` 的版本中按数值排序最早（最小）的版本；如果没有版本支持该特性，返回 `None`。
 
 ```py
 def is_supported(version: str) -> bool:
@@ -34,9 +51,25 @@ def find_earliest_supported_monotone(versions: list[str], is_supported) -> str |
 
 例如，输入是 `["2.0.0", "1.10.0", "1.9.1", "1.9.0"]`（本身就没有按数值排序），从 `"1.9.1"` 开始支持，答案是 `"1.9.1"`。按数值比较，`(1, 9, 1) < (1, 10, 0) < (2, 0, 0)`；但如果当作普通字符串排序，`"1.10.0"` 会排在 `"1.9.1"` 前面。
 
-### Part 2 —— 版本回退
+<details>
+<summary>English Original</summary>
 
-支持情况可能回退：更新的版本不一定还支持该特性，所以随着版本增大，`is_supported` 可能先返回 `True`，再返回 `False`，然后又返回 `True`。实现 `find_earliest_supported`：输入和 Part 1 一样，但不再假设 `is_supported` 单调；它仍然返回 `is_supported` 为 `True` 的版本中数值最早的那个，没有这样的版本时返回 `None`。
+`versions` is a list of distinct version strings of one package, in arbitrary order. `is_supported(version)`
+calls a slow endpoint of the registry and returns whether exactly that version supports a given feature.
+Once `versions` is ordered numerically, assume `is_supported` is monotone over that order: a (possibly
+empty) run of `False` followed by a (possibly empty) run of `True`. Implement
+`find_earliest_supported_monotone`, returning the numerically smallest version for which `is_supported`
+is `True`, or `None` if no version supports it.
+
+For example, from the input `["2.0.0", "1.10.0", "1.9.1", "1.9.0"]` (already out of numeric order), with
+support starting at `"1.9.1"`, the answer is `"1.9.1"`: numerically `(1, 9, 1) < (1, 10, 0) < (2, 0, 0)`,
+even though `"1.10.0"` sorts before `"1.9.1"` as a plain string.
+
+</details>
+
+### Part 2 —— 功能退化（Regression）
+
+支持情况可能发生功能退化 / 回归（regression）：更新的版本不一定还支持该特性，所以随着版本增大，`is_supported` 可能先返回 `True`，再返回 `False`，然后又返回 `True`。实现 `find_earliest_supported`：输入和 Part 1 一样，但不再假设 `is_supported` 单调；它仍然返回 `is_supported` 为 `True` 的版本中按数值排序最早（最小）的版本，没有这样的版本时返回 `None`。
 
 ```py
 def find_earliest_supported(versions: list[str], is_supported) -> str | None:
@@ -45,15 +78,29 @@ def find_earliest_supported(versions: list[str], is_supported) -> str | None:
 
 例如，输入是 `["3.1.4", "3.1.0", "3.1.2", "3.1.1", "3.1.3"]`，`is_supported` 对 patch 0 到 4 依次返回 `False, True, False, True, False`，答案是 `"3.1.1"`，尽管 `"3.1.3"` 也支持该特性。
 
+<details>
+<summary>English Original</summary>
+
+Support can regress: a later version does not necessarily still support the feature, so `is_supported`
+may return `True`, then `False`, then `True` again as the version increases. Implement
+`find_earliest_supported`, which drops Part 1's assumption and still returns the numerically earliest
+version for which `is_supported` is `True`, or `None` if none is.
+
+For example, from `["3.1.4", "3.1.0", "3.1.2", "3.1.1", "3.1.3"]`, with `is_supported` returning
+`False, True, False, True, False` for patches 0 through 4 respectively, the answer is `"3.1.1"`, even
+though `"3.1.3"` supports the feature too.
+
+</details>
+
 ### Part 3 —— 分层结构上的限速探测
 
 现在每次调用 `is_supported` 都会消耗配额（quota），所以调用次数要尽量少。支持情况在整个列表上不是单调的，但有下面的结构（“排序”都指按数值排序）：
 
 - **(A1)** 在同一个 `(major, minor)` 分组内，把各个 patch 排序后，支持情况是单调的（也就是 Part 1 的模式，但只在组内成立）。
-- **(A2)** 在同一个 major 内，取每个 minor 分组的*代表元*（representative），也就是这个组里数值最大的版本。把这些代表元按 minor 排序后，支持情况是单调的。
-- **(A3)** 取每个 major 的*代表元*，也就是这个 major 里数值最大的版本。把这些代表元按 major 排序后，支持情况是单调的。
+- **(A2)** 在同一个 major 内，取每个 minor 分组的*代表版本*（representative），也就是这个组里数值最大的版本。把这些代表版本按 minor 排序后，支持情况是单调的。
+- **(A3)** 取每个 major 的*代表版本*，也就是这个 major 里数值最大的版本。把这些代表版本按 major 排序后，支持情况是单调的。
 
-这三条性质只约束代表元和每个分组的内部，并不能保证把所有版本展平、按数值排序后，整个列表也是单调的。例如，major 0 和 1 的情况如下：
+这三条性质只约束代表版本和每个分组的内部，并不能保证把所有版本展平、按数值排序后，整个列表也是单调的。例如，major 0 和 1 的情况如下：
 
 ```text
 0.9.0 -> False
@@ -62,9 +109,17 @@ def find_earliest_supported(versions: list[str], is_supported) -> str | None:
 1.3.0 -> False   1.3.1 -> False   1.3.2 -> False   1.3.3 -> True
 ```
 
-这组数据满足 A1-A3：每个 `(major, minor)` 分组内部都是单调的；major 1 里的 minor 代表元 `1.0.0, 1.1.0, 1.2.1, 1.3.3` 依次是 `False, False, True, True`；major 代表元 `0.9.0, 1.3.3` 依次是 `False, True`。但把全部九个版本展平排序后，结果依次是 `False, False, False, False, True, False, False, False, True`：支持在 `1.2.1` 出现，在 `1.3.0`-`1.3.2` 整段又消失，到 `1.3.3` 才重新出现。所以直接对展平后的列表做二分是不正确的。实现 `find_earliest_supported_hierarchical`：它必须改为先对 major 分组做二分，再在选中的 major 内对 minor 分组做二分，最后在选中的 minor 内对 patch 做二分。
+这组数据满足 A1–A3，但展平后并不单调：
 
-`find_earliest_supported_hierarchical` 的约定和 `find_earliest_supported` 相同，但可以假设 A1-A3 成立。它调用 `is_supported` 的次数必须是 $O(\log M + \log N_{\text{minor}} + \log P)$。这里 $`M`$ 是 major 的个数，$`N_{\text{minor}}`$ 是单个 major 内 minor 的最大个数，$`P`$ 是单个 `(major, minor)` 分组内 patch 的最大个数。同一个版本字符串绝不能探测两次。传入的 `is_supported` 可能是一个 `CountingProbe`：它包装 `is_supported`，并统计实际调用的次数。
+- **满足 A1–A3**：每个 `(major, minor)` 分组内部都是单调的；major 1 中的 minor 代表版本 `1.0.0, 1.1.0, 1.2.1, 1.3.3` 依次为 `False, False, True, True`；major 代表版本 `0.9.0, 1.3.3` 依次为 `False, True`。
+- **展平列表非单调**：把全部九个版本展平排序后，结果依次是 `False, False, False, False, True, False, False, False, True`——支持在 `1.2.1` 出现，在 `1.3.0`–`1.3.2` 整段又消失，直到 `1.3.3` 才重新出现。
+- **分层二分要求**：因此直接对展平后的列表做二分是不正确的；需要实现 `find_earliest_supported_hierarchical`，改为先对 major 分组二分，再在选中的 major 内对 minor 分组二分，最后在选中的 minor 内对 patch 二分。
+
+`find_earliest_supported_hierarchical` 的约定与 `find_earliest_supported` 相同，可假设 A1–A3 成立，并满足以下探测限制：
+
+- **调用次数上限**：调用 `is_supported` 的次数必须为 $O(\log M + \log N_{\text{minor}} + \log P)$，其中 $`M`$ 为 major 数量，$`N_{\text{minor}}`$ 为单个 major 内 minor 的最大数量，$`P`$ 为单个 `(major, minor)` 分组内 patch 的最大数量。
+- **禁止重复探测**：同一个版本字符串绝不能探测两次。
+- **调用计数**：传入的 `is_supported` 可能是一个 `CountingProbe` 对象，用于包装底层探测函数并统计实际调用次数。
 
 ```python
 class CountingProbe:
@@ -85,6 +140,41 @@ def find_earliest_supported_hierarchical(versions: list[str], is_supported) -> s
     majors, N_minor the largest number of minors within one major, and P the largest number of patches
     within one (major, minor) group -- never probing the same version string twice."""
 ```
+
+<details>
+<summary>English Original</summary>
+
+Every call to `is_supported` now counts against a quota, so the number of calls must be as small as
+possible. Support is not monotone over the whole list, but it has the following structure ("ordered"
+always means ordered numerically):
+
+- **(A1)** Within one `(major, minor)` group, support over its patches, ordered, is monotone (Part 1's
+  pattern, applied only inside the group).
+- **(A2)** Within one major, take each of its minor groups' *representative* — the numerically latest
+  version in that group. Support over these representatives, ordered by minor, is monotone.
+- **(A3)** Take each major's *representative* — the numerically latest version in that major. Support
+  over these representatives, ordered by major, is monotone.
+
+These three properties constrain only the representatives and the inside of each individual group; they
+do not force the full, flat, numerically ordered list of every version to be monotone. For example, majors
+0 and 1 with:
+
+```text
+0.9.0 -> False
+1.0.0 -> False   1.1.0 -> False
+1.2.0 -> False   1.2.1 -> True
+1.3.0 -> False   1.3.1 -> False   1.3.2 -> False   1.3.3 -> True
+```
+
+satisfy A1-A3: every `(major, minor)` group is internally monotone; within major 1 the minor
+representatives `1.0.0, 1.1.0, 1.2.1, 1.3.3` read `False, False, True, True`; the major representatives
+`0.9.0, 1.3.3` read `False, True`. Yet the flat ordered list of all nine versions reads
+`False, False, False, False, True, False, False, False, True` — support appears at `1.2.1`, disappears
+again for the whole of `1.3.0`-`1.3.2`, and returns at `1.3.3`. Bisecting that flat list directly is
+therefore unsound. Implement `find_earliest_supported_hierarchical`, which must instead bisect major
+groups, then minor groups within the chosen major, then patches within the chosen minor.
+
+</details>
 
 ### Part 4 —— 依赖解析
 
@@ -138,12 +228,48 @@ coreutil 1.0.0, 1.2.0, 1.3.0   (no dependencies)
 
 以 `root = "toolkit"` 解析，结果是 `["coreutil@1.0.0", "netlib@2.0.0", "parser@1.0.0", "toolkit@1.0.0"]`（`netlib` 和 `parser` 可以交换位置）。`netlib@2.1.0` 不能用：它要求 `coreutil >= 1.2.0`，而 `parser@1.0.0` 要求 `coreutil < 1.2.0`，`parser@1.5.0` 要求 `coreutil < 1.0.0`。
 
+<details>
+<summary>English Original</summary>
+
+To install a package, the package manager must choose one version for it and for every package it needs,
+directly or transitively, so that every declared constraint holds. Each `(package, version)` declares its
+direct dependencies in a `requires` mapping from the dependency's package name to one *constraint*: a
+comparison operator (`==`, `>=`, `<=`, `>`, `<`) followed by one version, e.g. `">=2.0.0"`. Several packages
+may constrain the same dependency; all of their constraints must hold for the one version chosen for it.
+The available packages are held in a `Registry` (defined above).
+
+For example, a registry with:
+
+```text
+toolkit  1.0.0             requires netlib>=2.0.0, parser>=1.0.0
+netlib   1.0.0
+netlib   2.0.0             requires coreutil==1.0.0
+netlib   2.1.0             requires coreutil>=1.2.0
+parser   1.0.0             requires coreutil<1.2.0
+parser   1.5.0             requires coreutil<1.0.0
+coreutil 1.0.0, 1.2.0, 1.3.0   (no dependencies)
+```
+
+resolving `root = "toolkit"` gives `["coreutil@1.0.0", "netlib@2.0.0", "parser@1.0.0", "toolkit@1.0.0"]`
+(`netlib` and `parser` may swap places). `netlib@2.1.0` cannot be used: it needs `coreutil >= 1.2.0`, while
+`parser@1.0.0` needs `coreutil < 1.2.0` and `parser@1.5.0` needs `coreutil < 1.0.0`.
+
+</details>
+
 ## 参考解答
 
 <details>
 <summary>展开参考解答</summary>
 
 动手写代码前值得和面试官确认：`is_supported` 是确定性的；Part 4 的约束总是一个运算符加一个版本号。
+
+<details>
+<summary>English Original</summary>
+
+Worth confirming before coding: `is_supported` is deterministic, and Part 4's constraints are always one
+operator plus one version.
+
+</details>
 
 ### Part 1
 
@@ -180,9 +306,17 @@ def find_earliest_supported_monotone(versions: list[str], is_supported) -> str |
     return ordered[idx]
 ```
 
+<details>
+<summary>English Original</summary>
+
+Sorting turns `is_supported` into a monotone predicate over indices, so the leftmost `True` is found by
+binary search instead of a linear scan -- the same routine Part 3 reuses at every level.
+
+</details>
+
 ### Part 2
 
-一旦允许回退，`is_supported(ordered[i])` 关于 `i` 就不再单调。在 Part 2 的模式（`False, True, False, True, False`）上，`first_true_index` 会停在下标 3 的 `True` 上，返回 `"3.1.3"` 而不是 `"3.1.1"`（下面的验证代码检查了这一点）。排序仍然值得保留：排序后，查找就是一次从左到右的扫描，遇到第一个命中就可以返回，因为后面的版本不可能更小。
+一旦允许功能退化（regression），`is_supported(ordered[i])` 关于 `i` 就不再单调。在 Part 2 的模式（`False, True, False, True, False`）上，`first_true_index` 会停在下标 3 的 `True` 上，返回 `"3.1.3"` 而不是 `"3.1.1"`（下面的验证代码检查了这一点）。排序仍然值得保留：排序后，查找就是一次从左到右的扫描，遇到第一个命中就可以返回，因为后面的版本不可能更小。
 
 ```python
 def find_earliest_supported(versions: list[str], is_supported) -> str | None:
@@ -193,9 +327,23 @@ def find_earliest_supported(versions: list[str], is_supported) -> str | None:
     return None
 ```
 
+<details>
+<summary>English Original</summary>
+
+Once regressions are allowed, `is_supported(ordered[i])` is no longer monotone in `i`: on Part 2's pattern
+(`False, True, False, True, False`), `first_true_index` lands on the `True` at index 3 and returns
+`"3.1.3"` instead of `"3.1.1"` (checked below). Sorting is still worth keeping: it turns the search into a
+left-to-right scan that returns on the first hit, since nothing later can be smaller.
+
+</details>
+
 ### Part 3
 
-一个分组的代表元能说明这个组里有没有受支持的版本。对 `(major, minor)` 分组来说，这就是 A1：只要有一个 patch 受支持，最新的 patch 也受支持。对 major 来说，元组先比较 minor 再比较 patch，所以 major 的代表元也是它最新那个 minor 分组的代表元。如果这个 major 里有某个版本受支持，由 A1，这个版本所在 minor 分组的代表元为 `True`；再由 A2，之后每个 minor 分组的代表元都为 `True`，其中也包括 major 自己的代表元。所以代表元为 `False` 的分组，整组都不受支持。由 A3，代表元为 `True` 的 major 构成一个后缀；用二分找到其中第一个，记为 $G$。比它早的 major 都完全不受支持，所以答案在 $G$ 里。借助 A2 做同样的论证，可以找到 $G$ 中第一个代表元为 `True` 的 minor 分组；最后，A1 保证可以在这个分组的 patch 上再做一次二分。
+一个分组的代表版本（该组内数值最大的版本）即可判断这个分组里是否存在受支持的版本：
+
+- **`(major, minor)` 分组**：由 A1，只要组内有一个 patch 受支持，最新的 patch（即代表版本）也必然受支持。
+- **major 分组**：元组先比较 minor 再比较 patch，所以 major 的代表版本也是其最新 minor 分组的代表版本。如果该 major 中存在某个受支持的版本，由 A1 可知该版本所在 minor 分组的代表版本为 `True`；再由 A2，之后每个 minor 分组的代表版本都为 `True`，其中包括 major 自身的代表版本。
+- **三层二分查找**：因此，代表版本为 `False` 的分组整组都不受支持。由 A3，代表版本为 `True` 的 major 构成一个后缀；二分找到其中第一个记为 $G$（比它早的 major 都完全不受支持，所以答案必在 $G$ 内）。借助 A2 做同样论证，可在 $G$ 中找到第一个代表版本为 `True` 的 minor 分组；最后由 A1 在这个分组的 patch 上再做一次二分即可。
 
 在小的版本集合（最多 12 个版本）上枚举所有满足 A1-A3 的支持模式，结果都和全量扫描一致。如果违反 A1（同一组内出现 `True, False, True`），patch 这一层的二分会返回后面那个 `True`。
 
@@ -216,52 +364,66 @@ def find_earliest_supported_hierarchical(versions: list[str], is_supported) -> s
             cache[version] = is_supported(version)
         return cache[version]
 
-    # first we group the versions: major -> minor -> patch-sorted versions
-    tree = {}
-    for version in versions:
+    # sort once: Python dicts preserve insertion order, so every level stays numerically sorted
+    tree: dict[int, dict[int, list[str]]] = {}
+    for version in sorted(versions, key=parse_version):
         major, minor, _ = parse_version(version)
         tree.setdefault(major, {}).setdefault(minor, []).append(version)
-    for minors in tree.values():
-        for patches in minors.values():
-            patches.sort(key=parse_version)
 
-    # then we bisect the majors
-    majors = sorted(tree)
-
-    def major_rep(i: int) -> str:
-        # warning: the representative is the latest version of the whole major, not of its first minor
-        return max((patches[-1] for patches in tree[majors[i]].values()), key=parse_version)
-
-    major_idx = first_true_index(len(majors), lambda i: probe(major_rep(i)))
+    major_groups = [list(minors.values()) for minors in tree.values()]
+    # warning: a major's representative is the last patch of its last minor, i.e. major_groups[i][-1][-1]
+    major_idx = first_true_index(len(major_groups), lambda i: probe(major_groups[i][-1][-1]))
     if major_idx is None:
         return None
-    # then the minors of that major, by their latest patch
-    minor_groups = tree[majors[major_idx]]
-    minors = sorted(minor_groups)
-    minor_idx = first_true_index(len(minors), lambda i: probe(minor_groups[minors[i]][-1]))
-    # then the patches of that minor
-    patches = minor_groups[minors[minor_idx]]
-    patch_idx = first_true_index(len(patches), lambda i: probe(patches[i]))
-    return patches[patch_idx]
+    minor_groups = major_groups[major_idx]
+    minor_idx = first_true_index(len(minor_groups), lambda i: probe(minor_groups[i][-1]))
+    patches = minor_groups[minor_idx]
+    return patches[first_true_index(len(patches), lambda i: probe(patches[i]))]
 ```
 
 在上面的例子上，这段代码先探测 `"0.9.0", "1.3.3"`，再探测 `"1.1.0", "1.2.1"`，最后探测 `"1.2.0"`（`"1.2.1"` 已经缓存）：9 个版本只调用了 5 次，符合 $O(\log M + \log N_{\text{minor}} + \log P)$。
 
+<details>
+<summary>English Original</summary>
+
+A group's representative tells whether the group contains any supported version. Inside a `(major, minor)`
+group this is A1: if any patch is supported, so is the latest one. For a major, its representative is also
+the representative of its latest minor group, because tuples compare minor before patch; if some version of
+the major is supported, A1 makes the representative of its minor group `True`, and A2 then makes every later
+minor representative `True`, the major's own included. So a `False` representative means the whole group is
+unsupported. By A3 the majors with a `True` representative form a suffix; bisect for the first of them, $G$.
+Every earlier major is entirely unsupported, so the answer lies in $G$. The same argument with A2 finds the
+first minor group of $G$ whose representative is `True`, and A1 allows a final bisection over its patches.
+
+Enumerating every support pattern that satisfies A1-A3 on small version sets (up to 12 versions), the result
+always equals that of the full scan. If A1 is violated (`True, False, True` inside one group), the patch
+bisection returns the later `True`.
+
+This probes `"0.9.0", "1.3.3"`, then `"1.1.0", "1.2.1"`, then `"1.2.0"` (`"1.2.1"` cached) on the example
+above: 5 calls for 9 versions, matching $O(\log M + \log N_{\text{minor}} + \log P)$.
+
+</details>
+
 ### Part 4
 
-选版本是一个约束满足（constraint satisfaction）搜索。`pending` 保存已选版本声明过、但还没有落实的 `(包名, 约束)` 对。取出第一对：如果这个包已经选定了版本，这条约束就只能拿来检查；否则，从新到旧依次尝试满足这条约束的每个版本，并用列表的其余部分加上刚选版本的依赖继续搜索。每次尝试都带着完整的剩余列表，所以之后任何地方失败，都会回到最近一次选择，改试它的下一个版本。因此搜索是穷尽的，只有在不存在合法选择时才返回 `None`。`pending` 为空时，所有约束都已成立，接着用 Kahn 算法生成安装顺序：反复输出一个依赖都已输出的包。始终没能输出的包在环上；这组选择作废，搜索继续。在 2000 个随机注册表上，结果都和枚举所有版本组合的暴力解法一致。
+选版本是一个约束满足（constraint satisfaction）搜索过程：
+
+- **状态与回溯**：`pending` 保存已选版本声明过、但尚未落实的 `(包名, 约束)` 对。取出第一对：如果该包已选定版本，这条约束只需用来校验；否则从新到旧依次尝试满足该约束的每个版本，并带着剩余列表加上新选版本的依赖继续搜索。
+- **穷尽性保证**：每次尝试都携带完整的剩余约束列表，因此后续任意位置失败都会回溯到最近一次选择，改试下一个候选版本；搜索是穷尽的，只有在不存在合法选择时才返回 `None`。
+- **拓扑排序与判环**：`pending` 为空时所有约束均已成立，接着用 Kahn 算法生成安装顺序——反复输出一个“所有依赖均已输出”的包。始终未能输出的包位于依赖环上，这组选择作废并继续回溯。在 2000 个随机注册表上，结果均与枚举所有版本组合的暴力解法一致。
 
 ```python
 import operator
 from collections import deque
 
+# warning: two-character operators must come before one-character ones, or ">=" is read as ">"
 OPS = {"==": operator.eq, ">=": operator.ge, "<=": operator.le, ">": operator.gt, "<": operator.lt}
 
 
 def satisfies(version: str, constraint: str) -> bool:
-    for op in ("==", ">=", "<=", ">", "<"):  # warning: two-character operators first, or ">=" is read as ">"
+    for op, fn in OPS.items():
         if constraint.startswith(op):
-            return OPS[op](parse_version(version), parse_version(constraint[len(op):]))
+            return fn(parse_version(version), parse_version(constraint[len(op):]))
     raise ValueError(f"bad constraint: {constraint!r}")
 
 
@@ -306,8 +468,10 @@ def resolve(registry: Registry, root: str) -> list[str] | None:
             return search(chosen, rest) if satisfies(chosen[name], constraint) else None
         for version in sorted(registry.versions(name), key=parse_version, reverse=True):  # newest first
             if satisfies(version, constraint):
-                # warning: we copy chosen instead of mutating it, so a failed trial leaves nothing behind
-                found = search({**chosen, name: version}, rest + list(registry.requires(name, version).items()))
+                # warning: copy chosen instead of mutating it, so a failed trial leaves nothing behind
+                next_chosen = {**chosen, name: version}
+                next_pending = rest + list(registry.requires(name, version).items())
+                found = search(next_chosen, next_pending)
                 if found is not None:
                     return found
         return None  # warning: the caller then tries its own next version
@@ -315,13 +479,46 @@ def resolve(registry: Registry, root: str) -> list[str] | None:
     return search({}, [(root, ">=0.0.0")])
 ```
 
+<details>
+<summary>English Original</summary>
+
+Choosing the versions is a constraint-satisfaction search. `pending` holds the `(name, constraint)` pairs
+declared by the versions chosen so far and not yet enforced. Take the first pair: if its package already has
+a version, the constraint can only be checked; otherwise try every version that satisfies it, newest first,
+and continue with the rest of the list plus the requirements of the version just chosen. Each trial carries
+the whole remaining list, so a failure anywhere later returns to the most recent choice and tries its next
+version. The search is therefore exhaustive and returns `None` only when no valid choice exists. When nothing
+is pending, every constraint holds, and Kahn's algorithm builds the install order by repeatedly emitting a
+package whose dependencies have all been emitted. Packages that are never emitted lie on a cycle; that choice
+is rejected and the search goes on. On 2000 random registries the result agrees with a brute force over all
+combinations of versions.
+
+</details>
+
 ### 追问
 
 - 如果每个包只能选一个版本，依赖解析是 NP 完全问题（3-SAT 可以归约到它），所以最坏情况是指数时间。实用的解析器为每个包维护一个候选版本集合，每来一条新约束就缩小这个集合，集合一旦变空就立即失败；它们还会记录每次冲突的原因，避免以后再走进同一条死路。
 - 某些版本之间有环，并不意味着整个注册表无解：如果 `x@2.0.0` 和 `y@1.0.0` 互相依赖，而 `x@1.0.0` 没有任何依赖，搜索会放弃成环的选择，返回 `x@1.0.0`。
-- 如果注册表允许并发调用，可以同时探测同一层的所有代表元：总共只有三轮延迟，代价是调用次数从对数级变成 $O(M + N_{\text{minor}} + P)$。
+- 如果注册表允许并发调用，可以同时探测同一层的所有代表版本：总共只有三轮延迟，代价是调用次数从对数级变成 $O(M + N_{\text{minor}} + P)$。
 - 带预发布后缀的版本（如 `2.1.0-beta`）排在对应的正式版之前，所以解析时要多加两个元组字段：预发布版解析成 `(2, 1, 0, 0, "beta")`，`2.1.0` 解析成 `(2, 1, 0, 1, "")`。
-- 如果 `is_supported` 可能超时，就按退避策略重试，并且绝不能把失败当成 `False` 缓存起来：代表元上只要有一个错误的 `False`，二分就会走进错误的分组。
+- 如果 `is_supported` 可能超时，就按退避策略（backoff）重试，并且绝不能把失败当成 `False` 缓存起来：代表版本上只要有一个错误的 `False`，二分就会走进错误的分组。
+
+<details>
+<summary>English Original</summary>
+
+- Resolution with one version per package is NP-complete (3-SAT reduces to it), so the worst case is
+  exponential. Practical resolvers keep a candidate set per package, shrink it on every new constraint so that
+  an empty set fails at once, and record the cause of each conflict to skip the same dead end later.
+- A cycle between some versions does not make a registry unsolvable: if `x@2.0.0` and `y@1.0.0` require each
+  other but `x@1.0.0` requires nothing, the search rejects the cyclic choice and returns `x@1.0.0`.
+- If the registry accepts concurrent calls, probe all representatives of one level at once: three rounds of
+  latency in total, paid for with $O(M + N_{\text{minor}} + P)$ calls instead of a logarithmic number.
+- A pre-release suffix such as `2.1.0-beta` sorts before its release, so parse it into two extra tuple fields:
+  `(2, 1, 0, 0, "beta")` for the pre-release and `(2, 1, 0, 1, "")` for `2.1.0`.
+- If `is_supported` can time out, retry with backoff and never cache a failure as `False`: one wrong `False`
+  on a representative sends the bisection into the wrong group.
+
+</details>
 
 <details>
 <summary>验证代码（可运行）</summary>

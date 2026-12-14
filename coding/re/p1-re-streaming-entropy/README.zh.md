@@ -18,6 +18,21 @@ p_i = \frac{e^{x_i}}{\sum_{k=0}^{N-1} e^{x_k}}, \qquad i = 0, \dots, N-1,
 
 $p$ 的*香农熵*（Shannon entropy）定义为 $H(p) = -\sum_i p_i \log p_i$，全文的 $\log$ 都是自然对数。每个 $p_i \in (0, 1]$，所以 $H(p) \ge 0$。下面每个部分都返回这个非负值，而不是原始的和 $\sum_i p_i \log p_i$（这个和 $\le 0$）。用 NumPy 完成下面四个部分。
 
+<details>
+<summary>English Original</summary>
+
+`logits` is a one-dimensional float array of shape `(N,)`, and every entry is finite; $N \ge 1$. Let
+$x$ denote `logits` and $p = \mathrm{softmax}(x)$,
+
+$$p_i = \frac{e^{x_i}}{\sum\_{k=0}^{N-1} e^{x_k}}, \qquad i = 0, \dots, N-1,$$
+
+and let $H(p) = -\sum_i p_i \log p_i$ be the *Shannon entropy* of $p$, with $\log$ the natural
+logarithm throughout.
+Every $p_i \in (0, 1]$, so $H(p) \ge 0$, and every part below returns this non-negative value (not the
+raw sum $\sum_i p_i \log p_i$, which is $\le 0$). Implement the following four parts in NumPy.
+
+</details>
+
 ### Part 1 —— 直接计算熵
 
 `softmax_entropy(logits)` 按定义直接计算并返回 $H(p)$：取指数、归一化、求和。
@@ -29,6 +44,15 @@ def softmax_entropy(logits: np.ndarray) -> float:
 
 `logits = [0.5, 2.5, -1.0]` 时，函数返回约 `0.4761`。
 
+<details>
+<summary>English Original</summary>
+
+Compute $H(p)$ straight from the definition: exponentiate, normalize, sum.
+
+For `logits = [0.5, 2.5, -1.0]` the function returns approximately `0.4761`.
+
+</details>
+
 ### Part 2 —— 数值稳定的熵
 
 有些输入会让 Part 1 无法使用：
@@ -38,12 +62,30 @@ softmax_entropy(np.array([1000.0, 1002.0, 998.0]))
 # nan
 ```
 
-实现 `softmax_entropy_stable(logits)`。只要 Part 1 不失败，它的结果就要和 Part 1 相同（允许浮点舍入误差）；对任何有限输入，它都要返回有限且正确的值，包括上面这个输入（结果约为 `0.4411`）。实现必须做到两点：(a) 调用 `np.exp` 之前先减去最大的 logit；(b) 用居中形式 $(x_i - m) - \log \sum_k e^{x_k - m}$ 计算 $\log p_i$（其中 $m = \max_k x_k$），而不是用 $\log\bigl(e^{x_i} / \sum_k e^{x_k}\bigr)$ 计算。
+实现 `softmax_entropy_stable(logits)`，需满足以下要求：
+
+- **一致性与数值稳定性**：只要 Part 1 不失败，结果就要与 Part 1 一致（允许浮点舍入误差）；对任意有限输入均需返回有限且正确的值，包括上面这个输入（结果约为 `0.4411`）。
+- **(a) 取指数前先平移**：调用 `np.exp` 之前先减去最大的 logit $m = \max_k x_k$。
+- **(b) 使用平移/中心化形式（centered form）**：按 $(x_i - m) - \log \sum_k e^{x_k - m}$ 计算 $\log p_i$，而不是按 $\log\bigl(e^{x_i} / \sum_k e^{x_k}\bigr)$ 计算。
 
 ```py
 def softmax_entropy_stable(logits: np.ndarray) -> float:
     """Same contract as softmax_entropy, correct and finite for every finite input."""
 ```
+
+<details>
+<summary>English Original</summary>
+
+On some inputs Part 1 is unusable: `softmax_entropy(np.array([1000.0, 1002.0, 998.0]))` returns `nan`.
+
+Implement `softmax_entropy_stable(logits)`, which must return the same value as Part 1 up to
+floating-point rounding whenever Part 1 does not fail, and a finite, correct value on every finite
+input, including the one above (approximately `0.4411`). The implementation must (a) subtract the
+maximum logit before calling `np.exp`, and (b) compute $\log p_i$ in the centered form
+$(x_i - m) - \log \sum_k e^{x_k - m}$, where $m = \max_k x_k$, rather than as
+$\log\bigl(e^{x_i} / \sum_k e^{x_k}\bigr)$.
+
+</details>
 
 ### Part 3 —— 固定大小的分块计算熵，额外空间 O(1)
 
@@ -58,9 +100,27 @@ def softmax_entropy_blockwise(logits: np.ndarray, block_size: int = 2) -> float:
 
 `logits = [1.5, -2.0, 4.0, -0.5, 3.0]`、`block_size = 2` 时，三个块依次是 `[1.5, -2.0]`、`[4.0, -0.5]`、`[3.0]`，函数返回约 `0.8168`。
 
+<details>
+<summary>English Original</summary>
+
+*O(1) extra space* here means the code must not allocate any array whose size depends on $N$ — in
+particular, no length-$`N`$ vector of probabilities. Split `logits` into consecutive slices of a fixed
+`block_size` (e.g. `2`, which need not divide $N$, so the last slice may be shorter), and keep only a
+fixed number of running scalars between slices. The whole array is available and may be read more than
+once.
+
+For `logits = [1.5, -2.0, 4.0, -0.5, 3.0]` and `block_size = 2`, the three slices are `[1.5, -2.0]`,
+`[4.0, -0.5]`, `[3.0]`, and the function returns approximately `0.8168`.
+
+</details>
+
 ### Part 4 —— 单遍在线计算熵
 
-现在 `logits` 不再是一整个数组，而是一个块序列，各块依次到来（例如来自一个生成器）。每块只能读一次：下一块到来之后，就不能再回头读之前的块。实现 `softmax_entropy_online(blocks)`，同样只能使用 O(1) 的额外空间。`blocks` 是一个可迭代对象，按顺序给出 logits 切成的各块，每块都是长度任意的一维浮点数组。函数只遍历 `blocks` 一遍，返回所有块拼接起来之后的熵，结果与对拼接后的数组调用 `softmax_entropy_stable` 相同。
+现在 `logits` 不再是一整个数组，而是按顺序逐块到达的数据流（例如来自一个生成器）。请实现 `softmax_entropy_online(blocks)`，满足以下要求：
+
+- **单遍读取**：每块只能读一次——下一块到来之后，无法再回头读取之前的块。
+- **输入形式**：`blocks` 是一个可迭代对象，按顺序给出 logits 切成的各块，每块都是长度任意的一维浮点数组。
+- **空间与结果**：同样只能使用 $O(1)$ 额外空间，只遍历 `blocks` 一遍，返回所有块拼接后的熵（与对拼接数组调用 `softmax_entropy_stable` 相同）。
 
 ```py
 def softmax_entropy_online(blocks) -> float:
@@ -70,12 +130,38 @@ def softmax_entropy_online(blocks) -> float:
 
 如果 Part 3 例子里的三个块依次到来，函数同样返回约 `0.8168`。
 
+<details>
+<summary>English Original</summary>
+
+Now `logits` is not one array but a sequence of chunks that arrive one at a time, for example from a
+generator, and each chunk can be read once only: an earlier chunk cannot be revisited once the next one
+has arrived. Implement `softmax_entropy_online(blocks)`, again with O(1) extra space, that consumes
+`blocks` once and returns the entropy of the concatenation of all chunks.
+
+With the same three slices as the Part 3 example, arriving one at a time, the function again returns
+approximately `0.8168`.
+
+</details>
+
 ## 参考解答
 
 <details>
 <summary>展开参考解答</summary>
 
-值得和面试官确认两点。第一，不论输入本身是什么 dtype，累加是否都必须用 `float64`。下面按这个假设来写。用 `float32` 会改变重缩放的精度，见最后一条追问。第二，`block_size` 在整次调用中固定不变，还是可以每块不同。下面 Part 4 的写法两种情况都能处理。
+值得和面试官确认两点：
+
+- **累加精度**：不论输入本身是什么 dtype，累加是否都必须使用 `float64`（下文按此假设实现；使用 `float32` 会影响重缩放的精度，见最后一条追问）。
+- **分块长度**：`block_size` 在整次调用中是否固定不变，还是可以每块不同（下文 Part 4 的写法对两种情况均适用）。
+
+<details>
+<summary>English Original</summary>
+
+Worth confirming with the interviewer: whether accumulation must stay in `float64` regardless of the
+input's own dtype (assumed below — `float32` changes the rescale precision, see the last follow-up),
+and whether `block_size` is fixed for a whole call or may change from chunk to chunk (Part 4 below
+handles both).
+
+</details>
 
 ### Part 1
 
@@ -104,25 +190,45 @@ $$Z = e^m s, \qquad \log Z = m + \log s, \qquad s = \sum_k e^{x_k - m}.$$
 
 每个指数 $x_k - m$ 都 $\le 0$，取到最大值的那个 $k$ 对应的指数正好是 $0$。所以 $s$ 的每一项都在 $(0, 1]$ 内，并且 $s \ge 1$：不管 $x$ 的值有多大、分布有多散，这个和都不会溢出，也不会变成零。这就是要先减去 $m$ 再取指数的原因。
 
-把 $\log p_i$ 写成 $(x_i - m) - \log s$，就从不需要对概率调用 `log`：它只对 $s$ 取对数，而 $s$ 总是有限的，并且 $\ge 1$。先算出 $p_i$ 再对它调用 `np.log` 就不一样了：如果 $x_i - m$ 很负，那么 $p_i = e^{x_i - m}/s$ 可能恰好下溢成 `0.0`，而 `np.log(0.0)` 是 `-inf`，和 Part 1 的失败方式一样。居中形式避开了这个问题，因为 $p_i$ 本身要到后面才由 `np.exp(log_p_i)` 算出来；即使这一步下溢成 `0.0`，它和 `log_p_i` 的乘积也只是 `0.0` 乘一个有限数，而不是 `0.0` 乘 `-inf`。
+把 $\log p_i$ 写成 $(x_i - m) - \log s$，就从不需要对概率调用 `log`：它只对 $s$ 取对数，而 $s$ 总是有限且 $\ge 1$。
+
+先算出 $p_i$ 再对它调用 `np.log` 则不然：如果 $x_i - m$ 是绝对值很大的负数，那么 $p_i = e^{x_i - m}/s$ 可能恰好下溢成 `0.0`，而 `np.log(0.0)` 是 `-inf`，最终出现与 Part 1 相同的 `0.0 * -inf = nan`。平移/中心化形式（centered form）避开了这个问题，同时只需调用一次 `np.exp` 得到 `exp_shifted` 并复用于 $s$ 和 $p_i = e^{x_i - m}/s$：即便 $p_i$ 下溢成 `0.0`，由于从不对它调用 `np.log`，它与 `log_p_i` 的乘积也只是 `0.0` 乘一个有限数，而不是 `0.0` 乘 `-inf`。
 
 ```python
-def log_softmax_stable(logits: np.ndarray) -> np.ndarray:
+def softmax_entropy_stable(logits: np.ndarray) -> float:
+    """Same contract as softmax_entropy, correct and finite for every finite input."""
     # we subtract m = max(x), so exp(x - m) is in (0, 1] and s = sum(exp(x - m)) is in [1, N]
     # log p = (x - m) - log(s) only takes the log of s, never of a probability
     x = logits.astype(np.float64)  # (N,)
     shifted = x - np.max(x)  # (N,), warning: shifted <= 0 everywhere, so np.exp below never overflows
-    return shifted - np.log(np.sum(np.exp(shifted)))  # (N,), warning: never calls log on a value that could be 0
-
-
-def softmax_entropy_stable(logits: np.ndarray) -> float:
-    """Same contract as softmax_entropy, correct and finite for every finite input."""
-    log_p = log_softmax_stable(logits)  # (N,)
-    # warning: p can still underflow to exactly 0.0 here, but log_p stays finite,
-    # so p * log_p below is 0.0 * finite, not nan
-    p = np.exp(log_p)  # (N,)
-    return -np.sum(p * log_p)
+    exp_shifted = np.exp(shifted)  # (N,), compute exp once and reuse for both s and p
+    s = np.sum(exp_shifted)
+    p = exp_shifted / s  # (N,), may underflow to 0.0 for very negative shifted, which is safe below
+    log_p = shifted - np.log(s)  # (N,), warning: never calls log on p, so log_p stays finite
+    return float(-np.sum(p * log_p))  # 0.0 * finite = 0.0, never 0.0 * -inf = nan
 ```
+
+<details>
+<summary>English Original</summary>
+
+Write $Z = \sum_k e^{x_k}$, so $p_i = e^{x_i}/Z$ and $\log p_i = x_i - \log Z$. Factor out the largest
+exponent $m = \max_k x_k$: since $e^{x_i} = e^m e^{x_i - m}$,
+
+$$Z = e^m s, \qquad \log Z = m + \log s, \qquad s = \sum_k e^{x_k - m}.$$
+
+Every exponent $x_k - m$ is $\le 0$, and the one at the maximizing $k$ is exactly $0$, so every term of
+$s$ lies in $(0, 1]$ and $s \ge 1$: the sum can never overflow and never vanish, no matter how large or
+spread out $x$ is. That is the reason for subtracting $m$ before exponentiating.
+
+Writing $\log p_i$ as $(x_i - m) - \log s$ never calls `log` on a probability — it only takes the log of
+$s$, which is always finite and $\ge 1$. Computing $p_i$ first and calling `np.log` on it is different:
+$p_i = e^{x_i - m}/s$ can underflow to exactly `0.0` when $x_i - m$ is very negative, and `np.log(0.0)`
+is `-inf`, the same failure as in Part 1. The centered form sidesteps this while still reusing
+`exp_shifted = np.exp(x - m)` once for both $s$ and $p_i = e^{x_i - m}/s$: even if $p_i$ underflows to
+`0.0`, we never call `np.log(p_i)`, so its product with the centered `log_p_i` is `0.0` times a finite
+number, not `0.0` times `-inf`.
+
+</details>
 
 ### Part 3
 
@@ -138,7 +244,7 @@ $$\sum_i p_i x_i = \frac{1}{Z}\sum_i e^{x_i} x_i = \frac{1}{s}\sum_i e^{x_i - m}
 
 $$H(p) = \log s - \frac{u}{s}.$$
 
-$s$ 和 $u$ 都是对 $i$ 的求和，知道 $m$ 之后就可以逐块累加。第一遍扫描各块，求出 $m$；第二遍同时累加 $s$、$`u`$。不需要第三遍，因为 $u/s$ 已经给出了居中后的 logits $x_i - m$ 按概率加权的平均值，整个过程从不单独算出任何一个 $p_i$。
+$s$ 和 $u$ 都是对 $i$ 的求和，知道 $m$ 之后就可以逐块累加。第一遍扫描各块，求出 $m$；第二遍同时累加 $s$、$`u`$。不需要第三遍，因为 $u/s$ 已经给出了平移/中心化后的 logits $x_i - m$ 按概率加权的平均值，整个过程从不单独算出任何一个 $p_i$。
 
 ```python
 def _chunks(x, block_size):
@@ -166,19 +272,45 @@ def softmax_entropy_blockwise(logits: np.ndarray, block_size: int = 2) -> float:
     return np.log(s) - u / s
 ```
 
+<details>
+<summary>English Original</summary>
+
+The block-wise parts reuse one identity. Substituting $\log p_i = x_i - \log Z$ into the definition of
+$H$ and using $\sum_i p_i = 1$,
+
+$$H(p) = -\sum_i p_i(x_i - \log Z) = \log Z - \sum_i p_i x_i.$$
+
+So $H$ only needs $\log Z$ and the probability-weighted sum of the logits, neither of which requires
+materializing $p$. With $m$ and $s$ as in Part 2, $\log Z = m + \log s$. For the second term substitute
+$x_i = m + (x_i - m)$ and divide by $Z = e^m s$:
+
+$$\sum_i p_i x_i = \frac{1}{Z}\sum_i e^{x_i} x_i = \frac{1}{s}\sum_i e^{x_i - m}\bigl(m + (x_i - m)\bigr) = m + \frac{u}{s}, \qquad u = \sum_i e^{x_i - m}(x_i - m).$$
+
+Substituting both into $H$ cancels $m$:
+
+$$H(p) = \log s - \frac{u}{s}.$$
+
+$s$ and $u$ are both sums over $i$ and can be accumulated block by block once $m$ is known. A first pass
+over the blocks gets $m$; a second accumulates $s$ and $u$ together — no third pass is needed, since
+$u/s$ already gives the probability-weighted average of the centered logits $x_i - m$ without ever
+forming an individual $p_i$.
+
+</details>
+
 ### Part 4
 
-每一块都能算出自己局部的 $(m, s, u)$，算法和 Part 3 完全相同，只是相对于这一块自己的最大值。已经处理过的部分有一个三元组 $(m_0, s_0, u_0)$，新的一块有三元组 $(m_1, s_1, u_1)$。要把两者合并成一个相对于 $m = \max(m_0, m_1)$ 的三元组，就要把每个和都重新居中到 $m$ 上。先看 $s$。对已经居中在 $m_0$ 上的那些项，有 $\sum e^{x_k - m} = \sum e^{x_k - m_0} e^{m_0 - m} = s_0 e^{m_0 - m}$；居中在 $m_1$ 上的那些项同理。所以 $s = s_0 e^{m_0 - m} + s_1 e^{m_1 - m}$。
+每一块都能按与 Part 3 相同的方法算出自己局部的 $(m, s, u)$（相对于该块自身的最大值）。设已处理前缀的三元组为 $(m_0, s_0, u_0)$，新块的三元组为 $(m_1, s_1, u_1)$，要把两者合并为相对于 $m = \max(m_0, m_1)$ 的三元组，就需要将各求和项重新以 $m$ 为基准平移（re-center）：
 
-再看 $u$。记 $\delta = m_0 - m \le 0$，代入 $x_k - m = (x_k - m_0) + \delta$：
+- **合并 $s$**：对已以 $m_0$ 为基准平移的项，有 $\sum e^{x_k - m} = \sum e^{x_k - m_0} e^{m_0 - m} = s_0 e^{m_0 - m}$；以 $m_1$ 为基准平移的项同理。因此 $s = s_0 e^{m_0 - m} + s_1 e^{m_1 - m}$。
+- **合并 $u$**：记 $\delta = m_0 - m \le 0$，代入 $x_k - m = (x_k - m_0) + \delta$，得到：
 
 $$\sum_k e^{x_k - m}(x_k - m) = e^{\delta}\sum_k e^{x_k - m_0}\bigl((x_k - m_0) + \delta\bigr) = e^{\delta}\bigl(u_0 + \delta s_0\bigr),$$
 
-居中在 $m_1$ 上的那些项同理。把新的一块折叠进当前累加的三元组，做的正是这个合并；把最后的三元组代入 Part 3 的公式，就得到 $H$。
+以 $m_1$ 为基准平移的项同理。将新的一块归约进（fold into）当前累加的三元组，做的正是这一合并；全部处理完后，把最终三元组代入 Part 3 的公式即可得到 $H$。
 
 ```python
 def _centered_stats(x):
-    """(m, s, u) of one chunk, relative to its own maximum m."""
+    """(m, s, u) of one non-empty chunk, relative to its own maximum m."""
     m = np.max(x)
     shifted = x - m  # (n,)
     exp_shifted = np.exp(shifted)  # (n,)
@@ -188,35 +320,71 @@ def _centered_stats(x):
 def _fold(acc, chunk):
     # we re-center both triples on m = max(m0, m1), with delta = m0 - m <= 0:
     # s = s0 * exp(delta) + ..., u = (u0 + delta * s0) * exp(delta) + ...
+    if acc is None:
+        return chunk
     m0, s0, u0 = acc
     m1, s1, u1 = chunk
-    # warning: acc is still the empty accumulator (m0 = -inf); without this guard,
-    # exp(m0 - m) is 0.0 and s0 * (m0 - m) is 0.0 * -inf = nan below
-    if s0 == 0.0:
-        return chunk
     m = max(m0, m1)
-    scale0, scale1 = np.exp(m0 - m), np.exp(m1 - m)
+    d0, d1 = m0 - m, m1 - m
+    scale0, scale1 = np.exp(d0), np.exp(d1)
     s = s0 * scale0 + s1 * scale1
-    u = (u0 + s0 * (m0 - m)) * scale0 + (u1 + s1 * (m1 - m)) * scale1
+    u = (u0 + s0 * d0) * scale0 + (u1 + s1 * d1) * scale1
     return m, s, u
 
 
 def softmax_entropy_online(blocks) -> float:
     """blocks: an iterable of 1-D float arrays, the logits split into chunks of any length, consumed
     once, in order. Returns the same value as softmax_entropy_stable on their concatenation."""
-    acc = (-np.inf, 0.0, 0.0)  # (m, s, u) of nothing seen yet
+    acc = None  # warning: None instead of (-np.inf, 0.0, 0.0) avoids any 0.0 * -inf = nan sentinel trap
     for block in blocks:
-        acc = _fold(acc, _centered_stats(block.astype(np.float64)))
-    m, s, u = acc
-    return np.log(s) - u / s  # the Part 3 formula
+        arr = np.asarray(block, dtype=np.float64)
+        if arr.size == 0:  # skip empty chunks so np.max never raises ValueError
+            continue
+        acc = _fold(acc, _centered_stats(arr))
+    if acc is None:
+        raise ValueError("blocks must contain at least one element")
+    _, s, u = acc
+    return float(np.log(s) - u / s)  # the Part 3 formula
 ```
+
+<details>
+<summary>English Original</summary>
+
+Each chunk can supply its own local $(m, s, u)$, computed exactly as in Part 3 but relative to its own
+maximum. Merging an already-processed triple $(m_0, s_0, u_0)$ with a new chunk's triple
+$(m_1, s_1, u_1)$ into one triple relative to $m = \max(m_0, m_1)$ means re-centering every sum on $m$.
+For $s$: $\sum e^{x_k - m} = \sum e^{x_k - m_0} e^{m_0 - m} = s_0 e^{m_0 - m}$ for the terms already
+centered on $m_0$, and likewise for the $m_1$-centered terms, so $s = s_0 e^{m_0 - m} + s_1 e^{m_1 - m}$.
+
+For $u$, write $\delta = m_0 - m \le 0$ and substitute $x_k - m = (x_k - m_0) + \delta$:
+
+$$\sum_k e^{x_k - m}(x_k - m) = e^{\delta}\sum_k e^{x_k - m_0}\bigl((x_k - m_0) + \delta\bigr) = e^{\delta}\bigl(u_0 + \delta s_0\bigr),$$
+
+and symmetrically for the $m_1$-centered terms. Folding a new chunk into the running triple is exactly
+this merge, and the final triple gives $H$ by the Part 3 formula.
+
+</details>
 
 ### 追问
 
 - 数组整个在内存里时，两遍扫描（Part 3）比单遍在线计算（Part 4）更简单，额外空间同样是 O(1)。只有数据确实无法重读时，才需要 Part 4 的重缩放。
-- `_fold` 里的重缩放，和 online softmax / FlashAttention 背后的递推是同一个：只是那里每次折叠进来的是输出向量的一块，配合一个 running max，而不是这里的两个标量 `s` 和 `u`。
+- `_fold` 里的重缩放，和 online softmax / FlashAttention 背后的递推是同一个：只是那里每次归约进（fold into）累加器的是输出向量的一块，配合一个 running max，而不是这里的两个标量 `s` 和 `u`。
 - 处理形状为 `(B, N)` 的一批输入时，把标量 `m, s, u` 换成形状为 `(B,)` 的数组，每次归约都加上 `axis=-1, keepdims=True`，每一块的形状相应变成 `(B, block_size)`。
-- 用 `float32` 时，折叠进许多量级相差很大的块之后，`s` 和 `u` 会损失精度；即使 `logits` 本身是 `float32`，累加器也要用 `float64`。
+- 用 `float32` 时，合并进（fold into）许多量级相差很大的块之后，`s` 和 `u` 会损失精度；即使 `logits` 本身是 `float32`，累加器也要用 `float64`。
+
+<details>
+<summary>English Original</summary>
+
+- Two passes over an in-memory array (Part 3) is simpler than one online pass (Part 4) and uses the same
+  O(1) space; reach for Part 4's rescale only when the data genuinely cannot be revisited.
+- The rescale inside `_fold` is the same recurrence behind online softmax / FlashAttention: there it
+  folds in an output-vector chunk with a running max, instead of the two scalars `s` and `u` here.
+- For a batch of shape `(B, N)`, replace the scalars `m, s, u` with arrays of shape `(B,)`, add
+  `axis=-1, keepdims=True` to every reduction, and let each chunk have shape `(B, block_size)`.
+- In `float32`, `s` and `u` lose precision once many chunks of very different scale have been folded in;
+  keep the accumulators in `float64` even when `logits` itself is `float32`.
+
+</details>
 
 <details>
 <summary>验证代码（可运行）</summary>
@@ -259,6 +427,14 @@ for x in cases:
     mid = len(x) // 2                                          # chunks of different lengths in one stream
     chunks = [c for c in (x[:mid], x[mid:mid + 1], x[mid + 1:]) if len(c)]
     assert np.allclose(softmax_entropy_online(chunks), reference, atol=1e-9)
+
+# empty chunks in the stream are skipped safely (leading, middle, trailing)
+empty = np.array([], dtype=np.float64)
+assert np.allclose(
+    softmax_entropy_online([empty, example[:2], empty, example[2:], empty]),
+    softmax_entropy_stable(example),
+    atol=1e-12,
+)
 
 mild = np.array([0.5, 2.5, -1.0, 1.5])                          # Part 1 only agrees away from over/underflow
 assert np.allclose(softmax_entropy(mild), softmax_entropy_stable(mild))

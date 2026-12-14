@@ -10,22 +10,48 @@
 
 ## 题目
 
-共有 $t$ 个任务，编号 $0, 1, \dots, t-1$；$`m`$ 个模型，编号 $0, \dots, m-1$；$`h`$ 个人类标注员，编号 $0, \dots, h-1$。给任务打标签，就是把某个模型在这个任务上的输出展示给一位标注员，请他打分。一个*分配*（assignment）是一个三元组 $(\mathrm{task}, \mathrm{model}, \mathrm{human})$，记录一次这样的评审。*调度*（schedule）是由分配组成的有序列表 $S = (a_0, a_1, \dots, a_{L-1})$，其中 $`a_j = (\mathrm{task}_j, \mathrm{model}_j, \mathrm{human}_j)`$，列表顺序就是平台派发这些分配的顺序。顺序很重要：Part 2 和 Part 3 的均衡条件都是针对 $S$ 的每个*前缀*（prefix）来表述的。对 $0 \le p \le L$，长度为 $p$ 的前缀是 $S[:p] = (a_0, \dots, a_{p-1})$。
+平台需要把模型的任务输出派发给人类标注者（human labeler）进行打分，相关定义如下：
+
+- **规模与编号**：共有 $t$ 个任务（编号 $0, 1, \dots, t-1$）、$`m`$ 个模型（编号 $0, \dots, m-1$）和 $h$ 位标注者（编号 $0, \dots, h-1$）。
+- **分配（assignment）**：一条分配记录是一个三元组 $(\mathrm{task}, \mathrm{model}, \mathrm{human})$，表示把模型 $\mathrm{model}$ 在任务 $\mathrm{task}$ 上的输出交给标注者 $\mathrm{human}$ 评审打分。
+- **调度（schedule）**：由若干分配记录组成的有序列表 $S = (a_0, a_1, \dots, a_{L-1})$，其中 $`a_j = (\mathrm{task}_j, \mathrm{model}_j, \mathrm{human}_j)`$，列表顺序即平台派发这些分配的顺序。
+- **前缀（prefix）**：派发顺序至关重要——Part 2 和 Part 3 的均衡条件均要求对 $S$ 的每一个前缀都成立。对 $0 \le p \le L$，长度为 $p$ 的前缀定义为 $S[:p] = (a_0, \dots, a_{p-1})$。
 
 另外给定一个整数 $k \ge 0$。下面所有 Part 都遵守两条基本规则：
 
-- **覆盖（coverage）。** 对每个标注员 $u$，$`S`$ 中满足 $`\mathrm{human}_j = u`$ 的分配至少有 $k$ 个。
-- **唯一（uniqueness）。** 不能有两个分配的任务和标注员都相同：对 $i \ne j$，$`(\mathrm{task}_i, \mathrm{human}_i) \ne (\mathrm{task}_j, \mathrm{human}_j)`$。
+- **覆盖（coverage）。** 对每位标注者 $u$，$`S`$ 中满足 $`\mathrm{human}_j = u`$ 的分配记录至少有 $k$ 条。
+- **唯一（uniqueness）。** 不能有两条分配记录的任务和标注者都相同：对 $i \ne j$，$`(\mathrm{task}_i, \mathrm{human}_i) \ne (\mathrm{task}_j, \mathrm{human}_j)`$。
 
-每个 Part 还都要求调度里的分配数尽可能少。
+每个 Part 还都要求调度中的分配记录条数尽可能少。
+
+<details>
+<summary>English Original</summary>
+
+There are $t$ tasks, indexed $0, 1, \dots, t-1$; $m$ models, indexed $0, \dots, m-1$; and $h$ human
+labelers, indexed $0, \dots, h-1$. Labeling a task means showing a human labeler one model's output on
+that task and asking for a rating. An *assignment* is a triple $(\mathrm{task}, \mathrm{model},
+\mathrm{human})$ recording one such review. A *schedule* is an ordered list $S = (a_0, a_1, \dots,
+a_{L-1})$ of assignments, $`a_j = (\mathrm{task}_j, \mathrm{model}_j, \mathrm{human}_j)`$, in the order the
+platform hands them out. The order matters: the balance conditions in Parts 2 and 3 are stated for
+each *prefix* of $S$ — for $0 \le p \le L$, the prefix of length $p$ is $S[:p] = (a_0, \dots, a_{p-1})$.
+
+An integer $k \ge 0$ is also given. Every part below shares two base rules:
+
+- **Coverage.** For every human $u$, at least $k$ assignments of $S$ have $`\mathrm{human}_j = u`$.
+- **Uniqueness.** No two assignments share both the same task and the same human: for $i \ne j$,
+  $`(\mathrm{task}_i, \mathrm{human}_i) \ne (\mathrm{task}_j, \mathrm{human}_j)`$.
+
+Every part also asks for a schedule with the fewest possible assignments.
+
+</details>
 
 ### Part 1 —— 覆盖与唯一
 
 实现 `build_basic_schedule`。这一问不限制模型怎么选。返回值按下面的顺序确定：
 
-- 如果 $t \le 0$、$`m \le 0`$ 或 $h \le 0$（维度不合法），不论 $k$ 是多少，都返回 `None`。
+- 如果 $t \le 0$、$`m \le 0`$ 或 $h \le 0$，即规模参数不合法（invalid dimensions），不论 $k$ 是多少，都返回 `None`。
 - 否则，如果 $k = 0$，返回 `[]`；如果 $k > t$（不可行），返回 `None`。
-- 其余情况返回恰好 $h \cdot k$ 个分配组成的调度，满足覆盖和唯一。
+- 其余情况返回恰好包含 $h \cdot k$ 条分配记录的调度，满足覆盖和唯一。
 
 ```py
 from typing import List, Optional, Tuple
@@ -43,7 +69,22 @@ def build_basic_schedule(t: int, m: int, h: int, k: int) -> Optional[List[Assign
 (0, 0, 0), (1, 0, 1), (0, 0, 2), (1, 0, 0), (0, 0, 1), (1, 0, 2)
 ```
 
-每个标注员恰好出现两次，两个任务各一次；模型一直是 0，这一问允许这样做。
+每位标注者恰好出现两次，两个任务各一次；模型一直是 0，这一问允许这样做。
+
+<details>
+<summary>English Original</summary>
+
+Implement `build_basic_schedule`. Model choice is unconstrained in this part.
+
+Example, with $t = 2$, $m = 2$, $h = 3$, $k = 2$: one valid schedule is
+
+```text
+(0, 0, 0), (1, 0, 1), (0, 0, 2), (1, 0, 0), (0, 0, 1), (1, 0, 2)
+```
+
+Each human appears exactly twice, once on each task; the model is always 0, which this part allows.
+
+</details>
 
 ### Part 2 —— 按任务均衡
 
@@ -59,7 +100,7 @@ c_p(x, i) = \sum_{j=0}^{p-1} [\mathrm{task}_j = x \text{ 且 } \mathrm{model}_j 
 \max_i c_p(x, i) - \min_i c_p(x, i) \le 1 ,
 ```
 
-（最大值和最小值取遍全部 $m$ 个模型），就称它*按任务均衡*（balanced by task）。实现 `build_balanced_schedule`：返回 `None` 或 `[]` 的条件与 `build_basic_schedule` 相同；其余情况返回恰好 $h \cdot k$ 个分配组成的调度，它满足覆盖和唯一，并且在每个前缀都按任务均衡。
+（最大值和最小值取遍全部 $m$ 个模型），就称它*按任务均衡*（balanced by task）。实现 `build_balanced_schedule`：返回 `None` 或 `[]` 的条件与 `build_basic_schedule` 相同；其余情况返回恰好包含 $h \cdot k$ 条分配记录的调度，它满足覆盖和唯一，并且在每个前缀都按任务均衡。
 
 ```py
 def build_balanced_schedule(t: int, m: int, h: int, k: int) -> Optional[List[Assignment]]:
@@ -75,11 +116,41 @@ def build_balanced_schedule(t: int, m: int, h: int, k: int) -> Optional[List[Ass
 
 任务 0 出现在位置 0、2、4，它在各模型上的计数依次是 $(1, 0) \to (1, 1) \to (2, 1)$，所以差值从不超过 1。任务 1 的情况完全一样。
 
-### Part 3 —— 在标注员维度上也均衡
+<details>
+<summary>English Original</summary>
 
-对标注员 $u$，用和上面 $c_p(x, i)$ 相同的方式定义 $c_p(u, i)$，只是改为统计满足 $`\mathrm{human}_j = u`$ 且 $`\mathrm{model}_j = i`$ 的分配。如果对每个前缀 $p$ 和每个标注员 $u$ 都有 $\max_i c_p(u, i) - \min_i c_p(u, i) \le 1$，就称这个调度*按标注员均衡*（balanced by human）。
+For a prefix $S[:p]$, a task $x$, and a model $i$, let
 
-实现 `build_doubly_balanced_schedule`。它必须和 Part 2 一样满足覆盖、唯一和按任务均衡，返回 `None` 或 `[]` 的条件和最短长度 $h \cdot k$ 也都与 `build_balanced_schedule` 相同。此外，它还要尝试用一条自选的贪心规则同时做到按标注员均衡：每一步都根据当前的累计计数，为下一个分配选模型。然后判断：对任意合法的 $t, m, h, k$，你的规则是否真能保证每个前缀都按标注员均衡。如果能，给出证明；如果不能，找出你能找到的最小反例，包括参数和失败的那个前缀。
+$$c_p(x, i) = \sum\_{j=0}^{p-1} [\mathrm{task}\_j = x \text{ and } \mathrm{model}\_j = i]$$
+
+count how many times model $i$ has been used on task $x$ within that prefix. A schedule is *balanced by
+task* if for every prefix $p$ and every task $x$,
+
+$$\max_i c_p(x, i) - \min_i c_p(x, i) \le 1 ,$$
+
+the maximum and minimum ranging over all $m$ models. Implement `build_balanced_schedule`, returning a
+schedule with coverage, uniqueness, and balance by task.
+
+Example, same $t, m, h, k$ as Part 1: one minimal balanced schedule is
+
+```text
+(0, 0, 0), (1, 0, 1), (0, 1, 2), (1, 1, 0), (0, 0, 1), (1, 0, 2)
+```
+
+Task 0 appears at positions 0, 2 and 4; its per-model counts evolve $(1, 0) \to (1, 1) \to (2, 1)$, so
+the difference never exceeds 1. Task 1 behaves identically.
+
+</details>
+
+### Part 3 —— 在标注者维度上也均衡
+
+对标注者 $u$，用和上面 $c_p(x, i)$ 相同的方式定义 $c_p(u, i)$，只是改为统计满足 $`\mathrm{human}_j = u`$ 且 $`\mathrm{model}_j = i`$ 的分配记录。如果对每个前缀 $p$ 和每位标注者 $u$ 都有 $\max_i c_p(u, i) - \min_i c_p(u, i) \le 1$，就称这个调度*按标注者均衡*（balanced by human）。
+
+实现 `build_doubly_balanced_schedule`，并完成随后的分析：
+
+- **基本要求**：与 `build_balanced_schedule` 相同，必须严格满足可行性返回约定（返回 `None` 或 `[]` 的条件）、最短长度 $h \cdot k$，以及覆盖、唯一和每个前缀上的按任务均衡。
+- **贪心目标**：在此基础上，自选一条贪心规则，每一步根据当前的累计计数为下一次分配选择模型，力求同时满足按标注者均衡。
+- **正确性判断**：分析对任意合法参数 $(t, m, h, k)$，你的规则是否真能保证每个前缀都按标注者均衡——如果能，给出证明；如果不能，找出你能找到的最小反例（包括参数以及失败的那个前缀）。
 
 ```py
 def build_doubly_balanced_schedule(t: int, m: int, h: int, k: int) -> Optional[List[Assignment]]:
@@ -87,79 +158,143 @@ def build_doubly_balanced_schedule(t: int, m: int, h: int, k: int) -> Optional[L
     balanced by task. Attempts, via a greedy rule, to also be balanced by human."""
 ```
 
-例如，取 $t = 2$、$`m = 3`$、$`h = 4`$、$`k = 2`$，下面这个调度既按任务均衡，也按标注员均衡：
+例如，取 $t = 2$、$`m = 3`$、$`h = 4`$、$`k = 2`$，下面这个调度既按任务均衡，也按标注者均衡：
 
 ```text
 (0, 0, 0), (1, 0, 1), (0, 1, 2), (1, 1, 3), (1, 2, 0), (0, 2, 1), (1, 0, 2), (0, 0, 3)
 ```
 
-任务 0 一共出现四次，位置是 0、2、5、7，依次用模型 0、1、2、0；每个标注员的两个分配用的模型都不相同。
+任务 0 一共出现四次，位置是 0、2、5、7，依次用模型 0、1、2、0；每位标注者的两次分配使用的模型都不相同。
+
+<details>
+<summary>English Original</summary>
+
+Define $c_p(u, i)$ for a human $u$ the same way as $c_p(x, i)$ above, counting assignments with
+$`\mathrm{human}_j = u`$ and $`\mathrm{model}_j = i`$ instead. A schedule is *balanced by human* if
+$\max_i c_p(u, i) - \min_i c_p(u, i) \le 1$ for every prefix $p$ and every human $u$.
+
+Implement `build_doubly_balanced_schedule`, which must keep coverage, uniqueness, and balance by task
+exactly as in Part 2, and additionally tries to also achieve balance by human, using a greedy rule of
+your choice: at each step, pick the model for the next assignment from the running counts. Then decide
+whether your rule actually guarantees balance by human at every prefix, for every valid $t, m, h, k$ —
+prove it, or find the smallest counterexample you can: parameters, and the prefix at which it fails.
+
+Example, with $t = 2$, $m = 3$, $h = 4$, $k = 2$: one schedule that is balanced both by task and by
+human is
+
+```text
+(0, 0, 0), (1, 0, 1), (0, 1, 2), (1, 1, 3), (1, 2, 0), (0, 2, 1), (1, 0, 2), (0, 0, 3)
+```
+
+Task 0 appears four times, at positions 0, 2, 5 and 7, using models 0, 1, 2, 0 in turn; every human's
+two models differ from each other.
+
+</details>
 
 ## 参考解答
 
 <details>
 <summary>展开参考解答</summary>
 
-动手前值得和面试官确认两点。第一，均衡条件是要在每个前缀都成立，还是只要在调度结束时成立。下面采用更强的按前缀版本：正是它让 Part 2 不再平凡，这里的每个构造也都以它为目标。第二，禁止重复标注是针对 (task, human) 这一对（下面这样假设），还是针对完整的 (task, model, human) 三元组。如果是后者，同一个标注员就可以在不同模型下再看一次同一个任务。
+动手前值得和面试官确认两点。第一，均衡条件是要在每个前缀都成立，还是只要在调度结束时成立。下面采用更强的按前缀版本：正是它让 Part 2 不再平凡，这里的每个构造也都以它为目标。第二，禁止重复标注是针对 (task, human) 这一对（下面这样假设），还是针对完整的 (task, model, human) 三元组。如果是后者，同一位标注者就可以在不同模型下再看一次同一个任务。
+
+<details>
+<summary>English Original</summary>
+
+Two points worth confirming before coding: whether the balance conditions must hold at every prefix or
+only at the end (the stronger per-prefix version below is what makes Part 2 non-trivial, and what every
+construction here targets), and whether repeated labeling is forbidden per (task, human) pair, as assumed
+below, or per full (task, model, human) triple, which would let a human see the same task again under a
+different model.
+
+</details>
 
 ### Part 1
 
-唯一性禁止两个分配有相同的 (task, human) 对，所以一个标注员最多出现在 $t$ 个分配里，每个任务最多一次。因此覆盖要求 $k \le t$，而这个条件也是充分的。维度合法（$`t, m, h > 0`$）时，`build_basic_schedule` 在 $k = 0$ 时返回 `[]`，在 $k > t$ 时返回 `None`；只要有一个维度不合法（$`t \le 0`$、$`m \le 0`$ 或 $h \le 0$），不论 $k$ 是多少都返回 `None`。
+唯一性禁止两条分配记录有相同的 (task, human) 对，所以一位标注者最多出现在 $t$ 条分配记录里，每个任务最多一次。因此覆盖要求 $k \le t$，而这个条件也是充分的。规模参数合法（$`t, m, h > 0`$）时，`build_basic_schedule` 在 $k = 0$ 时返回 `[]`，在 $k > t$ 时返回 `None`；只要有一个规模参数不合法（$`t \le 0`$、$`m \le 0`$ 或 $h \le 0$），不论 $k$ 是多少都返回 `None`。
 
-每个分配都恰好让一个标注员的计数加 1，所以要让全部 $h$ 个标注员都满足覆盖，至少需要 $h \cdot k$ 个分配。因此，只要每个标注员恰好拿到 $k$ 个分配、一个也不多，调度就是最短的。第 $r = 0, \dots, k-1$ 轮给标注员 $u$ 分配任务 $(u + r) \bmod t$。因为 $r$ 取遍 $k \le t$ 个连续的剩余类，同一个标注员拿到的 $k$ 个任务两两不同，所以唯一性成立；经过这 $k$ 轮，每个标注员也恰好拿到 $k$ 个任务。
+每条分配记录都恰好让一位标注者的计数加 1，所以要让全部 $h$ 位标注者都满足覆盖，至少需要 $h \cdot k$ 条分配记录。因此，只要每位标注者恰好分到 $k$ 次分配、一次也不多，调度就是最短的。第 $r = 0, \dots, k-1$ 轮给标注者 $u$ 分配任务 $(u + r) \bmod t$。因为 $r$ 取遍 $k \le t$ 个连续的剩余类，同一位标注者拿到的 $k$ 个任务两两不同，所以唯一性成立；经过这 $k$ 轮，每位标注者也恰好拿到 $k$ 个任务。
 
 ```python
-from typing import Callable, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 Assignment = Tuple[int, int, int]  # (task, model, human)
 
 
-def build_schedule(t: int, m: int, h: int, k: int,
-                   pick_model: Callable[[int, int], int]) -> Optional[List[Assignment]]:
-    """The engine of all three parts: pick_model(task, human) chooses the model of each assignment."""
-    # we need k <= t, since uniqueness allows a human at most one assignment per task
-    if t <= 0 or m <= 0 or h <= 0:
-        return None
-    if k == 0:
-        return []
-    if k > t:
-        return None
-    # round r gives human u the task (u + r) % t: k <= t consecutive residues, so the k tasks of a human differ
-    # every human gets exactly k assignments, h * k in total, which is minimal
-    schedule = []
-    for r in range(k):
-        for u in range(h):
-            task = (u + r) % t
-            schedule.append((task, pick_model(task, u), u))
-    return schedule
+def _is_valid(t: int, m: int, h: int, k: int) -> bool:
+    return t > 0 and m > 0 and h > 0 and 0 <= k <= t
 
 
 def build_basic_schedule(t: int, m: int, h: int, k: int) -> Optional[List[Assignment]]:
     """Returns None if t <= 0, m <= 0, or h <= 0 (invalid dimensions, regardless of k). Otherwise
     returns [] if k == 0, or None if k > t (infeasible). Otherwise
     returns a schedule of exactly h * k assignments satisfying coverage and uniqueness."""
-    return build_schedule(t, m, h, k, lambda task, u: 0)  # warning: model is unconstrained in Part 1; 0 is simplest
+    # we need 0 <= k <= t, since uniqueness allows a human at most one assignment per task
+    if not _is_valid(t, m, h, k):
+        return None
+    if k == 0:
+        return []
+    # round r gives human u the task (u + r) % t: k <= t consecutive residues, so the k tasks of a human differ
+    # every human gets exactly k assignments, h * k in total, which is minimal
+    schedule = []
+    for r in range(k):
+        for u in range(h):
+            schedule.append(((u + r) % t, 0, u))  # warning: model is unconstrained in Part 1; 0 is simplest
+    return schedule
 ```
+
+<details>
+<summary>English Original</summary>
+
+Uniqueness forbids two assignments with the same (task, human) pair, so a single human can appear in at
+most $t$ assignments, one per task. Coverage then forces $k \le t$; this bound is also sufficient. Given
+valid dimensions ($t, m, h > 0$), `build_basic_schedule` returns `[]` when $k = 0$ and `None` when $k > t$;
+with an invalid dimension ($t \le 0$, $m \le 0$, or $h \le 0$) it returns `None` regardless of $k$.
+
+Every assignment raises exactly one human's total by 1, so meeting coverage for all $h$ humans needs at
+least $h \cdot k$ assignments; a schedule that gives every human exactly $k$, no more, is therefore
+minimal. Round $r = 0, \dots, k-1$ gives human $u$ the task $(u + r) \bmod t$: since $r$ ranges over
+$k \le t$ consecutive residues, the $k$ tasks assigned to one human are pairwise distinct, so uniqueness
+holds, and every human ends up with exactly $k$ tasks over the $k$ rounds.
+
+</details>
 
 ### Part 2
 
-固定一个任务 $x$，按调度顺序只看它自己的各次出现，下面代码里的 `task_seen[x]` 计数器记的就是这个。给它的第 $c$ 次出现（$`c = 0, 1, 2, \dots`$）分配模型 $c \bmod m$，这就是轮转：把 $c$ 写成 $c = qm + s$，其中 $0 \le s < m$，那么模型 $0, \dots, s-1$ 各用过 $q + 1$ 次，模型 $s, \dots, m-1$ 各用过 $q$ 次，所以计数之差不超过 1。这对每一个 $c$ 都成立，也就是在每个前缀都成立，而不只是在 $c$ 为 $m$ 的倍数时成立。
+沿用 Part 1 的轮次顺序（第 $r$ 轮给标注者 $u$ 分配任务 $(u + r) \bmod t$），并用 `task_seen[x]` 记录每个任务目前已经被调度过多少次。固定一个任务 $x$，按调度顺序只看它自己的各次出现：给它的第 $c$ 次出现（$`c = 0, 1, 2, \dots`$）分配模型 $c \bmod m$，这就是轮转（round-robin）。把 $c$ 写成 $c = qm + s$，其中 $0 \le s < m$，那么模型 $0, \dots, s-1$ 各用过 $q + 1$ 次，模型 $s, \dots, m-1$ 各用过 $q$ 次，所以计数之差不超过 1。这对每一个 $c$ 都成立，也就是在每个前缀都成立，而不只是在 $c$ 为 $m$ 的倍数时成立。
 
 ```python
 def build_balanced_schedule(t: int, m: int, h: int, k: int) -> Optional[List[Assignment]]:
     """Same feasibility contract as build_basic_schedule. The returned schedule is also balanced
     by task at every prefix, with exactly h * k assignments."""
-    # we give the c-th occurrence of a task the model c % m (round-robin)
+    if not _is_valid(t, m, h, k):
+        return None
+    if k == 0:
+        return []
+    # keep Part 1's round order and give the c-th occurrence of each task the model c % m (round-robin);
     # with c = q*m + s, models 0..s-1 were used q + 1 times and models s..m-1 q times, at every prefix
     task_seen = [0] * t
-
-    def pick_model(task: int, u: int) -> int:
-        model = task_seen[task] % m  # warning: task_seen[task] is the task's occurrence count so far
-        task_seen[task] += 1
-        return model
-
-    return build_schedule(t, m, h, k, pick_model)
+    schedule = []
+    for r in range(k):
+        for u in range(h):
+            task = (u + r) % t
+            model = task_seen[task] % m  # warning: task_seen[task] is the task's occurrence count so far
+            task_seen[task] += 1
+            schedule.append((task, model, u))
+    return schedule
 ```
+
+<details>
+<summary>English Original</summary>
+
+Keep Part 1's round order — task $(u + r) \bmod t$ for human $u$ in round $r$ — and track how many times
+each task has been scheduled so far in `task_seen[x]`. Fix a task $x$ and look only at its own
+occurrences, in schedule order: giving its $c$-th occurrence ($c = 0, 1, 2, \dots$) the model $c \bmod m$
+is a round-robin. Writing $c = qm + s$ with $0 \le s < m$, models $0, \dots, s-1$ have each been used
+$q + 1$ times and models $s, \dots, m-1$ have each been used $q$ times, so the counts differ by at most
+1 — for every $c$, i.e. at every prefix, not only when $c$ is a multiple of $m$.
+
+</details>
 
 ### Part 3
 
@@ -167,34 +302,82 @@ def build_balanced_schedule(t: int, m: int, h: int, k: int) -> Optional[List[Ass
 
 *证明。* 对加 1 的次数做归纳。一开始所有计数器都是 0。假设在某次加 1 之前，每个计数器的值都是 $L$ 或 $L + 1$，其中 $L$ 是当前的最小值（初始情形 $L = 0$）。被选中的计数器是一个最小值，所以它的值是 $L$，加 1 之后变成 $L + 1$；其余计数器都不变，值仍然是 $L$ 或 $L + 1$。所以加 1 之后，每个计数器的值仍然是 $L$ 或 $L + 1$，差不超过 1。
 
-沿用 Part 2 的轮次顺序（第 $r$ 轮给标注员 $u$ 分配任务 $(u + r) \bmod t$），但用引理来选模型：标注员 $u$ 在任务 $x$ 上的这次分配，选 $x$ 自己当前计数最小的模型；如果并列，先比较 $u$ 自己当前的计数，再比较模型下标。每个任务的计数器只在这个任务被调度时变化，而且每次都是把它们当中的某个最小值加 1。把引理分别用在每个任务的计数器上，就得到按任务均衡在每个前缀都成立。而且不论并列时怎么选，这个结论都成立，不像 Part 2 那样只适用于一种特定的轮转顺序。
+沿用 Part 2 的轮次顺序（第 $r$ 轮给标注者 $u$ 分配任务 $(u + r) \bmod t$），但用引理来选模型：标注者 $u$ 在任务 $x$ 上的这次分配，选 $x$ 自己当前计数最小的模型；如果并列，先比较 $u$ 自己当前的计数，再比较模型下标。每个任务的计数器只在这个任务被调度时变化，而且每次都是把它们当中的某个最小值加 1。把引理分别用在每个任务的计数器上，就得到按任务均衡在每个前缀都成立。而且不论并列时怎么选，这个结论都成立，不像 Part 2 那样只适用于一种特定的轮转顺序。
 
 ```python
 def build_doubly_balanced_schedule(t: int, m: int, h: int, k: int) -> Optional[List[Assignment]]:
     """Same feasibility contract and minimal length h * k as build_balanced_schedule, and always
     balanced by task. Attempts, via a greedy rule, to also be balanced by human."""
+    if not _is_valid(t, m, h, k):
+        return None
+    if k == 0:
+        return []
     # we always increment one of the task's minimum counters, so by the lemma the task axis stays balanced
     task_count = [[0] * m for _ in range(t)]
     human_count = [[0] * m for _ in range(h)]
-
-    def pick_model(task: int, u: int) -> int:
-        # warning: argmin over the task's own counts first; the human's counts only break ties,
-        # so they can lose every tie and the human axis stays unprotected (see the text above)
-        model = min(range(m), key=lambda i: (task_count[task][i], human_count[u][i], i))
-        task_count[task][model] += 1
-        human_count[u][model] += 1
-        return model
-
-    return build_schedule(t, m, h, k, pick_model)
+    schedule = []
+    for r in range(k):
+        for u in range(h):
+            task = (u + r) % t
+            # warning: argmin over the task's own counts first; the human's counts only break ties,
+            # so they can lose every tie and the human axis stays unprotected (see the counterexample below)
+            model = min(range(m), key=lambda i: (task_count[task][i], human_count[u][i], i))
+            task_count[task][model] += 1
+            human_count[u][model] += 1
+            schedule.append((task, model, u))
+    return schedule
 ```
 
-这条规则不能保证按标注员均衡，而且原因不只是并列时选得不好。取 $t = 2$、$`m = 3`$、$`h = 6`$、$`k = 2`$，标注员 4 的两次分配都落在模型 2 上。第一次在任务 0 上，此时任务 0 的计数是 $(1, 1, 0)$，所以最小值只在模型 2 取到；第二次在一轮之后，在任务 1 上，此时任务 1 的计数是 $(2, 2, 1)$，最小值同样只在模型 2 取到。这两步都没有并列，所以不论并列时按什么规则选，都不可能让标注员 4 在其中任何一次换到别的模型。标注员 4 最终的计数是 $(0, 0, 2)$，差为 2。失败的是这条贪心规则，而不是题目本身：对同一组参数，既按任务均衡、又按标注员均衡的调度是存在的（下面的验证代码检查了一个）。
+这条规则不能保证按标注者均衡，而且原因不只是并列时选得不好。取 $t = 2$、$`m = 3`$、$`h = 6`$、$`k = 2`$，标注者 4 的两次分配都落在模型 2 上。第一次在任务 0 上，此时任务 0 的计数是 $(1, 1, 0)$，所以最小值只在模型 2 取到；第二次在一轮之后，在任务 1 上，此时任务 1 的计数是 $(2, 2, 1)$，最小值同样只在模型 2 取到。这两步都没有并列，所以不论并列时按什么规则选，都不可能让标注者 4 在其中任何一次换到别的模型。标注者 4 最终的计数是 $(0, 0, 2)$，差为 2。失败的是这条贪心规则，而不是题目本身：对同一组参数，既按任务均衡、又按标注者均衡的调度是存在的（下面的验证代码检查了一个）。
+
+<details>
+<summary>English Original</summary>
+
+**Lemma.** If a sequence of increments always adds 1 to whichever of $m$ counters, all starting at 0,
+currently has the smallest value (ties broken any way), then after every prefix of the sequence the
+counters differ by at most 1.
+
+*Proof.* By induction on the number of increments. Initially every counter is 0. Suppose that before some
+increment, every counter's value is either $L$ or $L + 1$, where $L$ is the current minimum (the base
+case has $L = 0$). The counter chosen for the increment has value $L$, since it is a minimum; after the
+increment it becomes $L + 1$, and every other counter is unchanged, so its value is still $L$ or $L + 1$.
+Hence every counter's value is $L$ or $L + 1$ afterward too, and the difference stays at most 1.
+
+Keep Part 2's round order — task $(u + r) \bmod t$ for human $u$ in round $r$ — but choose the model with
+the lemma: for the assignment on task $x$ by human $u$, pick the model minimizing $x$'s own current
+count, breaking ties by $u$'s own current count and then by model index. Applying the lemma to each
+task's counters, which change only when that task is scheduled and always by incrementing one of their
+own minimums, shows balance by task holds at every prefix — for any tie-break rule, unlike Part 2's one
+specific cyclic order.
+
+Balance by human is not guaranteed, and not only because of a bad tie-break. With $t = 2$, $m = 3$,
+$h = 6$, $k = 2$, human 4's two assignments both land on model 2. The first is on task 0, whose counts
+are $(1, 1, 0)$ at that point, so the argmin is uniquely model 2; the second, a round later, is on task
+1, whose counts are then $(2, 2, 1)$, so the argmin is again uniquely model 2. Neither step has a tie to
+break, so no tie-break rule could have sent human 4 to a different model either time; its final counts
+are $(0, 0, 2)$, a difference of 2. The failure belongs to this greedy rule, not to the task: for the same
+parameters a schedule that is balanced by task and by human does exist (it is checked in the code below).
+
+</details>
 
 ### 追问
 
-- 把优先级反过来（先看标注员自己的计数，再看任务的计数），情况是对称的：这样能保证按标注员均衡，代价是任务这一维可能出现同样的失败。
-- 如果任务按天陆续到来，而不是一次全部给出，就把 `task_count`、`human_count` 和每个标注员的累计次数跨天保留，不要每天重建；再在同样的均衡要求之上加一条规则：每个标注员每天最多一个分配。
-- Part 1 和 Part 2 的时间是 $O(hk)$；Part 3 每一步要在 $m$ 个模型里取最小值，时间变成 $O(hkm)$。如果为每个任务、每个标注员各维护一个最小堆，可以降到 $O(hk \log m)$。
+- 把优先级反过来（先看标注者自己的计数，再看任务的计数），情况是对称的：这样能保证按标注者均衡，代价是任务这一维可能出现同样的失败。
+- 如果任务按天陆续到来，而不是一次全部给出，就把 `task_count`、`human_count` 和每位标注者的累计次数跨天保留，不要每天重建；再在同样的均衡要求之上加一条规则：每位标注者每天最多一次分配。
+- Part 1 和 Part 2 的时间是 $O(hk)$；Part 3 每一步要在 $m$ 个模型里取最小值，时间变成 $O(hkm)$。如果为每个任务、每位标注者各维护一个最小堆，可以降到 $O(hk \log m)$。
+
+<details>
+<summary>English Original</summary>
+
+- Swapping the priority (a human's own counts first, a task's counts second) is symmetric: it certifies
+  balance by human instead, at the cost of allowing the same kind of failure on the task axis.
+- If tasks stream in day by day instead of arriving all at once, keep `task_count`, `human_count` and
+  each human's running total across days instead of rebuilding them, and cap every human to one
+  assignment per day as an extra rule layered on the same balance requirements.
+- Parts 1 and 2 run in $O(h k)$ time; Part 3's per-step argmin over $m$ models makes it $O(h k m)$, or
+  $O(h k \log m)$ with a per-task and per-human min-heap.
+
+</details>
 
 <details>
 <summary>验证代码（可运行）</summary>
@@ -246,6 +429,12 @@ for t, m, h, k in product(range(0, 5), range(0, 4), range(0, 4), range(0, 6)):
             continue
         assert len(result) == h * k
         verify_schedule(result, t, m, h, k, **kwargs)
+
+# Negative k and huge dimensions on invalid / empty cases must short-circuit in O(1) without allocating counters.
+for build in (build_basic_schedule, build_balanced_schedule, build_doubly_balanced_schedule):
+    assert build(3, 2, 2, -1) is None
+    assert build(10**6, 100, 0, 1) is None
+    assert build(10**6, 100, 10**6, 0) == []
 
 
 def brute_force_feasible(t, h, k):

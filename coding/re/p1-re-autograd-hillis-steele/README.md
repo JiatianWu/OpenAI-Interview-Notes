@@ -179,9 +179,10 @@ $W_i$ is used once, as the right factor of $P_i = P_{i-1} W_i$, hence
 
 $$\frac{\partial L}{\partial W_i} = P\_{i-1}^\top A_i \quad (i \ge 1), \qquad \frac{\partial L}{\partial W_0} = A_0 .$$
 
-One loop from $i = N - 1$ down to $0$ computes everything in $O(N D^3)$, the cost of the forward pass.
-Each $A_i$ is needed only to form $A_{i-1}$ and $\partial L / \partial W_i$, so a single $D \times D$ matrix
-`carry` is kept besides the output, which meets the memory limit.
+One loop from $i = N - 1$ down to $1$ (followed by `dW[0] = grad_P`) computes everything in $O(N D^3)$,
+the cost of the forward pass. Each $A_i$ is needed only to form $A_{i-1}$ and $\partial L / \partial W_i$,
+so a single $D \times D$ matrix `grad_P` (always holding $A_i$) is kept besides the output, which meets
+the memory limit.
 
 ```python
 def prefix_products_backward(W: torch.Tensor, P: torch.Tensor, G: torch.Tensor) -> torch.Tensor:
@@ -190,12 +191,13 @@ def prefix_products_backward(W: torch.Tensor, P: torch.Tensor, G: torch.Tensor) 
     # for Y = A @ B we have dA = dY @ B.T and dB = A.T @ dY
     # P[i] feeds the loss and P[i+1] = P[i] @ W[i+1], so A_i = G[i] + A_{i+1} @ W[i+1].T
     # W[i] is the right factor of P[i] = P[i-1] @ W[i], so dW[i] = P[i-1].T @ A_i, and dW[0] = A_0
+    N = W.shape[0]
     dW = torch.empty_like(W)  # (N, D, D)
-    carry = torch.zeros_like(W[0])  # (D, D), holds A_i
-    for i in reversed(range(W.shape[0])):
-        carry = carry + G[i]  # (D, D), warning: a sum, because P[i] feeds the loss AND P[i+1]
-        dW[i] = carry if i == 0 else P[i - 1].T @ carry  # (D, D), warning: i == 0 has no left factor
-        carry = carry @ W[i].T  # (D, D), the part of A_i that flows on to P[i-1]
+    grad_P = G[-1]  # (D, D), always holds A_i (total gradient arriving at P[i])
+    for i in range(N - 1, 0, -1):
+        dW[i] = P[i - 1].T @ grad_P  # (D, D)
+        grad_P = G[i - 1] + grad_P @ W[i].T  # (D, D), warning: a sum, because P[i-1] feeds the loss AND P[i]
+    dW[0] = grad_P  # (D, D), warning: i == 0 has no left factor; also handles N == 1 cleanly
     return dW
 ```
 
@@ -212,16 +214,17 @@ def scan_forward(W: torch.Tensor) -> tuple[torch.Tensor, list]:
     # after the round with stride s, entry i holds the product of the last min(i + 1, 2s) matrices ending at i
     X, tape, stride = W, [], 1  # (N, D, D)
     while stride < W.shape[0]:
-        Y = X.clone()  # (N, D, D), warning: read from X, write to Y; never update X in place
+        tape.append((stride, X))
         # warning: lower indices on the LEFT, matmul does not commute
         # (diagonal test matrices would hide a swapped order)
-        Y[stride:] = X[:-stride] @ X[stride:]  # (N - s, D, D) @ (N - s, D, D) => (N - s, D, D)
-        tape.append((stride, X))
-        X, stride = Y, 2 * stride
+        X = torch.cat([X[:stride], X[:-stride] @ X[stride:]], dim=0)  # (N, D, D), pure out-of-place
+        stride *= 2
     return X, tape
 ```
 
-The core of each round is the line `Y[stride:] = X[:-stride] @ X[stride:]`. It comes from writing the rule of the
+The core of each round is the batched product `X[:-stride] @ X[stride:]`, concatenated after the unchanged
+prefix `X[:stride]` with `torch.cat` (purely out-of-place, so even autograd could differentiate through
+`scan_forward`). It comes from writing the rule of the
 round as a loop and compressing the loop into one line. Written entry by entry, one round is the first loop
 below; the second loop is what PyTorch computes when `@` gets two stacks of matrices:
 
@@ -299,7 +302,7 @@ faster only when the products of a round really run in parallel.
   $`-\sum_k v_k \, \mathrm{sort}(x)_k / m^2`$. This costs $O(n \log n)$ for the sort; at ties $\pi$ is not unique and
   $f$ is not differentiable there (code in the checks).
 - Setting $D = 1$ turns Parts 3–4 into a 1D variant — prefix products of scalars $x_1, \dots, x_n$ with
-  $n \le 2 \times 10^5$, and $dx$ from an upstream gradient $g$ — and the same carry recurrence of Part 3
+  $n \le 2 \times 10^5$, and $dx$ from an upstream gradient $g$ — and the same `grad_P` recurrence of Part 3
   already computes it using only multiplication, so no division is needed and $dx$ stays correct even
   where some $x_i = 0$.
 
@@ -364,7 +367,7 @@ for N in (1, 2, 5, 8, 11):                                      # includes lengt
     assert len(tape) == (N - 1).bit_length()                    # ceil(log2 N) rounds
 assert torch.autograd.gradcheck(PrefixProducts.apply, (W,))
 
-# Follow-up: D = 1 is the 1D vector variant; the same carry recurrence needs no division and stays
+# Follow-up: D = 1 is the 1D vector variant; the same grad_P recurrence needs no division and stays
 # correct where x_i = 0.
 x_vec = torch.tensor([[[2.]], [[0.]], [[3.]], [[-1.]]], dtype=torch.float64, requires_grad=True)
 g_vec = torch.randn(4, 1, 1, dtype=torch.float64)

@@ -10,15 +10,20 @@
 
 ## 题目
 
-`FileSystem` 在内存里模拟一块磁盘：它按名字保存字节串，生命周期比建在它上面的任何存储对象都长。所以“新进程”就用在同一个 `fs` 上新建的实例来表示。每个 Part 都原样使用它，不做修改。在它之上，*键值存储*（key-value store）让调用者在内存里把字符串键关联到字符串值，并把它们持久化，这样新实例就能恢复出完全相同的映射。键和值可以是任意 `str`：长度不限，可以是空字符串，也可以包含任何字符。无论是 `:`、`,`、`=` 这类像分隔符的字符，还是换行符、空字符（null character），或是 emoji 这类基本多文种平面（Basic Multilingual Plane）之外的字符，都必须原样往返（round-trip）。不能使用 `json`、`pickle` 或其他任何现成的序列化模块；可以使用 `str.encode`、`bytes.decode`、`int.to_bytes` 和 `int.from_bytes`。
+`FileSystem` 在内存中模拟一块磁盘，按名称保存字节串，其生命周期长于建在它之上的任何存储对象；因此“重启后的新进程”就用在同一个 `fs` 上新建存储实例来表示。以下所有部分均原样使用 `FileSystem`，不得修改。
 
-`FileSystem` 的各个文件互相独立：写文件 `"b"` 绝不会影响文件 `"a"`。`write` 和 `delete` 是*原子*（atomic）的：进程崩溃时，这次调用要么已经完全生效，要么完全没有生效。各方法的行为如下：
+在 `FileSystem` 之上，*键值存储*（key-value store）允许调用方在内存中将字符串键映射到字符串值并将其持久化，使新实例能够恢复出完全相同的映射：
 
-- `write(name, data)` 创建文件 `name` 或覆盖它，写完后文件的内容正好是 `data`。如果设置了 `max_file_size`，而 `len(data)` 超过它，就抛出 `ValueError`，这时文件 `name` 和调用前完全一样（内容不变，或者仍然不存在）。
-- `append(name, data)` 把 `data` 追加到文件 `name` 的末尾，文件不存在时先创建。如果追加后文件会超过 `max_file_size`，就抛出 `ValueError`，什么也不改。`append` 不是原子的：进程在这次调用中途崩溃时，文件末尾可能是 `data` 的任意一段前缀，而且这段前缀里的字节可能已经损坏（例如被清零）。
-- `read(name)` 返回文件 `name` 当前的字节；文件不存在时返回 `None`。
-- `list()` 返回当前存在的所有文件的名字，顺序不定。
-- `delete(name)` 删除文件 `name`；文件不存在时什么也不做。
+- **任意字符串原样往返（round-trip）**：键和值均为任意 `str`，长度不限（可为空字符串），可包含任意字符——包括 `:`、`,`、`=` 等类分隔符字符、换行符、空字符（null character），以及 emoji 等基本多文种平面（Basic Multilingual Plane）之外的字符。
+- **序列化限制**：不得使用 `json`、`pickle` 或任何其他现成序列化模块；允许使用 `str.encode`、`bytes.decode`、`int.to_bytes` 和 `int.from_bytes`。
+
+`FileSystem` 中各个文件相互独立（写 `"b"` 绝不影响 `"a"`），其中 `write` 和 `delete` 是*原子*（atomic）的——进程崩溃时，调用要么完全生效、要么完全未生效；各方法行为如下：
+
+- `write(name, data)`：创建或覆盖文件 `name`，使其内容恰好为 `data`。若设置了 `max_file_size` 且 `len(data)` 超出上限，则抛出 `ValueError`，此时 `name` 保持调用前原样（内容不变或仍不存在）。
+- `append(name, data)`：将 `data` 追加到文件 `name` 末尾（不存在时先创建）；若追加后超出 `max_file_size`，则抛出 `ValueError` 且不做任何改动。注意 `append` **不是原子的**：若进程在调用中途崩溃，文件末尾可能残留 `data` 的任意前缀，且该前缀中的字节可能已损坏（例如被清零）。
+- `read(name)`：返回文件 `name` 当前的字节内容；若文件不存在则返回 `None`。
+- `list()`：以任意顺序返回当前存在的所有文件名。
+- `delete(name)`：若 `name` 存在则删除之；不存在则什么也不做。
 
 ```python
 class FileSystem:
@@ -61,18 +66,33 @@ class FileSystem:
         self._files.pop(name, None)
 ```
 
+<details>
+<summary>English Original</summary>
+
+`FileSystem` is an in-memory stand-in for a disk: a store of named byte blobs that outlives every
+store object built on it, so a new process is modelled by a new instance constructed on the same `fs`.
+Every part uses it as given, unmodified. On top of it, a *key-value store* lets a caller associate
+string keys with string values in memory and persist them, so that a new instance can recover exactly
+the same mapping. Keys and values are arbitrary `str`: any length, including the empty string, and any
+characters — delimiter-like characters such as `:`, `,`, `=`, newlines, the null character, and
+characters outside the Basic Multilingual Plane such as emoji must all round-trip unchanged. Neither
+`json` nor `pickle`, nor any other ready-made serialization module, may be used; `str.encode`,
+`bytes.decode`, `int.to_bytes` and `int.from_bytes` are allowed.
+
+</details>
+
 ### Part 1 —— 基本的可持久化存储
 
 实现 `KVStore`：
 
-- `put(key, value)` 在内存里把 `key` 的值设为 `value`，覆盖 `key` 原来的值。
-- `get(key)` 返回 `key` 当前的值；`key` 没有值时返回 `None`。
-- `save()` 把内存里的整个映射持久化到 `fs`。
-- `load()` 用 `fs` 上当前的内容替换内存里的存储；`fs` 上从来没有保存过数据时，`load()` 之后存储为空。
+- `put(key, value)`：在内存中将 `key` 的值设为 `value`，覆盖该键原有的值。
+- `get(key)`：返回 `key` 当前的值；若不存在则返回 `None`。
+- `save()`：将内存中的整个映射持久化到 `fs`。
+- `load()`：用 `fs` 上当前保存的内容替换内存中的存储；若 `fs` 上从未保存过数据，`load()` 后存储为空。
 
-某次 `save()` 之后，在同一个 `fs` 上新建一个 `KVStore` 并调用 `load()`，新实例用 `get` 读到的，必须和这次 `save()` 之前 `put` 进去的完全一样。后一次 `save()` 完全取代前一次：之后 `load()` 只还原后一次保存的映射。
+某次 `save()` 之后，在同一个 `fs` 上新建 `KVStore` 并调用 `load()`，新实例通过 `get` 读到的结果必须与该次 `save()` 之前 `put` 的映射完全一致。后一次 `save()` 完全替代前一次：之后的 `load()` 只恢复最近一次保存的映射。
 
-32 位整数和它的 4 个字节之间的双向转换，可能会以两个现成 helper 函数的形式给出；这里由 `int.to_bytes` 和 `int.from_bytes` 承担这项工作。长度用 4 个字节存，任何短于 4 GiB 的字符串都够用。
+32 位整数与其 4 字节表示之间的双向转换可能会以一对现成辅助函数（helper）的形式提供；这里直接使用 `int.to_bytes` 和 `int.from_bytes` 完成。用 4 字节保存长度足以覆盖任何短于 4 GiB 的字符串。
 
 ```py
 class KVStore:
@@ -103,17 +123,36 @@ store.put("emoji", "🙂\n")
 store.save()
 ```
 
-之后，新建一个 `KVStore(fs)` 并调用 `load()`，它对 `"time:now"` 必须返回 `"12:00"`，对 `""` 返回 `"empty key"`，对 `"emoji"` 返回 `"🙂\n"`，对其他任何键都返回 `None`。
+之后，新建一个 `KVStore(fs)` 并调用 `load()`，对 `"time:now"` 必须返回 `"12:00"`，对 `""` 返回 `"empty key"`，对 `"emoji"` 返回 `"🙂\n"`，对其他任何键均返回 `None`。
+
+<details>
+<summary>English Original</summary>
+
+Implement `KVStore`. `save()` persists the entire in-memory mapping to `fs`; a fresh `KVStore`
+constructed on the same `fs` must, after `load()`, have `get` return exactly what was `put` before
+that `save()`. `get` returns `None` for a key that has no value, and `load()` leaves the store empty
+if nothing was ever saved to `fs`. A later `save()` fully replaces an earlier one: after it, `load()`
+reproduces only the mapping that the later call saved.
+
+Conversion between a 32-bit integer and its four bytes, in both directions, may be supplied as a pair of
+ready-made helpers; `int.to_bytes` and `int.from_bytes` do that job here, and a length stored in 4 bytes is
+enough for any string shorter than 4 GiB.
+
+For example, after putting `"time:now" -> "12:00"`, `"" -> "empty key"`, `"emoji" -> "🙂\n"` and calling
+`save()` (shown above), a new `KVStore(fs)` on which `load()` is called must return `"12:00"` for `"time:now"`,
+`"empty key"` for `""`, `"🙂\n"` for `"emoji"`, and `None` for any other key.
+
+</details>
 
 ### Part 2 —— 有大小上限的文件与被中断的保存
 
-现在 `fs` 是 `FileSystem(max_file_size=...)`，只要 `data` 比上限长，`fs.write` 就抛出异常；常见的上限是 1 KiB，也就是 `max_file_size=1024`。`ChunkedKVStore` 的接口和保证都与 `KVStore` 相同；它的 `save()` 写入任何一个文件的数据都不超过 `fs.max_file_size` 字节。此外还要满足下面几条：
+现在 `fs` 是带有文件大小上限的 `FileSystem(max_file_size=...)`，只要 `data` 超出上限，`fs.write` 就会抛出异常（典型上限为 1 KiB，即 `max_file_size=1024`）。`ChunkedKVStore` 具有与 `KVStore` 相同的接口和语义，并额外要求 `save()` 写入任意单个文件的数据都不超过 `fs.max_file_size` 字节，具体规则如下：
 
-- 保存的数据切成若干*分片*（chunk），每个分片存成一个文件，大小不超过上限。另有一个单独的*元数据文件*（metadata file），告诉 `load()` 要读哪些分片文件、按什么顺序读。`load()` 先读元数据文件，再读各个分片，并且在解析*之前*就把它们的内容拼起来：一条记录可能从一个分片开始、到下一个分片才结束，所以分片边界可能落在长度字段、键或值的中间。
-- 即使单个键或值本身就比 `max_file_size` 长，也必须能原样往返。
-- `save()` 返回时，`fs.list()` 里只能有 `load()` 还原刚保存的数据所需要的文件：之前的保存留下的文件，不管那次保存是完成了还是中断了，都不能剩下。
-- `save()` 可能被中断：进程可能在 `save()` 对 `fs` 的任何一次调用之前或之后崩溃，但不会在一次调用的中途崩溃，因为 `write` 和 `delete` 是原子的。之后在同一个 `fs` 上新建实例并调用 `load()`，必须完整地还原出两者之一：要么是被中断的这次 `save()` 的映射，要么是这次 `save()` 开始之前 `load()` 本来会还原出的内容（从来没有保存过就是空存储）。结果不能是两次保存的混合，也不能报错。
-- 只要 `max_file_size` 不小于 64 字节，都必须支持。上限更小时，`save()` 则可以抛出 `ValueError`，这算作一次被中断的保存。
+- **分片与元数据文件**：持久化数据拆分为若干*分片*（chunk），每个分片保存为大小不超过上限的独立文件；另有一个*元数据文件*（metadata file）记录 `load()` 需要读取的分片文件及其顺序。`load()` 先读取元数据文件，再按序读取各分片，并在解析*之前*拼接其字节内容——一条记录可能跨分片存储，分片边界可能落在长度字段、键或值的任意中间位置。
+- **超大键值**：即使单个键或值本身超过 `max_file_size`，也必须能原样往返。
+- **无残留文件**：`save()` 正常返回时，`fs.list()` 中只能保留还原刚保存数据所必需的文件——先前保存（无论成功还是被中断）遗留的文件都必须清除。
+- **崩溃原子性**：`save()` 可能在任意两次 `fs` 调用之间被中断（由于 `write` 和 `delete` 是原子的，不会在单次调用中途崩溃）。在同一个 `fs` 上新建实例并调用 `load()`，必须完整恢复两者之一：要么是被中断这次 `save()` 的完整映射，要么是这次 `save()` 开始前 `load()` 本应恢复的内容（若从未保存过则为空存储）——绝不能是两次保存的混合，也绝不能报错。
+- **最小上限支持**：必须支持所有不小于 64 字节的 `max_file_size`。若上限更小，`save()` 可以抛出 `ValueError`，这视为一次被中断的保存。
 
 ```py
 class ChunkedKVStore:
@@ -134,28 +173,77 @@ class ChunkedKVStore:
         """Replaces the in-memory store with what fs currently holds."""
 ```
 
-例如，`max_file_size=1024`、键值对多到整个存储有几千字节时，`save()` 必须写出不止一个分片文件，每个都不超过 1024 字节。在新的 `ChunkedKVStore(fs)` 上调用 `load()` 之后，每个键值对都仍然必须原样返回，即使分片边界正好落在某个长度字段里或某个值的中间。
+例如，当 `max_file_size=1024` 且键值对总大小达到数千字节时，`save()` 必须写出多个分片文件，每个均不超过 1024 字节；在新的 `ChunkedKVStore(fs)` 上调用 `load()` 后，每个键值对都必须原样恢复，即使分片边界恰好落在某个长度字段或某个值的中间。
+
+<details>
+<summary>English Original</summary>
+
+Now `fs` is a `FileSystem(max_file_size=...)`, and `fs.write` raises whenever `data` is longer than
+the cap; a typical cap is 1 KiB, `max_file_size=1024`. `ChunkedKVStore` has the same interface and the same
+guarantees as `KVStore`, plus:
+
+- The saved data is split into *chunks*, each stored as a file no longer than the cap, and a separate
+  *metadata file* tells `load()` which chunk files to read and in what order. `load()` reads the metadata file
+  first, then the chunks, and joins their contents *before* parsing: a record may start in one chunk and end in
+  the next, so a chunk boundary can fall inside a length field, a key or a value.
+- A single key or value that is itself longer than `max_file_size` must still round-trip.
+- When `save()` returns, `fs.list()` contains no file that `load()` does not need for the data just
+  saved — nothing left over from earlier saves, whether they completed or were interrupted.
+- `save()` may be interrupted: the process can die before or after any call it makes on `fs` (never in
+  the middle of one, since `write` and `delete` are atomic). A `load()` on a new instance over the same
+  `fs` must then reproduce, completely, either the mapping of the interrupted `save()` or whatever
+  `load()` would have reproduced just before that `save()` began (an empty store if nothing was ever
+  saved) — never a mixture of two saves, and never an error.
+- Every `max_file_size` of at least 64 bytes must be supported. With a smaller cap `save()` may raise
+  `ValueError` instead, which counts as an interrupted save.
+
+For example, with `max_file_size=1024` and enough key-value pairs that the store takes several kilobytes,
+`save()` must produce more than one chunk file, none longer than 1024 bytes, and `load()` on a fresh
+`ChunkedKVStore(fs)` must still return every pair unchanged, even when a chunk boundary falls inside a length
+field or in the middle of a value.
+
+</details>
 
 ### Part 3 —— 线程安全（口头讨论，不写代码）
 
-多个线程共享同一个 `ChunkedKVStore` 实例，在任意时刻、以任意顺序调用 `put`、`get`、`save` 和 `load`。这一部分不写代码，口头回答，共有四个问题。
+多个线程共享同一个 `ChunkedKVStore` 实例，在任意时刻、以任意顺序调用 `put`、`get`、`save` 和 `load`。本部分不写代码，口头回答以下四个问题：
 
-1. 按 Part 1 和 Part 2 的代码，这些调用以哪些方式交错执行时会出错？每一种分别会对内存里的映射、`fs` 上的文件或调用方造成什么后果？
-2. 有 `put` 调用同时在运行时，`save()` 应该对它写出的数据做出什么保证？
-3. 比较三种设计：给每个方法加同一把锁；*读写锁*（readers-writer lock，同一时刻允许任意多个读者，或者只允许一个写者）；先在锁内取一份*快照*（snapshot，也就是映射的一份拷贝），再在锁外把快照写出去。每种设计下，哪些调用可以同时运行，哪些要等待？
-4. `save()` 要获取哪些锁，按什么顺序获取，每把锁各保护什么？
+1. 基于 Part 1 和 Part 2 的代码，这些调用以哪些方式交错执行时会出错？每一种交错分别会对内存映射、`fs` 上的文件或调用方造成什么后果？
+2. 当有 `put` 调用并发执行时，`save()` 应对其持久化的数据提供怎样的语义保证？
+3. 比较三种并发控制设计：给每个方法加同一把锁；*读写锁*（readers-writer lock，同一时刻允许任意多个读者，或仅允许一个写者）；先在锁内取一份*快照*（snapshot，即映射拷贝），再在锁外把快照写入磁盘。在每种设计下，哪些调用可以并发执行，哪些需要等待？
+4. `save()` 需要获取哪些锁、按什么顺序获取，每把锁各保护什么不变量？
 
-可以用这个场景来推演：线程 A 正在执行 `save()`，映射转成字节才转到一半；这时线程 B 用一个新键调用 `put`，线程 C 也调用了 `save()`。
+可围绕下述场景进行推演：线程 A 正在执行 `save()`，将映射序列化到一半时，线程 B 用新键调用了 `put`，同时线程 C 也调用了 `save()`。
+
+<details>
+<summary>English Original</summary>
+
+Several threads share one `ChunkedKVStore` instance and call `put`, `get`, `save` and `load` at any moment, in
+any order. This part has no code: it is answered aloud, and it asks four things.
+
+1. Which interleavings of these calls go wrong with the code of Parts 1 and 2, and what does each do to the
+   in-memory map, to the files on `fs`, or to the caller?
+2. What should `save()` promise about the data it writes while `put` calls are running?
+3. Compare three designs: one lock around every method; a *readers-writer lock* (any number of readers at once,
+   or one writer alone); and taking a *snapshot* (a copy of the map) under a lock, then writing the snapshot out
+   without holding it. For each, which calls can run at the same time and which wait?
+4. Which locks does `save()` take, in what order, and what does each protect?
+
+Scenario to reason about: thread A is inside `save()`, halfway through turning the map into bytes, when thread B
+calls `put` with a new key and thread C calls `save()`.
+
+</details>
 
 ### Part 4 —— 只追加日志与崩溃恢复
 
-`LogKVStore` 没有 `save()`：`put` 和 `delete` 一返回，就已经持久化了。两者都不能重写已经存下的内容：每次调用只用一次 `fs.append` 把自己记下来，追加的数据大小只取决于这次调用自己的键和值。因此 `put`、`delete`、`get` 各自的耗时都必须与日志里已有多少条记录无关。新实例通过调用 `load()` 恢复：`load()` 根据 `fs` 上当前的内容重建内存里的存储，重放 $N$ 条记录的日志必须只用 $O(N)$ 时间，而不是 $O(N^2)$。这里的 `fs` 是普通的 `FileSystem()`，没有大小上限。
+`LogKVStore` 没有 `save()`：`put` 和 `delete` 一旦返回即已完成持久化，且二者都不得重写既有存储内容——每次操作只能通过单次 `fs.append` 追加记录，追加字节数只取决于本次调用的键和值。因此 `put`、`delete`、`get` 的时间复杂度都必须与日志中已有记录数无关。
 
-`get` 的约定与 `KVStore.get` 相同。`delete(key)` 删除 `key`：从此 `get(key)` 返回 `None`，在新实例上调用 `load()` 之后也一样，直到再次 `put` 这个 `key`。
+本部分使用普通的 `FileSystem()`（无文件大小上限）。各行为要求如下：
 
-进程可能在任何时刻崩溃，包括 `fs.append` 执行到一半的时候。这时文件末尾会留下正在追加的数据的一个片段，它可能不完整，也可能已经损坏。在这个片段之前已经完整持久化的每一次 `put` 和 `delete`，`load()` 都必须还原出它们的效果；`load()` 不能抛出异常，也不能采用片段里的任何数据。这样恢复之后再执行的操作，也要和其他操作一样，在下一次 `load()` 之后依然保留。
-
-`compact()` 让存下的数据不再随着键的覆盖和删除历史而增长：调用之后，`fs` 上所有文件的总大小只取决于存储里当前的键和值；无论在这个实例上还是在新实例上调用 `load()`，重建出的存储都仍然和当前的完全一样。`compact()` 被中断时不能丢失任何数据。
+- **线性恢复**：新实例调用 `load()` 根据 `fs` 上当前内容重建内存存储，重放 $N$ 条记录的日志必须在 $O(N)$ 时间内完成，不能退化为 $O(N^2)$。
+- **查询与删除**：`get` 的约定与 `KVStore.get` 相同；`delete(key)` 删除 `key`，此后无论在当前实例还是新实例 `load()` 之后，`get(key)` 均返回 `None`，直到再次 `put` 该键。
+- **崩溃与残缺尾部恢复**：进程可能在任意时刻崩溃，包括在 `fs.append` 执行中途，从而在日志文件末尾留下不完整或损坏的尾部片段。`load()` 必须完整恢复该片段之前所有已持久化 `put` 和 `delete` 的效果，不得抛出异常，也不得采纳残缺片段中的任何数据；恢复后继续执行的新操作，也必须在后续 `load()` 中正常保留。
+- **日志压缩（compaction）**：`compact()` 用于消除因重复覆盖和删除历史导致的存储膨胀——调用后，`fs` 上全部文件的总大小只取决于当前存活的键值对，且在当前实例或新实例上调用 `load()` 仍能重建出完全相同的存储；`compact()` 被中断时不得丢失任何数据。
 
 ```py
 class LogKVStore:
@@ -179,16 +267,54 @@ class LogKVStore:
         or deleted keys; a subsequent load() reconstructs the same in-memory store."""
 ```
 
+<details>
+<summary>English Original</summary>
+
+`LogKVStore` has no `save()`: `put` and `delete` are durable as soon as they return. Neither may
+rewrite what is already stored — each persists itself with a single `fs.append` whose size depends
+only on its own key and value, so `put`, `delete`, and `get` must each take time independent of how
+many records the log already holds. A new instance recovers by calling `load()`, which must replay a
+log of $N$ records in $O(N)$ time, not $O(N^2)$. Here `fs` is a plain `FileSystem()`, with no size cap.
+
+`delete(key)` removes `key`: from then on `get(key)` returns `None`, also on a new instance after
+`load()`, until `key` is `put` again.
+
+The process may die at any moment, including in the middle of an `fs.append`, which leaves the file
+ending in an incomplete or damaged fragment of what was being appended. `load()` must restore the
+effect of every `put` and `delete` persisted completely before that fragment; it must not raise, and
+must take nothing from the fragment. Operations performed after such a recovery must survive the next
+`load()` like any others.
+
+`compact()` stops the stored data from growing with the history of overwritten and deleted keys:
+after it, the total size of the files on `fs` depends only on the keys and values currently in the
+store, and a `load()`, on this instance or a new one, still reconstructs exactly that store. An
+interrupted `compact()` must lose nothing.
+
+</details>
+
 ## 参考解答
 
 <details>
 <summary>展开参考解答</summary>
 
-动手前值得和面试官确认两件事：一是 `fs` 的哪些调用是原子的，因为这决定了崩溃之后可能留下什么；二是 `get` 查不存在的键时返回 `None`，而不是抛出异常。
+动手前值得与面试官确认两件事：
+
+- `fs` 的哪些调用是原子的（这直接决定崩溃后会留下何种磁盘状态）；
+- `get` 查询不存在的键时返回 `None`，而不是抛出异常。
+
+<details>
+<summary>English Original</summary>
+
+Worth confirming first: which `fs` calls are atomic, since that decides what a crash can leave
+behind, and that `get` on a missing key returns `None` rather than raising.
+
+</details>
 
 ### Part 1
 
-像 `key + ":" + value + "\n"` 这样靠分隔符拼接的格式，只要键或值里含有分隔符，就会产生歧义。转义在原理上可以解决，但前提是转义字符本身在每一处出现时也都要转义，这很容易在细节上写错。*长度前缀*（length-prefixed）编码彻底避开了这个问题：每个字符串前面先写上它占多少字节，读取时从不需要在数据里找分隔符，也没有哪种字节序列是禁止出现的。代码在每个字符串前面放一个固定 8 字节、大端序的长度；如果用 4 字节（也就是 32 位转换 helper 的宽度），短于 4 GiB 的字符串也够用。
+像 `key + ":" + value + "\n"` 这样依赖分隔符的格式，只要键或值中出现分隔符就会产生歧义；虽然理论上可以通过转义解决，但前提是转义字符本身在每处出现时也必须转义，极易在细节上出错。
+
+*长度前缀*（length-prefixed）编码彻底消除了这一问题：每个字符串前先写入其占用的字节数，读取时无需扫描分隔符，也不禁止任何字节序列。下面的代码在每个字符串前写入固定的 8 字节大端序（big-endian）长度；若使用 4 字节（即 32 位转换辅助函数的宽度），也足以支持任意短于 4 GiB 的字符串。
 
 ```python
 INT_SIZE = 8  # every integer we store (string length, record length, manifest field) is 8 bytes, big-endian
@@ -249,15 +375,30 @@ class KVStore:
         self._data = _deserialize_store(blob)
 ```
 
+<details>
+<summary>English Original</summary>
+
+A delimiter-based format such as `key + ":" + value + "\n"` is ambiguous the moment a key or value
+contains the delimiter. Escaping fixes that in principle, but only if the escape character is itself
+escaped everywhere it occurs, which is easy to get subtly wrong. A *length-prefixed* encoding removes
+the problem: every string is preceded by the number of bytes it occupies, so reading never searches the
+data for a separator and no byte sequence is forbidden. The code puts a fixed 8-byte big-endian length
+in front of every string; 4 bytes, the width of a 32-bit conversion helper, would do for strings shorter than 4 GiB.
+
+</details>
+
 ### Part 2
 
-Part 1 序列化出的字节串和文件毫无关系；要遵守上限，最简单的办法就是保持这一点：先序列化，再按固定偏移把字节串切开。比 `max_file_size` 还长的键或值不需要特殊处理，因为切的时候根本不看记录边界。代价是一条记录可能横跨两个分片，所以 `load()` 先把所有分片拼起来，再把整个字节串交给 Part 1 的 `_deserialize_store`；如果逐个分片解析，就会碰到只有一半的长度字段或字符。`save` 和 `load` 只是 `_write_snapshot` 和 `_read_snapshot` 的薄封装，后两者负责把普通 dict 写入文件，或者从文件读回来。
+**定长切分与整体反序列化。** Part 1 序列化出的字节串完全不感知文件边界，遵守大小上限最简洁的做法正是维持这种解耦：先序列化为完整字节串，再按固定偏移切片。超过 `max_file_size` 的键或值无需特殊处理，因为切片根本不关心记录边界。相应地，一条记录可能横跨多个分片，因此 `load()` 必须先将所有分片拼回完整字节串，再交给 Part 1 的 `_deserialize_store` 解析（逐分片解析会遇到被截断的长度头或多字节 UTF-8 字符）。`save` 和 `load` 只是 `_write_snapshot` 与 `_read_snapshot` 的薄封装，后者负责在普通字典与文件集之间转换。
 
-需要小心的是被中断的 `save()`。如果每次保存都原地覆盖 `chunk_0`、`chunk_1`……，写到一半崩溃就会留下新旧混在一起的分片，`load()` 会拼出一个从来没有存在过的存储。所以每个分片的文件名里都带上它属于第几*代*（generation），再用一个很小的*清单*（manifest，也就是元数据文件）记录当前是第几代、这一代有几个分片。`save()` 从清单读出当前是第 $g$ 代，把所有分片写到第 $g + 1$ 代名下，然后写清单，最后才删除旧文件。`save()` 对 `fs` 的每次调用都是原子的，所以崩溃只会落在两次调用之间，只有两种情况。崩溃发生在写清单之前：清单仍然指向第 $g$ 代，而这次保存没有动过这一代的文件，所以 `load()` 得到上一次保存的内容。崩溃发生在写清单之后：新清单列出的分片都已经就位，所以不管删除进行到哪一步，`load()` 都得到这次新保存的内容。写清单的那一次调用就是提交点。
+**用代号（generation）与清单（manifest）保证崩溃原子性。** 若每次保存都原地覆盖 `chunk_0`、`chunk_1`……，写到一半崩溃就会导致新旧分片混杂，`load()` 将拼出从未存在过的状态。因此每个分片文件名都带上所属*代号*（generation），并由一个很小的*清单*（manifest，即元数据文件）记录当前生效的代号及其分片数。`save()` 的执行顺序为：读取当前代号 $g$ → 将全部新分片写入代号 $g + 1$ → 写入清单 → 删除旧文件。由于每次 `fs` 调用都是原子的，崩溃只可能落在两次调用之间，对应两种安全情形：
 
-被中断的保存会留下一些分片文件，任何清单都没有列出它们，而下一次保存仍然会写到第 $g + 1$ 代。这不会误导 `load()`，因为一次保存在提交之前，会把它的清单将要列出的每个分片都重新写一遍。但下标更大的残留文件会永远留下来；如果崩溃发生在删除阶段，没删完的第 $g$ 代分片也一样。所以清理时要删除新一代之外的所有分片文件，而不只是第 $g$ 代的。
+- **写清单之前崩溃**：清单仍指向第 $g$ 代，而本次保存从未改动第 $g$ 代的任何文件，因此 `load()` 完整恢复上一次保存的内容。
+- **写清单之后崩溃**：新清单引用的全部第 $g + 1$ 代分片均已落盘，无论后续清理进行到哪一步，`load()` 都完整恢复本次保存的内容。写清单这一步就是*提交点*（commit point）。
 
-清单里还存了序列化字节串的长度和 CRC-32。任何崩溃都不会让它们和分片对不上；它们防的是别的东西删掉或改动了某个分片。遇到这种情况，`load()` 抛出 `CorruptStoreError`，而不是悄悄返回一个错误的存储。清单是四个 8 字节整数，共 32 字节：`max_file_size` 小于 32 时，写清单会抛出 `ValueError`，`save()` 不处理，让它直接抛出去。这发生在提交点之前，所以 `load()` 得到的仍然是上一次保存的内容。
+**彻底清理残留分片。** 被中断的保存会遗留未被清单引用的分片，且下一次保存会继续复用代号 $g + 1$。这不会误导 `load()`（新保存提交前会覆写它自己清单所需的所有分片），但如果上次残留的分片下标更大，或者崩溃发生在删除阶段导致部分第 $g$ 代分片残留，它们就会永远占用空间。因此清理阶段应删除除当前新一代分片以外的所有 `chunk_*` 文件，而不仅仅是第 $g$ 代。
+
+**完整性校验与最小上限。** 清单还记录了序列化字节串的总长度与 CRC-32 校验和。正常崩溃不会导致校验失配，它用于防范外部因素删除或篡改某个分片——一旦失配，`load()` 抛出 `CorruptStoreError` 而非静默返回错误数据。清单由 4 个 8 字节整数构成，共 32 字节；当 `max_file_size < 32` 时写清单会抛出 `ValueError`，`save()` 直接向上传播，且因为失败发生在提交点之前，`load()` 仍会恢复上一次保存的内容。
 
 ```python
 import zlib
@@ -325,29 +466,68 @@ class ChunkedKVStore(KVStore):
         return _deserialize_store(blob)
 ```
 
+<details>
+<summary>English Original</summary>
+
+The serialized bytes of Part 1 know nothing about files, and the simplest way to respect the cap is to
+keep it that way: serialize first, then slice the byte string at fixed offsets. A key or value longer
+than `max_file_size` needs no special case, because the slicing never looks at record boundaries. The price is
+that a record can straddle two chunks, so `load()` joins all the chunks first and only then hands the whole byte
+string to the `_deserialize_store` of Part 1; parsing chunk by chunk would meet half a length field or half a
+character. `save` and `load` are thin wrappers around `_write_snapshot` and `_read_snapshot`, which move a plain
+dict to and from the files.
+
+What needs care is the interrupted `save()`. If a save overwrote `chunk_0`, `chunk_1`, … in place,
+dying halfway would leave new chunks next to old ones, and `load()` would rebuild a store that never
+existed. So every chunk name carries a *generation* number, and a small *manifest* (the metadata file) records which
+generation is current, together with its chunk count. `save()` reads the current generation $g$ from
+the manifest, writes all its chunks under $g + 1$, then writes the manifest, and only then deletes.
+Every call `save()` makes on `fs` is atomic, so a crash falls between two calls, and there are two cases.
+Before the manifest write, the manifest still names generation $g$, whose files this save has not touched:
+`load()` returns the previous save. After it, every chunk the new manifest names is already in place:
+`load()` returns the new save, however far the deletions got. The manifest write is the commit point.
+
+An interrupted save leaves chunk files that no manifest names, and the next save uses the same number
+$g + 1$ again. That cannot mislead `load()`, because a save rewrites every chunk its manifest will name
+before it commits; but leftovers with higher indices would stay forever, and so would chunks of
+generation $g$ if the crash came during the deletions. The cleanup therefore deletes every chunk file
+outside the new generation, not only those of generation $g$.
+
+The manifest also stores the length and the CRC-32 of the serialized bytes. No crash can make them
+disagree with the chunks; they guard against a chunk that something else deleted or altered, for which
+`load()` raises `CorruptStoreError` instead of returning a silently wrong store. The manifest is four
+8-byte integers, 32 bytes: with a `max_file_size` below 32 its write raises `ValueError`, which `save()`
+lets propagate. That happens before the commit point, so `load()` still returns the previous save.
+
+</details>
+
 ### Part 3
 
-这一部分口头回答，不写代码；本节最后的代码只是展示锁加在哪里。回答是一段论证：先讲有哪些竞态，再讲 `save()` 应该保证什么，最后讲用哪些锁来做到。
+本部分为口头讨论，无需写代码；文末代码仅用于标明锁的放置位置。回答应按“竞态分析 → `save()` 的一致性保证 → 锁设计对比与实现”的逻辑展开。
 
-**竞态。** `put` 和 `get` 访问映射，`save` 读映射、写 `fs`，`load` 读 `fs`、替换映射。
+**竞态（race condition）。** `put` 与 `get` 访问内存映射，`save` 读映射并写 `fs`，`load` 读 `fs` 并替换映射：
 
-- `save` 对 `put`。`_serialize_store` 遍历映射时，另一个线程往里插入。CPython 会抛出 `RuntimeError: dictionary changed size during iteration`；在别的运行时里，遍历会错乱，甚至崩溃。即使什么异常都没抛，写出的字节也不是映射在任何一个时刻的样子。
-- `save` 对 `save`。两者都从清单读到第 $g$ 代，都把分片写到第 $g + 1$ 代名下，于是互相覆盖对方的分片。最后落盘的那份清单描述的是它自己那次保存，对应的分片却是两次保存混在一起的，所以下一次 `load()` 会抛出 `CorruptStoreError`。
-- `load` 对 `save`。`load` 刚从清单里选定某一代，`save` 的清理就把这一代删掉了，`load` 接着去读的分片已经不存在。共用同一个 `fs` 的两个实例或两个进程之间，也存在同样的竞态。
-- `get` 或 `put` 对 `load`。`load` 先建好一个新 dict，再用一次赋值替换 `self._data`，所以读者看到的要么是旧映射，要么是新映射，绝不会是只填了一半的映射。如果某个 `put` 正好在替换之前写进了旧 dict，它就会丢失。这是合法的顺序：这个 `put` 发生在 `load` 之前。
-- `put` 对 `put` 或 `get`。在 CPython 里，因为有 GIL，单个 dict 操作是原子的。但这是实现细节，不是约定，所以只能当作脚注，不能成为不加锁的理由。
+- **`save` 对 `put`**：`_serialize_store` 遍历映射的同时另一线程向映射插入键。CPython 会抛出 `RuntimeError: dictionary changed size during iteration`；在其他运行时中可能读到撕裂数据甚至崩溃。即便不抛异常，写出的字节也不对应映射在任意单一时刻的状态。
+- **`save` 对 `save`**：两个线程同时从清单读到第 $g$ 代，并都向第 $g + 1$ 代写分片，导致分片互相覆盖。最后落盘的清单只描述自身那次保存，却覆盖在两次保存混杂的分片上，下一次 `load()` 将抛出 `CorruptStoreError`。
+- **`load` 对 `save`**：`load` 刚从清单选定某一代，`save` 的清理步骤就把该代分片删掉，导致 `load` 读到缺失分片。共享同一个 `fs` 的两个实例或两个进程之间同样存在这一竞态。
+- **`get` 或 `put` 对 `load`**：`load` 先构建完整的新字典再通过单次赋值替换 `self._data`，因此读者只会看到旧映射或新映射，绝不会看到填了一半的映射。若某个 `put` 恰好在指针切换前写入旧字典，该写入会被覆盖，这对应合法的线性化顺序（`put` 发生在 `load` 之前）。
+- **`put` 对 `put` 或 `get`**：在 CPython 中受 GIL 保护，单个字典操作碰巧是原子的；但这只是实现细节而非语言契约，只能作为补充说明，不能成为省略锁的理由。
 
-**保证。** `save()` 写出的是映射在某一个时刻的样子，这个时刻在 `save()` 调用之后、返回之前。在 `save()` 调用之前就已经返回的 `put` 一定在文件里；与这次 `save()` 在时间上重叠的 `put` 可能在，也可能不在；从来没有存在过的状态绝不会写进文件。
+**一致性保证。** 一次 `save()` 写出的内容必须是映射在其调用开始与返回之间某一瞬间的完整状态：在 `save()` 调用前已返回的 `put` 必须包含在内，与 `save()` 并发重叠的 `put` 可包含也可不包含，但绝不能写出从未存在过的拼凑状态。
 
-| 设计 | 可以同时运行 | 要等待 |
+| 设计 | 可以同时运行 | 需要等待 |
 | --- | --- | --- |
-| 每个方法加同一把锁 | 没有 | 所有调用，要等一次 `save` 的全部磁盘操作做完 |
-| 读写锁 | `get` 与 `get`；`get` 与 `save`（`save` 只读映射） | 整个 `save` 期间的 `put` 和 `load`；这把锁还要避免写者饿死 |
-| 先快照，再写 | `get` 和 `put` 都能与 `save` 的文件操作同时运行 | 只有拷贝本身，以内存速度进行，耗时 $O(n)$ |
+| 每个方法加同一把锁 | 无 | 所有调用都需等待 `save` 完成全部磁盘操作 |
+| 读写锁 | `get` 与 `get`；`get` 与 `save`（`save` 只读映射） | 整个 `save` 期间的 `put` 与 `load`；此外还需防止写者饥饿（starving writers） |
+| 先快照，再写 | `get` 与 `put` 均可与 `save` 的文件写入并发执行 | 仅拷贝本身，以内存速度完成，耗时 $O(n)$ |
 
-单把锁是正确的，也是应该最先讲的。读写锁收益不大：`get` 只是一次 dict 查找，时间都花在 `save` 的文件写入上，而 `save` 作为读者，在这些写入的整个过程中仍然让每个 `put` 等着。先快照再写消除了这段等待。值是不可变的 `str`，所以在锁内做的浅拷贝就是一份真正的快照；序列化和所有 `fs` 调用都在释放锁之后进行，这期间到达的 `put` 归下一次 `save`。
+单锁方案是正确的，也应当作为基准方案最先提出。读写锁在此场景收益有限：`get` 只是一次字典查找，真正耗时的是 `save` 的文件写入，而 `save` 作为读者仍会在整个写盘期间阻塞所有 `put`。先快照再写彻底消除了磁盘 I/O 期间对写请求的阻塞：由于值是不可变的 `str`，在锁内做一次浅拷贝就是严格的一致性快照，序列化和所有 `fs` 调用都在释锁后执行，期间新到的 `put` 自然归入下一次 `save`。
 
-**锁。** 两把。`_lock` 保护映射，只在做内存操作时持有（包括拷贝），调用 `fs` 期间绝不持有它。`_save_lock` 让 `save` 和 `load` 在读清单、写分片、写清单、清理的整个过程中彼此互斥：当前是第几代要从清单读出来，而且清理不能删掉 `load` 正在读的文件。加锁顺序固定，先 `_save_lock`，后 `_lock`，所以没有线程会拿着 `_lock` 去等 `_save_lock`，也就不会死锁。
+**两把锁与加锁顺序。**
+
+- `_lock`：保护内存映射 `self._data`，仅在内存读写与浅拷贝期间持有，绝不跨任何 `fs` 调用持有。
+- `_save_lock`：使 `save` 与 `load` 在“读清单 → 写分片 → 写清单 → 清理”全过程中彼此互斥，既避免并发 `save` 抢占同一代号，也防止清理删掉 `load` 正在读取的分片。
+- **固定加锁顺序**：始终先获取 `_save_lock`，再获取 `_lock`，因此不存在线程持有 `_lock` 去等待 `_save_lock` 的情况，杜绝死锁。
 
 ```python
 import threading
@@ -380,13 +560,66 @@ class ThreadSafeKVStore(ChunkedKVStore):
                 self._data = data  # we build the whole dict first and swap it in with one assignment
 ```
 
+<details>
+<summary>English Original</summary>
+
+This part is spoken, not coded; the code above only shows where the locks go. The answer is an argument: the
+races, then what `save()` promises, then which locks deliver it.
+
+**The races.** `put` and `get` touch the map, `save` reads the map and writes `fs`, `load` reads `fs` and
+replaces the map.
+
+- `save` against `put`. `_serialize_store` walks the map while another thread inserts into it. CPython raises
+  `RuntimeError: dictionary changed size during iteration`; elsewhere the walk is torn or crashes. Even if nothing
+  raised, the bytes would not be the map as it was at any one instant.
+- `save` against `save`. Both read generation $g$ from the manifest and both write chunks named for $g + 1$, so
+  their chunks overwrite each other. The manifest that lands last describes its own save but sits over a mixture
+  of chunks, and the next `load()` raises `CorruptStoreError`.
+- `load` against `save`. The cleanup of a `save` deletes the generation that a `load` has just chosen from the
+  manifest, and the `load` then reads missing chunks. The same race exists between two instances, or two
+  processes, sharing one `fs`.
+- `get` or `put` against `load`. `load` builds a new dict and replaces `self._data` in one assignment, so a reader
+  sees the old map or the new one, never a half-filled one. A `put` that lands on the old dict just before the
+  swap is lost, which is a legal order: the `put` came before the `load`.
+- `put` against `put` or `get`. A single dict operation is atomic in CPython because of the GIL. That is an
+  implementation detail, not a contract, so it is a footnote and not a reason to skip the lock.
+
+**The promise.** A `save()` writes the map as it was at one instant between its call and its return. A `put`
+that returned before the call is in the file, one that overlaps may or may not be, and a state that never
+existed is never written.
+
+| Design | Runs at the same time | Waits |
+| --- | --- | --- |
+| One lock around every method | nothing | every call, for the whole disk work of a `save` |
+| Readers-writer lock | `get` with `get`, and with `save`, which only reads the map | `put` and `load` during a whole `save`; the lock must also avoid starving writers |
+| Snapshot, then write | `get` and `put` with the file work of a `save` | only the copy itself, $O(n)$ at memory speed |
+
+The single lock is correct, and the first thing to say. The readers-writer lock buys little: `get` is a dict
+lookup, the time goes into the file writes of `save`, and as a reader it still keeps every `put` waiting through
+all of them. Snapshot-then-write removes that wait. The values are immutable `str`, so a shallow copy made under
+the lock is a true snapshot, and the serialization and every `fs` call happen after the lock is released; the
+`put` calls that arrive meanwhile belong to the next `save`.
+
+**The locks.** Two. `_lock` guards the map, is held only for in-memory work (the copy included) and never across
+a call on `fs`. `_save_lock` makes `save` and `load` exclusive with each other for the whole sequence of reading
+the manifest, writing the chunks, writing the manifest and cleaning up: the generation number comes from the
+manifest, and the cleanup must not delete what a `load` is reading. The order is fixed, `_save_lock` first and
+`_lock` second, so no thread holds `_lock` while waiting for `_save_lock` and there is no deadlock.
+
+</details>
+
 ### Part 4
 
-每次 `put` 或 `delete` 向同一个日志文件追加一条*记录*（record），`load()` 按顺序重放这些记录。删除用一种单独的记录类型表示，叫*墓碑*（tombstone），而不是 put 一个空值，因为 `put(key, "")` 是合法的、含义不同的操作。
+每次 `put` 或 `delete` 向单个日志文件追加一条*记录*（record），`load()` 按顺序重放这些记录。删除必须用独立的记录类型——*墓碑*（tombstone）——表示，而不能写成写入空值，因为 `put(key, "")` 是合法且语义不同的操作。
 
-写到一半的追加会在日志末尾留下一段坏数据，记录的布局（长度、校验和、payload）必须能把它暴露出来。坏数据太短时，比较记录声明的长度和实际剩下的字节数就能发现；长度字段损坏成一个巨大的数时，同样过不了这项比较。坏数据够长但内容不对时，由 CRC-32 发现。校验和不只覆盖 payload，也覆盖长度字段：否则 12 个零字节（写坏的追加常常留下这种数据）会作为一条长度为 0 的记录通过两项检查（`crc32(b"") == 0`），而解析它的空 payload 时会抛出异常。重放在第一条坏记录处停止，因为它后面的内容都无法可靠地定位。随后 `load()` 把这段坏数据截掉；如果留着它，之后的记录会追加在它后面，任何一次 `load()` 都读不到这些记录。
+写到一半的追加会在日志末尾残留坏尾部，因此记录格式采用 `长度 + CRC-32 校验和 + payload` 的布局以可靠检测各类损坏：
 
-`compact()` 为每个还存在的键写一条 put 记录。墓碑不再需要了，因为新日志里已经没有要它们抵消的旧记录。`fs.write` 是原子的，所以 `compact()` 被中断时，旧日志原样保留。
+- **截断或损坏的长度字段**：当剩余字节数不足记录头，或声明的 `length` 超出剩余字节数（包括长度被破坏成极大值）时，直接判定为不完整记录。
+- **字节内容损坏**：长度足够但内容被篡改或清零时，由 CRC-32 校验和拦下。
+- **校验和必须同时覆盖长度字段与 payload**：否则 12 个全零字节（撕裂追加的常见产物）会被误判为长度 0 的合法记录（因为 `crc32(b"") == 0`），并在解析空 payload 时抛异常。
+- **停止重放并截断坏尾部**：重放遇到第一条坏记录即终止（其后已无法可靠定位记录边界），随后 `load()` 必须截掉坏尾部；否则后续新追加的记录会落在坏尾部之后，永远无法被下一次 `load()` 重放。
+
+`compact()` 为每个当前存活的键写出一条 `PUT` 记录；此时不再需要墓碑，因为新日志里已没有需要被抵消的旧记录。由于 `fs.write` 是原子的，`compact()` 被中断时旧日志会原样保留。
 
 ```python
 PUT, DELETE = 1, 0
@@ -457,14 +690,54 @@ class LogKVStore(KVStore):
         self.fs.write(self.LOG, b"".join(_encode_record(PUT, key, value) for key, value in self._data.items()))
 ```
 
+<details>
+<summary>English Original</summary>
+
+Each `put` or `delete` appends one *record* to a single log file, and `load()` replays the records in
+order. A deletion is a record type of its own (a *tombstone*), not a put of an empty value, because
+`put(key, "")` is a legal and different operation.
+
+A torn append leaves a bad tail, and the record layout — length, checksum, payload — has to expose it.
+A tail that is too short is caught by comparing the announced length with the bytes actually present; a
+length field damaged into a huge number fails the same comparison. A tail that is long enough but wrong
+is caught by the CRC-32. The checksum covers the length field as well as the payload: otherwise twelve
+zero bytes, a typical torn tail, would pass both checks as a record of length 0 (`crc32(b"") == 0`), and
+parsing its empty payload would raise. Replay stops at the first bad record, because nothing after it
+can be located reliably. `load()` then cuts the bad tail off; if it stayed, later records would be
+appended behind it and no `load()` would ever reach them.
+
+`compact()` writes one put record per live key; tombstones are no longer needed, since the new log holds
+no older record for them to cancel. `fs.write` is atomic, so an interrupted `compact()` leaves the old
+log in place.
+
+</details>
+
 ### 追问
 
-- 在真实的文件系统上，原地覆盖文件不是原子的。和这里的 `fs.write` 等价的做法是：先写一个临时文件，对它 `fsync`，再用 `rename` 把它换到旧文件名上；追加也只有在 `fsync` 之后才算持久化。
-- 长度改用变长整数（varint，每字节存 7 位），短字符串的长度开销就从 8 字节降到 1 字节，代价是解码要用循环，不能一次切片完成。
-- Bitcask 在内存里只保留从键到文件偏移量的索引，需要某个值时才去日志里读，所以值不必全部放进内存。
-- 跨进程时，这两把锁都帮不上忙。可以在 `save` 和 `load` 外面套一把操作系统的文件锁，或者让 `load` 发现缺分片时重新读一遍清单；Part 2 的提交点保证这样重试是安全的。
-- 改用写时复制（copy-on-write）的持久映射（persistent map），加锁期间的快照就从 $O(n)$ 变成 $O(1)$。
-- Part 4 的日志在多线程下使用时，需要用一把锁把“追加，再更新映射”整个包起来，这样日志里的顺序才和映射里的顺序一致。
+- **真实文件系统上的原子写入**：在真实文件系统上，原地覆盖并非原子操作；与本题 `fs.write` 等价的做法是先写入临时文件、调用 `fsync` 刷盘，再通过原子 `rename` 替换目标文件名；而追加操作同样只有在 `fsync` 之后才真正持久化。
+- **变长整数（varint）编码**：若用 varint（每字节存 7 位有效数据）编码长度，短字符串的长度开销可从 8 字节降至 1 字节，代价是解码时需要循环逐字节读取，无法一次切片完成。
+- **Bitcask 风格索引**：Bitcask 在内存中仅保存从键到日志文件偏移量的索引，读取值时按偏移去磁盘日志中查找，从而避免要求所有值都能装进内存。
+- **跨进程并发**：线程锁无法跨进程生效。跨进程场景需在 `save` 和 `load` 外层加操作系统级文件锁（file lock），或者允许 `load` 遇到缺失分片时重新读取清单重试（Part 2 的原子提交点保证重试安全）。
+- **写时复制（copy-on-write）持久化映射**：若底层使用持久化数据结构（persistent map），加锁期间取快照的开销可从 $O(n)$ 降至 $O(1)$。
+- **多线程下的日志存储**：Part 4 的日志在多线程环境下需用同一把锁包住“追加日志 + 更新内存映射”两步，确保日志中的顺序与内存映射的更新顺序严格一致。
+
+<details>
+<summary>English Original</summary>
+
+- On a real file system, overwriting a file in place is not atomic. The equivalent of this `fs.write`
+  is to write a temporary file, `fsync` it and `rename` it over the old name; an append is durable only
+  after `fsync`.
+- A varint length (7 bits per byte) shrinks the overhead of a short string from 8 bytes to 1, at the
+  cost of a decode loop instead of one slice.
+- Bitcask keeps only an index from key to file offset in memory and reads values from the log on demand,
+  so the values need not fit in RAM.
+- Across processes neither lock helps. Use an operating-system file lock around `save` and `load`, or let `load`
+  re-read the manifest when a chunk is missing; the commit point of Part 2 makes that retry safe.
+- A persistent (copy-on-write) map makes the snapshot $O(1)$ instead of $O(n)$ under the lock.
+- The log of Part 4 under threads needs one lock around "append, then update the map", so that the order in
+  the log and the order in the map agree.
+
+</details>
 
 <details>
 <summary>验证代码（可运行）</summary>

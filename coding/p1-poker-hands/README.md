@@ -174,7 +174,7 @@ showdown reuse that same tuple with no new comparison logic.
 
 ### Part 1
 
-```python
+```py
 RANKS = "23456789TJQKA"  # the index of a rank is its value
 TYPE_NAMES = ["High Card", "Pair", "Three of a Kind"]  # indexed by the priority inside a hand key
 
@@ -224,25 +224,59 @@ Calling `rank_players` on the Part 1 example reproduces `[0, 1]`.
 
 ### Part 2
 
-Flush slots between Three of a Kind and Pair, so the only priority that moves is Three of a Kind's,
-from 2 to 3; the flush's own tie-break is the 3-tuple of sorted ranks already used for High Card.
-Everything about the ranks is unchanged, so the new `_hand_key` calls the old one and patches its
-result rather than restating the rank rules. `hand_type`, `compare_hands` and `rank_players` look up
-`TYPE_NAMES` and `_hand_key` by name on every call, so the new rules reach all three untouched.
+Flush slots between Three of a Kind and Pair, so Three of a Kind moves from priority 2 to 3 and Flush
+takes priority 2 with the same 3-tuple of descending ranks used for High Card. We evolve `TYPE_NAMES` and
+`_hand_key` in place — checking Three of a Kind before Flush so a same-suited Three of a Kind is never
+called a Flush — while `hand_type`, `compare_hands`, and `rank_players` stay unchanged. Below is the
+complete, runnable Part 2 implementation.
 
 ```python
-_ranks_only_key = _hand_key  # Part 1's key, suits ignored
+RANKS = "23456789TJQKA"  # the index of a rank is its value
 TYPE_NAMES = ["High Card", "Pair", "Flush", "Three of a Kind"]  # flush slots in above pair
 
 
-def _hand_key(cards: list[str]) -> tuple[int, tuple[int, ...]]:  # supersedes Part 1's version
-    # we keep the rank rules of Part 1 and only patch the priority
-    priority, tie_break = _ranks_only_key(cards)
-    if priority == 2:  # warning: three of a kind is settled before the suits are looked at, so it is never a flush
-        return (3, tie_break)
+def _rank_value(card: str) -> int:
+    return RANKS.index(card[0])
+
+
+def _hand_key(cards: list[str]) -> tuple[int, tuple[int, ...]]:
+    # we map a hand to (type priority, tie-break), the tie-break has one shape per type
+    # so comparing two hands is comparing two tuples
+    ranks = sorted((_rank_value(card) for card in cards), reverse=True)
+    if ranks[0] == ranks[1] == ranks[2]:
+        # warning: three of a kind is settled before suits are checked, so it is never a flush
+        return (3, (ranks[0],))
     if len({card[1] for card in cards}) == 1:
-        return (2, tuple(sorted((_rank_value(card) for card in cards), reverse=True)))  # compared like High Card
-    return (priority, tie_break)
+        return (2, tuple(ranks))  # compared like High Card
+    # warning: after a descending sort the pair is always adjacent, at [0]/[1] or at [1]/[2], never split
+    if ranks[0] == ranks[1]:
+        return (1, (ranks[0], ranks[2]))
+    if ranks[1] == ranks[2]:
+        return (1, (ranks[1], ranks[0]))
+    return (0, tuple(ranks))
+
+
+def hand_type(cards: list[str]) -> str:
+    """cards has exactly 3 elements, each formatted <rank><suit>, e.g. "9H" or "TC". Returns one of
+    "Three of a Kind", "Flush", "Pair", "High Card"."""
+    return TYPE_NAMES[_hand_key(cards)[0]]
+
+
+def compare_hands(cards_a: list[str], cards_b: list[str]) -> int:
+    """Compares two 3-card hands under the rules above. Returns 1 if cards_a ranks strictly above
+    cards_b, -1 if strictly below, 0 if the two hands tie."""
+    key_a, key_b = _hand_key(cards_a), _hand_key(cards_b)
+    # warning: tuples compare lexicographically, so the priority always dominates the tie-break
+    return 0 if key_a == key_b else (1 if key_a > key_b else -1)
+
+
+def rank_players(hands: list[list[str]]) -> list[int]:
+    """hands[i] is player i's three cards. Returns, in increasing order, the 0-indexed players whose hand
+    does not rank below any other player's hand -- more than one index means those players tie for the
+    win."""
+    keys = [_hand_key(hand) for hand in hands]
+    best = max(keys)
+    return [i for i, key in enumerate(keys) if key == best]
 ```
 
 Calling `rank_players` on the Part 2 example now returns `[0]`.
@@ -371,7 +405,6 @@ from functools import cmp_to_key
 
 SUITS = "CDHS"
 FULL_DECK = [r + s for r in RANKS for s in SUITS]
-PART1_TYPES = ["High Card", "Pair", "Three of a Kind"]          # Part 1 order, weakest first
 PART2_TYPES = ["High Card", "Pair", "Flush", "Three of a Kind"]  # Part 2 order, weakest first
 
 
@@ -412,9 +445,7 @@ for combo in itertools.combinations(FULL_DECK, 3):
     label = naive_label(cards, PART2_TYPES)
     type_counts[label] += 1
     assert hand_type(cards) == label
-    p1_label = naive_label(cards, PART1_TYPES)                   # Part 1: the same hand without suits
-    assert PART1_TYPES[_ranks_only_key(cards)[0]] == p1_label
-    assert _ranks_only_key(cards)[1] == naive_tie_break(cards, p1_label)
+    assert _hand_key(cards) == (PART2_TYPES.index(label), naive_tie_break(cards, label))
     class_rep.setdefault((PART2_TYPES.index(label), naive_tie_break(cards, label)), cards)
 assert type_counts == Counter({"High Card": 17160, "Pair": 3744, "Flush": 1144, "Three of a Kind": 52})
 

@@ -207,7 +207,7 @@ most once, so testing for equality adds a cell to the frontier at most once, wit
 the grid. Immune cells are never healthy and never join the frontier, so Part 2 needs no change.
 
 ```python
-HEALTHY, INFECTED, IMMUNE, DEAD = 0, 1, 2, 3
+HEALTHY, INFECTED, IMMUNE = 0, 1, 2
 directions = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)]  # warning: diagonals too
 
 
@@ -227,86 +227,145 @@ def days_until_stable(grid: list[list[int]], T: int) -> int:
         next_frontier = []  # the cells infected on day + 1
         for r, c in frontier:
             for dr, dc in directions:
-                if 0 <= r+dr < rows and 0 <= c+dc < cols:
-                    n_infected_nb[r+dr][c+dc] += 1
+                nr, nc = r + dr, c + dc
+                if 0 <= nr < rows and 0 <= nc < cols:
+                    n_infected_nb[nr][nc] += 1
                     # warning: == T and not >= T, the count equals T only once, so the cell joins only once
-                    if n_infected_nb[r+dr][c+dc] == T and grid[r+dr][c+dc] == HEALTHY:
-                        next_frontier.append((r+dr, c+dc))
+                    if n_infected_nb[nr][nc] == T and grid[nr][nc] == HEALTHY:
+                        next_frontier.append((nr, nc))
         if not next_frontier:
             return day
         frontier = next_frontier  # warning: they count for their neighbours only in the next round
         day += 1
 ```
 
-### Parts 3–4: day-by-day simulation
+### Part 3: day-by-day simulation with recovery
 
-With recoveries and deaths, counts also go down and timers matter, so we simulate the days as stated.
-We keep the infection day $t_0$ of every infected cell and the start day $s$ of every running countdown.
-Each day we count the infected neighbours of all cells, decide from that day alone which cells are
-infected and which start a countdown on the next day, and apply the changes in the order new countdowns,
-deaths ($s + D$ is today), recoveries ($t_0 + D$ is today and no countdown), infections. This order is
-rules 2 and 3 of Part 4. An infected cell or a running countdown is a change still to come, and without
-them nothing can change again, so the loop stops exactly on the stable day.
+With recoveries, neighbour counts can now go down and each infected cell's timer matters, so we switch to
+a day-by-day simulation. Keep the infection day $t_0$ of every currently infected cell (`0` for cells
+already infected in the input). Each day, count every cell's infected neighbours, decide from today's
+state alone which healthy cells reach $T$ and will be infected tomorrow, then advance the day: cells
+infected $D$ days ago become immune, and the newly infected cells enter state `INFECTED`. Because
+recoveries happen after counting today's neighbours, an infected cell takes part in exactly $D$ steps
+before becoming immune. Every infected cell must still change state once more, and once none remain
+nothing can change again, so the loop stops on the exact stable day.
 
-A day costs $O(R \cdot C)$. New infections happen on consecutive days (the sparse variant below shows why), at most
-$R \cdot C$ such days, and the last recovery or death comes at most $D + 1$ days later, so the total is
-$O(R \cdot C \cdot (R \cdot C + D))$. For Part 3 with $T = 1$ there is a closed form: a cell infects all
-its healthy neighbours on the step right after its infection, whatever $D$ is, so the answer is that of
-Part 2 plus $D$ (0 if no cell is infected). With $T \ge 2$ an early recovery can stop the infection, as
-in the example.
+A day costs $O(R \cdot C)$. New infections happen on consecutive days (the sparse variant below shows
+why), at most $R \cdot C$ such days, and the last recovery comes $D$ days later, so the total is
+$O(R \cdot C \cdot (R \cdot C + D))$. For $T = 1$ there is a closed form: a cell infects all its healthy
+neighbours on the step right after its infection, whatever $D$ is, so the answer is that of Part 2 plus
+$D$ (0 if no cell is infected). With $T \ge 2$ an early recovery can stop the infection, as in the
+example.
 
 ```python
+def days_until_recovered(grid: list[list[int]], T: int, D: int) -> int:
+    """grid holds 0, 1 or 2; 1 <= T <= 8, D >= 1. Returns the stable day."""
+    if not grid or not grid[0]:
+        return 0
+    # with recoveries, infected neighbour counts can drop and each infected cell's timer matters,
+    # so we simulate day by day; the stable day is the first day with no infected cell left
+    rows, cols = len(grid), len(grid[0])
+    state = [row[:] for row in grid]  # we copy the grid
+    # warning: the cells infected in the input have infection day 0, so they recover on day D
+    infected_on = {(r, c): 0 for r in range(rows) for c in range(cols) if grid[r][c] == INFECTED}
+    day = 0
+    while infected_on:
+        # first we count the infected neighbours of every cell on this day
+        n_infected_nb = [[0] * cols for _ in range(rows)]
+        for r, c in infected_on:
+            for dr, dc in directions:
+                nr, nc = r + dr, c + dc
+                if 0 <= nr < rows and 0 <= nc < cols:
+                    n_infected_nb[nr][nc] += 1
+        # then we decide from this day alone, warning: before any recovery or infection changes state
+        to_infect = [
+            (r, c) for r in range(rows) for c in range(cols)
+            if state[r][c] == HEALTHY and n_infected_nb[r][c] >= T
+        ]
+        day += 1
+        # cells infected D days ago recover after taking part in today's step
+        recovering = [cell for cell, start in infected_on.items() if start + D == day]
+        for r, c in recovering:
+            state[r][c] = IMMUNE
+            del infected_on[(r, c)]
+        # then the newly infected cells enter state INFECTED
+        for r, c in to_infect:
+            state[r][c] = INFECTED
+            infected_on[(r, c)] = day
+    return day
+```
+
+### Part 4: adding death countdowns
+
+Part 4 introduces the `DEAD` state (`3`) and a death countdown. We extend Part 3's simulation with a
+second dictionary tracking the start day $s$ of every running countdown. Each day we still count
+infected neighbours once and decide from today's state alone both which healthy cells will be infected
+and which healthy or infected cells without a countdown reach $K$. After advancing the day, we apply the
+updates in the order new countdowns, deaths ($s + D$ is today), recoveries ($t_0 + D$ is today and no
+countdown), infections (only if the cell is still healthy). This order directly enforces rules 2 and 3:
+a countdown started today blocks a recovery due today, and a death due today overrides an infection due
+today. Either an infected cell or a running countdown guarantees a future state change, and without both
+nothing can change again, so the loop stops on the exact stable day.
+
+The per-day cost is still $O(R \cdot C)$, and the last death or recovery comes at most $D + 1$ days after
+the last infection, keeping total time $O(R \cdot C \cdot (R \cdot C + D))$. Passing `K=None` disables
+countdowns and recovers Part 3's behaviour.
+
+```python
+DEAD = 3
+
+
 def simulate(grid: list[list[int]], T: int, D: int, K: int | None = None) -> tuple[int, int]:
     """grid holds 0, 1 or 2; 1 <= T <= 8, D >= 1, and K >= 1, or None for no countdowns (Part 3).
     Returns (stable day, number of dead cells)."""
     if not grid or not grid[0]:
         return 0, 0
-    # we keep the infection day of every infected cell and the start day of every running countdown;
-    # either one is a change still to come, and without both nothing can change any more,
-    # so the stable day is the first day with no infected cell and no running countdown
+    # extend Part 3 with a start day for each running death countdown;
+    # either an infected cell or a running countdown is a change still to come, and without both
+    # nothing can change any more, so the stable day is the first day with neither
     rows, cols = len(grid), len(grid[0])
     state = [row[:] for row in grid]  # we copy the grid
     # warning: the cells infected in the input have infection day 0, so they recover on day D
-    infected_day = {(r, c): 0 for r in range(rows) for c in range(cols) if grid[r][c] == INFECTED}
-    countdown_day = {}
-    day = n_dead = 0
-    while infected_day or countdown_day:
+    infected_on = {(r, c): 0 for r in range(rows) for c in range(cols) if grid[r][c] == INFECTED}
+    countdown_on = {}
+    day = 0
+    while infected_on or countdown_on:
         # first we count the infected neighbours of every cell on this day
         n_infected_nb = [[0] * cols for _ in range(rows)]
-        for r, c in infected_day:
+        for r, c in infected_on:
             for dr, dc in directions:
-                if 0 <= r+dr < rows and 0 <= c+dc < cols:
-                    n_infected_nb[r+dr][c+dc] += 1
+                nr, nc = r + dr, c + dc
+                if 0 <= nr < rows and 0 <= nc < cols:
+                    n_infected_nb[nr][nc] += 1
         # then we decide from this day alone, warning: before any state below is changed
-        to_infect = [(r, c) for r in range(rows) for c in range(cols)
-                     if state[r][c] == HEALTHY and n_infected_nb[r][c] >= T]
-        to_doom = [] if K is None else [(r, c) for r in range(rows) for c in range(cols)
-                                        if state[r][c] in (HEALTHY, INFECTED) and (r, c) not in countdown_day
-                                        and n_infected_nb[r][c] >= K]
+        to_infect, to_doom = [], []
+        for r in range(rows):
+            for c in range(cols):
+                s, nb = state[r][c], n_infected_nb[r][c]
+                if s == HEALTHY and nb >= T:
+                    to_infect.append((r, c))
+                if K is not None and s in (HEALTHY, INFECTED) and (r, c) not in countdown_on and nb >= K:
+                    to_doom.append((r, c))
         day += 1
         for cell in to_doom:
-            countdown_day[cell] = day  # warning: before the recoveries, a countdown blocks a recovery due today
+            countdown_on[cell] = day  # warning: before the recoveries, a countdown blocks a recovery due today
         # then some cells die
-        for cell in [cell for cell, start in countdown_day.items() if start + D == day]:
-            state[cell[0]][cell[1]] = DEAD
-            n_dead += 1
-            del countdown_day[cell]
-            infected_day.pop(cell, None)  # an infected cell with a countdown stays infected until it dies
+        dying = [cell for cell, start in countdown_on.items() if start + D == day]
+        for r, c in dying:
+            state[r][c] = DEAD
+            del countdown_on[(r, c)]
+            infected_on.pop((r, c), None)  # an infected cell with a countdown stays infected until it dies
         # then some cells recover
-        for cell in [cell for cell, start in infected_day.items() if start + D == day and cell not in countdown_day]:
-            state[cell[0]][cell[1]] = IMMUNE
-            del infected_day[cell]
+        recovering = [cell for cell, start in infected_on.items() if start + D == day and cell not in countdown_on]
+        for r, c in recovering:
+            state[r][c] = IMMUNE
+            del infected_on[(r, c)]
         # then some cells are infected
         for r, c in to_infect:
             if state[r][c] == HEALTHY:  # warning: a cell whose countdown ended today is dead, not infected
                 state[r][c] = INFECTED
-                infected_day[(r, c)] = day
-    return day, n_dead
-
-
-def days_until_recovered(grid: list[list[int]], T: int, D: int) -> int:
-    """grid holds 0, 1 or 2; 1 <= T <= 8, D >= 1. Returns the stable day."""
-    return simulate(grid, T, D)[0]  # Part 3 is Part 4 without countdowns
+                infected_on[(r, c)] = day
+    return day, sum(row.count(DEAD) for row in state)
 ```
 
 ### Part 5: try every burn
@@ -325,16 +384,18 @@ def min_deaths(grid: list[list[int]], T: int, D: int, K: int) -> int:
     if not grid or not grid[0]:
         return 0
     # a burn changes everything that follows, so we try all R + C + 1 choices and simulate each one
-    # simulate() never counts or changes a dead input cell, so a burnt line is just DEAD in a copy
+    # simulate() treats DEAD cells as inert and counts all DEAD cells at the end, burnt ones included
     rows, cols = len(grid), len(grid[0])
-    lines = [[(r, c) for c in range(cols)] for r in range(rows)] + [[(r, c) for r in range(rows)] for c in range(cols)]
+    lines = (
+        [[(r, c) for c in range(cols)] for r in range(rows)]
+        + [[(r, c) for r in range(rows)] for c in range(cols)]
+    )
     ans = simulate(grid, T, D, K)[1]  # burn nothing
     for line in lines:
         burnt = [row[:] for row in grid]  # we copy the grid
         for r, c in line:
             burnt[r][c] = DEAD  # warning: a burnt cell counts as a death whatever it was, immune included
-        # warning: simulate() counts only the cells that die during the run, so we add the burnt ones
-        ans = min(ans, len(line) + simulate(burnt, T, D, K)[1])
+        ans = min(ans, simulate(burnt, T, D, K)[1])
     return ans
 ```
 
@@ -380,10 +441,10 @@ position behaves exactly like an immune cell. Two facts limit the work to the nu
 We keep the changes still to come as events `(day, kind, r, c)` in a min-heap, jump straight to the next
 day that has events, apply them, and examine only the neighbours of the cells infected that day. The
 recovery of a cell with a countdown is skipped, and so is the infection of a cell that is no longer
-healthy: a cell pushed twice, or one whose countdown ends that day, since deaths sort first. A cell is
-pushed at most once to recover, once to die and eight times to be infected, so the run takes
-$O(n \log n)$ time and $O(n)$ memory for $n$ cells, whatever $D$ and the coordinates. The stable day is
-the day of the last event that changed a cell.
+healthy (one whose countdown ends that day, since deaths sort first). Because the affected neighbours of
+a day are deduplicated into a set, a cell is pushed at most once to recover, once to die and once to be
+infected, so the run takes $O(n \log n)$ time and $O(n)$ memory for $n$ cells, whatever $D$ and the
+coordinates. The stable day is the day of the last event that changed a cell.
 
 ```python
 import heapq
@@ -402,27 +463,33 @@ def simulate_sparse(cells: list[tuple[int, int, int]], T: int, D: int, K: int | 
     n_infected_nb = dict.fromkeys(state, 0)
     doomed = set()  # the cells with a countdown
     events = []
+
+    def update_neighbors(r: int, c: int, delta: int) -> list[tuple[int, int]]:
+        touched = []
+        for dr, dc in directions:
+            nr, nc = r + dr, c + dc
+            if (nr, nc) in state:  # warning: an unlisted position holds no cell
+                n_infected_nb[(nr, nc)] += delta
+                touched.append((nr, nc))
+        return touched
+
     newly_infected = [cell for cell, s in state.items() if s == INFECTED]  # infected on day 0
     day = stable_day = n_dead = 0
     while True:
         # first the cells infected today count for their neighbours and are due to recover D days later
+        affected = set()
         for r, c in newly_infected:
             heapq.heappush(events, (day + D, RECOVER, r, c))
-            for dr, dc in directions:
-                if (r+dr, c+dc) in state:  # warning: an unlisted position holds no cell
-                    n_infected_nb[(r+dr, c+dc)] += 1
-        # then their neighbours, the only cells whose count went up, may change tomorrow
-        for r, c in newly_infected:
-            for dr, dc in directions:
-                cell = (r+dr, c+dc)
-                if cell not in state:
-                    continue
-                if state[cell] == HEALTHY and n_infected_nb[cell] >= T:
-                    heapq.heappush(events, (day + 1, INFECT, r+dr, c+dc))  # a duplicate is skipped later
-                if (K is not None and state[cell] in (HEALTHY, INFECTED) and cell not in doomed
-                        and n_infected_nb[cell] >= K):
-                    doomed.add(cell)  # its countdown starts tomorrow
-                    heapq.heappush(events, (day + 1 + D, DIE, r+dr, c+dc))
+            affected.update(update_neighbors(r, c, 1))
+        # then each neighbour whose count went up is checked once for tomorrow's infections and countdowns
+        for r, c in affected:
+            cell = (r, c)
+            if state[cell] == HEALTHY and n_infected_nb[cell] >= T:
+                heapq.heappush(events, (day + 1, INFECT, r, c))
+            if (K is not None and state[cell] in (HEALTHY, INFECTED) and cell not in doomed
+                    and n_infected_nb[cell] >= K):
+                doomed.add(cell)  # its countdown starts tomorrow
+                heapq.heappush(events, (day + 1 + D, DIE, r, c))
         if not events:
             return stable_day, n_dead
         # then we jump to the next day that has events and apply all of them
@@ -430,22 +497,21 @@ def simulate_sparse(cells: list[tuple[int, int, int]], T: int, D: int, K: int | 
         newly_infected = []
         while events and events[0][0] == day:
             _, kind, r, c = heapq.heappop(events)
-            was_infected = state[(r, c)] == INFECTED
+            cell = (r, c)
             if kind == DIE:
-                state[(r, c)] = DEAD
+                if state[cell] == INFECTED:
+                    update_neighbors(r, c, -1)
+                state[cell] = DEAD
                 n_dead += 1
-            elif kind == RECOVER and (r, c) not in doomed:  # warning: a countdown cancels the recovery
-                state[(r, c)] = IMMUNE
-            elif kind == INFECT and state[(r, c)] == HEALTHY:  # not if its countdown ended today
-                state[(r, c)] = INFECTED
-                newly_infected.append((r, c))
-            else:
-                continue  # a cancelled or duplicate event changes nothing
-            stable_day = day
-            if was_infected:  # it stops counting for its neighbours
-                for dr, dc in directions:
-                    if (r+dr, c+dc) in state:
-                        n_infected_nb[(r+dr, c+dc)] -= 1
+                stable_day = day
+            elif kind == RECOVER and cell not in doomed:  # warning: a countdown cancels the recovery
+                update_neighbors(r, c, -1)
+                state[cell] = IMMUNE
+                stable_day = day
+            elif kind == INFECT and state[cell] == HEALTHY:  # not if its countdown ended today
+                state[cell] = INFECTED
+                newly_infected.append(cell)
+                stable_day = day
 ```
 
 ### Follow-ups
@@ -478,10 +544,11 @@ def days_until_all_infected(grid: list[list[int]]) -> int:
         next_frontier = []
         for r, c in frontier:  # one BFS level is one day
             for dr, dc in directions4:
-                if 0 <= r+dr < rows and 0 <= c+dc < cols and state[r+dr][c+dc] == HEALTHY:
-                    state[r+dr][c+dc] = INFECTED
+                nr, nc = r + dr, c + dc
+                if 0 <= nr < rows and 0 <= nc < cols and state[nr][nc] == HEALTHY:
+                    state[nr][nc] = INFECTED
                     n_healthy -= 1
-                    next_frontier.append((r+dr, c+dc))
+                    next_frontier.append((nr, nc))
         frontier = next_frontier
     return day if n_healthy == 0 else -1  # warning: healthy cells walled off by immune cells give -1
 ```
@@ -594,8 +661,8 @@ E = [[0, 0, 0, 0, 1],
      [0, 0, 1, 0, 0],
      [0, 0, 0, 0, 1]]
 assert simulate(E, 1, 1, 1)[1] == 12
-assert 3 + simulate([row[:4] + [DEAD] for row in E], 1, 1, 1)[1] == 14              # column 4
-assert 3 + simulate([row[:2] + [DEAD] + row[3:] for row in E], 1, 1, 1)[1] == 7     # column 2
+assert simulate([row[:4] + [DEAD] for row in E], 1, 1, 1)[1] == 14                  # column 4 (3 burnt + 11)
+assert simulate([row[:2] + [DEAD] + row[3:] for row in E], 1, 1, 1)[1] == 7         # column 2 (3 burnt + 4)
 assert min_deaths(E, 1, 1, 1) == 7
 assert min_deaths([[1]], 1, 1, 1) == 0 and min_deaths([[0, 0], [0, 0]], 1, 2, 1) == 0  # burning nothing is best
 assert min_deaths([[2, 2, 2]], 1, 1, 1) == 0    # a burnt immune cell would still count

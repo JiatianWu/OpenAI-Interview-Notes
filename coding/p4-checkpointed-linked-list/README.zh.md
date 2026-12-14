@@ -10,15 +10,41 @@
 
 ## 题目
 
-*向量*（vector）就是动态数组，类似 C++ 的 `std::vector` 或 Java 的 `ArrayList`。它保存一个有序的字符串序列 `a[0], ..., a[n-1]`，其中 `n >= 0`；`n` 是向量的*大小*（size），`a[i]` 里的 `i` 是元素的*下标*（index）。本题要实现一个向量，它的元素存放在*单向链表*（singly linked list）里：每个元素放在一个*结点*（node）里，结点恰好有两个字段，`value`（字符串）和 `next`（指向另一个结点的引用，或者 `None`）。向量对象保存 `head`，它指向链的两个*端点结点*（end node）之一，从 `head` 沿 `next` 走下去，每个结点正好经过一次；哪一端作为头由实现决定。元素不能存放在 Python 的 `list` 或其他任何容器里，结点也不能有这两个字段之外的字段。操作如下：
+*向量*（vector，即动态数组，类似 C++ 的 `std::vector` 或 Java 的 `ArrayList`）保存一个有序的字符串序列 `a[0], ..., a[n-1]`（`n >= 0`），其中 `n` 是向量的*大小*（size），`a[i]` 中的 `i` 是元素的*下标*（index）。
 
-- `add(index, value)`，要求 `0 <= index <= n`：插入 `value`，使它成为 `a[index]`，原来的 `a[index], ..., a[n-1]` 依次移到下标 `index+1, ..., n`。`index` 取其他值时抛出 `IndexError`。
-- `get(index)`，要求 `0 <= index < n`：返回 `a[index]`。`index` 取其他值（包括负数）时抛出 `IndexError`。
-- `len(v)` 返回 `n`。
+本题要求用*单向链表*（singly linked list）实现该向量，存储约束如下：
+
+- 每个元素存放在一个*节点*（node）中，节点恰好只有两个字段：`value`（字符串）和 `next`（指向另一个节点的引用，或 `None`），不得携带其他字段。
+- 向量对象保存 `head`，指向链表的两个*端点节点*（end node）之一，使从 `head` 沿 `next` 遍历能恰好访问每个节点一次；将哪一端作为头节点由实现自行决定。
+- 元素不得存放在 Python 的 `list` 或其他任何容器中。
+
+需要支持的操作如下：
+
+- `add(index, value)`（要求 `0 <= index <= n`）：插入 `value` 使其成为 `a[index]`，原来的 `a[index], ..., a[n-1]` 依次后移至下标 `index+1, ..., n`；其他 `index` 抛出 `IndexError`。
+- `get(index)`（要求 `0 <= index < n`）：返回 `a[index]`；其他 `index`（包括负数）抛出 `IndexError`。
+- `len(v)`：返回当前大小 `n`。
+
+<details>
+<summary>English Original</summary>
+
+A *vector* (a dynamic array, like `std::vector` in C++ or `ArrayList` in Java) holds an ordered sequence of
+`n >= 0` strings `a[0], ..., a[n-1]`; `n` is its *size*, and `i` in `a[i]` is the element's *index*.
+Implement a vector whose elements are stored in a *singly linked list*: each element lives in a *node* with exactly
+two fields, `value` (the string) and `next` (a reference to another node, or `None`). The vector object holds
+`head`, a reference to one of the two *end nodes* of the chain, so that following `next` from `head` visits every node
+once; which end is the head is up to the implementation. Elements may not be kept in a Python `list` or any
+other container, and nodes carry no field besides these two. The operations are:
+
+- `add(index, value)` for `0 <= index <= n`: inserts `value` so that it becomes `a[index]`; the old `a[index], ..., a[n-1]`
+  move to indices `index+1, ..., n`. Any other `index` raises `IndexError`.
+- `get(index)` for `0 <= index < n`: returns `a[index]`. Any other `index`, negative ones included, raises `IndexError`.
+- `len(v)` returns `n`.
+
+</details>
 
 ### Part 1 —— 普通单向链表
 
-`head` 是存放 `a[0]` 的结点。实现 `LinkedVector`，`add` 和 `get` 的时间可以是 $`O(n)`$。
+`head` 指向存放 `a[0]` 的节点。实现 `LinkedVector`，`add` 和 `get` 的时间复杂度可以是 $`O(n)`$。
 
 ```py
 class LinkedVector:
@@ -43,14 +69,40 @@ get(5)            # IndexError
 add(7, "x")       # IndexError
 ```
 
+<details>
+<summary>English Original</summary>
+
+`head` is the node holding `a[0]`. Implement `LinkedVector`; `add` and `get` may take $O(n)$ time.
+
+Example:
+
+```text
+v = LinkedVector()
+add(0, "pear")    # [pear]
+add(1, "fig")     # [pear, fig]
+add(1, "plum")    # [pear, plum, fig]
+get(1)            # "plum"
+add(3, "kiwi")    # [pear, plum, fig, kiwi]
+add(0, "lime")    # [lime, pear, plum, fig, kiwi]
+get(4)            # "kiwi"
+get(5)            # IndexError
+add(7, "x")       # IndexError
+```
+
+</details>
+
 ### Part 2 —— 精确的检查点
 
-构造函数传入一个正整数 `k`，作为固定的检查点间距；`k` 不是正的 `int` 时抛出 `ValueError`。向量还要维护 `checkpoints`，它是一个由结点组成的 Python `list`：对每个满足 `j*k < n` 的 `j`，`checkpoints[j]` 是存放 `a[j*k]` 的结点。所以 `checkpoints` 有 `ceil(n/k)` 项，`n = 0` 时为空。每次调用 `add` 之后，这个性质都必须成立。`head` 指向链的一个端点结点，`n = 0` 时为 `None`。
+构造函数接收一个正整数 `k` 作为固定的检查点间距（若 `k` 不是正整数 `int`，抛出 `ValueError`）。除链表外，向量还维护一个由节点组成的 Python `list`——`checkpoints`：
 
-实现 `CheckpointVector(k)`，满足下面的代价上限，其中一次*链接读取*（link read）指读取一次 `next` 字段。
+- 对每个满足 `j*k < n` 的非负整数 `j`，`checkpoints[j]` 必须是存放 `a[j*k]` 的节点。
+- 因此 `checkpoints` 有 `ceil(n/k)` 项（`n = 0` 时为空），且该不变式在每次 `add` 后都必须成立。
+- `head` 指向链表的一个端点节点（`n = 0` 时为 `None`）。
 
-- `get` 最多做 `k - 1` 次链接读取。
-- `add` 最多做 `k + ceil(n/k)` 次链接读取，时间为 $`O(n/k + k)`$，除了 `checkpoints` 列表之外只用 $`O(1)`$ 的额外空间。特别是，`add` 不能靠遍历整条链来重建 `checkpoints`。
+实现 `CheckpointVector(k)`，满足以下代价上限（一次*链接读取*（link read）指读取一次 `next` 字段）：
+
+- `get` 最多执行 `k - 1` 次链接读取。
+- `add` 最多执行 `k + ceil(n/k)` 次链接读取，时间复杂度为 $`O(n/k + k)`$，除 `checkpoints` 列表外仅使用 $`O(1)`$ 额外空间；特别地，不得通过遍历整条链表来重建 `checkpoints`。
 
 ```py
 class CheckpointVector:
@@ -72,9 +124,36 @@ add(8, "h")                                       # [a X b c d e f g h]   checkp
 add(9, "i")                                       # [a X b c d e f g h i] checkpoints: a c f i   （下标 9 是新增的）
 ```
 
-### Part 3 —— 自己选间距
+<details>
+<summary>English Original</summary>
 
-这一部分不给出 `k`。实现 `AutoVector()`，它自己选择间距，间距可以通过属性 `k` 读取。每次调用之后，向量都要对当前的 `k` 保持 Part 2 的不变式；只要 `n >= 1`，`k` 就是满足 $`\sqrt{n} \le k \le 2\sqrt{n}`$ 的整数。`get` 最多做 `k - 1` 次链接读取，也就是 $`O(\sqrt{n})`$。从空向量开始，任意 `m` 次调用总共做 $`O(m\sqrt{m})`$ 次链接读取，总时间也是这个量级。
+Fix a positive integer `k`, given to the constructor (`ValueError` if it is not a positive `int`). The vector also
+keeps `checkpoints`, a Python `list` of nodes in which `checkpoints[j]` is the node holding `a[j*k]`, for every `j`
+with `j*k < n`. So `checkpoints` has `ceil(n/k)` entries, none when `n = 0`, and this must hold after every call to
+`add`. Implement `CheckpointVector(k)` with the cost bounds below, where a *link read* is one read of a `next` field.
+
+- `get` performs at most `k - 1` link reads.
+- `add` performs at most `k + ceil(n/k)` link reads, takes $O(n/k + k)$ time and $O(1)$ extra space besides the
+  `checkpoints` list. In particular it may not rebuild `checkpoints` by walking the whole chain.
+
+Example with `k = 3`, showing the values the checkpoints hold:
+
+```text
+add "a", "b", ..., "g" at indices 0, 1, ..., 6    # [a b c d e f g]   checkpoints: a d g   (indices 0 3 6)
+add(1, "X")                                       # [a X b c d e f g] checkpoints: a c f
+add(8, "h")                                       # [a X b c d e f g h]   checkpoints: a c f
+add(9, "i")                                       # [a X b c d e f g h i] checkpoints: a c f i   (index 9 is new)
+```
+
+</details>
+
+### Part 3 —— 自动选择间距
+
+本部分不再传入 `k`。实现 `AutoVector()`，由向量自动选择间距并通过属性 `k` 暴露，且满足以下要求：
+
+- 每次调用后，对当前的 `k` 始终保持 Part 2 的不变式；当 `n >= 1` 时，`k` 须为满足 $`\sqrt{n} \le k \le 2\sqrt{n}`$ 的整数。
+- `get` 最多执行 `k - 1` 次链接读取，即 $`O(\sqrt{n})`$。
+- 从空向量出发，任意 `m` 次调用总共执行 $`O(m\sqrt{m})`$ 次链接读取，总时间复杂度同阶。
 
 ```py
 class AutoVector:
@@ -84,18 +163,39 @@ class AutoVector:
     def get(self, index: int) -> str: ...
 ```
 
-示例：对 `i = 0, ..., 9` 依次执行 `add(i, "v" + str(i))` 之后，`n = 10`，`k` 可以是 `{4, 5, 6}` 中的任何一个；`k = 4` 时，各检查点存放的是 `v0, v4, v8`。
+示例：对 `i = 0, ..., 9` 依次执行 `add(i, "v" + str(i))` 之后（`n = 10`），`k` 取 `{4, 5, 6}` 中任意值均合法；当 `k = 4` 时，各检查点依次存放 `v0, v4, v8`。
+
+<details>
+<summary>English Original</summary>
+
+No `k` is given. Implement `AutoVector()`, which chooses its own spacing, readable as the attribute `k`, and keeps the
+Part 2 invariant for the current `k` after every call. After every call with `n >= 1`, `k` is an integer with
+$\sqrt{n} \le k \le 2\sqrt{n}$. `get` performs at most `k - 1` link reads, so $O(\sqrt{n})$; any sequence of `m` calls
+starting from the empty vector performs $O(m\sqrt{m})$ link reads and takes that much time in total.
+
+Example: after `add(i, "v" + str(i))` for `i = 0, ..., 9` (`n = 10`), any `k` in `{4, 5, 6}` is allowed; with `k = 4`
+the checkpoints hold `v0, v4, v8`.
+
+</details>
 
 ## 参考解答
 
 <details>
 <summary>展开参考解答</summary>
 
-动手前要和面试官确认的几点：`index == n` 是合法的 `add`（追加），负下标是错误；哪一端作为头由实现决定，而 Part 2 依赖这个选择。
+动手前值得与面试官确认两点：`index == n` 是合法的 `add`（末尾追加），而负下标必须报错；链表哪一端作为 `head` 由实现决定，而 Part 2 的解法正依赖于这一选择。
+
+<details>
+<summary>English Original</summary>
+
+Points to confirm: `index == n` is a valid `add` (append) and negative indices are errors; the choice of which end
+the head is belongs to the implementation, and Part 2 depends on it.
+
+</details>
 
 ### Part 1
 
-从头结点开始往后走。`add` 要插在位置 `index-1` 之后，需要找到前驱结点，所以提前一个结点停下；只有 `index == 0` 时没有前驱。
+从头节点出发向后遍历。`add` 要插在位置 `index - 1` 之后，因此需先定位前驱节点并提前一步停下；只有 `index == 0` 时没有前驱。
 
 ```python
 class Node:
@@ -138,27 +238,41 @@ class LinkedVector:
         return self._node_at(index).value
 ```
 
-两个操作的代价都是 $`O(n)`$。
+两个操作的时间复杂度均为 $`O(n)`$。
+
+<details>
+<summary>English Original</summary>
+
+Walk from the head. `add` after position `index-1` needs the predecessor, so it stops one node early; `index == 0` is
+the only case without a predecessor.
+
+Both operations cost $O(n)$.
+
+</details>
 
 ### Part 2
 
-**为什么头必须是最后一个元素。** 设在 `index = i` 处插入。下标不小于 `i` 的元素，下标都加一，而结点本身不会移动。所以对每个 `j*k > i`，插入之后的 `checkpoints[j]` 应当是插入前存放 `a[j*k - 1]` 的结点，也就是旧检查点在下标顺序上的*前驱*。如果 `next` 通向更大的下标（头存放 `a[0]`），结点就没法走到它的前驱：每个检查点都要走最多 `k` 条链接才能找到前驱，总共 $`O(n)`$；而把检查点前面的结点也存下来，只是把同样的问题往前挪了一个结点。如果让头存放 `a[n-1]`，并让存放 `a[m]` 的结点的 `next` 指向存放 `a[m-1]` 的结点，那么下标顺序上的前驱就是 `next`，之后的每个检查点只需一次链接读取就能移到位。
+**为什么头节点必须是最后一个元素**：
 
-**不变式。** 链是 `head = node(a[n-1]) -> node(a[n-2]) -> ... -> node(a[0]) -> None`，并且 `checkpoints[j] = node(a[j*k])`。
+- 在 `index = i` 处插入新元素后，所有下标不小于 `i` 的元素下标都会加 1，而节点本身不移动。因此对每个 `j*k > i`，插入后的 `checkpoints[j]` 必须是插入前存放 `a[j*k - 1]` 的节点——即旧检查点在下标顺序上的*前驱*。
+- 若按常规方向让 `head` 存放 `a[0]`、`next` 指向更大下标，节点无法直接回退到前驱：每个检查点都要走最多 `k` 条链接，总计 $`O(n)`$；即使改存检查点的前驱节点，也只是把同样的问题往前推了一步。
+- 若反过来让 `head` 存放 `a[n-1]`，并让存放 `a[m]` 的节点的 `next` 指向存放 `a[m-1]` 的节点，那么下标顺序上的前驱恰好就是 `next`，每个后续检查点只需 1 次链接读取即可更新到位。
 
-**`add(i, v)`，`i < n`。** 令 `anchor = node(a[i])`，`b` 是插入之后的序列：`m < i` 时 `b[m] = a[m]`；`b[i] = v`；`m > i` 时 `b[m] = a[m-1]`。
+**不变式**：链表方向为 `head = node(a[n-1]) -> node(a[n-2]) -> ... -> node(a[0]) -> None`，且 `checkpoints[j] = node(a[j*k])`。
 
-1. 在 `anchor` 后面链入新结点：`new.next = anchor.next`，`anchor.next = new`。这时链是 `node(a[n-1]) -> ... -> anchor -> new -> node(a[i-1]) -> ...`，正好是 `b` 的链（`anchor` 存放 `b[i+1]`，`new` 存放 `b[i]`）。`head` 存放 `b[n] = a[n-1]`，保持不变。
-2. `j*k < i` 的检查点不变，因为 `b[j*k] = a[j*k]`，还是同一个结点。
-3. `j*k = i` 的检查点原来是 `anchor`，而 `b[i]` 是 `new = anchor.next`。
-4. `i < j*k <= n-1` 的检查点原来是 `node(a[j*k])`，它不是 `anchor`；`b[j*k] = a[j*k-1]` 就是它链接到的结点，第 1 步没有改动这条链接。所以第 3、4 步说的是同一件事：**第 1 步之后，对每个 `j >= ceil(i/k)`，`checkpoints[j] = checkpoints[j].next`**。
-5. 如果 `n` 是 `k` 的倍数，`b` 就多出了下标 `n = (n/k)*k`，而 `b[n] = a[n-1]` 是旧的头，把它追加到 `checkpoints` 末尾。
+**`add(i, v)`（`i < n`）**：令 `anchor = node(a[i])`，记插入后的序列为 `b`（`m < i` 时 `b[m] = a[m]`；`b[i] = v`；`m > i` 时 `b[m] = a[m-1]`）：
 
-`add(n, v)` 只是新建一个头，没有任何下标改变，再执行第 5 步，这时 `b[n] = v`。
+1. 在 `anchor` 之后链入新节点：`new.next = anchor.next`，`anchor.next = new`。此时链表变为 `node(a[n-1]) -> ... -> anchor -> new -> node(a[i-1]) -> ...`，恰好对应 `b`（`anchor` 存放 `b[i+1]`，`new` 存放 `b[i]`），而 `head` 仍指向 `b[n] = a[n-1]`。
+2. 满足 `j*k < i` 的检查点不受影响，因为 `b[j*k] = a[j*k]` 仍是原节点。
+3. 满足 `j*k = i` 的检查点原本是 `anchor`，更新后 `b[i]` 为 `new = anchor.next`。
+4. 满足 `i < j*k <= n-1` 的检查点原本是 `node(a[j*k])`（不是 `anchor`），更新后 `b[j*k] = a[j*k-1]` 正是它原有的 `next`（第 1 步未改动这条链接）。因此第 3、4 步可合并为同一条语句：**第 1 步之后，对所有 `j >= ceil(i/k)`，执行 `checkpoints[j] = checkpoints[j].next`**。
+5. 若 `n` 是 `k` 的倍数，则新序列 `b` 多出下标 `n = (n/k)*k`，而 `b[n] = a[n-1]` 正是旧 `head`，将其追加到 `checkpoints` 末尾即可。
 
-**`get(i)`。** 在下标不小于 `i` 的检查点里，最近的是 `j = ceil(i/k)`，它存放 `a[j*k]`。链从大下标通向小下标，所以从这个检查点走 `j*k - i <= k-1` 条链接即可。如果 `j*k > n-1`，就没有这样的检查点；这时头存放 `a[n-1]`，走 `n-1-i < j*k - i <= k-1` 条链接就够了。
+对于 `add(n, v)`（末尾追加）：只需新建头节点且已有下标均不变，再按第 5 步追加 `b[n] = v` 即可。
 
-**`add` 的代价。** 走到 `anchor` 最多读 `k-1` 条链接，读 `anchor.next` 一条，每移动一个检查点读一条，最多 `ceil(n/k)` 条，所以时间是 $`O(n/k + k)`$。除了 `checkpoints` 列表，只额外保存常数个引用。
+**`get(i)`**：在下标不小于 `i` 的检查点中，最近的是 `j = ceil(i/k)`（存放 `a[j*k]`）。由于链表从大下标指向小下标，从此出发走 `j*k - i <= k-1` 步即可到达。若 `j*k > n-1`（不存在这样的检查点），则从 `head`（存放 `a[n-1]`）出发，只需 `n-1-i < j*k - i <= k-1` 步。
+
+**`add` 的代价**：定位 `anchor` 最多读 `k-1` 条链接，读取 `anchor.next` 占 1 条，随后每个需右移的检查点各读 1 条（最多 `ceil(n/k)` 条），总时间为 $`O(n/k + k)`$。除 `checkpoints` 列表外，仅使用常数个临时引用。
 
 ```python
 class CheckpointVector:
@@ -217,13 +331,51 @@ class CheckpointVector:
         self._n_items = n + 1
 ```
 
+<details>
+<summary>English Original</summary>
+
+**Why the head must be the last element.** Insert at `index = i`. Every element with index at least `i` moves up by
+one, and nodes never move, so the node that must be `checkpoints[j]` afterwards, for `j*k > i`, is the node that held
+`a[j*k - 1]` before: the *predecessor in index order* of the old checkpoint. A node whose `next` leads to the larger
+index (head = `a[0]`) cannot step to its predecessor; finding it costs a walk of up to `k` links per checkpoint, $O(n)$
+in all, and storing the nodes before the checkpoints only moves the problem one node back. With the head holding `a[n-1]`
+and `next` of the node holding `a[m]` leading to the node holding `a[m-1]`, the predecessor in index order is simply
+`next`, and every later checkpoint moves by one link read.
+
+**The invariant.** The chain is `head = node(a[n-1]) -> node(a[n-2]) -> ... -> node(a[0]) -> None`, and
+`checkpoints[j] = node(a[j*k])`.
+
+**`add(i, v)` with `i < n`.** Let `anchor = node(a[i])` and let `b` be the sequence after the insertion:
+`b[m] = a[m]` for `m < i`, `b[i] = v`, `b[m] = a[m-1]` for `m > i`.
+
+1. Link a new node after `anchor`: `new.next = anchor.next`, `anchor.next = new`. The chain now reads
+   `node(a[n-1]) -> ... -> anchor -> new -> node(a[i-1]) -> ...`, which is the chain of `b` (`anchor` holds `b[i+1]`,
+   `new` holds `b[i]`), and `head`, which holds `b[n] = a[n-1]`, is unchanged.
+2. A checkpoint with `j*k < i` is unchanged, since `b[j*k] = a[j*k]` is the same node.
+3. A checkpoint with `j*k = i` was `anchor`; `b[i]` is `new = anchor.next`.
+4. A checkpoint with `i < j*k <= n-1` was `node(a[j*k])` and is not `anchor`; `b[j*k] = a[j*k-1]` is the node it linked to,
+   which step 1 did not change. So steps 3 and 4 are the same statement: **after step 1, `checkpoints[j] = checkpoints[j].next`
+   for every `j >= ceil(i/k)`**.
+5. If `n` is a multiple of `k`, `b` has the new index `n = (n/k)*k`, and `b[n] = a[n-1]` is the old head; append it.
+
+`add(n, v)` is a new head with no index changing, plus step 5 with `b[n] = v`.
+
+**`get(i)`.** The nearest checkpoint at or above `i` is `j = ceil(i/k)`, holding `a[j*k]`, and the chain leads from larger
+to smaller indices, so walk `j*k - i <= k-1` links. If `j*k > n-1` there is no such checkpoint; the head holds `a[n-1]`,
+and `n-1-i < j*k - i <= k-1` links suffice.
+
+**Cost of `add`.** At most `k-1` links to reach `anchor`, one for `anchor.next`, and one per shifted checkpoint, at most
+`ceil(n/k)`: $O(n/k + k)$ time. Besides the `checkpoints` list, only a constant number of references are kept.
+
+</details>
+
 ### Part 3
 
-`k` 固定时，`n/k + k` 在 `k = sqrt(n)` 处取最小值 `2 sqrt(n)`，所以 `k` 要随 `n` 变化。让 `k` 始终是 2 的幂，并且满足 `n <= k*k`。如果下一次 `add` 会破坏这个条件（`n == k*k`），就在这次 `add` 之前把 `k` 加倍，再从存放 `a[n-1]` 的头一路走到 `a[0]`，用一次遍历重建 `checkpoints`。
+在固定间距 `k` 下，`n/k + k` 于 `k = sqrt(n)` 处取到最小值 `2 sqrt(n)`，因此 `k` 必须随 `n` 动态增长。我们可以让 `k` 始终取 2 的幂并维护 `n <= k*k`：每当某次 `add` 即将打破该条件（即 `n == k*k`）时，先将 `k` 加倍，再从存放 `a[n-1]` 的头节点一路遍历至 `a[0]`，单趟重建 `checkpoints`。
 
-- 每次调用之后 `n <= k*k` 都成立，所以 `k >= sqrt(n)`。刚加倍时 `n = (k/2)^2`，而 `n` 只增不减，所以 `k/2 <= sqrt(n)` 从此一直成立（`n >= 1` 时），也就是 `k <= 2 sqrt(n)`。
-- 不触发重建的调用最多做 `k - 1 + 1 + ceil(n/k) <= 3 sqrt(n) + 1` 次链接读取（见 Part 2），`get` 最多做 `2 sqrt(n)` 次。
-- 重建发生在 `n = 1, 4, 16, ..., 4^t` 时，每次重建做 `n` 次链接读取。`m` 次调用里，重建读取的总次数小于 `1 + 4 + ... + 4^t < 4m/3`（因为 `4^t < m`）。合起来是 $`O(m\sqrt{m})`$。
+- **范围保证**：每次调用后始终有 `n <= k*k`，即 `k >= sqrt(n)`；每次刚加倍时有 `n = (k/2)^2`，且 `n` 只增不减，因此只要 `n >= 1` 便始终有 `k/2 <= sqrt(n)`，即 `k <= 2 sqrt(n)`。
+- **单次常规代价**：不触发重建的 `add` 最多执行 `k - 1 + 1 + ceil(n/k) <= 3 sqrt(n) + 1` 次链接读取（由 Part 2），`get` 最多执行 `2 sqrt(n)` 次。
+- **均摊重建代价**：重建仅发生在 `n = 1, 4, 16, ..., 4^t` 时，每次消耗 `n` 次链接读取。在 `m` 次调用内，重建总读取次数为 `1 + 4 + ... + 4^t < 4m/3`（因 `4^t < m`），因此总代价为 $`O(m\sqrt{m})`$。
 
 ```python
 class AutoVector(CheckpointVector):
@@ -251,12 +403,47 @@ class AutoVector(CheckpointVector):
         super().add(index, value)
 ```
 
+<details>
+<summary>English Original</summary>
+
+With a fixed `k`, `n/k + k` is smallest, `2 sqrt(n)`, at `k = sqrt(n)`, so `k` has to follow `n`. Keep `k` a power of two
+with `n <= k*k`: before an `add` that would break it (`n == k*k`), double `k` and rebuild `checkpoints` in one walk from
+the head, which holds `a[n-1]`, down to `a[0]`.
+
+- `n <= k*k` holds after every call, so `k >= sqrt(n)`. Right after a doubling `n = (k/2)^2`, and `n` only grows, so
+  `k/2 <= sqrt(n)` for good (for `n >= 1`): `k <= 2 sqrt(n)`.
+- A call that does not rebuild costs `k - 1 + 1 + ceil(n/k) <= 3 sqrt(n) + 1` link reads (Part 2), and `get` at most
+  `2 sqrt(n)`.
+- Rebuilds happen at `n = 1, 4, 16, ..., 4^t`, each costing `n` link reads. Over `m` calls the sum is below
+  `1 + 4 + ... + 4^t < 4m/3` (as `4^t < m`). Total: $O(m\sqrt{m})$.
+
+</details>
+
 ### 追问
 
-- 在同样精确的不变式下实现 `remove(index)`，需要把之后的每个检查点移到存放下一个更大下标的结点上。在现在这种链接方向下，那是*指向*检查点的结点，单向链表走不到它；如果头存放 `a[0]`，`add` 会遇到对称的问题。要同时支持这两个操作，每个结点都需要一条反向链接：用双向链表，无论往哪个方向移动，之后的每个检查点都只需一次链接读取，代价同样是 $`O(n/k + k)`$。
-- 放宽要求的设计是展开链表（unrolled linked list）：一条由块组成的链，每块是最多 `k` 个字符串的数组，再加一棵记录各块大小的树状数组（Fenwick tree）。`get(i)` 用前缀和在 $`O(\log(n/k))`$ 内找到所在的块，再读出对应的槽位。`add` 在一个块内移动元素，用时 $`O(k)`$；更新树状数组用时 $`O(\log(n/k))`$；块超过 `k` 个元素时分裂成两半，这要用 $`O(n/k)`$ 重建树状数组，但对同一个块来说，每 `k/2` 次插入最多发生一次。`remove` 则对称地合并块。
-- 加倍时的重建集中在一次调用里，代价是 $`O(n)`$。如果在当前的 `checkpoints` 继续使用的同时，每次调用顺带构建下一个列表的几项，就能把每次调用的最坏代价降到 $`O(\sqrt{n})`$。
-- 除了 `n` 个结点，额外空间是 `ceil(n/k)` 个引用，在 Part 3 中约为 $`\sqrt{n}`$。`k` 取得越大，就越是用 `get` 和 `add` 的时间换更少的内存，极端情况是 `k >= n`，这时 `checkpoints` 只有一项。
+- **同时支持 `remove(index)`**：在相同精确不变式下，`remove(index)` 需要将后续每个检查点移向存放下一个更大下标的节点。在当前反向链表中，那是*指向*该检查点的节点，单向链表无法直接到达；若改为 `head` 存放 `a[0]`，则 `add` 会遇到对称的困境。要同时高效支持 `add` 和 `remove`，需使用双向链表（doubly linked list），使两个方向的检查点平移均只需 1 次链接读取，代价仍为 $`O(n/k + k)`$。
+- **放宽结构限制（展开链表，unrolled linked list）**：维护一条由块组成的链表（每块为最多 `k` 个字符串的数组），外加一棵记录各块大小的树状数组（Fenwick tree）。`get(i)` 通过前缀和在 $`O(\log(n/k))`$ 内定位所在块并直接读槽位；`add` 在单个块内移动元素耗时 $`O(k)`$、更新树状数组耗时 $`O(\log(n/k))`$，块满后分裂为两半（重建树状数组耗时 $`O(n/k)`$，但同一块每 `k/2` 次插入最多触发一次）；`remove` 对称地合并块。
+- **去均摊化（消除单次 $`O(n)`$ 尖峰）**：加倍重建集中在单次调用中会造成 $`O(n)`$ 延迟尖峰；可以在继续使用旧 `checkpoints` 的同时，在后续每次调用中渐进构建新 `checkpoints` 的若干项，从而将单次最坏代价压到 $`O(\sqrt{n})`$。
+- **时间与空间权衡**：除 `n` 个节点外，额外空间为 `ceil(n/k)` 个节点引用（Part 3 中约 $`\sqrt{n}`$）。增大 `k` 相当于用更高的 `get` / `add` 耗时换取更小的内存开销，极端情况下当 `k >= n` 时 `checkpoints` 仅保留 1 项。
+
+<details>
+<summary>English Original</summary>
+
+- `remove(index)` with the same exact invariant moves every later checkpoint to the node holding the next larger index;
+  in this orientation that is the node that links *to* the checkpoint, which a singly linked chain cannot reach, and
+  with the head at `a[0]` the mirror image holds for `add`. Both operations at once need a link back from each node: a doubly linked list
+  moves every later checkpoint by one link read in either direction, $O(n/k + k)$ again.
+- Relaxed design (unrolled linked list): a chain of blocks, each an array of at most `k` strings, plus a Fenwick tree over
+  the block sizes. `get(i)` finds the block by prefix sums in $O(\log(n/k))$ and reads the slot; `add` shifts inside one
+  block in $O(k)$, updates the tree in $O(\log(n/k))$, and splits a block that exceeds `k` into two halves, which
+  rebuilds the tree in $O(n/k)$ but happens at most once per `k/2` inserts into that block; `remove` merges
+  blocks symmetrically.
+- The doubling rebuild is one call of cost $O(n)$; the worst case per call can be brought to $O(\sqrt{n})$ by building
+  the next `checkpoints` list a few entries per call while the current one stays in use.
+- Space beyond the `n` nodes is `ceil(n/k)` references, about $\sqrt{n}$ in Part 3; a larger `k` trades `get` and `add`
+  time for less memory, down to `k >= n` where `checkpoints` has a single entry.
+
+</details>
 
 <details>
 <summary>验证代码（可运行）</summary>

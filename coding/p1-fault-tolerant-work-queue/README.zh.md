@@ -10,31 +10,45 @@
 
 ## 题目
 
-*工作队列*（work queue）存放任务，worker 从中领取任务，处理完后汇报结果。每个任务提交时带有调用方指定的 `task_id` 和不透明的 `payload`。`task_id` 在所有提交过的任务中唯一，队列从不查看 `payload` 的内容。每个 worker 用字符串 `worker_id` 标识。一次运行中，下面这些方法的调用总数不超过 $2 \times 10^5$。
+*工作队列*（work queue）用于存放待处理任务，由 worker 领取、处理并汇报结果。每个任务提交时带有调用方指定的 `task_id` 和不透明的 `payload`：`task_id` 在所有曾提交的任务中全局唯一，队列从不检查 `payload` 的内容。每个 worker 用字符串 `worker_id` 标识。一次运行中，以下所有方法的调用总数不超过 $2 \times 10^5$。
 
-每次公开方法调用都是原子的：任何两次调用都不会交错执行。任务在一个小状态机里流转，这一部分只用到其中三种状态：
+每次公开方法调用都是原子的：任何两次调用都不会交错执行。任务在一个小型状态机中流转，Part 1 仅涉及以下三种状态：
 
 | 状态 | 含义 |
 | --- | --- |
-| `ready` | 已提交，当前不在任何 worker 手里，可供 `reserve` 领取 |
-| `reserved` | 在某个 worker 手里，正在处理 |
+| `ready` | 已提交，当前不在任何 worker 手中，可供 `reserve` 领取 |
+| `reserved` | 已被某个 worker 领取，正在处理 |
 | `completed` | 已成功处理完毕，终止状态 |
+
+<details>
+<summary>English Original</summary>
+
+A *work queue* holds tasks that workers pull, process, and report back on. Each task is submitted with
+a caller-chosen `task_id`, unique among every task ever submitted, and an opaque `payload` that the
+queue never inspects. A worker is identified by a `worker_id` string. In one run, the calls to the
+methods below number at most $2 \times 10^5$ in total.
+
+Every public method call is atomic: no two calls are ever interleaved with each other. A task moves
+through a small state machine. This part only needs three of its states:
+
+| State | Meaning |
+| --- | --- |
+| `ready` | submitted, not currently held by any worker, eligible for `reserve` |
+| `reserved` | held by a worker, being processed |
+| `completed` | processed successfully; terminal |
+
+</details>
 
 ### Part 1 —— 领取、完成与失败
 
-`submit(task_id, payload)` 添加一个状态为 `ready` 的新任务。如果 `task_id` 之前已经提交过，抛出 `ValueError`。
+- `submit(task_id, payload)`：添加一个处于 `ready` 状态的新任务；若 `task_id` 此前已提交过，抛出 `ValueError`。每次成功的 `submit` 都会为新任务分配递增的*提交序号*（submission number：第 1 个任务为 1，第 2 个为 2，依此类推），任务终生保留该提交序号。
+- `reserve(worker_id)`：从当前所有 `ready` 任务中选出提交序号最小的那个，交给发起调用的 worker（按最初提交顺序先进先出，无论该任务是刚提交进入 `ready` 还是被放回 `ready`）。该方法将任务转为 `reserved`，并返回包含 `task_id`、`payload` 和全新*凭证*（token）的 `Reservation`。该 token 仅属于本次领取，调用 `complete` 或 `fail` 时必须交回。若没有 `ready` 任务则返回 `None`。
+- `complete(task_id, token)`：将任务标记为 `completed`。仅当任务当前处于 `reserved` 且 `token` 与本次领取签发的 token 一致时才会成功；否则抛出 `InvalidReservationError`。若 `task_id` 从未提交过，则抛出 `UnknownTaskError`。
+- `fail(task_id, token)`：按与 `complete` 完全相同的规则校验 `token`。校验通过后，任务回到 `ready` 状态且提交序号不变，因此与所有晚于它提交的 `ready` 任务相比，`reserve` 会优先选择该任务。本部分不限制任务失败和重试的次数。
 
-每次成功的 `submit` 都给新任务分配一个*提交序号*（submission number）：第一个任务是 1，第二个是 2，依此类推。任务的提交序号终生不变。
+> **与面试官确认：放回的任务排在哪里。** 失败之后（从 Part 2 起还包括租约超时之后），本页规定任务回到其原始提交位置，如上所述。另一种常见变体是将其排到所有现有 `ready` 任务之后（视同新提交），此时 `reserve` 将不再严格按最初提交顺序出队。
 
-`reserve(worker_id)` 从当前 `ready` 的任务里取出提交序号最小的那个，交给调用它的 worker。也就是说，按最初提交的顺序先进先出，不管任务是刚提交进入 `ready` 的，还是被放回 `ready` 的。`reserve` 把这个任务变为 `reserved`，并返回一个 `Reservation`，里面有 `task_id`、`payload` 和一个新的*凭证*（token）。这个值只属于对这个任务的这一次领取，之后调用 `complete` 和 `fail` 时必须把它交回来。没有 `ready` 的任务时返回 `None`。
-
-`complete(task_id, token)` 把任务标记为 `completed`。只有任务当前是 `reserved`，并且 `token` 与当前这次领取签发的 token 相同，调用才会成功；否则抛出 `InvalidReservationError`。如果 `task_id` 从未提交过，则抛出 `UnknownTaskError`。
-
-`fail(task_id, token)` 校验 `token` 的规则与 `complete` 完全相同。校验通过后，任务变回 `ready`，提交序号不变；所以和比它晚提交的 ready 任务相比，`reserve` 会先选它。这一部分不限制一个任务可以失败并重试多少次。
-
-> **与面试官确认：放回的任务排在哪里。** 失败之后（从 Part 2 起还包括租约超时之后），本页让任务回到原来的位置，如上所述。另一种做法是把它排到所有已经 `ready` 的任务后面，当作新提交的任务，这样 `reserve` 就不再按提交顺序取任务。
-
-任务失败后，或者因为其他事件回到 `ready` 后，再次领取它时会签发一个新的 token。这个任务之前任何一次领取的 token 都不会再对 `complete` 或 `fail` 生效；即使拿着旧 token 的 worker 仍以为任务归自己，也是如此。
+每当任务因失败或其他事件返回 `ready` 后再次被领取时，都会签发一个全新的 token。该任务此前任何一次领取的旧 token 都永远无法再用于 `complete` 或 `fail`，即使持有旧 token 的 worker 仍以为自己拥有该任务。
 
 ```py
 from typing import Any, NamedTuple
@@ -72,11 +86,64 @@ q.complete('t2', r2.token)    # 抛出 InvalidReservationError：r2.token 已经
 q.complete('t2', r3.token)    # 成功
 ```
 
+<details>
+<summary>English Original</summary>
+
+`submit(task_id, payload)` adds a new task in the `ready` state. Raises `ValueError` if `task_id` was
+already submitted.
+
+Every accepted `submit` gives its task a *submission number*: 1 for the first task, 2 for the second, and
+so on. A task keeps its submission number for its whole life.
+
+`reserve(worker_id)` hands the calling worker, out of the tasks currently `ready`, the one with the
+smallest submission number — first in, first out by original submission, regardless of whether a task got
+to `ready` by being freshly submitted or by being returned there. It moves that task to `reserved` and returns a `Reservation`
+holding `task_id`, `payload`, and a fresh *token*: a value, unique to this one act of reserving this one
+task, that `complete` and `fail` must present back. Returns `None` if no task is `ready`.
+
+`complete(task_id, token)` marks the task `completed`. This only succeeds if the task is currently
+`reserved` and `token` matches the token issued by that reservation; otherwise it raises
+`InvalidReservationError`. If `task_id` was never submitted, it raises `UnknownTaskError` instead.
+
+`fail(task_id, token)` checks `token` under the exact same rule as `complete`. Once it matches, the task
+goes back to `ready`, with its submission number unchanged, so `reserve` picks it ahead of every ready
+task submitted after it. This part places no limit on how many times a task may
+fail and be retried.
+
+> **Settle with the interviewer: where a returned task goes.** After a failure (and, from Part 2 on, after a
+> lease timeout) this page puts the task back at its original place, as above. The alternative puts it behind
+> every task already `ready`, as if it were newly submitted, so that `reserve` no longer follows the
+> submission order.
+
+Reserving a task again — after it fails, or after any other event returns it to `ready` — issues a brand
+new token. A token from an earlier reservation of the task never works again for `complete` or `fail`,
+even in the hands of a worker that still believes it owns the task.
+
+Example:
+
+```text
+q = WorkQueue()
+q.submit('t1', 'build')
+q.submit('t2', 'test')
+q.submit('t3', 'deploy')
+
+r1 = q.reserve('w1')          # r1.task_id == 't1'
+r2 = q.reserve('w2')          # r2.task_id == 't2'
+q.complete('t1', r1.token)    # 't1' -> completed
+q.fail('t2', r2.token)        # 't2' -> ready; its number 2 is still below 't3''s 3
+
+r3 = q.reserve('w3')          # r3.task_id == 't2' again (not 't3'), with a new token
+q.complete('t2', r2.token)    # raises InvalidReservationError: r2.token is stale
+q.complete('t2', r3.token)    # succeeds
+```
+
+</details>
+
 ### Part 2 —— 租约超时
 
-领取任务之后，worker 可能崩溃或挂起，再也不调用 `complete` 或 `fail`。为了限制任务最多卡住多久，现在每次领取都带有一个*租约*（lease）：它是一个截止时刻，过了这个时刻，这次领取就视为已被放弃。
+领取任务之后，worker 可能崩溃或挂起，再也不调用 `complete` 或 `fail`。为了限制任务卡住的最长时间，现在每次领取都附带一个*租约*（lease）——超过该截止时刻后，这次领取即视为已被放弃。
 
-时间来自下面给出的手动时钟，队列从不读取系统时钟。
+时间由下面的手动时钟 `ManualClock` 提供，队列绝不读取系统时钟：
 
 ```python
 class ManualClock:
@@ -92,11 +159,11 @@ class ManualClock:
         self._now += dt
 ```
 
-`WorkQueue` 的构造函数现在还接收 `clock`（一个 `ManualClock`）和正整数 `lease_duration`。如果 `reserve` 在时刻 `t = clock.now()` 把任务交出去，这次领取的*租约截止时刻*（lease deadline）就是 `t + lease_duration`。截止时刻之前，包括截止时刻这一刻，这次领取都有效；一旦 `clock.now()` 严格大于截止时刻，它就*过期*了。`lease_duration` 和时钟返回的每个值都不超过 $10^9$。
+`WorkQueue` 的构造函数现在额外接收 `clock`（一个 `ManualClock` 实例）和正整数 `lease_duration`（`lease_duration` 与时钟返回的所有值均不超过 $10^9$）：
 
-没有后台线程扫描过期的租约，而是每次调用 `WorkQueue` 的方法（包括 `submit`）时，先做一轮*回收*（reclaiming pass）。回收把此时租约已经过期的每次领取都结束掉，效果和这次领取的 worker 在这一刻调用 `fail` 相同：任务重新进入 `ready`，提交序号不变。一轮回收逐个处理过期的领取，按租约截止时刻从早到晚的顺序；截止时刻相同时，按 `task_id` 升序。回收完之后，这次调用才做自己的事。
-
-一次领取这样被回收后，它的 token 按与 Part 1 完全相同的规则失效，不能再用于 `complete`/`fail`。仍以为自己持有租约的 worker 调用 `complete`/`fail` 时会得到 `InvalidReservationError`。这和它的调用晚于一次显式 `fail` 时的结果完全一样，worker 无法区分两者。
+- **租约有效期与过期**：若 `reserve` 在时刻 `t = clock.now()` 签发领取，则*租约截止时刻*（lease deadline）为 `t + lease_duration`。在截止时刻之前（含截止时刻本身），领取始终有效；一旦 `clock.now()` **严格大于**截止时刻，租约即*过期*。
+- **惰性回收（reclaiming pass）**：队列没有后台扫描线程，而是每次调用任意 `WorkQueue` 方法（包括 `submit`）时先执行一轮*回收*：将所有已过期的领取逐一终止，效果等同于对应 worker 在那一刻调用 `fail`（任务回到 `ready`，提交序号不变）。回收按租约截止时刻升序进行，截止时刻相同时按 `task_id` 升序；回收结束后，该方法才执行自身逻辑。
+- **旧 token 失效**：被回收的领取其 token 按与 Part 1 相同的规则失效。仍以为持有租约的 worker 调用 `complete` 或 `fail` 时会收到 `InvalidReservationError`，与该调用晚于显式 `fail` 到达的情形完全一致，worker 无法区分两者。
 
 ```py
 class WorkQueue:
@@ -114,15 +181,51 @@ t=7  q.complete('t1', rA.token)   # 抛出 InvalidReservationError
 t=7  q.complete('t1', rB.token)   # 成功
 ```
 
+<details>
+<summary>English Original</summary>
+
+A worker can crash or hang after reserving a task without ever calling `complete` or `fail`. To bound
+how long a task can stay stuck, every reservation now carries a *lease*: a deadline after which it is
+considered abandoned.
+
+Time comes from a manual clock (`ManualClock` above); the queue never reads the system clock.
+
+`WorkQueue`'s constructor now also takes `clock` (a `ManualClock`) and a positive integer
+`lease_duration`. When `reserve` issues a reservation at time `t = clock.now()`, its *lease deadline* is
+`t + lease_duration`; the reservation stays valid through and including that instant, and has *expired*
+once `clock.now()` is strictly greater than the deadline. `lease_duration` and every value the clock
+returns are at most $10^9$.
+
+There is no background thread scanning for expirations. Instead, every call to a `WorkQueue` method,
+`submit` included, begins with a *reclaiming pass*: each reservation whose lease has expired by then is
+ended with the same effect as if its worker had called `fail` on it at that moment, so its task re-enters
+`ready` with its submission number unchanged. One pass handles the expired reservations one at a time, in ascending
+order of lease deadline, breaking ties by ascending `task_id`. Only then does the call do its own work.
+
+Once a reservation is reclaimed this way, its token stops working for `complete`/`fail` under the exact
+same rule as Part 1 — a worker that still believes it holds the lease gets `InvalidReservationError`,
+indistinguishable from having raced an explicit `fail`.
+
+Example, with `lease_duration = 5`:
+
+```text
+t=0  q.submit('t1', 'x')
+t=0  rA = q.reserve('A')          # deadline = 0 + 5 = 5, valid through t=5
+t=7  clock.advance(7)             # no call yet -- expiry is not detected until the next call
+t=7  rB = q.reserve('B')          # reclaims t1 first (7 > 5): back to ready, then re-reserved by B
+t=7  q.complete('t1', rA.token)   # raises InvalidReservationError
+t=7  q.complete('t1', rB.token)   # succeeds
+```
+
+</details>
+
 ### Part 3 —— 重试预算与死信队列
 
-构造函数再多接收一个参数：正整数 `max_attempts`。现在每个任务都记录一个*尝试次数*（attempt count），也就是它被领取过的次数，提交时为 0。另外还有第四种状态 `dead`，只有 `requeue_dead` 能让任务离开这个状态。
+构造函数再增加一个正整数参数 `max_attempts`。每个任务现在记录*尝试次数*（attempt count，即被领取的总次数，提交时初始化为 0），同时引入第四种状态 `dead`（只能通过 `requeue_dead` 离开该状态）：
 
-`reserved` 的任务没有完成就离开这个状态时（无论是通过 `fail` 还是租约过期），要看它的尝试次数，这个次数已经算上了刚结束的这次领取。如果尝试次数已经达到 `max_attempts`，任务变为 `dead`，而不是 `ready`；否则和之前一样变为 `ready`。`complete` 不受影响：完成的任务仍然进入终止状态 `completed`。
-
-`dead_letters()` 返回当前所有 `dead` 任务的 `task_id`，按它们变为 `dead` 的先后顺序排列。
-
-`requeue_dead(task_id)` 把 `dead` 的任务放回 `ready`，提交序号不变，并把尝试次数清零，所以它又有 `max_attempts` 次领取机会。如果 `task_id` 从未提交过，抛出 `UnknownTaskError`；如果任务当前不是 `dead`，抛出 `ValueError`。和其他方法一样，`dead_letters` 和 `requeue_dead` 也都先做一轮回收。
+- **达到重试上限转入 `dead`**：处于 `reserved` 的任务若未完成即离开该状态（通过 `fail` 或租约过期），检查其当前尝试次数（已包含刚刚结束的这次领取）。若已达到 `max_attempts`，任务转为 `dead` 而非 `ready`；否则照常返回 `ready`。`complete` 不受影响，成功完成的任务仍进入终止状态 `completed`。
+- `dead_letters()`：返回当前所有处于 `dead` 状态的任务 `task_id`，按它们进入 `dead` 的先后顺序排列。
+- `requeue_dead(task_id)`：将 `dead` 任务放回 `ready`，保持其原有提交序号不变，并将尝试次数清零（使其重新获得 `max_attempts` 次领取机会）。若 `task_id` 从未提交过，抛出 `UnknownTaskError`；若任务当前不是 `dead`，抛出 `ValueError`。与其他公开方法一样，`dead_letters` 和 `requeue_dead` 调用前都必须先执行一轮回收。
 
 ```py
 class WorkQueue:
@@ -145,17 +248,52 @@ t=0  q.fail('t1', rB.token)       # 尝试次数 2 >= 2 -> dead
      rC = q.reserve('C')          # 又是第 1 次领取
 ```
 
+<details>
+<summary>English Original</summary>
+
+The constructor takes one more argument, a positive integer `max_attempts`. Each task now keeps an
+*attempt count*: the number of times it has been reserved, starting from 0 when it is submitted. There is
+also a fourth state, `dead`, which only `requeue_dead` can leave.
+
+Whenever a `reserved` task leaves that state without completing — through `fail` or through lease
+expiry — look at its attempt count, which already includes the reservation that just ended. If the count
+has reached `max_attempts`, the task becomes `dead` instead of `ready`; otherwise it becomes `ready`,
+exactly as before. `complete` is unaffected: a completed task still ends in the terminal `completed` state.
+
+`dead_letters()` returns the `task_id` of every task currently `dead`, in the order they became `dead`.
+
+`requeue_dead(task_id)` moves a `dead` task back to `ready`, with its submission number unchanged, and
+resets its attempt count to 0, so it gets `max_attempts` more reservations. Raises
+`UnknownTaskError` if `task_id` was never submitted, or `ValueError` if it is not currently `dead`. Like
+every other method, `dead_letters` and `requeue_dead` begin with a reclaiming pass.
+
+Example, with `lease_duration = 3` and `max_attempts = 2`:
+
+```text
+t=0  q.submit('t1', 'x')
+t=0  rA = q.reserve('A')          # 1st reservation
+t=0  q.fail('t1', rA.token)       # 1 < 2 attempts so far -> ready
+t=0  rB = q.reserve('B')          # 2nd reservation
+t=0  q.fail('t1', rB.token)       # 2 >= 2 attempts -> dead
+     q.dead_letters()             # -> ['t1']
+     q.reserve('C')               # -> None, nothing ready
+     q.requeue_dead('t1')         # attempt count reset to 0
+     rC = q.reserve('C')          # 1st reservation again
+```
+
+</details>
+
 ### Part 4 —— 依赖
 
-`submit` 多了第三个参数 `depends_on`：一个 `task_id` 序列，默认为空，列出这个任务的*依赖*（dependency）。任务的每个依赖都 `completed` 之后，它就*解除阻塞*（unblocked）了；没有依赖的任务始终是解除阻塞的。`depends_on` 最多包含 10 个 id，同一个 id 列出两次只算一次。
+`submit` 新增第三个参数 `depends_on`：一个 `task_id` 序列，默认为空，列出该任务的*依赖*（dependency）。当某个任务的所有依赖均已 `completed` 时，称其*解除阻塞*（unblocked）；没有依赖的任务始终解除阻塞。`depends_on` 最多包含 10 个 id，重复出现的同一个 id 只计一次。
 
-- `depends_on` 里的每个 id 都必须属于之前提交的任务，否则 `submit` 抛出 `UnknownTaskError`。任务只能依赖比它早提交的任务，所以依赖图里没有环。`task_id` 已经提交过时仍然抛出 `ValueError`，并且先做这项检查。
-- 只要有一个依赖当前是 `dead`，`submit` 就抛出 `ValueError`。被拒绝的 `submit` 不改变任何状态。
-- `reserve` 在 `ready` *并且*已解除阻塞的任务中，交出提交序号最小的那个。仍被阻塞的 `ready` 任务会被跳过，但保留原来的位置，解除阻塞后按这个位置排队。没有符合条件的任务时返回 `None`。
-- 如果任务的某个依赖是 `dead`，这个任务就永远无法解除阻塞，所以它也是 `dead`。一个任务因为 `fail` 或租约过期变为 `dead` 时，直接或间接依赖它、并且还没有 `dead` 的任务，都在同一步里变为 `dead`：先是这个任务本身，然后是其余任务，按提交序号从小到大。这些任务的尝试次数保持不变。`dead_letters()` 按任务变为 `dead` 的先后顺序列出任务，也包括这些任务。
-- `requeue_dead(task_id)` 沿用 Part 3 的规则；此外，如果这个任务有任何一个依赖当前是 `dead`，也抛出 `ValueError`。它只复活这一个任务：和它一起死亡的任务仍然是 `dead`。要等它们各自的依赖都不再是 `dead`，再分别对它们调用 `requeue_dead`，它们才会复活。
+- **提交校验**：`depends_on` 中的每个 id 都必须属于先前已提交的任务，否则 `submit` 抛出 `UnknownTaskError`（由此天然保证依赖图无环）。若 `task_id` 本身已提交过，仍优先检查并抛出 `ValueError`。
+- **禁止依赖死亡任务**：若任一依赖当前处于 `dead`，`submit` 抛出 `ValueError`。任何被拒绝的 `submit` 都不得修改队列状态。
+- **按序领取未阻塞任务**：`reserve` 从同时满足 `ready` *且*已解除阻塞的任务中选出提交序号最小的那个；仍被阻塞的 `ready` 任务会被跳过，但保留原有提交序号，待解除阻塞后按原序号参与排队。无合格任务时返回 `None`。
+- **级联死亡**：若任务的某个依赖进入 `dead`，该任务将永远无法解除阻塞，因而也随之变为 `dead`。当某个任务因 `fail` 或租约过期转为 `dead` 时，所有直接或间接依赖它且尚未 `dead` 的下游任务（dependant）都在同一步中转为 `dead`——先记录该任务本身，其余受影响任务按提交序号升序追加到 `dead_letters()` 中，且它们的尝试次数保持不变。
+- **复活规则**：`requeue_dead(task_id)` 在 Part 3 规则的基础上，若该任务的任一依赖当前处于 `dead`，同样抛出 `ValueError`。该方法只复活这一个任务；随其级联变为 `dead` 的下游任务仍保持 `dead`，只有在各自依赖均不再处于 `dead` 后再分别调用 `requeue_dead`，才会逐一复活。
 
-> **与面试官确认：依赖死亡后怎么办。** 本页让死亡任务的所有依赖者一起变为 `dead`，如上所述。另一种做法是让它们保持 `ready` 但被阻塞：`dead` 的依赖不是 `completed`，要等 `requeue_dead` 复活它、它又完成之后，阻塞才解除。这种做法不会级联，`dead_letters()` 只列出用完尝试次数的任务，`submit` 和 `requeue_dead` 也不会因为依赖已经 `dead` 而抛出异常。
+> **与面试官确认：依赖死亡后怎么办。** 本页规定死亡任务的所有下游依赖任务随之级联变为 `dead`，如上所述。另一种常见设计是让下游任务留在 `ready` 但保持阻塞（因为 `dead` 依赖尚未 `completed`，直到被 `requeue_dead` 复活并完成后才解除阻塞）：这种设计没有级联，`dead_letters()` 仅包含耗尽尝试次数的任务，且 `submit` 与 `requeue_dead` 也不会因依赖处于 `dead` 而抛异常。
 
 ```py
 class WorkQueue:
@@ -186,16 +324,73 @@ q.dead_letters()                  # -> ['b', 'd', 'f']
 q.requeue_dead('d')               # 抛出 ValueError：b 已经 dead
 ```
 
+<details>
+<summary>English Original</summary>
+
+`submit` takes a third argument, `depends_on`: a sequence of `task_id`s, empty by default, naming the
+task's *dependencies*. A task is *unblocked* once every one of its dependencies is `completed`; a task
+without dependencies is always unblocked. A `depends_on` holds at most 10 ids, and an id listed twice
+counts once.
+
+- Every id in `depends_on` must belong to a task submitted earlier; otherwise `submit` raises
+  `UnknownTaskError`. Since a task can only depend on tasks submitted
+  before it, the dependency graph has no cycle. A `task_id` that was already submitted still raises `ValueError`,
+  and that check comes first.
+- If any dependency is currently `dead`, `submit` raises `ValueError`. A rejected `submit` changes nothing.
+- `reserve` hands out, among the tasks that are `ready` *and* unblocked, the one with the smallest
+  submission number. A `ready` task that is still blocked is skipped, and it keeps its place for when it
+  gets unblocked. Returns `None` if no task qualifies.
+- A task whose dependency is `dead` can never be unblocked, so it is dead as well. Whenever a task becomes
+  `dead` (through `fail` or lease expiry), every task that depends on it, directly or through a chain of
+  dependencies, and is not `dead` yet becomes `dead` in the same step: first the task itself, then the
+  others in ascending order of submission number. Their attempt counts stay as they are.
+  `dead_letters()` lists tasks in the order they became `dead`, these ones included.
+- `requeue_dead(task_id)` follows Part 3, and additionally raises `ValueError` if any dependency of the
+  task is currently `dead`. It revives only that one task: tasks that died with it stay `dead` until they are
+  requeued themselves, after their own dependencies are no longer `dead`.
+
+> **Settle with the interviewer: what a dead dependency does.** This page kills every dependant of a dead
+> task, as above. The alternative leaves them `ready` but blocked, since a `dead` dependency is not
+> `completed` until `requeue_dead` revives it and it completes: nothing cascades, `dead_letters()` lists only
+> tasks that used up their attempts, and neither `submit` nor `requeue_dead` raises over a dead dependency.
+
+Example, with `lease_duration = 10` and `max_attempts = 2`. Tasks `c` and `e` depend on `a`, `d` depends
+on `b` and `c`, and `f` depends on `d`:
+
+```text
+q.submit('a', 'x');  q.submit('b', 'x')                  # submission numbers 1, 2
+q.submit('c', 'x', depends_on=['a'])                     # 3
+q.submit('d', 'x', depends_on=['b', 'c'])                # 4
+q.submit('e', 'x', depends_on=['a'])                     # 5
+q.submit('f', 'x', depends_on=['d'])                     # 6
+
+rA = q.reserve('w1')              # 'a'
+rB = q.reserve('w2')              # 'b'
+q.reserve('w3')                   # None: c, d, e, f are blocked
+q.complete('a', rA.token)         # c and e are unblocked
+rC = q.reserve('w1')              # 'c', number 3 < 5
+q.fail('b', rB.token)             # 1 < 2 attempts -> ready
+rB2 = q.reserve('w2')             # 'b' again, number 2 < 5
+q.complete('c', rC.token)         # d still waits for b
+rE = q.reserve('w1')              # 'e'
+q.reserve('w3')                   # None: d and f are blocked
+q.fail('b', rB2.token)            # 2 >= 2 attempts -> dead; d and f die with it
+q.dead_letters()                  # -> ['b', 'd', 'f']
+q.requeue_dead('d')               # raises ValueError: b is dead
+```
+
+</details>
+
 ### Part 5 —— 抢占与冷却期
 
-有时会要求 worker 在任务完成前交回任务，例如更紧急的工作要占用它的机器。这叫作*抢占*（preemption）。抢占不算任务失败，任务也不应该马上再交出去，而是要先等过一段*冷却期*（cooldown）。被抢占的任务在冷却期间处于第五种状态 `cooling`；`reserve` 不会领取 `cooling` 的任务。
+有时系统需要要求 worker 在任务完成前交回任务（例如更紧急的工作要占用该 worker 所在的机器），这称为*抢占*（preemption）。抢占并非任务失败，且被抢占的任务不应立即重新派发，而是需先等待一段*冷却期*（cooldown）。冷却期间任务处于第五种状态 `cooling`，不可被 `reserve` 领取。
 
-`preempt(task_id, token, cooldown)` 校验 `token` 的规则与 `complete` 和 `fail` 完全相同；`cooldown` 是正整数，不超过 $10^9$。校验通过后，这次领取结束，任务变为 `cooling`，*释放时刻*（release time）是 `t + cooldown`，`t` 是调用时的 `clock.now()`。和 `fail` 之后一样，这个 token 再也不会生效。
+`preempt(task_id, token, cooldown)` 按与 `complete`、`fail` 完全相同的规则校验 `token`，其中 `cooldown` 为正整数且不超过 $10^9$。校验通过后，当前领取立即结束，任务进入 `cooling` 状态并记下*释放时刻*（release time）`t + cooldown`（`t` 为调用时的 `clock.now()`）；与 `fail` 一样，该旧 token 从此失效。
 
-- 抢占不算一次尝试。抢占终止的那次领取不计数：任务的尝试次数回到那次领取之前的值。一个任务无论被抢占多少次，都不会离 `dead` 更近。
-- 每次调用最先做的回收现在多了第二步，排在处理过期租约之后：释放时刻不超过 `clock.now()` 的每个 `cooling` 任务回到 `ready`。和租约不同，冷却期在释放时刻这一刻就已经结束。
-- 这样回来的任务保留原来的提交序号，所以它在 `ready` 的任务中按这个序号排序，而不是按回来的时间：它排在所有比它晚提交的 `ready` 任务前面。
-- `cooling` 的任务没有进行中的领取，所以已经结束的那次领取，其租约不会再对它起作用。对 `cooling` 的任务调用 `complete`、`fail` 或 `preempt`，都抛出 `InvalidReservationError`；调用 `requeue_dead` 抛出 `ValueError`，和对任何不是 `dead` 的任务一样。依赖它的任务会一直被阻塞，直到它 `completed`。
+- **不消耗重试预算**：抢占不算作一次尝试，被终止的那次领取不计入尝试次数（即尝试次数回退至本次领取前的值）。任务无论被抢占多少次，都不会离 `dead` 更近。
+- **回收的第二步**：每次方法调用前执行的回收过程现在增加第二步（紧接过期租约处理之后）：将所有释放时刻**不超过** `clock.now()` 的 `cooling` 任务转回 `ready`。注意与租约不同，冷却期在释放时刻这一刻本身即已结束。
+- **保持原提交顺序**：冷却结束后回到 `ready` 的任务保留原有提交序号，在 `ready` 队列中按原提交序号而非冷却结束时刻排序，因而排在所有晚于它提交的 `ready` 任务之前。
+- **冷却期间的状态约束**：`cooling` 任务不持有任何领取，先前已终止领取的租约不会再对其生效。对 `cooling` 任务调用 `complete`、`fail` 或 `preempt` 均抛出 `InvalidReservationError`；调用 `requeue_dead` 则按非 `dead` 任务规则抛出 `ValueError`；依赖它的下游任务保持阻塞，直到它真正 `completed`。
 
 ```py
 class WorkQueue:
@@ -217,22 +412,84 @@ t=7  q.fail('a', rA2.token)                # 尝试次数 1 < 2 -> ready，不�
      q.dead_letters()                      # -> []
 ```
 
+<details>
+<summary>English Original</summary>
+
+A worker can be told to give a task back before it is done, for example because more urgent work needs its
+machine. This is a *preemption*. It is not a failure of the task, and the task should not be handed out again at
+once: it first waits out a *cooldown*. A fifth state, `cooling`, holds a preempted task during that wait; a
+`cooling` task is not eligible for `reserve`.
+
+`preempt(task_id, token, cooldown)` checks `token` under the exact same rule as `complete` and `fail`;
+`cooldown` is a positive integer, at most $10^9$. Once it matches, the reservation ends and the task becomes
+`cooling` with *release time* `t + cooldown`, where `t = clock.now()` at the call. As after `fail`, the token
+never works again.
+
+- A preemption is not an attempt. The reservation it ends is not counted: the task's attempt count returns to
+  its value before that reservation. A task can be preempted any number of times without getting closer to
+  `dead`.
+- The reclaiming pass that every call runs first now has a second step after the expired leases: every
+  `cooling` task whose release time is at most `clock.now()` returns to `ready`. Unlike a lease, a cooldown is
+  over at its release time itself.
+- A task that returns this way keeps its submission number, so among the `ready` tasks it is ordered by that
+  number and not by when it came back: it is reserved ahead of every `ready` task submitted after it.
+- A `cooling` task holds no reservation, so the lease of the reservation that was ended never affects it.
+  `complete`, `fail` and `preempt` on a `cooling` task raise `InvalidReservationError`, `requeue_dead` raises
+  `ValueError` as for any task that is not `dead`, and the tasks that depend on it stay blocked until it has
+  been `completed`.
+
+Example, with `lease_duration = 10` and `max_attempts = 2`:
+
+```text
+t=0  q.submit('a', 'x');  q.submit('b', 'x');  q.submit('c', 'x')    # submission numbers 1, 2, 3
+t=0  rA = q.reserve('w1')                  # 'a'; attempt count 1
+t=2  clock.advance(2)
+t=2  q.preempt('a', rA.token, 5)           # 'a' is cooling until 2 + 5 = 7; attempt count back to 0
+t=2  q.complete('a', rA.token)             # raises InvalidReservationError: that reservation has ended
+t=2  rB = q.reserve('w2')                  # 'b': the cooling 'a' is skipped
+t=7  clock.advance(5)
+t=7  rA2 = q.reserve('w3')                 # 'a' again, new token: its cooldown ends at t=7, and 1 < 3 puts it ahead of 'c'
+t=7  q.fail('a', rA2.token)                # attempt count 1 < 2 -> ready, not dead
+     q.dead_letters()                      # -> []
+```
+
+</details>
+
 ## 参考解答
 
 <details>
 <summary>展开参考解答</summary>
 
-写代码之前，有三件事要和面试官确认，每一件在下面的代码里都只需要小改。第一，失败或超时后回到 `ready` 的任务排在哪里：回到原来的位置（题目这样规定），还是排到目前所有排队任务的后面。如果是后者，`_release` 入堆时要用一个新的计数值，而不是 `task.seq`；只有 Part 5 冷却结束后回来的任务仍回到原来的位置。第二，死亡任务的依赖者是随它一起死亡（题目这样规定），还是保持阻塞。如果是后者，`_release` 里的 DFS，以及 `submit` 和 `requeue_dead` 里对死亡依赖的检查都可以去掉。第三，重试上限数的是领取次数，还是第一次之后的重试次数：`max_attempts = 3` 允许领取三次，而“重试 3 次”会允许四次，这就是常见的差一错误。
+写代码之前，有三项规格细节值得与面试官确认（每一项在下面代码中都只需很小改动）：
+
+1. **回到 `ready` 的排队位置**：失败或超时后回到 `ready` 的任务是恢复其原始提交位置（本题规定），还是排到队尾？若排到队尾，`_release` 入堆时只需改用新的递增序号而非 `task.seq`（仅 Part 5 冷却结束返回的任务保留原始 `seq`）。
+2. **依赖死亡时的行为**：死亡任务的下游依赖任务是随之级联死亡（本题规定），还是保持阻塞？若保持阻塞，去掉 `_release` 中的 DFS 以及 `submit` / `requeue_dead` 中对死亡依赖的检查即可。
+3. **重试预算的差一语义**：上限计的是总领取次数（`max_attempts = 3` 允许 3 次领取），还是首次失败后的重试次数（“重试 3 次”对应 4 次领取）？这是最常见的差一错误（off-by-one）。
+
+<details>
+<summary>English Original</summary>
+
+Three things to settle with the interviewer before coding, each a small change to the code below. Where a task
+that comes back to `ready` after a failure or a timeout goes: back to its original place, which the statement
+fixes, or behind everything queued so far (then `_release` pushes a fresh counter instead of `task.seq`, and only
+the cooldown return of Part 5 keeps the original place). Whether the dependants of a dead task die with it,
+which the statement fixes, or stay blocked (then the DFS in `_release` and the dead-dependency checks in
+`submit` and `requeue_dead` go away). And whether the retry cap counts reservations or retries after the first:
+`max_attempts = 3` allows three reservations where "3 retries" would allow four, the usual off-by-one.
+
+</details>
 
 ### Part 1
 
-用一个以 `task_id` 为键的字典保存每个任务的权威状态，包括提交序号 `seq`。再用一个元素为 `(seq, task_id)` 的小根堆保存当前 `ready` 的任务：`reserve` 弹出最小的元素，`submit` 和每次回到 `ready` 都会入堆。放回的任务用它自己原来的 `seq` 入堆，所以会排在所有比它晚提交的任务前面；如果用先进先出的 `deque` 往队尾追加，这里就会出错。`complete` 和 `fail` 共用一个检查 `_lookup_reserved`：未知的 `task_id` 抛出 `UnknownTaskError`；其他情况都抛出 `InvalidReservationError`，因为调用方的 token 都不是任务当前这次领取的 token。这些情况包括：token 不对，token 来自已经结束的领取，或者任务根本不是 `reserved`（包括已经 `completed` 的任务）。
+用按 `task_id` 索引的字典维护每个任务的权威状态（含提交序号 `seq`），并用一个元素为 `(seq, task_id)` 的*最小堆*（min-heap）维护当前所有 `ready` 任务：`reserve` 弹出最小元素，`submit` 以及每次任务回到 `ready` 时都执行入堆。放回的任务以自身原有的 `seq` 入堆，自然排在所有晚于它提交的任务前面；若改用普通 FIFO `deque` 往队尾追加，就会破坏这一顺序。
+
+`complete` 与 `fail` 共用 `_lookup_reserved` 校验逻辑：未知 `task_id` 抛出 `UnknownTaskError`；其余一切不合法情形——token 错误、token 对应已结束的领取，或任务当前不处于 `reserved`（含已 `completed` 的任务）——均统一抛出 `InvalidReservationError`，因为本质上调用方持有的都不是该任务当前有效的领取凭证。
 
 ```python
 import heapq
 from typing import Any, NamedTuple
 
-READY, RESERVED, COMPLETED, DEAD = "ready", "reserved", "completed", "dead"
+READY, RESERVED, COMPLETED = "ready", "reserved", "completed"
 
 
 class UnknownTaskError(Exception):
@@ -250,15 +507,13 @@ class Reservation(NamedTuple):
 
 
 class _Task:
-    __slots__ = ("payload", "status", "attempts", "token", "deadline", "seq")
+    __slots__ = ("payload", "seq", "status", "token")
 
     def __init__(self, payload: Any, seq: int):
         self.payload = payload
         self.seq = seq  # submission number, fixed for the task's whole life
         self.status = READY
-        self.attempts = 0
         self.token = None
-        self.deadline = None
 
 
 class WorkQueue:
@@ -268,8 +523,6 @@ class WorkQueue:
         self._next_token = 0
 
     def submit(self, task_id: str, payload: Any) -> None:
-        # warning: submit reclaims too, so expired tasks re-enter ready before this one is added
-        self._reclaim_expired()
         if task_id in self._tasks:
             raise ValueError(f"duplicate task_id {task_id!r}")
         seq = len(self._tasks)  # warning: a rejected submit adds nothing, so the numbers stay consecutive
@@ -277,18 +530,15 @@ class WorkQueue:
         heapq.heappush(self._ready, (seq, task_id))
 
     def reserve(self, worker_id: str) -> "Reservation | None":
-        self._reclaim_expired()
         if not self._ready:
             return None
         _, task_id = heapq.heappop(self._ready)  # the smallest submission number
         task = self._tasks[task_id]
-        task.attempts += 1  # warning: counted here, at reserve time, not in fail()
         self._next_token += 1
         task.status, task.token = RESERVED, self._next_token
         return Reservation(task_id, task.token, task.payload)
 
     def _lookup_reserved(self, task_id: str, token: object) -> _Task:
-        self._reclaim_expired()  # warning: before the token check, this lease may just have expired
         task = self._tasks.get(task_id)
         if task is None:
             raise UnknownTaskError(task_id)
@@ -298,19 +548,13 @@ class WorkQueue:
 
     def complete(self, task_id: str, token: object) -> None:
         task = self._lookup_reserved(task_id, token)
-        task.status, task.token, task.deadline = COMPLETED, None, None
+        task.status, task.token = COMPLETED, None
 
     def fail(self, task_id: str, token: object) -> None:
         task = self._lookup_reserved(task_id, token)
-        self._release(task_id, task)
-
-    def _release(self, task_id: str, task: _Task) -> None:  # warning: Part 3 replaces this with a ready-or-dead version
-        task.status, task.token, task.deadline = READY, None, None
+        task.status, task.token = READY, None
         # warning: the original seq, not a fresh one; appending to a FIFO would put it behind newer tasks
         heapq.heappush(self._ready, (task.seq, task_id))
-
-    def _reclaim_expired(self) -> None:  # warning: a no-op until Part 2 gives it a real body
-        pass
 ```
 
 每次 `submit`、`reserve` 和回到 `ready` 都是一次堆操作，有 $n$ 个任务时是 $O(\log n)$；`complete` 是 $O(1)$。在这个类上运行 Part 1 的例子：
@@ -333,58 +577,107 @@ except InvalidReservationError:
 assert q.reserve('w4').task_id == 't3'
 ```
 
+<details>
+<summary>English Original</summary>
+
+A dict keyed by `task_id` holds each task's authoritative state, including its submission number `seq`;
+a min-heap of `(seq, task_id)` holds the tasks currently `ready`: `reserve` pops the smallest, and `submit`
+and every return to `ready` push. A returned task is pushed under its own old `seq`, so it comes out ahead
+of every task submitted after it; a FIFO `deque` with an append at the back would get this wrong.
+`complete` and `fail` share one check, `_lookup_reserved`: an unknown `task_id` raises `UnknownTaskError`;
+anything else — a wrong token, a token from a reservation that already ended, a task that is not
+`reserved` at all (an already-`completed` one included) — raises `InvalidReservationError`, because in
+each case the caller's token is not the task's current reservation.
+
+Each `submit`, `reserve` and return to `ready` is one heap operation, $O(\log n)$ for $n$ tasks; `complete`
+is $O(1)$.
+
+</details>
+
 ### Part 2
 
-元素为 `(deadline, task_id, token)` 的小根堆弹出租约的顺序，正好就是一轮回收要求的顺序。堆里的条目从不直接删除（惰性删除）。`_reclaim_expired` 弹出一个条目时，如果条目里的 `token` 等于任务*当前*的 token，说明任务还处在这次领取中，而且确实过期了；如果是别的 token，说明任务在入堆之后已经完成、失败或被重新领取，这个失效的条目直接丢掉。设 $n$ 为到目前为止的方法调用次数，堆里的条目始终不超过 $n$ 个。每次领取只入堆一次、最多出堆一次，所以 $n$ 次调用的堆操作总共是 $O(n \log n)$，均摊每次调用 $O(\log n)$。
+用一个元素为 `(deadline, task_id, token)` 的最小堆维护租约，其出堆顺序恰好满足回收过程要求的“按截止时刻升序、同截止时刻按 `task_id` 升序”。堆中条目采用*惰性删除*（lazy deletion），从不直接从中移除：`_reclaim_expired` 弹出堆顶时，若其 `token` 等于任务*当前*的 token 且任务仍处于 `reserved`，说明该领取确实过期；否则说明该任务入堆后已完成、失败或被重新领取，直接丢弃该过期条目即可。我们在原位扩展 `_Task` 和 `WorkQueue`：为 `_Task` 增加 `deadline`，为 `WorkQueue` 增加 `_clock`、`_lease_duration` 和 `_leases`，在 `submit`、`reserve` 和 `_lookup_reserved` 入口处调用 `_reclaim_expired()`，并抽出 `_release` 让 `fail` 与 `_reclaim_expired` 共用返回 `ready` 的路径。
 
-```python
-def __init__(self, clock: ManualClock, lease_duration: int) -> None:
-    self._clock = clock
-    self._lease_duration = lease_duration
-    self._tasks: dict[str, _Task] = {}
-    self._ready = []  # min-heap of (seq, task_id)
-    self._next_token = 0
-    self._leases = []  # min-heap of (deadline, task_id, token)
+设到目前为止累计方法调用次数为 $n$，租约堆大小始终不超过 $n$；每次领取入堆一次、至多出堆一次，因此 $n$ 次调用的堆操作总开销为 $O(n \log n)$，均摊每次调用 $O(\log n)$。
 
+```py
+class _Task:
+    __slots__ = ("payload", "seq", "status", "token", "deadline")
 
-WorkQueue.__init__ = __init__
-
-
-def reserve(self, worker_id: str) -> "Reservation | None":
-    self._reclaim_expired()
-    if not self._ready:
-        return None
-    _, task_id = heapq.heappop(self._ready)
-    task = self._tasks[task_id]
-    task.attempts += 1
-    self._next_token += 1
-    task.status, task.token = RESERVED, self._next_token
-    # the only change from Part 1: the reservation gets a lease
-    task.deadline = self._clock.now() + self._lease_duration
-    heapq.heappush(self._leases, (task.deadline, task_id, task.token))
-    return Reservation(task_id, task.token, task.payload)
+    def __init__(self, payload: Any, seq: int):
+        self.payload = payload
+        self.seq = seq
+        self.status = READY
+        self.token = None
+        self.deadline = None
 
 
-WorkQueue.reserve = reserve
+class WorkQueue:
+    def __init__(self, clock: ManualClock, lease_duration: int) -> None:
+        self._clock = clock
+        self._lease_duration = lease_duration
+        self._tasks: dict[str, _Task] = {}
+        self._ready = []  # min-heap of (seq, task_id)
+        self._next_token = 0
+        self._leases = []  # min-heap of (deadline, task_id, token)
 
+    def submit(self, task_id: str, payload: Any) -> None:
+        # warning: submit reclaims too, so expired tasks re-enter ready before this one is added
+        self._reclaim_expired()
+        if task_id in self._tasks:
+            raise ValueError(f"duplicate task_id {task_id!r}")
+        seq = len(self._tasks)
+        self._tasks[task_id] = _Task(payload, seq)
+        heapq.heappush(self._ready, (seq, task_id))
 
-def _reclaim_expired(self) -> None:
-    # we never remove a lease from the heap directly (lazy deletion):
-    # a popped entry whose token is still the task's current token has really expired, any other is stale
-    now = self._clock.now()
-    while self._leases and self._leases[0][0] < now:  # warning: '<', not '<=', a lease is valid through its deadline
-        _, task_id, token = heapq.heappop(self._leases)
+    def reserve(self, worker_id: str) -> "Reservation | None":
+        self._reclaim_expired()
+        if not self._ready:
+            return None
+        _, task_id = heapq.heappop(self._ready)
         task = self._tasks[task_id]
-        if task.status == RESERVED and task.token == token:  # warning: otherwise this entry is stale, we discard it
-            self._release(task_id, task)
+        self._next_token += 1
+        task.status, task.token = RESERVED, self._next_token
+        # the lease is recorded here; lazy deletion handles stale entries in _reclaim_expired
+        task.deadline = self._clock.now() + self._lease_duration
+        heapq.heappush(self._leases, (task.deadline, task_id, task.token))
+        return Reservation(task_id, task.token, task.payload)
 
+    def _lookup_reserved(self, task_id: str, token: object) -> _Task:
+        self._reclaim_expired()  # warning: before the token check, this lease may just have expired
+        task = self._tasks.get(task_id)
+        if task is None:
+            raise UnknownTaskError(task_id)
+        if task.status != RESERVED or task.token != token:
+            raise InvalidReservationError(task_id, token)
+        return task
 
-WorkQueue._reclaim_expired = _reclaim_expired
+    def complete(self, task_id: str, token: object) -> None:
+        task = self._lookup_reserved(task_id, token)
+        task.status, task.token, task.deadline = COMPLETED, None, None
+
+    def fail(self, task_id: str, token: object) -> None:
+        task = self._lookup_reserved(task_id, token)
+        self._release(task_id, task)
+
+    def _release(self, task_id: str, task: _Task) -> None:
+        task.status, task.token, task.deadline = READY, None, None
+        heapq.heappush(self._ready, (task.seq, task_id))
+
+    def _reclaim_expired(self) -> None:
+        # we never remove a lease from the heap directly (lazy deletion):
+        # a popped entry whose token is still the task's current token has really expired, any other is stale
+        now = self._clock.now()
+        while self._leases and self._leases[0][0] < now:  # warning: '<', not '<=', a lease is valid through its deadline
+            _, task_id, token = heapq.heappop(self._leases)
+            task = self._tasks[task_id]
+            if task.status == RESERVED and task.token == token:  # warning: otherwise this entry is stale, we discard it
+                self._release(task_id, task)
 ```
 
-在这个类上运行 Part 2 的例子：
+Part 2 的例子：
 
-```python
+```py
 clock = ManualClock()
 q = WorkQueue(clock, lease_duration=5)
 q.submit('t1', 'x')
@@ -399,204 +692,228 @@ except InvalidReservationError:
     q.complete('t1', rB.token)
 ```
 
+<details>
+<summary>English Original</summary>
+
+A min-heap of `(deadline, task_id, token)` pops leases in exactly the order a reclaiming pass must
+follow. Entries are never removed directly (lazy deletion): when `_reclaim_expired` pops one, a `token`
+equal to the task's *current* token means the task is still on that reservation and it really has
+expired; any other token means the task was completed, failed or re-reserved since the push, and the
+stale entry is simply dropped. We extend `_Task` and `WorkQueue` in place: add `deadline` to `_Task`,
+add `_clock`, `_lease_duration` and `_leases` to `WorkQueue`, call `_reclaim_expired()` at the entry of
+`submit`, `reserve` and `_lookup_reserved`, and extract `_release` so `fail` and `_reclaim_expired`
+share the return-to-`ready` path. Let $n$ be the number of method calls so far; the heap never holds more
+than $n$ entries. Each reservation is pushed once and popped at most once, so the heap work over $n$
+calls totals $O(n \log n)$: amortized $O(\log n)$ per call.
+
+</details>
+
 ### Part 3
 
-`fail` 和 `_reclaim_expired` 都通过 `_release` 让任务离开 `reserved`，所以只要替换这一个方法，超时的处理就和显式失败完全一样。
+新增 `DEAD` 状态、`_Task` 上的尝试计数 `attempts`（在 `reserve` 时递增），以及 `WorkQueue` 上的 `_max_attempts` 与 `_dead`。由于 `fail` 和 `_reclaim_expired` 已经统一通过 `_release` 处理离开 `reserved` 状态的任务，只需更新 `_release` 这一个方法，就能让租约超时与显式失败享有完全一致的重试预算与死信逻辑。
 
-```python
-def __init__(self, clock: ManualClock, lease_duration: int, max_attempts: int) -> None:
-    self._clock = clock
-    self._lease_duration = lease_duration
-    self._max_attempts = max_attempts
-    self._tasks: dict[str, _Task] = {}
-    self._ready = []  # min-heap of (seq, task_id)
-    self._dead = []  # task_ids, in the order they entered dead
-    self._next_token = 0
-    self._leases = []  # min-heap of (deadline, task_id, token)
+```py
+DEAD = "dead"
 
 
-WorkQueue.__init__ = __init__
+class _Task:
+    __slots__ = ("payload", "seq", "status", "token", "deadline", "attempts")
+
+    def __init__(self, payload: Any, seq: int):
+        self.payload = payload
+        self.seq = seq
+        self.status = READY
+        self.token = None
+        self.deadline = None
+        self.attempts = 0
 
 
-def _release(self, task_id: str, task: _Task) -> None:
-    # fail and _reclaim_expired both end here, so a timeout is treated exactly like a failure
-    task.token, task.deadline = None, None
-    if task.attempts >= self._max_attempts:  # warning: attempts already counts the reservation that just ended
-        task.status = DEAD
-        self._dead.append(task_id)
-    else:
-        task.status = READY
-        heapq.heappush(self._ready, (task.seq, task_id))
+class WorkQueue:
+    def __init__(self, clock: ManualClock, lease_duration: int, max_attempts: int) -> None:
+        self._clock = clock
+        self._lease_duration = lease_duration
+        self._max_attempts = max_attempts
+        self._tasks: dict[str, _Task] = {}
+        self._ready = []  # min-heap of (seq, task_id)
+        self._dead = []  # task_ids, in the order they entered dead
+        self._next_token = 0
+        self._leases = []  # min-heap of (deadline, task_id, token)
 
+    # submit, _lookup_reserved, complete, fail, _reclaim_expired unchanged from Part 2
 
-WorkQueue._release = _release
+    def reserve(self, worker_id: str) -> "Reservation | None":
+        self._reclaim_expired()
+        if not self._ready:
+            return None
+        _, task_id = heapq.heappop(self._ready)
+        task = self._tasks[task_id]
+        task.attempts += 1  # warning: counted here, at reserve time, not in fail()
+        self._next_token += 1
+        task.status, task.token = RESERVED, self._next_token
+        task.deadline = self._clock.now() + self._lease_duration
+        heapq.heappush(self._leases, (task.deadline, task_id, task.token))
+        return Reservation(task_id, task.token, task.payload)
 
+    def _release(self, task_id: str, task: _Task) -> None:
+        # fail and _reclaim_expired both end here, so a timeout is treated exactly like a failure
+        task.token, task.deadline = None, None
+        if task.attempts >= self._max_attempts:  # warning: attempts already counts the reservation that just ended
+            task.status = DEAD
+            self._dead.append(task_id)
+        else:
+            task.status = READY
+            heapq.heappush(self._ready, (task.seq, task_id))
 
-def dead_letters(self) -> list[str]:
-    self._reclaim_expired()
-    return list(self._dead)  # we return a copy
+    def dead_letters(self) -> list[str]:
+        self._reclaim_expired()
+        return list(self._dead)  # we return a copy
 
-
-WorkQueue.dead_letters = dead_letters
-
-
-def requeue_dead(self, task_id: str) -> None:
-    self._reclaim_expired()
-    task = self._tasks.get(task_id)
-    if task is None:
-        raise UnknownTaskError(task_id)
-    if task.status != DEAD:
-        raise ValueError(f"{task_id!r} is not in the dead-letter queue")
-    self._dead.remove(task_id)
-    task.status, task.attempts = READY, 0
-    heapq.heappush(self._ready, (task.seq, task_id))  # warning: under its original seq, not at the back of the line
-
-
-WorkQueue.requeue_dead = requeue_dead
+    def requeue_dead(self, task_id: str) -> None:
+        self._reclaim_expired()
+        task = self._tasks.get(task_id)
+        if task is None:
+            raise UnknownTaskError(task_id)
+        if task.status != DEAD:
+            raise ValueError(f"{task_id!r} is not in the dead-letter queue")
+        self._dead.remove(task_id)
+        task.status, task.attempts = READY, 0
+        heapq.heappush(self._ready, (task.seq, task_id))  # warning: under its original seq, not at the back of the line
 ```
 
-`max_attempts = 1` 不需要特殊处理：第一次领取就已经把 `attempts` 变成 `1`，所以只要一次 `fail`（或一次过期），任务就直接进入 `dead`。
+`max_attempts = 1` 无需任何特殊分支：首次领取已将 `attempts` 递增至 `1`，因此只要经历一次 `fail` 或租约过期，任务即直接进入 `dead`。
+
+<details>
+<summary>English Original</summary>
+
+Add `DEAD`, an `attempts` counter on `_Task` (incremented at `reserve` time), and `_max_attempts` /
+`_dead` on `WorkQueue`. Because both `fail` and `_reclaim_expired` already send a task leaving `reserved`
+through `_release`, updating that one method handles explicit failures and lease timeouts identically.
+
+`max_attempts = 1` needs no special case: the first reservation already brings `attempts` to `1`, so a
+single `fail` (or a single expiry) sends the task straight to `dead`.
+
+</details>
 
 ### Part 4
 
-每个任务保存去重后的依赖 id 和 `pending`，`pending` 是还没有 `completed` 的依赖个数。除了任务字典，还有一个反向边映射，把每个任务映射到它的依赖者组成的字典。于是：
+每个任务保存去重后的依赖列表 `deps` 及尚未完成的依赖计数 `pending`；同时维护一张*反向边映射*（reverse-edge map）`_dependents`，将每个任务映射到所有尚未死亡的下游依赖任务字典。由此得到清晰的维护规则：
 
-- 就绪堆现在只放 `ready` 并且 `pending == 0` 的任务，所以 `reserve` 不用改：堆顶就是已解除阻塞的任务中最早提交的那个。任务在三种情况下入堆：提交或被 `requeue_dead` 放回时 `pending == 0`；一次领取结束后回到 `ready`（那时它已经解除阻塞）；`complete` 把它的 `pending` 减到 0。
-- `complete` 沿已完成任务的反向边走一遍，然后丢掉这些边。
-- 任务变为 `dead` 时，沿反向边做一次 DFS，杀死每个还没 `dead` 的依赖者，每个只杀一次；再把它们按 `seq` 排序，接在该任务本身后面。正在死亡的任务，其依赖者的 `pending` 都不为 0，所以它们都不在堆里，不需要从堆里删除任何东西。
-- `requeue_dead` 只为这一个任务重建 `pending` 和边，这两步都是幂等的。
+- **就绪最小堆不变量**：`_ready` 仅存放处于 `ready` 且 `pending == 0` 的任务，因此 `reserve` 完全无需修改，堆顶永远是最早提交的未阻塞任务。任务仅在三种时机入堆：提交或 `requeue_dead` 时 `pending == 0`；领取未完成回到 `ready`（说明先前已解除阻塞）；`complete` 将其 `pending` 减为 0。
+- **完成解锁**：`complete` 弹出并遍历已完成任务的反向边一次，更新下游 `pending` 计数，随后移除这些不再需要的边。
+- **级联死亡**：任务进入 `dead` 时沿反向边执行深度优先搜索（DFS），将每个尚未死亡的下游任务标记为 `dead` 一次，再按 `seq` 升序追加到 `_dead`。由于死亡任务的任何下游依赖者此时必有 `pending > 0`，它们均不在 `_ready` 堆中，无需执行堆删除。
+- **单点复活**：`requeue_dead` 仅针对被复活的这一个任务重新计算 `pending` 并重建反向边，两步均具幂等性（idempotent）。
 
-设 $n$ 为调用次数。每条边都由一次 `submit` 或 `requeue_dead` 调用加入（每次最多 10 条），最多被删除一次。每次死亡（无论是直接死亡还是级联死亡）都结束一段存活期，而这段存活期是由一次这样的调用开始的。因此总开销是 $O(n \log n)$，单次 `reserve` 仍是 $O(\log n)$。
+设调用总数为 $n$：每条依赖边仅由 `submit` 或 `requeue_dead` 插入（单次最多 10 条），且至多被移除一次；每次死亡（直接或级联）都对应结束一段由上述调用开启的存活期。因此总时间复杂度仍为 $O(n \log n)$，单次 `reserve` 保持 $O(\log n)$。
 
-```python
+```py
 class _Task:
-    __slots__ = ("payload", "status", "attempts", "token", "deadline", "seq", "deps", "pending")
+    __slots__ = ("payload", "seq", "status", "token", "deadline", "attempts", "deps", "pending")
 
     def __init__(self, payload: Any, seq: int, deps: tuple[str, ...]):
         self.payload = payload
         self.seq = seq
         self.status = READY
-        self.attempts = 0
         self.token = None
         self.deadline = None
+        self.attempts = 0
         self.deps = deps  # distinct dependency ids
         self.pending = 0  # how many of them are not yet completed
 
 
-def __init__(self, clock: ManualClock, lease_duration: int, max_attempts: int) -> None:
-    self._clock = clock
-    self._lease_duration = lease_duration
-    self._max_attempts = max_attempts
-    self._tasks: dict[str, _Task] = {}
-    self._ready = []  # min-heap of (seq, task_id), of the ready tasks with pending == 0, and only those
-    self._dead = []
-    self._next_token = 0
-    self._leases = []
-    self._dependents: dict[str, dict[str, None]] = {}  # reverse edges: task_id -> its not-yet-dead dependants
+class WorkQueue:
+    def __init__(self, clock: ManualClock, lease_duration: int, max_attempts: int) -> None:
+        self._clock = clock
+        self._lease_duration = lease_duration
+        self._max_attempts = max_attempts
+        self._tasks: dict[str, _Task] = {}
+        self._ready = []  # min-heap of (seq, task_id), of the ready tasks with pending == 0, and only those
+        self._dead = []
+        self._next_token = 0
+        self._leases = []
+        self._dependents: dict[str, dict[str, None]] = {}  # reverse edges: task_id -> its not-yet-dead dependants
 
+    # reserve, _lookup_reserved, fail, _reclaim_expired, dead_letters unchanged from Part 3
 
-WorkQueue.__init__ = __init__
+    def _link(self, task_id: str, task: _Task) -> None:
+        task.pending = 0
+        for dep_id in task.deps:
+            if self._tasks[dep_id].status != COMPLETED:
+                task.pending += 1
+                self._dependents.setdefault(dep_id, {})[task_id] = None  # warning: a dict, so linking twice is harmless
+        if task.pending == 0:
+            heapq.heappush(self._ready, (task.seq, task_id))
 
+    def submit(self, task_id: str, payload: Any, depends_on: "Sequence[str]" = ()) -> None:
+        self._reclaim_expired()
+        if task_id in self._tasks:
+            raise ValueError(f"duplicate task_id {task_id!r}")
+        deps = tuple(dict.fromkeys(depends_on))  # warning: a repeated id must count once, or pending never reaches 0
+        for dep_id in deps:
+            # warning: task_id itself is not stored yet, so a self-dependency lands here too
+            if dep_id not in self._tasks:
+                raise UnknownTaskError(dep_id)
+        for dep_id in deps:
+            if self._tasks[dep_id].status == DEAD:
+                raise ValueError(f"dependency {dep_id!r} is dead")
 
-def _link(self, task_id: str, task: _Task) -> None:
-    task.pending = 0
-    for dep_id in task.deps:
-        if self._tasks[dep_id].status != COMPLETED:
-            task.pending += 1
-            self._dependents.setdefault(dep_id, {})[task_id] = None  # warning: a dict, so linking twice is harmless
-    if task.pending == 0:
-        heapq.heappush(self._ready, (task.seq, task_id))
+        # warning: everything is validated above first, a rejected submit must change nothing
+        task = _Task(payload, len(self._tasks), deps)
+        self._tasks[task_id] = task
+        self._link(task_id, task)
 
-
-WorkQueue._link = _link
-
-
-def submit(self, task_id: str, payload: Any, depends_on: "Sequence[str]" = ()) -> None:
-    self._reclaim_expired()
-    if task_id in self._tasks:
-        raise ValueError(f"duplicate task_id {task_id!r}")
-    deps = tuple(dict.fromkeys(depends_on))  # warning: a repeated id must count once, or pending never reaches 0
-    for dep_id in deps:
-        # warning: task_id itself is not stored yet, so a self-dependency lands here too
-        if dep_id not in self._tasks:
-            raise UnknownTaskError(dep_id)
-    for dep_id in deps:
-        if self._tasks[dep_id].status == DEAD:
-            raise ValueError(f"dependency {dep_id!r} is dead")
-
-    # warning: everything is validated above first, a rejected submit must change nothing
-    task = _Task(payload, len(self._tasks), deps)
-    self._tasks[task_id] = task
-    self._link(task_id, task)
-
-
-WorkQueue.submit = submit
-
-
-def complete(self, task_id: str, token: object) -> None:
-    task = self._lookup_reserved(task_id, token)
-    task.status, task.token, task.deadline = COMPLETED, None, None
-    for child_id in self._dependents.pop(task_id, ()):  # each edge is used once: its source is now final
-        child = self._tasks[child_id]
-        if child.status == READY:  # warning: a dead child is skipped, requeue_dead recounts from scratch
-            child.pending -= 1
-            if child.pending == 0:
-                heapq.heappush(self._ready, (child.seq, child_id))
-
-
-WorkQueue.complete = complete
-
-
-def _release(self, task_id: str, task: _Task) -> None:
-    task.token, task.deadline = None, None
-    if task.attempts < self._max_attempts:
-        # warning: pending is 0 here, since the task was reserved, so it goes straight back on the heap
-        task.status = READY
-        heapq.heappush(self._ready, (task.seq, task_id))
-        return
-
-    # first the task itself dies
-    task.status = DEAD
-    self._dead.append(task_id)
-    # then a DFS over the reverse edges kills every not-yet-dead dependant once
-    doomed, stack = [], [task_id]
-    while stack:
-        # the edges out of a dead task are dropped; requeue_dead re-adds them
-        for child_id in self._dependents.pop(stack.pop(), ()):
+    def complete(self, task_id: str, token: object) -> None:
+        task = self._lookup_reserved(task_id, token)
+        task.status, task.token, task.deadline = COMPLETED, None, None
+        for child_id in self._dependents.pop(task_id, ()):  # each edge is used once: its source is now final
             child = self._tasks[child_id]
-            if child.status != DEAD:
-                child.status = DEAD  # warning: marked at once, so a child reachable by two paths is collected once
-                doomed.append(child_id)
-                stack.append(child_id)
-    # warning: the DFS order is arbitrary, the statement says ascending seq
-    doomed.sort(key=lambda child_id: self._tasks[child_id].seq)
-    self._dead.extend(doomed)
+            if child.status == READY:  # warning: a dead child is skipped, requeue_dead recounts from scratch
+                child.pending -= 1
+                if child.pending == 0:
+                    heapq.heappush(self._ready, (child.seq, child_id))
 
+    def _release(self, task_id: str, task: _Task) -> None:
+        task.token, task.deadline = None, None
+        if task.attempts < self._max_attempts:
+            # warning: pending is 0 here, since the task was reserved, so it goes straight back on the heap
+            task.status = READY
+            heapq.heappush(self._ready, (task.seq, task_id))
+            return
 
-WorkQueue._release = _release
+        # first the task itself dies
+        task.status = DEAD
+        self._dead.append(task_id)
+        # then a DFS over the reverse edges kills every not-yet-dead dependant once
+        doomed, stack = [], [task_id]
+        while stack:
+            # the edges out of a dead task are dropped; requeue_dead re-adds them
+            for child_id in self._dependents.pop(stack.pop(), ()):
+                child = self._tasks[child_id]
+                if child.status != DEAD:
+                    child.status = DEAD  # warning: marked at once, so a child reachable by two paths is collected once
+                    doomed.append(child_id)
+                    stack.append(child_id)
+        # warning: the DFS order is arbitrary, the statement says ascending seq
+        doomed.sort(key=lambda child_id: self._tasks[child_id].seq)
+        self._dead.extend(doomed)
 
-
-def requeue_dead(self, task_id: str) -> None:
-    self._reclaim_expired()
-    task = self._tasks.get(task_id)
-    if task is None:
-        raise UnknownTaskError(task_id)
-    if task.status != DEAD:
-        raise ValueError(f"{task_id!r} is not in the dead-letter queue")
-    if any(self._tasks[dep_id].status == DEAD for dep_id in task.deps):
-        # warning: otherwise a ready task could wait on a dead one forever
-        raise ValueError(f"{task_id!r} has a dead dependency")
-    self._dead.remove(task_id)
-    task.status, task.attempts = READY, 0
-    self._link(task_id, task)
-
-
-WorkQueue.requeue_dead = requeue_dead
+    def requeue_dead(self, task_id: str) -> None:
+        self._reclaim_expired()
+        task = self._tasks.get(task_id)
+        if task is None:
+            raise UnknownTaskError(task_id)
+        if task.status != DEAD:
+            raise ValueError(f"{task_id!r} is not in the dead-letter queue")
+        if any(self._tasks[dep_id].status == DEAD for dep_id in task.deps):
+            # warning: otherwise a ready task could wait on a dead one forever
+            raise ValueError(f"{task_id!r} has a dead dependency")
+        self._dead.remove(task_id)
+        task.status, task.attempts = READY, 0
+        self._link(task_id, task)
 ```
 
-在这个类上运行 Part 4 的例子：
+Part 4 的例子：
 
-```python
+```py
 q = WorkQueue(ManualClock(), lease_duration=10, max_attempts=2)
 q.submit('a', 'x')
 q.submit('b', 'x')
@@ -624,60 +941,214 @@ except ValueError:
     pass
 ```
 
+<details>
+<summary>English Original</summary>
+
+Each task stores its distinct dependency ids and `pending`, the number of them not yet `completed`.
+Next to the tasks, a reverse-edge map sends each task to the dict of its dependants. Then:
+
+- The ready heap now holds only tasks that are `ready` and have `pending == 0`, so `reserve` is unchanged:
+  the top of the heap is the earliest-submitted unblocked task. A task is pushed when it is submitted or
+  requeued with `pending == 0`, when it returns to `ready` after a reservation (it was unblocked then), and
+  when `complete` brings its `pending` to 0.
+- `complete` walks the reverse edges of the finished task once and drops them.
+- A task becoming `dead` runs a DFS over the reverse edges, kills each not-yet-dead dependant once, and
+  appends them sorted by `seq` after the task itself. No dependant of a dying task has `pending == 0`, so
+  none of them is on the heap and nothing needs removing from it.
+- `requeue_dead` rebuilds `pending` and the edges of the one task; both are idempotent.
+
+Let $n$ be the number of calls. Every edge is added by a `submit` or `requeue_dead` call (at most 10 each)
+and removed at most once. Every death, direct or by cascade, ends a stay in a live state that one such call
+started. Hence the total is $O(n \log n)$, and a single `reserve` is still $O(\log n)$.
+
+</details>
+
 ### Part 5
 
-被抢占的任务不在目前维护的任何集合里：它不是 `ready`，也没有租约。用第三个小根堆 `_cooling` 存放它，元素是 `(release_time, task_id)`。这个堆里的条目永远不会失效，因为没有别的操作能改变 `cooling` 任务的状态。它没有可以用来调用 `complete` 或 `fail` 的 token；`requeue_dead` 会拒绝它；级联也碰不到它，因为依赖死亡任务的任务有未完成的依赖，从来没有被领取过。
+被抢占的任务不属于此前维护的任何集合：它既不在 `ready` 堆中，也不持有租约。为此引入第三个最小堆 `_cooling`，存放元素 `(release_time, task_id)`。该堆中的条目永不会失效，因为没有任何其他操作能改变 `cooling` 任务的状态：它没有有效 token 来调用 `complete` 或 `fail`，`requeue_dead` 会拒绝非 `dead` 任务，级联死亡也触及不到它（因为依赖死亡任务的任务必然存在未完成依赖，不可能曾被领取过）。
 
-`preempt` 相当于换了去处的 `_release`：它把那次尝试退回去，并把任务放进 `_cooling`，而不是就绪堆。结束的那次领取在租约堆里留下了一个条目，这个条目不用删除：如果任务已经不再以条目里的 token 处于 `reserved`，`_reclaim_expired` 本来就会丢弃这个条目。
+`preempt` 相当于目标改为冷却堆的 `_release`：扣回本次未计数的 `attempts`，并将任务压入 `_cooling` 而非就绪堆。先前那次领取留在租约堆中的旧条目无需显式删除，`_reclaim_expired` 见到任务不再以该 token 处于 `reserved` 时会自动丢弃。
 
-回收多了第二步。到期的条目以 `(seq, task_id)` 为键进入就绪堆，和其他所有回到 `ready` 的情况用同一个键，所以它按自己的提交序号排序，这正是题目的要求。如果用先进先出的 `deque`，就得去查找插入位置。一次抢占的代价是一次入堆加一次出堆，也就是 $O(\log n)$。
+回收过程增加第二步：冷却到期的任务以 `(seq, task_id)` 为键重新压入就绪最小堆，与其他返回 `ready` 的路径完全一致，因此天然按原始提交序号排序（若用 FIFO `deque` 则不得不线性查找插入点）。每次抢占仅引入一次入堆与一次出堆，耗时 $O(\log n)$。下面是合并了 Parts 1–5 的完整可运行实现。
 
 ```python
-COOLING = "cooling"
+from collections.abc import Sequence
+import heapq
+from typing import Any, NamedTuple
+
+READY, RESERVED, COMPLETED, DEAD, COOLING = "ready", "reserved", "completed", "dead", "cooling"
 
 
-def __init__(self, clock: ManualClock, lease_duration: int, max_attempts: int) -> None:
-    self._clock = clock
-    self._lease_duration = lease_duration
-    self._max_attempts = max_attempts
-    self._tasks: dict[str, _Task] = {}
-    self._ready = []  # min-heap of (seq, task_id), of the ready tasks with pending == 0, and only those
-    self._dead = []
-    self._next_token = 0
-    self._leases = []
-    self._dependents: dict[str, dict[str, None]] = {}
-    self._cooling = []  # min-heap of (release_time, task_id)
+class UnknownTaskError(Exception):
+    """task_id was never passed to submit."""
 
 
-WorkQueue.__init__ = __init__
+class InvalidReservationError(Exception):
+    """token is not the task's current reservation."""
 
 
-def preempt(self, task_id: str, token: object, cooldown: int) -> None:
-    task = self._lookup_reserved(task_id, token)  # the same check as complete and fail
-    task.attempts -= 1  # warning: a preemption is not an attempt, or it would eat into the retry budget
-    task.status, task.token, task.deadline = COOLING, None, None  # the lease heap entry goes stale by itself
-    heapq.heappush(self._cooling, (self._clock.now() + cooldown, task_id))
+class Reservation(NamedTuple):
+    task_id: str
+    token: int
+    payload: Any
 
 
-WorkQueue.preempt = preempt
+class _Task:
+    __slots__ = ("payload", "seq", "status", "token", "deadline", "attempts", "deps", "pending")
+
+    def __init__(self, payload: Any, seq: int, deps: tuple[str, ...]):
+        self.payload = payload
+        self.seq = seq  # submission number, fixed for the task's whole life
+        self.status = READY
+        self.token = None
+        self.deadline = None
+        self.attempts = 0
+        self.deps = deps  # distinct dependency ids
+        self.pending = 0  # how many of them are not yet completed
 
 
-_expire_leases = WorkQueue._reclaim_expired  # the pass of Part 2, first step
+class WorkQueue:
+    def __init__(self, clock: ManualClock, lease_duration: int, max_attempts: int) -> None:
+        self._clock = clock
+        self._lease_duration = lease_duration
+        self._max_attempts = max_attempts
+        self._tasks: dict[str, _Task] = {}  # the authoritative state of every task
+        self._ready = []  # min-heap of (seq, task_id), of the ready tasks with pending == 0, and only those
+        self._dead = []  # task_ids, in the order they entered dead
+        self._next_token = 0
+        self._leases = []  # min-heap of (deadline, task_id, token)
+        self._dependents: dict[str, dict[str, None]] = {}  # reverse edges: task_id -> its not-yet-dead dependants
+        self._cooling = []  # min-heap of (release_time, task_id)
 
+    def _reclaim_expired(self) -> None:
+        now = self._clock.now()
+        # first step: expired leases (lazy deletion -- stale entries are discarded)
+        while self._leases and self._leases[0][0] < now:  # warning: '<', not '<=', a lease is valid through its deadline
+            _, task_id, token = heapq.heappop(self._leases)
+            task = self._tasks[task_id]
+            if task.status == RESERVED and task.token == token:  # warning: otherwise this entry is stale, we discard it
+                self._release(task_id, task)
+        # second step: every cooldown that has ended returns to the ready heap
+        while self._cooling and self._cooling[0][0] <= now:  # warning: '<=', a cooldown is over at its release time itself
+            _, task_id = heapq.heappop(self._cooling)
+            task = self._tasks[task_id]
+            task.status = READY
+            # warning: the original seq, so it sorts by enqueue order and not by when it came back
+            heapq.heappush(self._ready, (task.seq, task_id))
 
-def _reclaim_expired(self) -> None:
-    _expire_leases(self)
-    # then the second step: every cooldown that has ended returns to the ready heap
-    now = self._clock.now()
-    while self._cooling and self._cooling[0][0] <= now:  # warning: '<=', a cooldown is over at its release time itself
-        _, task_id = heapq.heappop(self._cooling)
+    def _link(self, task_id: str, task: _Task) -> None:
+        task.pending = 0
+        for dep_id in task.deps:
+            if self._tasks[dep_id].status != COMPLETED:
+                task.pending += 1
+                self._dependents.setdefault(dep_id, {})[task_id] = None  # warning: a dict, so linking twice is harmless
+        if task.pending == 0:
+            heapq.heappush(self._ready, (task.seq, task_id))
+
+    def submit(self, task_id: str, payload: Any, depends_on: Sequence[str] = ()) -> None:
+        # warning: submit reclaims too, so expired tasks re-enter ready before this one is added
+        self._reclaim_expired()
+        if task_id in self._tasks:
+            raise ValueError(f"duplicate task_id {task_id!r}")
+        deps = tuple(dict.fromkeys(depends_on))  # warning: a repeated id must count once, or pending never reaches 0
+        for dep_id in deps:
+            # warning: task_id itself is not stored yet, so a self-dependency lands here too
+            if dep_id not in self._tasks:
+                raise UnknownTaskError(dep_id)
+        for dep_id in deps:
+            if self._tasks[dep_id].status == DEAD:
+                raise ValueError(f"dependency {dep_id!r} is dead")
+
+        # warning: everything is validated above first, a rejected submit must change nothing
+        task = _Task(payload, len(self._tasks), deps)
+        self._tasks[task_id] = task
+        self._link(task_id, task)
+
+    def reserve(self, worker_id: str) -> "Reservation | None":
+        self._reclaim_expired()
+        if not self._ready:
+            return None
+        _, task_id = heapq.heappop(self._ready)  # the smallest submission number
         task = self._tasks[task_id]
-        task.status = READY
-        # warning: the original seq, so it sorts by enqueue order and not by when it came back
-        heapq.heappush(self._ready, (task.seq, task_id))
+        task.attempts += 1  # warning: counted here, at reserve time, not in fail()
+        self._next_token += 1
+        task.status, task.token = RESERVED, self._next_token
+        task.deadline = self._clock.now() + self._lease_duration
+        heapq.heappush(self._leases, (task.deadline, task_id, task.token))
+        return Reservation(task_id, task.token, task.payload)
 
+    def _lookup_reserved(self, task_id: str, token: object) -> _Task:
+        self._reclaim_expired()  # warning: before the token check, this lease may just have expired
+        task = self._tasks.get(task_id)
+        if task is None:
+            raise UnknownTaskError(task_id)
+        if task.status != RESERVED or task.token != token:
+            raise InvalidReservationError(task_id, token)
+        return task
 
-WorkQueue._reclaim_expired = _reclaim_expired
+    def complete(self, task_id: str, token: object) -> None:
+        task = self._lookup_reserved(task_id, token)
+        task.status, task.token, task.deadline = COMPLETED, None, None
+        for child_id in self._dependents.pop(task_id, ()):  # each edge is used once: its source is now final
+            child = self._tasks[child_id]
+            if child.status == READY:  # warning: a dead child is skipped, requeue_dead recounts from scratch
+                child.pending -= 1
+                if child.pending == 0:
+                    heapq.heappush(self._ready, (child.seq, child_id))
+
+    def fail(self, task_id: str, token: object) -> None:
+        task = self._lookup_reserved(task_id, token)
+        self._release(task_id, task)
+
+    def _release(self, task_id: str, task: _Task) -> None:
+        # fail and _reclaim_expired both end here, so a timeout is treated exactly like a failure
+        task.token, task.deadline = None, None
+        if task.attempts < self._max_attempts:
+            # warning: pending is 0 here, since the task was reserved, so it goes straight back on the heap
+            task.status = READY
+            heapq.heappush(self._ready, (task.seq, task_id))
+            return
+
+        # first the task itself dies
+        task.status = DEAD
+        self._dead.append(task_id)
+        # then a DFS over the reverse edges kills every not-yet-dead dependant once
+        doomed, stack = [], [task_id]
+        while stack:
+            # the edges out of a dead task are dropped; requeue_dead re-adds them
+            for child_id in self._dependents.pop(stack.pop(), ()):
+                child = self._tasks[child_id]
+                if child.status != DEAD:
+                    child.status = DEAD  # warning: marked at once, so a child reachable by two paths is collected once
+                    doomed.append(child_id)
+                    stack.append(child_id)
+        # warning: the DFS order is arbitrary, the statement says ascending seq
+        doomed.sort(key=lambda child_id: self._tasks[child_id].seq)
+        self._dead.extend(doomed)
+
+    def dead_letters(self) -> list[str]:
+        self._reclaim_expired()
+        return list(self._dead)  # we return a copy
+
+    def requeue_dead(self, task_id: str) -> None:
+        self._reclaim_expired()
+        task = self._tasks.get(task_id)
+        if task is None:
+            raise UnknownTaskError(task_id)
+        if task.status != DEAD:
+            raise ValueError(f"{task_id!r} is not in the dead-letter queue")
+        if any(self._tasks[dep_id].status == DEAD for dep_id in task.deps):
+            # warning: otherwise a ready task could wait on a dead one forever
+            raise ValueError(f"{task_id!r} has a dead dependency")
+        self._dead.remove(task_id)
+        task.status, task.attempts = READY, 0
+        self._link(task_id, task)
+
+    def preempt(self, task_id: str, token: object, cooldown: int) -> None:
+        task = self._lookup_reserved(task_id, token)  # the same check as complete and fail
+        task.attempts -= 1  # warning: a preemption is not an attempt, or it would eat into the retry budget
+        task.status, task.token, task.deadline = COOLING, None, None  # the lease heap entry goes stale by itself
+        heapq.heappush(self._cooling, (self._clock.now() + cooldown, task_id))
 ```
 
 在这个类上运行 Part 5 的例子：
@@ -703,12 +1174,49 @@ q.fail('a', rA2.token)
 assert q.dead_letters() == []                        # one counted attempt so far, not two
 ```
 
+<details>
+<summary>English Original</summary>
+
+A preempted task is in none of the sets tracked so far: it is not `ready`, and it holds no lease. A third
+min-heap, `_cooling`, of `(release_time, task_id)` holds it. Its entries never go stale, because nothing else
+can move a `cooling` task: it has no token to complete or fail with, `requeue_dead` rejects it, and a cascade
+cannot reach it, since a task that depends on a dead task has an unfinished dependency and was never reserved.
+
+`preempt` is `_release` with another destination: it takes the attempt back and pushes into `_cooling` instead of
+the ready heap. The entry that the ended reservation left in the lease heap needs no removal, because
+`_reclaim_expired` already discards an entry whose task is no longer `reserved` under that token.
+
+The reclaiming pass gets its second step. A due entry moves to the ready heap under the key `(seq, task_id)`,
+the same key as every other return to `ready`, so it is ordered by its submission number, as the statement asks;
+with a FIFO `deque` we would have to search for the insertion point. A preemption costs one push and one pop,
+$O(\log n)$. Below is the complete, runnable implementation combining Parts 1–5.
+
+</details>
+
 ### 追问
 
-- 这个队列只保证*至少一次*（at-least-once）投递：租约过期并不代表第一个 worker 已经停下，所以两个 worker 可能同时处理同一个任务。要做到恰好一次（exactly-once），worker 自己的副作用必须是幂等的，或者在副作用生效的那一刻核对任务当前的 token，而不只是在调用 `complete` 时核对。
-- `lease_duration` 太短，会在只是处理得慢的任务上白白耗掉重试预算；太长，崩溃的 worker 手里的任务又会卡得更久。加一个 `heartbeat(task_id, token)`，让还活着的 worker 把自己的截止时刻往后推，租约就可以保持较短。
-- 队列只存在内存里，一次崩溃就会丢掉全部状态。要做到持久化，就要在每次状态转移应用到内存之前先写日志，重启后重放日志。
-- 失败之后也可以加退避（back-off）：失败或过期的任务要到 `failure_time + backoff` 才能再次被领取，退避时间通常随尝试次数增长，任务仍保留原来的提交序号。Part 5 的冷却堆可以原样复用：`_release` 把任务放进冷却堆，而不是放进就绪堆。
+- **至少一次（at-least-once）与恰好一次（exactly-once）**：本队列只保证*至少一次*投递——租约过期并不意味着第一个 worker 已经停止运行，两个 worker 可能同时处理同一个任务。要实现*恰好一次*，必须让 worker 产生的副作用本身具备幂等性（idempotent），或者在副作用实际生效的那一刻校验当前 token（类似 fencing token），而不能只在调用 `complete` 时校验。
+- **租约长度权衡与心跳续约（heartbeat）**：`lease_duration` 过短会在仅仅运行偏慢的任务上白白消耗重试预算；过长则会让宕机 worker 持有的任务阻塞更久。引入 `heartbeat(task_id, token)` 允许存活 worker 延长截止时刻，从而在保持较短租约的同时兼顾慢任务。
+- **持久化与崩溃恢复**：当前队列完全驻留内存，进程崩溃将丢失全部状态。实现持久化需采用预写日志（WAL）思路：在每次状态转移应用到内存之前先落盘记录日志，重启后重放恢复状态。
+- **失败退避（back-off）**：也可以在失败或超时后引入退避延迟——任务需等到 `failure_time + backoff`（通常随尝试次数指数增长）才能再次被领取，同时保留原提交序号。此时可直接复用 Part 5 的冷却堆 `_cooling`，只需让 `_release` 把重试任务压入 `_cooling` 而非 `_ready`。
+
+<details>
+<summary>English Original</summary>
+
+- This queue only gives *at-least-once* delivery: a lease expiring does not mean the first worker
+  stopped, so two workers can end up processing the same task concurrently. Exactly-once needs the
+  worker's own side effect to be idempotent, or a check against the task's current token at the point
+  the effect is applied, not only when `complete` is called.
+- A short `lease_duration` burns retry budget on tasks that are merely slow, while a long one leaves a
+  crashed worker's task stuck longer. A `heartbeat(task_id, token)` that pushes a live worker's deadline
+  forward lets the lease stay short.
+- The queue lives in memory, so a crash loses everything. Durability means logging each state transition
+  before applying it in memory and replaying the log after a restart.
+- A back-off after a failure too: a task that fails or expires becomes reservable again only at
+  `failure_time + backoff`, usually growing with its attempt count, still under its original submission
+  number. The cooling heap of Part 5 serves unchanged: `_release` pushes into it instead of into the ready heap.
+
+</details>
 
 <details>
 <summary>验证代码（可运行）</summary>
@@ -852,6 +1360,16 @@ def expect(error, fn, *args, **kwargs):
 
 # --- hand-built cases, run against both implementations ---
 for Queue in (WorkQueue, NaiveWorkQueue):
+    clock = ManualClock()                                # the Part 2 example
+    q = Queue(clock, lease_duration=5, max_attempts=5)
+    q.submit('t1', 'x')
+    rA = q.reserve('A')
+    clock.advance(7)
+    rB = q.reserve('B')
+    assert rB.task_id == 't1' and rB.token != rA.token
+    expect(InvalidReservationError, q.complete, 't1', rA.token)
+    q.complete('t1', rB.token)
+
     clock = ManualClock()                                # the Part 3 example
     q = Queue(clock, lease_duration=3, max_attempts=2)
     q.submit('t1', 'x')
