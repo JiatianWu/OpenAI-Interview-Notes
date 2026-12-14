@@ -14,7 +14,7 @@
 - “近 30 天”是最近 30 天内的报告次数。目录名里的 `p0`–`p4` 是各页面原有的档位，和这里的优先级分开计算；两者相差两档及以上的页面在清单后面单独列出。
 - 标“（新）”的是这次为补齐题库缺口新增的页面。
 
-## 清单（59 页）
+## 清单（66 页）
 
 | 优先级 | 题目 | 报告次数 | 近 30 天 | 最近出现 | 首次出现 | 环节 | 目录 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -63,10 +63,12 @@
 | P3（3 分） | [日志流查询（新）](p3-log-stream-queries/README.zh.md) | 1 | 0 | 2026-09-26 | 2026-09-26 | 电话面 | `p3-log-stream-queries` |
 | P3（3 分） | [从零实现交叉熵损失](re/p4-re-cross-entropy-loss/README.zh.md) | 2 | 0 | 2026-09-03 | 2026-07-10 | 电话面 | `re/p4-re-cross-entropy-loss` |
 | P3（3 分） | [分片矩阵乘法：前向、反向与找 bug](re/p4-re-sharded-matmul-backprop/README.zh.md) | 2 | 0 | 2026-07-31 | 2026-07-12 | 现场面 | `re/p4-re-sharded-matmul-backprop` |
+| P3（3 分） | [并发网页爬虫（新）](p3-concurrent-web-crawler/README.zh.md) | 3 | 0 | 2021-08-10 | 2020-04-10 | 电话面 · 现场面 | `p3-concurrent-web-crawler` |
 | P4（2 分） | [机器消息路由（新）](p4-machine-message-router/README.zh.md) | 1 | 0 | 2026-08-12 | 2026-08-12 | 电话面 | `p4-machine-message-router` |
 | P4（2 分） | [跳表（新）](p4-skip-list/README.zh.md) | 1 | 0 | 2026-08-12 | 2026-08-12 | 电话面 | `p4-skip-list` |
 | P4（2 分） | [带快照的集合（新）](p4-versioned-snapshot-set/README.zh.md) | 1 | 0 | 2026-08-07 | 2026-08-07 | 电话面 | `p4-versioned-snapshot-set` |
 | P4（2 分） | [按标注质量给标注者排名（新）](re/p4-re-mislabeling-annotator/README.zh.md) | 1 | 0 | 2026-07-07 | 2026-07-07 | 现场面 | `re/p4-re-mislabeling-annotator` |
+| P4（2 分） | [在线测评（OA）5（新）](p4-online-assessment-5/README.zh.md) | 2 | 0 | 2025-01-29 | 2024-10-30 | OA | `p4-online-assessment-5` |
 | P4（1 分） | [有序矩阵中第 k 小的元素（新）](p4-kth-smallest-sorted-matrix/README.zh.md) | 1 | 0 | 2026-06-09 | 2026-06-09 | 电话面 | `p4-kth-smallest-sorted-matrix` |
 | P4（1 分） | [最多跳过 K 行的网格最优路径](p4-grid-path-limited-jumps/README.zh.md) | 1 | 0 | 2026-05-27 | 2026-05-27 | 现场面 | `p4-grid-path-limited-jumps` |
 | P4（1 分） | [用 NumPy 实现多头自注意力（新）](re/p4-re-multi-head-attention/README.zh.md) | 1 | 0 | 2026-04-25 | 2026-04-25 | 现场面 | `re/p4-re-multi-head-attention` |
@@ -75,8 +77,13 @@
 | P4（1 分） | [文本编辑器：缓冲区、撤销、补全](re/p2-re-text-editor/README.zh.md) | 1 | 0 | 2026-04-04 | 2026-04-04 | 电话面 | `re/p2-re-text-editor` |
 | P4（1 分） | [小批量数据加载器（新）](re/p4-re-mini-batch-data-loader/README.zh.md) | 1 | 0 | 2026-02-04 | 2026-02-04 | 电话面 | `re/p4-re-mini-batch-data-loader` |
 | P4（1 分） | [外星词典（新）](p4-alien-dictionary/README.zh.md) | 1 | 0 | 2026-01-24 | 2026-01-24 | 电话面 | `p4-alien-dictionary` |
+| P4（1 分） | [按请求顺序显示流式响应（新）](p4-streamed-responses-in-order/README.zh.md) | 1 | 0 | 2025-04-24 | 2025-04-24 | 电话面 | `p4-streamed-responses-in-order` |
+| P4（1 分） | [数轴上的最多撞墙次数（新）](p4-maximize-wall-hits/README.zh.md) | 1 | 0 | 2024-09-28 | 2024-09-28 | OA | `p4-maximize-wall-hits` |
+| P4（1 分） | [在线测评（OA）6（新）](p4-online-assessment-6/README.zh.md) | 1 | 0 | 2024-07-19 | 2024-07-19 | OA | `p4-online-assessment-6` |
 | P4（1 分） | [带单元格依赖的电子表格（OpenSheet）](p4-spreadsheet-dependencies/README.zh.md) | 1 | 0 | 2023-08-14 | 2023-08-14 | 电话面 | `p4-spreadsheet-dependencies` |
 | P4（1 分） | [cd 命令 / 路径解析](p4-cd-command/README.zh.md) | 1 | 0 | 2023-02-22 | 2023-02-22 | 电话面 | `p4-cd-command` |
+| P4（1 分） | [任一正方形的和都不超过上限的最大边长（新）](p4-largest-square-under-sum-limit/README.zh.md) | 1 | 0 | 2021-12-11 | 2021-12-11 | OA | `p4-largest-square-under-sum-limit` |
+| P4（1 分） | [LRU 缓存（新）](p4-lru-cache/README.zh.md) | 1 | 0 | 2021-08-10 | 2021-08-10 | 现场面 | `p4-lru-cache` |
 
 ## 目录档位和清单优先级相差两档及以上的页面
 
@@ -97,19 +104,3 @@
 | p4 | [强化学习训练循环找 bug](re/p4-re-rl-training-debug/README.zh.md) | `re/p4-re-rl-training-debug` |
 | p4 | [按时间点查询的 KV 存储](p4-time-based-kv-store/README.zh.md) | `p4-time-based-kv-store` |
 | p4 | [限流器找 bug](p4-rate-limiter-debug/README.zh.md) | `p4-rate-limiter-debug` |
-
-## 有报告但还没有页面的题
-
-这些题最近一次出现都在 2026 年之前，暂时没有补页面；优先级按同样的方法计算。
-
-| 优先级 | 题目（站上原名） | 报告次数 | 最近出现 | 环节 |
-| --- | --- | --- | --- | --- |
-| P3（3 分） | Concurrent Web Crawler Simulation | 3 | 2021-08-10 | 电话面 · 现场面 |
-| P4（2 分） | Count Matching Regions in Two Binary Grids | 2 | 2025-01-29 | OA |
-| P4（1 分） | Show Streamed Responses in Request Order | 1 | 2025-04-24 | 电话面 |
-| P4（1 分） | Count Valid Sequences | 1 | 2025-01-29 | OA |
-| P4（1 分） | Maximize Wall Hits | 1 | 2024-09-28 | OA |
-| P4（1 分） | Robot Path That Repeats Forever | 1 | 2024-07-19 | OA |
-| P4（1 分） | Lowest Safe Starting Value for a Running Sum | 1 | 2024-07-19 | OA |
-| P4（1 分） | Largest Square Subgrid Under a Sum Limit | 1 | 2021-12-11 | OA |
-| P4（1 分） | Fixed-Size Least Recently Used Cache | 1 | 2021-08-10 | 现场面 |

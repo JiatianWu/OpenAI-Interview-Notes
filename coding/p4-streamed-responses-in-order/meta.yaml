@@ -1,0 +1,14 @@
+title: In-Order Display of Streamed Responses
+title_zh: 按请求顺序显示流式响应
+summary: A page sends requests one after another while their streamed responses arrive as interleaved chunks; display the responses strictly in request order by holding back chunks of later responses, then add failed and cancelled requests.
+summary_zh: 页面接连发出请求，各请求的流式响应以交错的块到达；先暂存后面响应的块，严格按请求顺序显示响应，再加上失败和被取消的请求。
+category: coding
+kind: Coding
+kind_zh: 编程
+roles: [SWE]
+topics: [streaming, ordering, buffering, state-machine]
+difficulty: medium
+frequency: rare
+stage: [phone-screen]
+format: 2 parts
+order: 71

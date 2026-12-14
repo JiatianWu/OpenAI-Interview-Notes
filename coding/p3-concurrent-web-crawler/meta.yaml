@@ -1,0 +1,14 @@
+title: Concurrent Web Crawler
+title_zh: 并发网页爬虫
+summary: Crawl every page reachable from a start URL under a URL prefix - first one fetch at a time in breadth-first order, then with several workers on a simulated clock that fixes the schedule, then with failing fetches retried after exponential backoff - and run the same crawl on a real thread pool.
+summary_zh: 从起始 URL 出发，抓取某个 URL 前缀之下所有可达的页面：先一次抓一个页面，按广度优先顺序；再让多个 worker 在模拟时钟上同时抓取，得到确定的抓取时间表；然后让抓取可能失败，并按指数退避重试；最后用真实的线程池实现同一个爬虫。
+category: coding
+kind: Coding
+kind_zh: 编程
+roles: [SWE]
+topics: [bfs, simulation, heap, concurrency, threading]
+difficulty: hard
+frequency: low
+stage: [phone-screen, onsite]
+format: 3 parts
+order: 70

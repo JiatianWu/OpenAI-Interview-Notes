@@ -1,0 +1,13 @@
+title: Most Wall Hits on a Number Line
+title_zh: 数轴上的最多撞墙次数
+summary: Walk the integer line from 0 on a fixed energy budget, where a step costs 1 or the thickness of the wall it crosses, and score as many wall crossings as possible, first with walls that stand and can be crossed again and again, then with walls that break at their first hit.
+summary_zh: 从整数数轴的 0 出发，能量有限，每一步花费 1，跨过墙的一步花费墙的厚度。求最多能撞墙多少次：先是墙一直立着、可以反复穿过，再是墙在第一次被撞时碎掉。
+category: coding
+kind: Online assessment
+kind_zh: 在线测评
+roles: [SWE]
+topics: [greedy, sorting, two-pointers]
+difficulty: hard
+frequency: rare
+format: 2 parts
+order: 75

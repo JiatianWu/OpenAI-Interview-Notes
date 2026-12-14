@@ -1,0 +1,14 @@
+title: LRU Cache
+title_zh: LRU 缓存
+summary: A fixed-capacity least-recently-used cache built from a dict and a hand-written doubly linked list, with O(1) get and put, then a variant whose capacity is a budget on the total size of its entries.
+summary_zh: 用字典加手写的双向链表实现固定容量的 LRU 缓存，get 和 put 都是 O(1)；再把容量改成条目总大小的上限。
+category: coding
+kind: Coding
+kind_zh: 编程
+roles: [SWE]
+topics: [hash-table, linked-list, cache, design]
+difficulty: medium
+frequency: rare
+stage: [onsite]
+format: 2 parts
+order: 72

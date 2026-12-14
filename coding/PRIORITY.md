@@ -24,7 +24,7 @@ Every problem under `coding/` ranked for review by how often it was reported and
   the table.
 - Pages marked "(new)" were added to close the coverage gaps.
 
-## The list (59 pages)
+## The list (66 pages)
 
 | Priority | Problem | Reports | Last 30 days | Last seen | First seen | Round | Folder |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -73,10 +73,12 @@ Every problem under `coding/` ranked for review by how often it was reported and
 | P3 (3) | [Log Stream Queries (new)](p3-log-stream-queries/README.md) | 1 | 0 | 2026-09-26 | 2026-09-26 | phone screen | `p3-log-stream-queries` |
 | P3 (3) | [Cross-Entropy Loss from Scratch](re/p4-re-cross-entropy-loss/README.md) | 2 | 0 | 2026-09-03 | 2026-07-10 | phone screen | `re/p4-re-cross-entropy-loss` |
 | P3 (3) | [Sharded Matmul: Forward, Backward, Bug Hunt](re/p4-re-sharded-matmul-backprop/README.md) | 2 | 0 | 2026-07-31 | 2026-07-12 | onsite | `re/p4-re-sharded-matmul-backprop` |
+| P3 (3) | [Concurrent Web Crawler (new)](p3-concurrent-web-crawler/README.md) | 3 | 0 | 2021-08-10 | 2020-04-10 | phone screen · onsite | `p3-concurrent-web-crawler` |
 | P4 (2) | [Machine Message Router (new)](p4-machine-message-router/README.md) | 1 | 0 | 2026-08-12 | 2026-08-12 | phone screen | `p4-machine-message-router` |
 | P4 (2) | [Skip List (new)](p4-skip-list/README.md) | 1 | 0 | 2026-08-12 | 2026-08-12 | phone screen | `p4-skip-list` |
 | P4 (2) | [Set with Snapshots (new)](p4-versioned-snapshot-set/README.md) | 1 | 0 | 2026-08-07 | 2026-08-07 | phone screen | `p4-versioned-snapshot-set` |
 | P4 (2) | [Ranking Annotators by Label Quality (new)](re/p4-re-mislabeling-annotator/README.md) | 1 | 0 | 2026-07-07 | 2026-07-07 | onsite | `re/p4-re-mislabeling-annotator` |
+| P4 (2) | [Online Assessment 5 (new)](p4-online-assessment-5/README.md) | 2 | 0 | 2025-01-29 | 2024-10-30 | OA | `p4-online-assessment-5` |
 | P4 (1) | [K-th Smallest Entry in a Sorted Matrix (new)](p4-kth-smallest-sorted-matrix/README.md) | 1 | 0 | 2026-06-09 | 2026-06-09 | phone screen | `p4-kth-smallest-sorted-matrix` |
 | P4 (1) | [Best Grid Path with K Row Skips](p4-grid-path-limited-jumps/README.md) | 1 | 0 | 2026-05-27 | 2026-05-27 | onsite | `p4-grid-path-limited-jumps` |
 | P4 (1) | [Multi-Head Self-Attention in NumPy (new)](re/p4-re-multi-head-attention/README.md) | 1 | 0 | 2026-04-25 | 2026-04-25 | onsite | `re/p4-re-multi-head-attention` |
@@ -85,8 +87,13 @@ Every problem under `coding/` ranked for review by how often it was reported and
 | P4 (1) | [Text Editor: Buffer, Undo, Autocomplete](re/p2-re-text-editor/README.md) | 1 | 0 | 2026-04-04 | 2026-04-04 | phone screen | `re/p2-re-text-editor` |
 | P4 (1) | [Mini-Batch Data Loader (new)](re/p4-re-mini-batch-data-loader/README.md) | 1 | 0 | 2026-02-04 | 2026-02-04 | phone screen | `re/p4-re-mini-batch-data-loader` |
 | P4 (1) | [Alien Dictionary (new)](p4-alien-dictionary/README.md) | 1 | 0 | 2026-01-24 | 2026-01-24 | phone screen | `p4-alien-dictionary` |
+| P4 (1) | [In-Order Display of Streamed Responses (new)](p4-streamed-responses-in-order/README.md) | 1 | 0 | 2025-04-24 | 2025-04-24 | phone screen | `p4-streamed-responses-in-order` |
+| P4 (1) | [Most Wall Hits on a Number Line (new)](p4-maximize-wall-hits/README.md) | 1 | 0 | 2024-09-28 | 2024-09-28 | OA | `p4-maximize-wall-hits` |
+| P4 (1) | [Online Assessment 6 (new)](p4-online-assessment-6/README.md) | 1 | 0 | 2024-07-19 | 2024-07-19 | OA | `p4-online-assessment-6` |
 | P4 (1) | [Spreadsheet with Cell Dependencies (OpenSheet)](p4-spreadsheet-dependencies/README.md) | 1 | 0 | 2023-08-14 | 2023-08-14 | phone screen | `p4-spreadsheet-dependencies` |
 | P4 (1) | [cd Command / Path Resolution](p4-cd-command/README.md) | 1 | 0 | 2023-02-22 | 2023-02-22 | phone screen | `p4-cd-command` |
+| P4 (1) | [Largest Side With No Square Over the Limit (new)](p4-largest-square-under-sum-limit/README.md) | 1 | 0 | 2021-12-11 | 2021-12-11 | OA | `p4-largest-square-under-sum-limit` |
+| P4 (1) | [LRU Cache (new)](p4-lru-cache/README.md) | 1 | 0 | 2021-08-10 | 2021-08-10 | onsite | `p4-lru-cache` |
 
 ## Pages whose folder tier and priority differ by two or more levels
 
@@ -110,20 +117,3 @@ These pages match no fastprep problem; review them by their folder tier for now.
 | p4 | [RL Training Loop Bug Hunt](re/p4-re-rl-training-debug/README.md) | `re/p4-re-rl-training-debug` |
 | p4 | [Rate Limiter Bug Hunt](p4-rate-limiter-debug/README.md) | `p4-rate-limiter-debug` |
 | p4 | [Time-Travel Key-Value Store](p4-time-based-kv-store/README.md) | `p4-time-based-kv-store` |
-
-## Reported problems without a page
-
-Each was last seen before 2026, so no page has been added for them yet; their priority is computed the same
-way.
-
-| Priority | Problem (name on the site) | Reports | Last seen | Round |
-| --- | --- | --- | --- | --- |
-| P3 (3) | Concurrent Web Crawler Simulation | 3 | 2021-08-10 | phone screen · onsite |
-| P4 (2) | Count Matching Regions in Two Binary Grids | 2 | 2025-01-29 | OA |
-| P4 (1) | Show Streamed Responses in Request Order | 1 | 2025-04-24 | phone screen |
-| P4 (1) | Count Valid Sequences | 1 | 2025-01-29 | OA |
-| P4 (1) | Maximize Wall Hits | 1 | 2024-09-28 | OA |
-| P4 (1) | Robot Path That Repeats Forever | 1 | 2024-07-19 | OA |
-| P4 (1) | Lowest Safe Starting Value for a Running Sum | 1 | 2024-07-19 | OA |
-| P4 (1) | Largest Square Subgrid Under a Sum Limit | 1 | 2021-12-11 | OA |
-| P4 (1) | Fixed-Size Least Recently Used Cache | 1 | 2021-08-10 | onsite |
