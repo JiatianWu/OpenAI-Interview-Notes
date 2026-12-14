@@ -208,10 +208,10 @@ is improving. Each bug hides the next one, and each is pinned down by a differen
 | Bugs fixed so far | Output of `python gridworld_pg.py` | Points to |
 | --- | --- | --- |
 | none | `reward` is `-0.400` at every printed iteration; `test 1: every environment ran the same trajectory` | bug 1, how the action is picked |
-| 1 | `reward` never gets above the -0.272 of the first iteration and is pinned at -0.400 over the last 50; `test 2: log pi of a rewarded action went -1.671 -> -15.674` | bug 2, the sign of the advantage |
-| 1, 2 | `reward` stays between -0.400 and -0.209 for all 120 iterations; `test 3: reward-to-go is [-0.02, -0.0394, 1.0, 0.95]` | bug 3, the direction of the loop |
-| 1, 2, 3 | `reward` climbs to +1.576; `test 4: the baseline is off by -0.545 on average` | bug 4, the missing `detach()` |
-| all | `reward` +1.640, `value loss` 0.077, `mean adv` +0.010; `all tests passed` | |
+| 1 | `reward` never gets above the -0.272 of the first iteration and sits at the floor of -0.400 on most of the last 50; `test 2: log pi of a rewarded action went -1.671 -> -15.674` | bug 2, the sign of the advantage |
+| 1, 2 | `reward` stays flat between -0.400 and about -0.2 for all 120 iterations; `test 3: reward-to-go is [-0.02, -0.0394, 1.0, 0.95]` | bug 3, the direction of the loop |
+| 1, 2, 3 | `reward` climbs to +1.640 while `mean adv` settles close to minus the `entropy`; `test 4` fails with the baseline off by about -0.4 to -0.5 on average | bug 4, the missing `detach()` |
+| all | `reward` +1.640, `value loss` below 0.1, `mean adv` within 0.02 of 0; `all tests passed` | |
 
 The four bugs sit at four joints of the loop: how the data is collected (`rollout`), how each step in it
 is scored (`compute_returns`), how a score turns into a gradient (the sign in `surrogate`), and which
@@ -240,7 +240,8 @@ the expected return: every step that did better than predicted is made *less* li
 SGD step on eight copies of a step whose return, 5.0, is far above anything the untrained baseline
 predicts, and the log-probability of the action taken drops from -1.671 to -15.674. In training the
 agent learns to stay away from square 24: the reward never gets above the -0.272 of the first iteration
-and settles on -0.400, the floor of this environment, 20 steps at -0.02 with the reward never collected. `value_loss` squares the same difference, so it never
+and sinks to -0.400, the floor of this environment, 20 steps at -0.02 with the reward never collected,
+where it sits on most of the last 50 iterations. `value_loss` squares the same difference, so it never
 complains.
 
 ```py
@@ -255,8 +256,9 @@ rewards collected *before* step $t$. On the four-step stretch of test 3, rewards
 $(-0.02, -0.02, 1, -0.02)$ with the third step terminal, the correct answer is
 `[0.9015, 0.95, 1.0, -0.02]` and the loop gives `[-0.02, -0.0394, 1.0, 0.95]`: the goal reward goes to the step
 *after* the goal and withheld from the steps that led to it. A step cannot have caused what happened
-before it, so these scores carry no signal about the action, and the reward stays between -0.400 and
--0.209 for all 120 iterations.
+before it, so apart from the step's own reward these scores carry no signal about the action: only the
+move onto the goal is ever credited, and the reward stays flat between -0.400 and about -0.2 for all 120
+iterations.
 
 ```py
 for t in reversed(range(rewards.shape[0])):         # was range(rewards.shape[0])
@@ -271,8 +273,9 @@ $V$ is $\log \pi(a \mid s) + 2 \cdot 0.5 \cdot (V - G)$, which vanishes at
 $$G - V = \log \pi(a \mid s),$$
 
 so the baseline comes to rest one surprisal above the return it is meant to predict, and averaged over a
-rollout the advantage equals minus the entropy: -0.586 against an entropy of 0.612 at iteration 119, with
-`value loss` at 0.528 instead of 0.077. Training still works, because $-H(s)$ depends on the state and
+rollout the advantage equals minus the entropy: at iteration 119 `mean adv` is between -0.6 and -0.4, less
+than 0.1 away from minus the `entropy` printed beside it, and `value loss` is between 0.3 and 0.6 where the
+fixed loop ends below 0.1. Training still works, because $-H(s)$ depends on the state and
 not on the action, and shifting a baseline by a function of the state leaves the policy gradient
 unbiased — it only adds variance, and this run does reach the optimal +1.640. What it destroys is the
 value estimate itself, which is the thing a bootstrapped target or a KL penalty would be built on. The check that settles it
@@ -495,15 +498,23 @@ assert abs(given_reward + 0.4) < 1e-6 and fixed_reward > 1.5            # the fl
 
 rollout, compute_returns = fixed_functions[:2]              # only bug 4 left: the baseline drifts up
 surrogate = make_surrogate(False)
-model4, history4 = train()
-vloss = lambda hs: sum(h["value_loss"] for h in hs[-10:])     # learns, but the baseline is ruined
-assert sum(h["reward"] for h in history4[-10:]) / 10 > 1.5 and vloss(history4) > 2 * vloss(history)
-states, actions, rewards, dones = rollout(model4, 256)
-with torch.no_grad():
-    dist, values = Categorical(logits=model4(states)[0]), model4(states)[1]
-    mean_adv = (compute_returns(rewards, dones) - values).mean().item()
-    assert abs(mean_adv - dist.log_prob(actions).mean().item()) < 0.05      # G - V settles at log pi
-    assert abs(mean_adv + dist.entropy().mean().item()) < 0.05              # so its mean is -H
+vloss = lambda hs: sum(h["value_loss"] for h in hs[-10:]) / 10
+# one run's baseline still lags the policy, so its mean advantage can miss -H by 0.1:
+# we average eight runs with different seeds
+bug4_runs = []                                              # per run: reward, value loss, G - V, log pi, H
+for seed in range(8):
+    model4, history4 = train(seed=seed)
+    states, actions, rewards, dones = rollout(model4, 256)  # (20, 256) each
+    with torch.no_grad():
+        logits, values = model4(states)                     # (20, 256, 4), (20, 256)
+        dist = Categorical(logits=logits)
+        bug4_runs.append((sum(h["reward"] for h in history4[-10:]) / 10, vloss(history4),
+                          (compute_returns(rewards, dones) - values).mean().item(),
+                          dist.log_prob(actions).mean().item(), dist.entropy().mean().item()))
+reward4, vloss4, mean_adv, mean_logp, mean_ent = (sum(col) / len(bug4_runs) for col in zip(*bug4_runs))
+assert reward4 > 1.5 and vloss4 > 2 * vloss(history)        # learns, but the baseline is ruined
+assert abs(mean_adv - mean_logp) < 0.05                     # G - V settles at log pi
+assert abs(mean_adv + mean_ent) < 0.05                      # so its mean is -H
 surrogate = fixed_functions[2]
 
 torch.manual_seed(3)                                        # the gradient path the detach() closes
