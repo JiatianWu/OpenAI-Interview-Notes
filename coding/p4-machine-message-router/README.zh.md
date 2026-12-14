@@ -272,7 +272,7 @@ caller and puts a new empty list in its place, so the caller's list is no longer
 
 ### Part 2
 
-模板对每台收件机器都一样，所以只解析一次，切成若干片段，每段是一段字面文本或一个字段名。每台机器的消息，就是用它自己的值把这些片段拼接起来。从左到右扫描时，每个花括号都能当场判定：成对的花括号是字面字符；单个 `{` 后面必须是一个名字和 `}`；其他花括号都是错误。Python 的 `str.format_map` 不能直接拿来用：它接受 `{0}`、`{a.b}`、`{a[0]}`、`{a!r}` 和 `{a:>5}`，这些在本题都是格式错误。
+模板对每台收件机器都一样，所以只解析一次，切成若干片段，每段是一段字面文本或一个字段名。每台机器的消息，就是用它自己的值把这些片段拼接起来。从左到右扫描时，每个花括号都能当场判定：成对的花括号是字面字符；单个 `{` 后面必须是一个名字和 `}`；其他花括号都是错误。Python 的 `str.format_map` 不能直接拿来用：`{a[0]}`、`{a!r}`、`{a:>5}` 它会照常渲染、不报错；`{0}` 它只是作为位置字段拒绝，`{a.b}` 只在值没有属性 `b` 时才报错。这五种写法在本题都是格式错误。
 
 投递要么全部完成，要么一条都不做。所以 `send_template` 先解析模板，再为每台收件机器渲染消息，最后才追加到收件箱；前两步中任何一步抛出异常，所有收件箱都保持原样。解析长度为 `L` 的模板花 $`O(L)`$，渲染的时间与所有结果的总长度成正比。
 
@@ -370,8 +370,9 @@ class TemplateRouter:
 The template is the same for every recipient, so it is parsed once into pieces, each a literal text or a field name,
 and every recipient's message is the join of the pieces with its own values. Scanning from left to right settles each
 brace on the spot: a doubled brace is a literal, a single `{` must be followed by a name and `}`, and any other brace is
-an error. Python's `str.format_map` is not a shortcut: it accepts `{0}`, `{a.b}`, `{a[0]}`, `{a!r}` and `{a:>5}`, all of
-which are malformed here.
+an error. Python's `str.format_map` is not a shortcut: it renders `{a[0]}`, `{a!r}` and `{a:>5}` without an error, and
+it rejects `{0}` only as a positional field and `{a.b}` only when the value has no attribute `b`; all five are malformed
+here.
 
 Delivery is all or nothing, so `send_template` parses, then renders the message of every recipient, and only then
 appends; an exception in either of the first two phases leaves every inbox as it was. A template of length `L` costs
