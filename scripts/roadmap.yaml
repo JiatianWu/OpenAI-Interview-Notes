@@ -1,6 +1,7 @@
 # Study tracks. scripts/build_index.py turns this file into ROADMAP.md and ROADMAP.zh.md.
 # A track has either curated `stages` (ordered lists of problem folders) or `auto_roles`
-# (every problem tagged with one of those roles, highest priority first).
+# (every problem tagged with one of those roles, highest priority first), which leave out the
+# categories in `auto_skip_categories`.
 
 title: Study roadmap
 title_zh: 学习路线
@@ -8,6 +9,9 @@ intro: >-
   Three study orders over the same problems. Pick the track that matches the role you are interviewing for
   and work down it. ★ shows how often a question comes up, from ★★★★★ (again and again) to ★☆☆☆☆ (rarely).
 intro_zh: 同一批题目的三种学习顺序。选和你投递岗位对应的路线，从上往下做。★ 表示题目出现的频率，从 ★★★★★（反复出现）到 ★☆☆☆☆（少见）。
+
+# the online assessments are practised by topic on their own, so no auto track lists them
+auto_skip_categories: [online-assessment]
 
 tracks:
   - id: research
@@ -92,6 +96,8 @@ tracks:
   - id: swe
     title: SWE / Infra track
     title_zh: SWE / Infra 方向
-    intro: Every problem tagged SWE or Infra Eng, highest priority first.
-    intro_zh: 所有带 SWE 或 Infra Eng 标签的题目，优先级高的在前。
+    intro: >-
+      Every interview problem tagged SWE or Infra Eng, highest priority first. The online assessments are not
+      part of this track: [online-assessment/](online-assessment/README.md) has them.
+    intro_zh: 所有带 SWE 或 Infra Eng 标签的面试题，优先级高的在前。在线测评不在这条路线里，见 [online-assessment/](online-assessment/README.zh.md)。
     auto_roles: [SWE, Infra Eng, All]
