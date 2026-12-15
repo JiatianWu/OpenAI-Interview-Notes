@@ -306,6 +306,8 @@ self.pos_emb = nn.Parameter(torch.randn(1, max_len, d_model) * 0.02)    # was to
 **Bug 2：`train` 里目标没有错开一位。** 注释写明了约定：`logits[:, t]` 预测 `seq[:, t + 1]`。可是模型收到的是整条序列，所以 `logits[:, -6:]` 对应位置 7 到 12，却拿去和同一批位置上的 `seq[:, -6:]` 比较。于是每个位置都被要求预测当前位置自身的输入 token；即使因果 mask 正确，每个位置也总能看到自身的输入。直接复制当前输入毫不费力，损失降到 0.0004 的速度比真实任务允许的还快。测试 1 通过；测试 2 只检查损失，也随之通过。但 `generate` 需要每个位置预测下一个 token，而训练时没有任何位置学过这项任务：这里分隔符所在的位置输出 7，之后每个位置都复制自己的输入，答案成了 `7 7 7 7 7 7`，没有一个是对的。症状就是损失远低于任务本身合理水平。把除最后一个以外的所有 token 喂给模型，logits 的位置 `t` 就和目标的位置 `t + 1` 对齐了。
 
 ```py
+# logits[:, t] must predict seq[:, t + 1]: we feed positions 0..11, so logits[:, -6:] covers positions 6..11
+# and is scored against seq[:, -6:], positions 7..12, one token ahead each
 logits = model(seq[:, :-1])                 # (B, 12, VOCAB); was model(seq), which scores every position against itself
 ```
 
@@ -318,6 +320,9 @@ return self.w_o(y.transpose(1, 2).flatten(-2))    # was v.transpose(1, 2): the v
 **Bug 4：`SelfAttention.forward` 里的填充值 `-1e-9`。** softmax 给分数为 $s$ 的位置分配的权重正比于 $e^{s}$。`-1e-9` 是一个绝对值极小的数，而不是一个很大的负数：$`e^{-10^{-9}} \approx 1`$，和分数为 0 的可见位置的权重一样；只有 $-\infty$ 才能得到 $e^{-\infty} = 0$。未训练的模型里所有分数都接近 0，位置 0 的查询（query）把 0.92 的权重（约 11/12）放在了它不该看到的 11 个位置上。训练时，位置 $t + 1$ 的输入正好就是位置 $t$ 的目标，所以模型直接从输入里读出答案，而不是把它算出来。只有这一个 bug 时，损失仍然会下降（400 步后为 0.15），但测试 1 失败；`generate` 时后面的 token 并不存在，500 条 prompt 一个也没有补全对。填充值用 `0` 的效果完全一样。
 
 ```py
+# softmax gives score s a weight proportional to exp(s), and only exp(-inf) = 0 gives a hidden key no weight:
+# exp(-1e-9) ~ 1 = exp(0), the weight of a visible score 0, so in the untrained model (T = 12, all scores
+# near 0) a fill of -1e-9 lets query 0 put about 11/12 of its weight on the 11 keys it must not see
 scores = scores.masked_fill(~self.visible[:T, :T], float("-inf"))      # was -1e-9
 ```
 
@@ -392,6 +397,10 @@ class ParityClassifier(nn.Module):
     def forward(self, idx: torch.Tensor) -> torch.Tensor:
         """idx: (B, T) digit tokens. Returns logits of shape (B, 2): class 0 = even, class 1 = odd."""
         hidden = self.body(idx)  # (B, T, d_model)
+        # we pool, then apply the affine head cls(h) = h @ W^T + b, with h_t = hidden[:, t]:
+        #   cls(mean_t h_t) = ((1 / T) * sum_t h_t) @ W^T + b
+        #   = (1 / T) * sum_t (h_t @ W^T + b)    ((1 / T) * sum_t b = b)
+        #   = mean_t cls(h_t): pooling before the head equals averaging the per-position logits
         # warning: we average over time (dim=1), not over features (dim=-1)
         return self.cls(hidden.mean(dim=1))  # (B, T, d_model) => (B, d_model) => (B, 2)
 ```

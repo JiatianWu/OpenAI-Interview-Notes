@@ -176,7 +176,10 @@ import numpy as np
 
 def softmax(scores: np.ndarray) -> np.ndarray:
     """Numerically stable softmax along the last axis."""
-    # we subtract the row max m: exp(s - m) is in [0, 1] and one entry is 1, so the sum is in [1, n]
+    # for a row s with a finite max m, the factor exp(-m) cancels between the numerator and the sum:
+    #   softmax(s)_j = exp(s_j) / sum_k exp(s_k) = exp(s_j - m) / sum_k exp(s_k - m)
+    # so we subtract m: every s_k - m <= 0, each exp(s_k - m) is in [0, 1], and nothing overflows (unshifted, a
+    # score of 1e4 gives exp(1e4) = inf and inf / inf = nan); the max gives exp(0) = 1, so the sum is in [1, n]
     # warning: keepdims=True, or the max of a square (T, T) array broadcasts along the wrong axis silently
     shifted = scores - scores.max(axis=-1, keepdims=True)  # (..., n)
     exp_scores = np.exp(shifted)  # (..., n)
@@ -188,12 +191,18 @@ def scaled_dot_product_attention(q: np.ndarray, k: np.ndarray, v: np.ndarray,
     """q, k: shape (..., T, d), v: shape (..., T, d_v), float arrays with the same leading axes.
     Returns softmax(q @ k^T / sqrt(d)) @ v over the last two axes, shape (..., T, d_v). With
     causal=True, position i attends to positions 0..i only. Finite for scores up to 1e4 in size."""
-    # q . k has variance about d for unit-variance entries, so we divide by sqrt(d)
+    # for q_c, k_c independent with mean 0 and variance 1, each q_c * k_c has mean 0 and variance 1, so
+    #   Var(q . k) = Var(sum_c q_c * k_c) = d        (d independent terms of variance 1)
+    #   Var(q . k / sqrt(d)) = Var(q . k) / d = 1    (Var(a * x) = a^2 * Var(x))
+    # so we divide by sqrt(d), and the scores have variance 1 for any head width d; unscaled, wide heads
+    # spread the scores so far that the softmax is almost one-hot and its gradient almost zero
     T, d = q.shape[-2:]
     # warning: swapaxes, not k.T, which reverses every axis of a batched array
     scores = q @ np.swapaxes(k, -1, -2) / np.sqrt(d)  # (..., T, d) @ (..., d, T) => (..., T, T)
     if causal:
         visible = np.tril(np.ones((T, T), dtype=bool))  # (T, T), visible[i, j] is True for j <= i
+        # a hidden score -inf gets the weight exp(-inf - m) = 0 and drops out of the sum: row i is a softmax over
+        # the keys j <= i only (m is finite, so the shift is -inf - m = -inf and never -inf - (-inf) = nan)
         # warning: -inf, not a small number such as -1e-9, whose exp is about 1
         scores = np.where(visible, scores, -np.inf)  # (..., T, T), the diagonal keeps every row max finite
     weights = softmax(scores)  # (..., T, T), warning: normalised over the keys (last axis), not the queries
@@ -237,11 +246,15 @@ def multi_head_attention(x: np.ndarray, w_q: np.ndarray, w_k: np.ndarray, w_v: n
     d_head = d_model // n_head
 
     def split_heads(t):  # (B, T, d_model) => (B, n_head, T, d_head)
+        # the reshape cuts each row into n_head consecutive blocks: [b, t, h, c] is column h * d_head + c, one of
+        # head h's columns; moving the head axis before time lets Part 1 run on every (b, h) pair at once
         # warning: a reshape straight to (B, n_head, T, d_head) has the right shape and mixes positions into heads
         return t.reshape(B, T, n_head, d_head).transpose(0, 2, 1, 3)
 
     q, k, v = split_heads(x @ w_q), split_heads(x @ w_k), split_heads(x @ w_v)  # (B, n_head, T, d_head) each
     y = scaled_dot_product_attention(q, k, v, causal)  # (B, n_head, T, d_head)
+    # merging inverts split_heads: back to (B, T, n_head, d_head), where one reshape puts [b, t, h, c] into
+    # column h * d_head + c, so the output of head h lands in its own columns, and w_o mixes the heads
     merged = y.transpose(0, 2, 1, 3).reshape(B, T, d_model)  # (B, n_head, T, d_head) => (B, T, d_model)
     return merged @ w_o  # (B, T, d_model) @ (d_model, d_model) => (B, T, d_model)
 ```

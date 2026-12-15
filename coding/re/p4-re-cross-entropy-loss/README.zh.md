@@ -232,7 +232,12 @@ import numpy as np
 
 def _log_softmax(logits: np.ndarray) -> np.ndarray:
     """Numerically stable log-softmax along the last axis."""
-    # shift by max(z): exp(z - max) is in [0, 1] (at least one entry is 1) and its sum is in [1, V] (safe for log)
+    # log softmax(z)_v = log(exp(z_v) / sum_k exp(z_k)) = z_v - log(sum_k exp(z_k))
+    # we factor out m = max(z), since exp(z_k) = exp(m) * exp(z_k - m):
+    #   log(sum_k exp(z_k)) = m + log(sum_k exp(z_k - m))    (the log-sum-exp trick)
+    # so log softmax(z)_v = (z_v - m) - log(sum_k exp(z_k - m))
+    # every z_k - m <= 0, and it is 0 at the max, so each exp(z_k - m) is in [0, 1] and at least one is 1:
+    # the sum is in [1, V], it can neither overflow nor reach 0, and log is only ever taken of this sum
     z = logits.astype(np.float64)
     z = z - z.max(axis=-1, keepdims=True)  # warning: keepdims=True, else it broadcasts along the wrong axis when T == V
     return z - np.log(np.sum(np.exp(z), axis=-1, keepdims=True))
@@ -242,6 +247,8 @@ def cross_entropy(logits: np.ndarray, targets: np.ndarray) -> float:
     """logits: shape (B, T, V) float array of per-position class scores. targets: shape (B, T) int
     array, each entry a class id in [0, V). Returns the mean of -log softmax(logits)[b, t, targets[b, t]]
     over all B * T positions. Must stay finite and correct for logits as large as 1000."""
+    # with z = logits[b, t], y = targets[b, t] and m = max(z), as in _log_softmax:
+    #   l(b, t) = -log softmax(z)_y = -(z_y - m) + log(sum_v exp(z_v - m)), and log never sees a probability
     log_probs = _log_softmax(logits)                                      # (..., V)
     chosen = np.take_along_axis(log_probs, targets[..., None], axis=-1)   # (..., 1)
     return float(-np.mean(chosen))  # warning: never softmax first and log afterwards, log(0) gives -inf
@@ -271,6 +278,7 @@ def cross_entropy_masked(logits: np.ndarray, targets: np.ndarray, mask: np.ndarr
     """Same contract as cross_entropy, except positions with mask == 0 (shape (B, T), 0/1 or bool) are
     excluded from both the sum and the count in the mean. targets at a masked position may be any
     integer, including a value outside [0, V). Returns 0.0 when every position is masked."""
+    # we need (sum of l(b, t) over the N positions with mask == 1) / N, which is Part 1's mean over those N rows
     valid = mask.astype(bool)
     if not np.any(valid):
         return 0.0
@@ -298,7 +306,10 @@ def cross_entropy_smoothed(logits: np.ndarray, targets: np.ndarray, mask: np.nda
                             label_smoothing: float) -> float:
     """Same contract as cross_entropy_masked, plus label smoothing with parameter label_smoothing = eps:
     the target distribution at an unmasked position is (1 - eps) * one_hot(targets[b, t]) + eps / V."""
-    # -sum(((1 - eps) * one_hot(y) + eps / V) * log q) = (1 - eps) * (-log q_y) + eps * (-mean(log q))
+    # at one position, with q = softmax(z), eps = label_smoothing and p = (1 - eps) * one_hot(y) + eps / V:
+    # -sum_v p_v * log(q_v) = -(1 - eps) * log(q_y) - (eps / V) * sum_v log(q_v)    (one_hot(y) is 0 except at y)
+    #   = (1 - eps) * (-log(q_y)) + eps * (-mean_v log(q_v))                        (sum_v / V = mean_v)
+    #   = (1 - eps) * nll + eps * smooth_loss, averaged over the N valid positions as in Part 2
     valid = mask.astype(bool)
     if not np.any(valid):
         return 0.0
@@ -348,8 +359,14 @@ def cross_entropy_grad(logits: np.ndarray, targets: np.ndarray, mask: np.ndarray
                         label_smoothing: float) -> np.ndarray:
     """Gradient of cross_entropy_smoothed(logits, targets, mask, label_smoothing) with respect to
     logits, shape (B, T, V). The gradient row at a masked position is all zero."""
-    # per-token gradient: dH(p, q)/dz = q - p, where q = softmax(z) and p = (1 - eps) * one_hot(y) + eps / V
-    # mean over N valid tokens scales valid rows by 1 / N; masked rows stay zero
+    # per token: H(p, q) = -sum_j p_j * log(q_j), where q = softmax(z) and p = (1 - eps) * one_hot(y) + eps / V
+    # log(q_j) = z_j - log(sum_k exp(z_k)), and d log(sum_k exp(z_k))/dz_i = exp(z_i) / sum_k exp(z_k) = q_i, so
+    #   d log(q_j)/dz_i = delta_ij - q_i              (delta_ij = 1 if i == j, else 0)
+    # dH(p, q)/dz_i = -sum_j p_j * d log(q_j)/dz_i    (p does not depend on z)
+    #   = -sum_j p_j * (delta_ij - q_i)
+    #   = -p_i + q_i * sum_j p_j
+    #   = q_i - p_i                                   (sum_j p_j = 1)
+    # the mean over N valid tokens scales valid rows by 1 / N; masked rows are not in the loss, so they stay zero
     grad = np.zeros_like(logits, dtype=np.float64)
     valid = mask.astype(bool)
     n_valid = int(valid.sum())

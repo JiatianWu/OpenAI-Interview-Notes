@@ -256,7 +256,10 @@ import numpy as np
 def predict_1nn(X_train: np.ndarray, y_train: np.ndarray, X_query: np.ndarray) -> np.ndarray:
     """Shapes: X_train (n, d) float, y_train (n,) int, X_query (m, d) float.
     Returns the predicted labels, shape (m,)."""
-    # dist_sq = ||q - x||^2 = ||q||^2 + ||x||^2 - 2 q·x
+    # broadcasting q - x over all pairs builds an (m, n, d) array; expanding the square removes the third axis:
+    # dist_sq = ||q - x||^2 = (q - x)^T (q - x) = ||q||^2 + ||x||^2 - 2 q^T x
+    # so with Q = X_query and X = X_train, D_ji = ||q_j||^2 + ||x_i||^2 - 2 (Q @ X^T)_ji, one matrix product
+    # sqrt is increasing, so the Euclidean distance has the same argmin and we never compute it
     train_sq = np.sum(X_train**2, axis=1)  # (n,), warning: sum each matrix first to avoid O(mnd) space in dist_sq
     query_sq = np.sum(X_query**2, axis=1)  # (m,)
 
@@ -281,8 +284,11 @@ def predict_1nn_l1(X_train: np.ndarray, y_train: np.ndarray, X_query: np.ndarray
                    block: int = 64) -> np.ndarray:
     """Shapes: X_train (n, d) float, y_train (n,) int, X_query (m, d) float.
     Returns the predicted labels, shape (m,). The queries are processed `block` rows at a time."""
+    # the squared distance splits, (q_k - x_k)^2 = q_k^2 - 2 q_k * x_k + x_k^2, and its q_k * x_k terms sum
+    # to q^T x, one matrix product for all pairs, as in (a)
     # dist_l1 = sum_k |q_k - x_k|, and |q_k - x_k| has no q_k * x_k term to move into a matrix product
-    # so we form the differences themselves, but only for `block` queries at a time to cap the memory
+    # so we form the differences themselves, 8 * m * n * d bytes in float64 (1.6 GB at m = n = 2000, d = 50),
+    # but only for `block` queries at a time to cap the memory: 8 * block * n * d bytes (51 MB for block = 64)
     nearest_idx = np.empty(len(X_query), dtype=int)  # (m,)
     for start in range(0, len(X_query), block):  # a loop over blocks of queries, not over points
         end = start + block
@@ -351,13 +357,18 @@ $`\displaystyle W_1 = \begin{pmatrix} 0 & 0 \\ 4 & 0 \\ 0 & 4 \\ 6 & 6 \end{pmat
 ```python
 def affine_layer(X_train: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Builds the layer from X_train of shape (n, d). Returns W of shape (d, n) and b of shape (n,)."""
-    # -(||q - x||^2) = -||q||^2 + (2 q·x - ||x||^2); drop -||q||^2 (constant across training points for a given q)
-    # -> logits = X_query @ W + b with W = 2 * X_train.T and b = -||X_train||^2
+    # for one query q, ||q - x_i||^2 = ||q||^2 - 2 x_i^T q + ||x_i||^2, and ||q||^2 shifts the whole row of
+    # distances by one constant, which moves neither the argmin nor the ties; we drop it and flip the sign:
+    # z_i = 2 x_i^T q - ||x_i||^2 = ||q||^2 - ||q - x_i||^2, largest exactly where the distance is smallest
+    # z = W_1 q + b_1 is affine in q, with W_1 = 2 X (row i is 2 x_i^T) and (b_1)_i = -||x_i||^2
+    # row j of logits is (W_1 q_j + b_1)^T = q_j^T W_1^T + b_1^T, so stacking the m rows gives
+    #   logits = X_query @ W_1^T + b_1, hence W = W_1^T = 2 * X_train.T and b = b_1
     return 2 * X_train.T, -np.sum(X_train**2, axis=1)  # (d, n), (n,), warning: W is the transpose of W_1
 
 
 def softmax(logits: np.ndarray) -> np.ndarray:
     """Softmax over the last axis; works for both 1D (n,) and 2D (m, n)."""
+    # softmax(z - t) = softmax(z) for any constant t (exp(-t) cancels), so we take t = max(z): every exp is <= 1
     logits = logits - logits.max(axis=-1, keepdims=True)  # warning: logits grow like |x|^2, exp(1000) is inf
     exp_logits = np.exp(logits)
     return exp_logits / exp_logits.sum(axis=-1, keepdims=True)  # warning: axis=-1, one distribution per query
@@ -369,7 +380,11 @@ def predict_1nn_affine(X_train: np.ndarray, y_train: np.ndarray,
     and labels[j] = y_train[argmax(logits[j])], shape (m,): the index of the largest probability."""
     W, b = affine_layer(X_train)
     logits = X_query @ W + b  # (m, d) @ (d, n) + (n,) => (m, n)
+    # logits[j, i] = ||q_j||^2 - ||q_j - x_i||^2, and the softmax cancels the shift by ||q_j||^2, so
+    # probs[j, i] = exp(-||q_j - x_i||^2) / sum_k exp(-||q_j - x_k||^2), Gaussian kernel weights
     probs = softmax(logits)  # (m, n)
+    # in a row, p_i = exp(z_i) / S with one S > 0 and exp strictly increasing, so p_i > p_k iff z_i > z_k and
+    # p_i = p_k iff z_i = z_k: argmax(probs) = argmax(logits) = nn(q), with the same ties, in exact arithmetic
     # warning: the argmax of the logits, not of probs: softmax keeps their order, but rounding can turn two
     # distinct logits into a tie, softmax([[-1e-17, 0.]]) is [[0.5, 0.5]], and the argmax would move from 1 to 0
     indices = np.argmax(logits, axis=1)  # (m,)

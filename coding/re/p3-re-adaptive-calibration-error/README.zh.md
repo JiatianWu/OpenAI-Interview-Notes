@@ -280,7 +280,12 @@ def expected_calibration_error(probs: list[list[float]], labels: list[int], n_bi
     n_bins < 1."""
     if not probs or n_bins < 1:
         raise ValueError("need at least one example and at least one bin")
-    # |B| / n * |acc(B) - conf(B)| = |sum over B of (correct - conf)| / n, so one running sum per bin is enough
+    # acc(B) and conf(B) are the means over B of [pred_i == y_i] and of c_i; multiplying out the weight,
+    # |B| / n * |acc(B) - conf(B)| = |B| / n * |sum_{i in B} ([pred_i == y_i] - c_i)| / |B|
+    #   = |sum_{i in B} ([pred_i == y_i] - c_i)| / n                 (|B| cancels; an empty bin adds |0| = 0)
+    # so ECE = sum_m |residual[m]| / n, one running sum of [pred_i == y_i] - c_i per bin, in a single pass
+    # with M = n_bins, m / M < c <= (m + 1) / M means that exactly m of the edges b / M are < c, so the bin
+    # of c is the number of edges strictly below it (none for c = 0: bin 0), which bisect_left returns
     edges = [b / n_bins for b in range(1, n_bins)]  # warning: b / n_bins, not a running sum of 1 / n_bins
     residual = [0.0] * n_bins
     for row, label in zip(probs, labels):
@@ -329,7 +334,10 @@ def adaptive_calibration_error(probs: list[list[float]], labels: list[int], n_bi
         order = sorted(range(n), key=lambda i: probs[i][k])
         conf = [probs[i][k] for i in order]
         hit = [float(labels[i] == k) for i in order]
-        # a tie block shares its hits, so the order of tied examples cannot change the result
+        # a tie block shares its hits, so the order of tied examples cannot change the result:
+        # the L equal values of a block sit at positions [start, end), in whatever order the rows came, and
+        # every position gets the block's mean hit H / L (H = its number of hits), which ignores that order;
+        # a bin edge through the block then splits its hits in proportion: j positions on one side get j * H / L
         start = 0
         while start < n:
             end = start
@@ -337,7 +345,10 @@ def adaptive_calibration_error(probs: list[list[float]], labels: list[int], n_bi
                 end += 1
             hit[start:end] = [sum(hit[start:end]) / (end - start)] * (end - start)
             start = end
-        # |B| / n * |acc(B) - conf(B)| = |sum over B of (hit - conf)| / n, as in Part 1
+        # the identity of Part 1 holds in every class k and bin r, with the shared outcomes h_ik:
+        #   |B_kr| / n * |acc(B_kr) - conf(B_kr)| = |sum_{i in B_kr} (h_ik - p_ik)| / n
+        # so ACE = (1 / K) * sum_k sum_r |sum_{i in B_kr} (h_ik - p_ik)| / n
+        #   = sum_k sum_r |sum_{i in B_kr} (h_ik - p_ik)| / (K * n): we add up the K * R terms and divide once
         for r in range(n_bins):
             lo, hi = r * n // n_bins, (r + 1) * n // n_bins  # sizes floor(n / n_bins) or one more
             total += abs(sum(hit[lo:hi]) - sum(conf[lo:hi]))
@@ -378,6 +389,7 @@ def softmax(logits: list[list[float]], temperature: float = 1.0) -> list[list[fl
     probs = []
     for row in logits:
         top = max(row)
+        # softmax(z / T) = softmax((z - top) / T), since the factor exp(-top / T) cancels in the ratio
         exp_row = [math.exp((z - top) / temperature) for z in row]  # we subtract the max, so every exp is <= 1
         total = sum(exp_row)
         probs.append([e / total for e in exp_row])
@@ -385,12 +397,18 @@ def softmax(logits: list[list[float]], temperature: float = 1.0) -> list[list[fl
 
 
 def _slope_and_curvature(logits, labels, beta):
+    # with beta = 1 / T, -log softmax(beta * z_i)_y = log sum_k exp(beta * z_ik) - beta * z_iy, and we take
+    # the summed NLL, n times the mean, which has the same minimizer:
     # NLL(beta) = sum_i [log sum_k exp(beta * z_ik) - beta * z_iy]
-    # NLL'(beta) = sum_i (E[z_i] - z_iy) and NLL''(beta) = sum_i Var(z_i), under p = softmax(beta * z_i)
+    # with p_ik = softmax(beta * z_i)_k, E[z_i] = sum_k p_ik * z_ik and Var(z_i) = sum_k p_ik * (z_ik - E[z_i])^2:
+    # d/dbeta log sum_k exp(beta * z_ik) = sum_k z_ik * exp(beta * z_ik) / sum_j exp(beta * z_ij) = E[z_i]
+    # dp_ik/dbeta = p_ik * (z_ik - E[z_i]), so dE[z_i]/dbeta = sum_k p_ik * (z_ik - E[z_i]) * z_ik
+    #   = sum_k p_ik * (z_ik - E[z_i])^2 = Var(z_i)                   (since sum_k p_ik * (z_ik - E[z_i]) = 0)
+    # so NLL'(beta) = sum_i (E[z_i] - z_iy) and NLL''(beta) = sum_i Var(z_i) >= 0
     slope = curvature = 0.0
     for row, label in zip(logits, labels):
         top = max(row)
-        weights = [math.exp(beta * (z - top)) for z in row]
+        weights = [math.exp(beta * (z - top)) for z in row]  # weights[k] / total = p_ik: exp(-beta * top) cancels
         total = sum(weights)
         mean = sum(w * z for w, z in zip(weights, row)) / total
         # warning: two passes, since E[z^2] - E[z]^2 cancels (and can go negative) for large logits
@@ -408,11 +426,19 @@ def fit_temperature(logits: list[list[float]], labels: list[int]) -> float:
         raise ValueError("need at least one example")
     # in beta = 1 / T the NLL is convex (NLL'' is a sum of variances), so NLL' only goes up:
     # a minimizer beta in (0, inf) exists iff NLL'(0) < 0 < NLL'(inf)
+    # at beta = 0 the softmax is uniform, so E[z_i] = mean(z_i) and NLL'(0) = sum_i (mean(z_i) - z_iy)
+    # as beta -> inf it puts all its mass on the largest logits, so E[z_i] -> max(z_i) and
+    #   NLL'(inf) = sum_i (max(z_i) - z_iy)
+    # NLL'(0) >= 0 when the labelled logits are no better than average: the NLL falls all the way to T -> inf
+    # NLL'(inf), a sum of terms >= 0, is 0 when every label has the largest logit: the NLL keeps falling as T -> 0
     slope_at_zero = sum(sum(row) / len(row) - row[y] for row, y in zip(logits, labels))
     slope_at_inf = sum(max(row) - row[y] for row, y in zip(logits, labels))
     if not slope_at_zero < 0 < slope_at_inf:
         raise ValueError("no finite T > 0 minimizes the negative log-likelihood")
-    # bracket the root of NLL', then Newton steps that fall back to bisection when they leave the bracket
+    # bracket the root of NLL', then Newton steps that fall back to bisection when they leave the bracket:
+    # NLL'(0) < 0 and NLL'(beta) -> NLL'(inf) > 0, so doubling hi ends with NLL'(lo) < 0 <= NLL'(hi)
+    # a Newton step on NLL' is beta - NLL'(beta) / NLL''(beta); NLL' only goes up, so the sign of NLL'(beta)
+    # says on which side of the root beta lies, and moving lo or hi to beta shrinks the bracket around the root
     lo, hi = 0.0, 1.0
     while _slope_and_curvature(logits, labels, hi)[0] < 0:
         lo, hi = hi, 2 * hi

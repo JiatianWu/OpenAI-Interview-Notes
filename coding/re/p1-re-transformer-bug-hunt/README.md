@@ -257,6 +257,8 @@ input, so the answers read `7 7 7 7 7 7` and not one is right. A loss far below 
 the last one makes logits position `t` and target position `t + 1` line up.
 
 ```py
+# logits[:, t] must predict seq[:, t + 1]: we feed positions 0..11, so logits[:, -6:] covers positions 6..11
+# and is scored against seq[:, -6:], positions 7..12, one token ahead each
 logits = model(seq[:, :-1])                 # (B, 12, VOCAB); was model(seq), which scores every position against itself
 ```
 
@@ -281,6 +283,9 @@ With this bug alone the loss still falls (0.15 after 400 steps), but test 1 fail
 no later tokens exist, completes 0 of 500 prompts. A fill value of `0` does exactly the same.
 
 ```py
+# softmax gives score s a weight proportional to exp(s), and only exp(-inf) = 0 gives a hidden key no weight:
+# exp(-1e-9) ~ 1 = exp(0), the weight of a visible score 0, so in the untrained model (T = 12, all scores
+# near 0) a fill of -1e-9 lets query 0 put about 11/12 of its weight on the 11 keys it must not see
 scores = scores.masked_fill(~self.visible[:T, :T], float("-inf"))      # was -1e-9
 ```
 
@@ -308,6 +313,10 @@ class ParityClassifier(nn.Module):
     def forward(self, idx: torch.Tensor) -> torch.Tensor:
         """idx: (B, T) digit tokens. Returns logits of shape (B, 2): class 0 = even, class 1 = odd."""
         hidden = self.body(idx)  # (B, T, d_model)
+        # we pool, then apply the affine head cls(h) = h @ W^T + b, with h_t = hidden[:, t]:
+        #   cls(mean_t h_t) = ((1 / T) * sum_t h_t) @ W^T + b
+        #   = (1 / T) * sum_t (h_t @ W^T + b)    ((1 / T) * sum_t b = b)
+        #   = mean_t cls(h_t): pooling before the head equals averaging the per-position logits
         # warning: we average over time (dim=1), not over features (dim=-1)
         return self.cls(hidden.mean(dim=1))  # (B, T, d_model) => (B, d_model) => (B, 2)
 ```

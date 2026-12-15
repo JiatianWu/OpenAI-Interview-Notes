@@ -368,7 +368,8 @@ def peer_agreement(labels: pd.DataFrame) -> pd.DataFrame:
     per_item = labels.groupby("item_id")["label"]
     n_peers = per_item.transform("size") - 1  # (L,)
     peer_ones = per_item.transform("sum") - labels["label"]  # (L,), warning: without the subtraction j votes with its peers
-    # 2 * ones - n_peers is > 0 for a peer majority of 1, < 0 for one of 0, and 0 for a tie or no peer
+    # peer_zeros = n_peers - peer_ones, so 2 * peer_ones - n_peers = peer_ones - peer_zeros, and it is
+    # > 0 for a peer majority of 1, < 0 for one of 0, and 0 for a tie or no peer
     margin = 2 * peer_ones - n_peers  # (L,)
     valid = margin != 0  # (L,)
     rows = labels[valid].copy()  # (L', 3)
@@ -376,6 +377,8 @@ def peer_agreement(labels: pd.DataFrame) -> pd.DataFrame:
     rows["agree"] = rows["label"] == rows["peer"]  # (L',)
     out = rows.groupby("annotator_id")["agree"].agg(n_compared="size", agreement="mean")  # (A, 2)
     # balanced: the agreement on the rows the peers call 0 and on those they call 1, averaged
+    # an annotator that always says 0 scores 1 on the first and 0 on the second: (1 + 0) / 2 = 1/2, the level
+    # of a coin whatever the class balance, while its plain agreement is the share of its rows the peers call 0
     per_class = rows.groupby(["annotator_id", "peer"])["agree"].mean().unstack().reindex(columns=[0, 1])  # (A, 2)
     out["balanced_agreement"] = per_class.mean(axis=1, skipna=False)  # warning: plain agreement rewards always saying 0
     return out.reindex(sorted(labels["annotator_id"].unique()))  # an annotator never compared gets nan
@@ -430,6 +433,15 @@ def clean_labels(labels: pd.DataFrame, min_balanced: float = 0.6) -> pd.DataFram
 **选哪个指标。** 测试集里约 17% 是 1，所以全部预测 0 的准确率就已经有 0.83：准确率反映不出模型找到了多少个 1。类别 1 的 F1 不受大量容易判断的负例影响，精确率和召回率则能看出一个改动帮的是哪一边。AUROC 与决策阈值无关，而这种标签噪声移动的恰恰是决策阈值，所以 AUROC 几乎不变（见下表）。
 
 ```python
+# the three training sets differ in their flip rates rho_0 = P(label 1 | y = 0) and rho_1 = P(label 0 | y = 1)
+# when the label errors depend only on the true class, with eta(x) = P(y = 1 | x):
+#   P(label 1 | x) = (1 - rho_1) * eta(x) + rho_0 * (1 - eta(x)) = rho_0 + (1 - rho_0 - rho_1) * eta(x)
+# it increases with eta when rho_0 + rho_1 < 1, so it orders the items as eta does, and the auroc stays
+# a model of P(label 1 | x) cut at 1/2 predicts 1 where rho_0 + (1 - rho_0 - rho_1) * eta(x) >= 1/2, i.e. where
+#   eta(x) >= c = (1/2 - rho_0) / (1 - rho_0 - rho_1)
+# c - 1/2 = (rho_1 - rho_0) / (2 * (1 - rho_0 - rho_1)), so c = 1/2 exactly when rho_0 = rho_1; on the raw rows
+# the lazy and mid annotators miss many 1s, rho_1 > rho_0, so c > 1/2: few 1s predicted, a low recall
+# cleaning works here by bringing rho_0 and rho_1 down and closer together, which moves c back towards 1/2
 features, labels, test, truth = make_dataset(0)
 results = pd.DataFrame({
     "raw rows": train_and_eval(labels, features, test),
@@ -514,8 +526,12 @@ $`\displaystyle e_i = \sum_{j \,:\, l_{ij} = 1} \log \frac{\alpha_j}{1 - \beta_j
 def item_evidence(labels: pd.DataFrame, annotators: pd.DataFrame) -> pd.Series:
     """labels: columns item_id, annotator_id, label. annotators: indexed by annotator_id, columns
     sensitivity and specificity, each in (0, 1). Returns the evidence of every item, indexed by item_id."""
-    # a label 1 has prob alpha under y = 1 and 1 - beta under y = 0, a label 0 has 1 - alpha and beta,
-    # so its log likelihood ratio is log(alpha / (1 - beta)) or log((1 - alpha) / beta), and the labels add up
+    # the labels are independent given y, so the log likelihood ratio of item i adds up over its rows:
+    # e_i = log P(labels of i | y = 1) - log P(labels of i | y = 0)
+    #   = sum_j (log P(l_ij | y = 1) - log P(l_ij | y = 0)), over the annotators j of item i
+    # a label 1 has prob alpha_j under y = 1 and 1 - beta_j under y = 0, a label 0 has 1 - alpha_j and beta_j,
+    # so a row adds log(alpha_j / (1 - beta_j)) if l_ij = 1 and log((1 - alpha_j) / beta_j) if l_ij = 0
+    # both terms are 0 exactly when alpha_j + beta_j = 1: a coin or an always-0 annotator adds nothing
     alpha = labels["annotator_id"].map(annotators["sensitivity"])  # (A,) => (L,)
     beta = labels["annotator_id"].map(annotators["specificity"])  # (L,)
     log_lr = np.where(labels["label"] == 1, np.log(alpha / (1 - beta)), np.log((1 - alpha) / beta))  # (L,)
@@ -527,9 +543,13 @@ def dawid_skene(labels: pd.DataFrame, n_iter: int = 200, tol: float = 1e-4
     """labels: columns item_id, annotator_id, label. Returns (items, annotators, prior): items indexed by
     item_id with columns evidence and posterior, annotators indexed by annotator_id with columns
     sensitivity and specificity, prior the estimate of P(y = 1)."""
-    # m-step: alpha_j = sum p_i * label / sum p_i and beta_j = sum (1 - p_i) * (1 - label) / sum (1 - p_i)
-    # over the rows of j, with p_i = P(y_i = 1 | labels of i), and prior = mean of p_i
-    # e-step: log(p_i / (1 - p_i)) = log(prior / (1 - prior)) + evidence_i
+    # p_i = P(y_i = 1 | labels of i), and each sum for annotator j runs over its rows, l the label of the row
+    # m-step, the p_i fixed: j has sum p_i class-1 rows in expectation, sum p_i * l of them labelled 1, and the
+    # likelihood is largest at their ratio; beta_j and the prior the same way:
+    #   alpha_j = sum p_i * l / sum p_i, beta_j = sum (1 - p_i) * (1 - l) / sum (1 - p_i), prior = mean of p_i
+    # e-step, by Bayes' rule (P(labels of i) cancels in the odds):
+    #   p_i / (1 - p_i) = (prior / (1 - prior)) * P(labels of i | y = 1) / P(labels of i | y = 0)
+    #   log(p_i / (1 - p_i)) = log(prior / (1 - prior)) + evidence_i
     posterior = labels.groupby("item_id")["label"].mean()  # (n,), we start from the soft majority vote
     y = labels["label"]  # (L,)
     for _ in range(n_iter):
@@ -556,9 +576,12 @@ def dawid_skene(labels: pd.DataFrame, n_iter: int = 200, tol: float = 1e-4
 def ds_training_set(labels: pd.DataFrame) -> pd.DataFrame:
     """Returns one row per item, columns item_id, label = 1 if evidence > 0 else 0, and
     weight = |tanh(evidence / 2)|, sorted by item_id."""
-    # we cut the evidence at 0, not the posterior at 0.5: the classifier learns the base rate itself,
-    # and the cut at 0 keeps the two flip rates small together rather than the overall label error
-    # |tanh(e / 2)| = |2 * sigmoid(e) - 1| is 0 for an item its labels leave at even odds, near 1 for a clear one
+    # the posterior logit is log(prior / (1 - prior)) + e, about e - 1.6 for a prior of 0.17, so a cut of the
+    # posterior at 0.5 cuts e at about 1.6: the borderline items go to 0, rho_1 grows, and c of part 2 moves up
+    # we cut the evidence at 0 instead, the decision with equal priors: it minimises rho_0 + rho_1 rather than
+    # the overall label error and keeps the two close together; the classifier learns the base rate itself
+    # with equal priors the posterior is sigmoid(e), so |tanh(e / 2)| = |2 * sigmoid(e) - 1| is the gap between
+    # the two class probabilities: 0 for an item its labels leave at even odds, near 1 for a clear one
     items, _, _ = dawid_skene(labels)
     evidence = items["evidence"]  # (n,)
     return pd.DataFrame({

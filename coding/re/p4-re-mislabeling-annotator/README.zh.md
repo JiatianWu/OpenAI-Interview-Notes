@@ -249,9 +249,16 @@ def rank_mismatches(annotator_id: pd.Series, mismatch: pd.Series) -> pd.DataFram
     table = (mismatch.groupby(annotator_id).agg(n_compared="size", n_mismatch="sum")
              .rename_axis("annotator_id").reset_index())  # (n_compared_rows,) => (n_annotators, 3)
     table["mismatch_rate"] = table["n_mismatch"] / table["n_compared"]
-    # posterior mean of the mismatch probability under a uniform prior: (k + 1) / (n + 2)
+    # score = the posterior mean of the probability p that an answer of the annotator is a mismatch, for a
+    # uniform prior on p and n = n_compared independent answers of which k = n_mismatch are mismatches:
+    # the posterior density is prop. to p^k * (1 - p)^(n - k), the Beta(a, b) with a = k + 1, b = n - k + 1
+    # with B(a, b) = Gamma(a) * Gamma(b) / Gamma(a + b), its mean is
+    #   B(a + 1, b) / B(a, b) = Gamma(a + 1) * Gamma(a + b) / (Gamma(a) * Gamma(a + b + 1))
+    #   = a / (a + b)                                    (Gamma(x + 1) = x * Gamma(x))
+    #   = (k + 1) / (n + 2): one mismatch out of one scores 2/3, not 1, and the score tends to k / n as n grows
     table["score"] = (table["n_mismatch"] + 1) / (table["n_compared"] + 2)
-    # score and n_compared fix n_mismatch, so annotator_id settles every remaining tie
+    # n_mismatch = score * (n_compared + 2) - 1, so score and n_compared fix n_mismatch,
+    # and annotator_id settles every remaining tie
     return (table.sort_values(["score", "n_compared", "annotator_id"], ascending=[False, False, True])
             .reset_index(drop=True))  # (n_annotators, 5)
 

@@ -188,9 +188,19 @@ the memory limit.
 def prefix_products_backward(W: torch.Tensor, P: torch.Tensor, G: torch.Tensor) -> torch.Tensor:
     """W, P, G: shape (N, D, D). P is the forward output and G[i] = dL/dP[i].
     Returns dW of shape (N, D, D) with dW[i] = dL/dW[i]."""
-    # for Y = A @ B we have dA = dY @ B.T and dB = A.T @ dY
-    # P[i] feeds the loss and P[i+1] = P[i] @ W[i+1], so A_i = G[i] + A_{i+1} @ W[i+1].T
-    # W[i] is the right factor of P[i] = P[i-1] @ W[i], so dW[i] = P[i-1].T @ A_i, and dW[0] = A_0
+    # we write dX = dL/dX for any matrix X
+    # for one product Y = A @ B we have Y_ab = sum_c A_ac * B_cb, so by the chain rule
+    #   dA_ac = sum_b dY_ab * B_cb, that is dA = dY @ B^T
+    #   dB_cb = sum_a A_ac * dY_ab, that is dB = A^T @ dY
+    # P_i is used twice: by the loss, which contributes G_i, and as the left factor of P_{i+1} = P_i @ W_{i+1},
+    # so the total gradient A_i arriving at P_i is the sum of both contributions:
+    #   A_{N-1} = G_{N-1}                           (P_{N-1} feeds only the loss)
+    #   A_i = G_i + A_{i+1} @ W_{i+1}^T             (dA = dY @ B^T with A = P_i, B = W_{i+1}, dY = A_{i+1})
+    # W_i is used once, as the right factor of P_i = P_{i-1} @ W_i, hence
+    #   dW_i = P_{i-1}^T @ A_i for i >= 1           (dB = A^T @ dY with A = P_{i-1}, B = W_i, dY = A_i)
+    #   dW_0 = A_0                                  (P_0 = W_0)
+    # A_i needs A_{i+1}, so we run i downwards; each A_i is used only for dW_i and A_{i-1}, so one (D, D)
+    # matrix, grad_P, holds the current A_i, and the working memory is O(D^2)
     N = W.shape[0]
     dW = torch.empty_like(W)  # (N, D, D)
     grad_P = G[-1]  # (D, D), always holds A_i (total gradient arriving at P[i])
@@ -212,9 +222,16 @@ $2s \ge N$, so entry $i$ holds $P_i$.
 def scan_forward(W: torch.Tensor) -> tuple[torch.Tensor, list]:
     """Returns (P, tape). tape[k] = (stride, input of round k), kept for the backward pass."""
     # after the round with stride s, entry i holds the product of the last min(i + 1, 2s) matrices ending at i
+    # by induction: before it, entry i holds the last min(i + 1, s) (at the start s = 1 and x_i = W_i), so
+    #   i >= s: x_i holds the s matrices W_{i-s+1} @ ... @ W_i and x_{i-s} the block ending at i - s,
+    #           and x_{i-s} @ x_i joins them into the last s + min(i - s + 1, s) = min(i + 1, 2s)
+    #   i < s:  x_i already holds all i + 1 = min(i + 1, 2s) matrices, W_0 @ ... @ W_i, and is kept
+    # the loop ends at the first stride >= N, where min(i + 1, stride) = i + 1, so entry i holds P_i
     X, tape, stride = W, [], 1  # (N, D, D)
     while stride < W.shape[0]:
         tape.append((stride, X))
+        # new x_i = x_{i-s} @ x_i for i >= s; with i = s + k, x_{i-s} = X[:-stride][k] and x_i = X[stride:][k],
+        # so entry k of the batched X[:-stride] @ X[stride:] is the new x_{s+k}, after the kept X[:stride]
         # warning: lower indices on the LEFT, matmul does not commute
         # (diagonal test matrices would hide a swapped order)
         X = torch.cat([X[:stride], X[:-stride] @ X[stride:]], dim=0)  # (N, D, D), pure out-of-place
@@ -269,7 +286,13 @@ $$\bar{X}\_j = \underbrace{H_j}\_{j \< s} + \underbrace{X\_{j-s}^\top H_j}\_{j \
 def scan_backward(tape: list, G: torch.Tensor) -> torch.Tensor:
     """Given the tape of scan_forward and G = dL/dP of shape (N, D, D), returns dL/dW of shape (N, D, D)."""
     # we undo the rounds from last to first; one round is Y_j = X_j for j < s and Y_j = X_{j-s} @ X_j for j >= s
-    # so X_j gets H_j (j < s), X_{j-s}.T @ H_j (j >= s) and H_{j+s} @ X_{j+s}.T (j + s < N)
+    # given H = dL/dY, X_j gets one term for each place where it is used, by the rule for one product
+    # Y = A @ B, dA = dY @ B^T and dB = A^T @ dY:
+    #   H_j                  for j < s              (Y_j = X_j)
+    #   X_{j-s}^T @ H_j      for j >= s             (X_j is the right factor of Y_j = X_{j-s} @ X_j)
+    #   H_{j+s} @ X_{j+s}^T  for j + s < N          (X_j is the left factor of Y_{j+s} = X_j @ X_{j+s})
+    # dL/dX_j is the sum of the terms that apply, and it is the H of the round before
+    # the input of the first round is W, so the final H is dL/dW (for N = 1 there is no round, and P = W)
     H = G  # (N, D, D)
     for stride, X in reversed(tape):
         # warning: all three lines are +=, most entries are used twice in one round

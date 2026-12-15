@@ -361,6 +361,8 @@ def rollout(model, n_envs):
     states, actions, rewards, dones = [], [], [], []
     for _ in range(HORIZON):
         logits, _ = model(pos)
+        # grad J = E_{a ~ pi}[grad log pi(a | s) * A(s, a)], and each step estimates it with one sample only if
+        # its action is drawn from pi; argmax would send all n_envs copies down one and the same trajectory
         action = Categorical(logits=logits).sample()  # bug 1: was logits.argmax(dim=-1)
         states.append(pos)
         actions.append(action)
@@ -373,6 +375,9 @@ def rollout(model, n_envs):
 def compute_returns(rewards, dones):        # rewards, dones: (T, B) -> (T, B)
     """returns[t] is the discounted reward-to-go of step t inside its own episode."""
     returns = torch.zeros_like(rewards)
+    # inside an episode G_t = r_t + GAMMA * G_{t+1}, so we unroll the recursion from the last step backwards
+    # (~dones[t]) cuts it where an episode ends: the step that reaches the goal gets G_t = r_t
+    # running starts at G = 0 after the last step, so the cut after HORIZON steps counts as an episode end too
     running = torch.zeros(rewards.shape[1])
     for t in reversed(range(rewards.shape[0])):  # bug 3: was range(rewards.shape[0])
         running = rewards[t] + GAMMA * running * (~dones[t]).float()
@@ -384,7 +389,15 @@ def surrogate(model, states, actions, returns):
     """The loss whose gradient is the policy gradient, plus the baseline and entropy terms."""
     logits, values = model(states)
     dist = Categorical(logits=logits)
+    # A_t = G_t - V(s_t), how much better step t turned out than the baseline predicted; a baseline b(s) adds no
+    # bias, as E_{a ~ pi}[grad log pi(a | s)] = sum_a grad pi(a | s) = grad 1 = 0   (pi * grad log pi = grad pi)
     advantages = returns - values  # bug 2: was values - returns
+    # grad policy_loss = -mean(A_t * grad log pi(a_t | s_t)), minus the sampled policy gradient, so descending
+    # it makes every step that did better than predicted (A_t > 0) more likely
+    # A_t is a coefficient there, not a path into V: left attached, per step and up to the 1/N of the means,
+    #   d loss / dV = log pi(a | s) + 2 * 0.5 * (V - G), which is 0 at G - V = log pi(a | s)
+    # so the advantage would average E_{a ~ pi}[log pi(a | s)] = -H(s) instead of 0, ruining the value estimate
+    # warning: detach here only; advantages = returns - values.detach() would also cut value_loss off model.value
     policy_loss = -(dist.log_prob(actions) * advantages.detach()).mean()  # bug 4: was advantages
     value_loss = advantages.pow(2).mean()
     entropy = dist.entropy().mean()

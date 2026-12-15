@@ -240,7 +240,8 @@ def all_reduce(shards: list) -> list:
 def column_parallel_forward(X, W_shards: list) -> list:
     """X: (B, d_in), a full copy on every device. W_shards[k]: (d_in, d_out_k).
     Returns Y_shards[k]: (B, d_out_k), device k's own shard of Y (not gathered)."""
-    # we compute Y_k = X @ W_k on each device
+    # W = [W_0 | ... | W_{n-1}] in blocks of columns, so Y = X @ W = [X @ W_0 | ... | X @ W_{n-1}]
+    # we compute Y_k = X @ W_k on device k, its own block of columns of Y; all_gather(axis=1) joins the Y_k
     # warning: X is replicated, so there is no communication here
     return [X @ W_k for W_k in W_shards]  # (B, d_in) @ (d_in, d_out_k) => (B, d_out_k)
 
@@ -248,8 +249,10 @@ def column_parallel_forward(X, W_shards: list) -> list:
 def column_parallel_backward(X, W_shards: list, dY_shards: list) -> tuple:
     """dY_shards[k]: (B, d_out_k), dL/dY restricted to device k's columns.
     Returns (dW_shards, dX_shards)."""
-    # Y_k = X @ W_k, so dW_k = X^T @ dY_k (local)
-    # and dX = sum_k dY_k @ W_k^T, because X feeds every device's product
+    # for one product Y = A @ B, dA = dY @ B^T and dB = A^T @ dY; each device has Y_k = X @ W_k
+    # W_k feeds only Y_k, so dW_k = X^T @ dY_k (local)
+    # X feeds every device's product, so its gradient is a sum over devices, an all_reduce:
+    #   dX = sum_k dY_k @ W_k^T                     (= dY @ W^T, split over the blocks of columns)
     dW_shards = [X.T @ dY_k for dY_k in dY_shards]  # (d_in, B) @ (B, d_out_k) => (d_in, d_out_k)
     dX_partial = [dY_k @ W_k.T for dY_k, W_k in zip(dY_shards, W_shards)]  # (B, d_out_k) @ (d_out_k, d_in) => (B, d_in)
     return dW_shards, all_reduce(dX_partial)  # warning: sum over devices
@@ -258,13 +261,19 @@ def column_parallel_backward(X, W_shards: list, dY_shards: list) -> tuple:
 def row_parallel_forward(X_shards: list, W_shards: list) -> list:
     """X_shards[k]: (B, d_in_k). W_shards[k]: (d_in_k, d_out).
     Returns Y_shards[k]: (B, d_out), the full Y, identical on every device."""
-    # Y = X @ W = sum_k X_k @ W_k, each device holds one term of the sum
+    # W is split by rows into W_0, ..., W_{n-1}, and X_k holds the matching block of columns of X
+    # Y_ab = sum_c X_ac * W_cb, and we split the sum over c into the n blocks:
+    # Y = X @ W = sum_k X_k @ W_k, each device holds one term of the sum (full shape, but only partial)
     Y_partial = [X_k @ W_k for X_k, W_k in zip(X_shards, W_shards)]  # (B, d_in_k) @ (d_in_k, d_out) => (B, d_out)
     return all_reduce(Y_partial)  # warning: the forward pass itself needs a reduction
 
 
 def row_parallel_backward(X_shards: list, W_shards: list, dY) -> tuple:
     """dY: (B, d_out), identical on every device. Returns (dW_shards, dX_shards)."""
+    # Y = sum_k Y_k with Y_k = X_k @ W_k, so each term gets the whole upstream gradient: dL/dY_k = dY
+    # (dY is identical on every device once the forward all_reduce has run); by the rule for one product:
+    #   dW_k = X_k^T @ dY
+    #   dX_k = dY @ W_k^T, device k's own block of columns of dX = dY @ W^T
     # X_k and W_k are used by device k only, so both gradients are local
     dW_shards = [X_k.T @ dY for X_k in X_shards]  # (d_in_k, B) @ (B, d_out) => (d_in_k, d_out)
     dX_shards = [dY @ W_k.T for W_k in W_shards]  # (B, d_out) @ (d_out, d_in_k) => (B, d_in_k)
@@ -326,12 +335,21 @@ reads `dx`, so it is the only wrong output.
 
 ```python
 def backward(x, W1_shards, W2_shards, z1, h, dy):
+    # each layer is y = W @ v with W sharded by output rows: device k holds the block of rows W_k and
+    # computes y_k = W_k @ v; since y_a = sum_b W_ab * v_b, the chain rule gives
+    #   dW_k = outer(dy_k, v)                       (dL/dW_ab = dy_a * v_b)
+    #   dv = W^T @ dy = sum_k W_k^T @ dy_k          (v feeds every y_k)
+    # so dW_k is local, with the shape of W_k, and dv is a sum over devices; with no all_reduce, we gather
+    # the N partials W_k^T @ dy_k, each of length d = len(v), device after device into one vector of
+    # length N * d, view it as (N, d) with the device axis first, and sum over axis 0
     # layer 2: y_k = W2_k @ h, so dW2_k = outer(dy_k, h) is local and dh = sum_k W2_k^T @ dy_k
     dy_shards = [dy[rows(D_OUT, k)] for k in range(N)]  # bug 1 fix: layer 2 splits D_OUT rows
     dW2_shards = [np.outer(dy_k, h) for dy_k in dy_shards]  # bug 3 fix: h, not z1; (D_OUT // N, D_HIDDEN)
     dh_partials = [W2_k.T @ dy_k for W2_k, dy_k in zip(W2_shards, dy_shards)]  # N x (D_HIDDEN,)
     dh = all_gather(dh_partials, axis=0)[0].reshape(N, D_HIDDEN).sum(axis=0)  # (N * D_HIDDEN,) => (N, D_HIDDEN) => (D_HIDDEN,)
     # layer 1: the same through the ReLU, z1 = W1 @ x
+    # h = max(z1, 0) elementwise, so dz1 = dh * ReLU'(z1)
+    # then, with y = z1 and v = x: dW1_k = outer(dz1_k, x) is local and dx = sum_k W1_k^T @ dz1_k
     dz1 = dh * (z1 > 0)  # bug 4 fix: ReLU'(z) is 1 for z > 0 and 0 otherwise, not ReLU(z)
     dz1_shards = [dz1[rows(D_HIDDEN, k)] for k in range(N)]  # N x (D_HIDDEN // N,)
     dW1_shards = [np.outer(dz1_k, x) for dz1_k in dz1_shards]  # bug 2 fix: (D_HIDDEN // N, D_IN) like W1_k

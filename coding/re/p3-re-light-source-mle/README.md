@@ -153,6 +153,11 @@ def emit_photons(x0: float, d: float, n_photons: int, rng: np.random.Generator) 
     Raises ValueError if d <= 0 or n_photons < 0."""
     if d <= 0 or n_photons < 0:
         raise ValueError("need d > 0 and n_photons >= 0")
+    # a photon at angle phi from straight down covers d vertically and d * tan(phi) horizontally before it lands,
+    # so it hits x0 + d * tan(phi) whenever |phi| < pi / 2
+    # a uniform phi conditioned on |phi| < pi / 2 is uniform there, so u = phi / pi + 1/2 is uniform on (0, 1)
+    # F(x) = 1/2 + arctan((x - x0) / d) / pi has F^-1(u) = x0 + d * tan(pi * (u - 1/2)) = x0 + d * tan(phi),
+    # so the hits are inverse-transform samples of F: independent Cauchy draws with location x0 and scale d
     phi = rng.uniform(-math.pi, math.pi, size=n_photons)  # (n_photons,), angle from straight down
     # warning: keep only |phi| < pi / 2; tan has period pi, so the upward photons would give plausible-looking
     # positions with exactly the right law, and the only symptom of the bug would be twice as many hits
@@ -199,6 +204,8 @@ def kolmogorov_sf(t: float) -> float:
     """P(K > t) for the Kolmogorov distribution."""
     if t <= 0:
         return 1.0
+    # the theta form is the alternating form rewritten by Poisson summation (the Jacobi theta identity);
+    # at t = 1 five terms of either series are accurate to below 1e-16, so we switch there
     if t < 1.0:
         # theta form: P(K <= t) = sqrt(2 pi) / t * sum_j exp(-(2j - 1)^2 pi^2 / (8 t^2)), fast for t < 1
         # warning: five terms of the alternating series below give 1.08 at t = 0.2, it needs about 4.4 / t terms
@@ -217,8 +224,11 @@ def ks_test(hits: np.ndarray, x0: float, d: float) -> tuple[float, float]:
         raise ValueError("need at least one hit")
     cdf = cauchy_cdf(np.sort(hits), x0, d)  # (n,), F at the sorted hits
     i = np.arange(1, n_hits + 1)  # (n,)
-    # F_n jumps from (i - 1) / n to i / n at the i-th smallest hit, and F is continuous and increasing,
-    # so sup |F_n - F| is reached at a hit, from the right (i / n - F) or from the left (F - (i - 1) / n)
+    # F_n jumps from (i - 1) / n to i / n at the i-th smallest hit x_(i), and F is continuous and increasing,
+    # so between two hits F_n - F falls and F - F_n rises: sup |F_n - F| is reached at a hit,
+    # from the right (i / n - F(x_(i))) or from the left (F(x_(i)) - (i - 1) / n)
+    # equal hits need no care: in a run of them the last index gives F_n at the hit, the first gives F_n just
+    # below it, and the other terms of the run are smaller
     stat = float(max(np.max(i / n_hits - cdf), np.max(cdf - (i - 1) / n_hits)))
     return stat, kolmogorov_sf(math.sqrt(n_hits) * stat)
 ```
@@ -271,7 +281,8 @@ which vanishes at $d = 4$.
 
 ```python
 def _log_likelihood(hits, x0, d):
-    # l(x0, d) = n log d - n log pi - sum_i log(d^2 + (x_i - x0)^2)
+    # l(x0, d) = sum_i log f(x_i), with f(x) = d / (pi * (d^2 + (x - x0)^2))
+    #   = n log d - n log pi - sum_i log(d^2 + (x_i - x0)^2)
     return hits.shape[0] * math.log(d / math.pi) - float(np.sum(np.log(d * d + (hits - x0) ** 2)))
 
 
@@ -283,8 +294,13 @@ def fit_source(hits: np.ndarray) -> tuple[float, float]:
     n_hits = hits.shape[0]
     if n_hits < 3 or not np.all(np.isfinite(hits)):
         raise ValueError("need at least three finite hits")
+    # if every value is shared by fewer than n / 2 hits, l -> -inf at every edge, so the maximum is attained
+    # (D_i = d^2 + (x_i - x0)^2 >= d^2 gives -log(D_i) <= -2 log d, and C is a constant):
+    #   d -> 0, x0 -> a point with k < n / 2 hits: l <= n log d - 2k log d + C = (n - 2k) log d + C -> -inf
+    #   d -> inf: l <= n log d - 2n log d + C = -n log d + C -> -inf; and |x0| -> inf: l -> -inf
     if 2 * np.unique(hits, return_counts=True)[1].max() >= n_hits:
         raise ValueError("a value shared by half of the hits or more: the maximum may not exist")
+    # we start from the sample quartiles, since F(x0) = 1/2 and F(x0 +- d) = 1/2 +- arctan(1) / pi = 1/2 +- 1/4
     q1, x0, q3 = np.percentile(hits, [25, 50, 75])
     d = (q3 - q1) / 2  # the model's quartiles are x0 - d and x0 + d
     ll = _log_likelihood(hits, x0, d)
@@ -292,6 +308,14 @@ def fit_source(hits: np.ndarray) -> tuple[float, float]:
         r = hits - x0  # (n,)
         dist_sq = d * d + r * r  # (n,)
         # gradient and Hessian of l in (x0, s) with s = log d, so that d stays positive
+        # with r_i = x_i - x0 and D_i = d^2 + r_i^2 (r and dist_sq): l = n * s - n log pi - sum_i log(D_i)
+        # dD_i/dx0 = -2 r_i and dD_i/ds = 2 d^2 (d^2 = exp(2 s)), so
+        #   g_x = dl/dx0 = sum_i 2 r_i / D_i
+        #   g_s = dl/ds = n - sum_i 2 d^2 / D_i
+        # once more, by the quotient rule and D_i = d^2 + r_i^2:
+        #   h_xx = dg_x/dx0 = sum_i (-2 D_i + 4 r_i^2) / D_i^2 = sum_i 2 (r_i^2 - d^2) / D_i^2
+        #   h_xs = dg_x/ds = -sum_i 2 r_i * 2 d^2 / D_i^2 = -sum_i 4 r_i d^2 / D_i^2
+        #   h_ss = dg_s/ds = -sum_i (4 d^2 D_i - 2 d^2 * 2 d^2) / D_i^2 = -sum_i 4 d^2 r_i^2 / D_i^2
         g_x, g_s = np.sum(2 * r / dist_sq), n_hits - np.sum(2 * d * d / dist_sq)
         h_xx = np.sum(2 * (r * r - d * d) / dist_sq ** 2)
         h_xs = -np.sum(4 * r * d * d / dist_sq ** 2)
@@ -299,6 +323,9 @@ def fit_source(hits: np.ndarray) -> tuple[float, float]:
         det = h_xx * h_ss - h_xs * h_xs
         stepped = False
         if h_xx < 0 and det > 0:  # l is concave here, so the Newton step points uphill
+            # Newton: (dx, ds) = -H^-1 @ g, with g = (g_x, g_s) and H^-1 = [[h_ss, -h_xs], [-h_xs, h_xx]] / det
+            # h_xx < 0 and det > 0 make H, and so H^-1, negative definite: for g != 0 the step points uphill,
+            #   g^T @ (dx, ds) = -g^T @ H^-1 @ g > 0
             dx = -(h_ss * g_x - h_xs * g_s) / det
             ds = -(h_xx * g_s - h_xs * g_x) / det
             size = max(abs(dx) / d, abs(ds))
@@ -313,6 +340,13 @@ def fit_source(hits: np.ndarray) -> tuple[float, float]:
                 t /= 2
         if not stepped:
             # MM step: log u <= log u0 + u / u0 - 1 turns l into a separable minorizer, maximized in closed form
+            # we apply it with u = d'^2 + (x_i - x0')^2 and u0 = D_i: for any (x0', d'), with equality at (x0, d),
+            #   l(x0', d') >= B(x0', d') = n log d' - sum_i (d'^2 + (x_i - x0')^2) / D_i + const
+            # B splits into a downward quadratic in x0' and the concave n log d' - d'^2 * sum_i 1 / D_i, so we
+            # zero both slopes (the score equations g_x = 0 and g_s = 0, with D_i frozen at the current point):
+            #   sum_i 2 (x_i - x0') / D_i = 0  ->  x0' = (sum_i x_i / D_i) / (sum_i 1 / D_i)
+            #   n / d' - 2 d' * sum_i 1 / D_i = 0  ->  d'^2 = n / (2 sum_i 1 / D_i)
+            # so l(x0', d') >= B(x0', d') >= B(x0, d) = l(x0, d): the step never decreases l
             inv = 1.0 / dist_sq  # (n,)
             new_x0, new_d = float(np.sum(inv * hits) / np.sum(inv)), math.sqrt(n_hits / (2 * np.sum(inv)))
             new_ll = _log_likelihood(hits, new_x0, new_d)

@@ -318,8 +318,11 @@ On the trained `crowd` of the problem statement, `crowd.reliability()` is about 
 def nll_vectorized(p: torch.Tensor, M: torch.Tensor, Y: torch.Tensor) -> torch.Tensor:
     """p: (N, C) class probabilities. M: (A, C, C) confusion matrices. Y: (N, A) observed labels,
     -1 for missing. Returns the same scalar as nll_loop(p, M, Y)."""
+    # in the model, annotator a reports o for sample i with prob sum_c P(true class c) * P(o | c)
+    #   = sum_c p[i, c] * M[a, c, o] = (p[i] @ M[a])[o], and the loss adds -log of it at o = Y[i, a]
     # we take the P valid (sample, annotator) pairs first, so no (N, A, C) tensor is ever built
-    # then all P products p[i] @ M[a] run as one batched matmul
+    # then all P products p[i] @ M[a] run as one batched matmul: O(P * C^2) time, as in nll_loop, and
+    # O(P * C^2) memory for M[annotator_idx], growing with P rather than with N * A
     sample_idx, annotator_idx = torch.where(Y >= 0)  # (P,), (P,), P = (Y >= 0).sum()
     lab = Y[sample_idx, annotator_idx]  # (P,)
     q = torch.bmm(p[sample_idx].unsqueeze(1), M[annotator_idx]).squeeze(1)  # (P, 1, C) @ (P, C, C) => (P, C)

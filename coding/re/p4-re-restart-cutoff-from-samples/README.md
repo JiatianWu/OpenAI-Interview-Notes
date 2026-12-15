@@ -147,7 +147,9 @@ def expected_time(runtimes: list[int], cutoff: int) -> float:
         raise ValueError("runtimes must not be empty")
     # a run lasts min(T, cutoff) and finishes with probability F; a killed run starts the same process again,
     # so E = E[min(T, cutoff)] + (1 - F) * E, that is E = E[min(T, cutoff)] / F
-    # on the samples both terms have the denominator n, which cancels
+    # (we may solve for E: when F > 0 the number of runs is geometric with mean 1 / F, each lasting <= cutoff)
+    # on the samples E[min(T, cutoff)] = W / n with W = sum_i min(x_i, cutoff), and F = k / n with
+    # k = #{i : x_i <= cutoff}: both terms have the denominator n, which cancels, so E = W / k
     n_done = sum(x <= cutoff for x in runtimes)
     if n_done == 0:
         return math.inf  # warning: no run ever finishes, the strategy never ends
@@ -158,8 +160,13 @@ def best_cutoff(runtimes: list[int]) -> int:
     """The largest sample value whose cutoff has the smallest expected total time; O(n log n)."""
     if not runtimes:
         raise ValueError("runtimes must not be empty")
-    # between two sample values the number of finished runs is fixed and the cut time grows,
+    # E(tau) = W(tau) / k(tau), with k(tau) = #{i : x_i <= tau} and W(tau) = sum_i min(x_i, tau)
+    # between two sample values the number of finished runs is fixed and the cut time grows:
+    #   for consecutive sample values a < b and a <= tau < b, k(tau) = k(a), while
+    #   W(tau) = W(a) + (n - k(a)) * (tau - a) grows strictly              (n - k(a) >= 1 samples exceed a)
+    # so E(tau) > E(a) for a < tau < b; below the smallest sample E = inf; from the largest one on, E is the mean
     # so the best cutoff is a sample value; E can fall again later, so we try every one
+    #   (for [3, 3, 6, 8, 30] the sample values give 7.5, 8, 7 and 10)
     xs = sorted(runtimes)
     n = len(xs)
     ans, best_work, best_done = None, 0, 0
@@ -169,6 +176,7 @@ def best_cutoff(runtimes: list[int]) -> int:
         if j < n and xs[j] == x:
             continue  # warning: k(x) counts every copy of x, so we evaluate x at its last copy
         work = prefix + (n - j) * x  # the j shortest runs finish, the other n - j are cut at x
+        # work / j <= best_work / best_done <-> work * best_done <= best_work * j     (j, best_done >= 1)
         # warning: work / j against best_work / best_done in integers, where floats could split a tie;
         # <= gives a tie to the larger cutoff
         if ans is None or work * best_done <= best_work * j:
@@ -228,7 +236,11 @@ def best_cutoff_with_cost(runtimes: list[int], restart_cost: int) -> int:
     """best_cutoff when every restart costs restart_cost seconds, with the same tie rule."""
     if not runtimes or restart_cost < 0:
         raise ValueError("runtimes must not be empty and restart_cost must be >= 0")
+    # a killed run is now followed by c seconds of restart, so with M = E[min(T, tau)] and F = P(T <= tau),
+    #   E_c = M + (1 - F) * (c + E_c), that is E_c = (M + c * (1 - F)) / F
+    # on the samples M = W / n and F = k / n, as in Part 1, and n cancels:
     # E_c = (sum of min(x, tau) + c * #{x > tau}) / #{x <= tau}: a killed run costs tau seconds, then c
+    # k is fixed and the numerator grows between sample values, so the candidates are still the sample values
     ans, best_total, best_done = None, 0, 0
     for x, n_done, done_sum, n_longer, _ in _sample_cuts(runtimes):
         total = done_sum + n_longer * (x + restart_cost)
@@ -241,8 +253,15 @@ def break_even_cost(runtimes: list[int]) -> Fraction:
     """The c* >= 0 such that some cutoff beats never restarting exactly when the restart cost is below c*."""
     if not runtimes:
         raise ValueError("runtimes must not be empty")
-    # E[T] = M + S * m(tau), so E_c(tau) < E[T] exactly when m(tau) = E[T - tau | T > tau] > E[T] + c
-    # m falls between sample values, so its largest value is at a sample value below the maximum
+    # with S = P(T > tau) > 0 and the mean residual life m(tau) = E[T - tau | T > tau]:
+    #   E[T] = M + S * m(tau)                                (T = min(T, tau) + max(T - tau, 0))
+    #   E_c(tau) < E[T] <-> M + c * S < (1 - S) * E[T]       (E_c = (M + c * S) / F, F = 1 - S)
+    #     <-> S * (E[T] + c) < S * m(tau)                    (M = E[T] - S * m(tau))
+    #     <-> m(tau) > E[T] + c
+    # m falls between sample values, so its largest value is at a sample value below the maximum:
+    #   on [a, b), m(tau) = (mean of the samples above a) - tau
+    #   below the smallest sample, m(tau) = E[T] - tau < E[T], which never pays
+    # so restarting pays exactly for c < c* = max(0, max_x (mean of the samples above x) - x - E[T])
     mean = Fraction(sum(runtimes), len(runtimes))
     ans = Fraction(0)  # warning: 0 and not negative, since a cost is never below 0
     for x, _, _, n_longer, longer_sum in _sample_cuts(runtimes):

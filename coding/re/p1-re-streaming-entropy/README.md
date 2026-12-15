@@ -137,8 +137,15 @@ number, not `0.0` times `-inf`.
 ```python
 def softmax_entropy_stable(logits: np.ndarray) -> float:
     """Same contract as softmax_entropy, correct and finite for every finite input."""
-    # we subtract m = max(x), so exp(x - m) is in (0, 1] and s = sum(exp(x - m)) is in [1, N]
-    # log p = (x - m) - log(s) only takes the log of s, never of a probability
+    # with Z = sum_k exp(x_k): p_i = exp(x_i) / Z and log(p_i) = x_i - log(Z)
+    # we factor out m = max(x), since exp(x_k) = exp(m) * exp(x_k - m):
+    #   Z = exp(m) * s, with s = sum_k exp(x_k - m)
+    #   log(Z) = m + log(s)                         (the log-sum-exp trick)
+    # every x_k - m <= 0, and it is 0 at the max, so each exp(x_k - m) is in (0, 1] and s is in [1, N]:
+    # s can neither overflow nor reach 0, so log(s) is always finite
+    # p_i = exp(x_i - m) / s                        (exp(m) cancels)
+    # log(p_i) = x_i - log(Z) = (x_i - m) - log(s), a log of s and never a log of a probability
+    # a p_i that underflows to 0.0 then adds 0.0 * finite = 0.0, the limit of p * log(p) as p -> 0
     x = logits.astype(np.float64)  # (N,)
     shifted = x - np.max(x)  # (N,), warning: shifted <= 0 everywhere, so np.exp below never overflows
     exp_shifted = np.exp(shifted)  # (N,), compute exp once and reuse for both s and p
@@ -180,8 +187,15 @@ def _chunks(x, block_size):
 
 def softmax_entropy_blockwise(logits: np.ndarray, block_size: int = 2) -> float:
     """Same contract as softmax_entropy_stable, using O(1) extra space for a fixed block_size."""
-    # H = log(Z) - sum(p * x), with log(Z) = m + log(s) and sum(p * x) = m + u / s
-    # so H = log(s) - u / s, where s = sum(exp(x - m)) and u = sum(exp(x - m) * (x - m))
+    # we may not build p, so we rewrite H in sums that every block can add to
+    # H = -sum_i p_i * log(p_i)
+    #   = -sum_i p_i * (x_i - log(Z))               (log(p_i) = x_i - log(Z))
+    #   = log(Z) - sum_i p_i * x_i                  (sum_i p_i = 1)
+    # log(Z) = m + log(s), as in Part 2, with m = max(x) and s = sum_i exp(x_i - m)
+    # sum_i p_i * x_i = sum_i exp(x_i - m) * x_i / s                (p_i = exp(x_i - m) / s)
+    #   = sum_i exp(x_i - m) * (m + (x_i - m)) / s                  (x_i = m + (x_i - m))
+    #   = (m * s + u) / s = m + u / s, with u = sum_i exp(x_i - m) * (x_i - m)
+    # so H = (m + log(s)) - (m + u / s) = log(s) - u / s, and m cancels
     # first pass: the global maximum
     m = -np.inf
     for chunk in _chunks(logits, block_size):
@@ -192,7 +206,7 @@ def softmax_entropy_blockwise(logits: np.ndarray, block_size: int = 2) -> float:
         shifted = chunk - m  # (block_size,)
         exp_shifted = np.exp(shifted)  # (block_size,)
         s += np.sum(exp_shifted)
-        u += np.sum(exp_shifted * shifted)
+        u += np.sum(exp_shifted * shifted)  # each t * exp(t) with t <= 0 is in [-1/e, 0], so u cannot overflow
     return np.log(s) - u / s
 ```
 
@@ -221,8 +235,15 @@ def _centered_stats(x):
 
 
 def _fold(acc, chunk):
-    # we re-center both triples on m = max(m0, m1), with delta = m0 - m <= 0:
-    # s = s0 * exp(delta) + ..., u = (u0 + delta * s0) * exp(delta) + ...
+    # each triple (m_j, s_j, u_j) holds sums centered on its own max m_j, and we re-center both on
+    # m = max(m0, m1): with d_j = m_j - m <= 0, every x_k - m = (x_k - m_j) + d_j, so over triple j's terms
+    #   sum exp(x_k - m)             = exp(d_j) * sum exp(x_k - m_j) = exp(d_j) * s_j
+    #   sum exp(x_k - m) * (x_k - m) = exp(d_j) * sum exp(x_k - m_j) * ((x_k - m_j) + d_j)
+    #                                = exp(d_j) * (u_j + d_j * s_j)
+    # adding the terms of both triples:
+    #   s = s0 * exp(d0) + s1 * exp(d1)
+    #   u = (u0 + d0 * s0) * exp(d0) + (u1 + d1 * s1) * exp(d1)
+    # d_j <= 0, so exp(d_j) is in (0, 1]: re-centering only scales sums down and cannot overflow
     if acc is None:
         return chunk
     m0, s0, u0 = acc
@@ -238,6 +259,7 @@ def _fold(acc, chunk):
 def softmax_entropy_online(blocks) -> float:
     """blocks: an iterable of 1-D float arrays, the logits split into chunks of any length, consumed
     once, in order. Returns the same value as softmax_entropy_stable on their concatenation."""
+    # we fold each chunk's (m, s, u) into one running triple, so only three scalars survive between chunks
     acc = None  # warning: None instead of (-np.inf, 0.0, 0.0) avoids any 0.0 * -inf = nan sentinel trap
     for block in blocks:
         arr = np.asarray(block, dtype=np.float64)
