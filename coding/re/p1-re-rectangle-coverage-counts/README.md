@@ -194,12 +194,17 @@ nothing is no step).
 
 ### Part 1
 
-`count` may not look at the rectangles, so the answer has to be waiting in the cell: a table `counts` of `rows` ×
-`cols` integers, `counts[r][c]` being the coverage of cell `(r, c)`. `add` adds 1 to every cell of the rectangle,
-as many steps as its area, and `count` reads one entry. A dict from id to rectangle serves `get` and, from Part 2
-on, tells which cells an id covers. Memory is one integer per cell plus one entry per rectangle. With NumPy the
-table is an integer array and `add` is the slice update `counts[r1:r2, c1:c2] += 1`, still proportional to the
+`count` may not look at the rectangles, so the answer has to be waiting in the cell: a table `_counts` of `rows` ×
+`cols` integers, `_counts[r][c]` being the coverage of cell `(r, c)`. `add` adds 1 to every cell of the rectangle,
+as many steps as its area, and `count` reads one entry. A dict `_rects` from id to rectangle serves `get` and, from
+Part 2 on, tells which cells an id covers. Memory is one integer per cell plus one entry per rectangle. With NumPy
+the table is an integer array and `add` is the slice update `_counts[r1:r2, c1:c2] += 1`, still proportional to the
 area but vectorised.
+
+**Two Python traps.** `count` checks the cell first, although the table could answer without it: Python reads a
+negative index from the end of a list, so `count(-1, 0)` would silently return the coverage of cell `(rows - 1, 0)`
+instead of raising `ValueError`. The table is built row by row, `[[0] * cols for _ in range(rows)]`;
+`[[0] * cols] * rows` would repeat one list, and every add would show up in all rows.
 
 ```python
 class CoverageGrid:
@@ -354,14 +359,49 @@ class CoverageGrid:
 
 ### Part 4
 
-A change touches one id, or a few in Part 5, so undo needs no copy of the grid, which would cost `rows` × `cols`
-per change. It is enough to note, for each id a change touches, the rectangle that id named before (`None` if it
-named none): handing these pairs back to `_set` restores the grid exactly, coverage included, because `_set` is
-the only place that changes it. `_commit(edits)` takes the note, applies the edits through `_set` and pushes the
-note onto `_history`. `undo` pops the newest note and hands it to `_set` directly, so an undo is never recorded
-and there is nothing to redo. A replacement needs no code of its own: its note holds the old rectangle, which its
-undo puts back. An `add` of the same rectangle under the same id returns before `_commit`, so it leaves no note.
-An undo costs what the change cost, and the history holds one small tuple per change.
+**The idea.** A change touches one id, or a few in Part 5, so undo needs no copy of the grid, which would cost
+`rows` × `cols` per change. It is enough to note, for each id a change touches, the rectangle that id named
+before, `None` if it named none.
+
+**Why the note is enough.** A change alters only the ids it edits, so setting those ids back to their noted
+rectangles restores the whole mapping from ids to rectangles as it was just before the change. The coverage comes
+back with it, because `_set` is the only place that changes the grid and it keeps the counts in step with the
+mapping: whatever an id named, `_set` takes that rectangle off and puts the new one on.
+
+**`_commit(edits)`** is the one way in for a change:
+
+1. Note what every edited id names now: `before`, a tuple of `(id, rectangle or None)` pairs.
+2. Apply the edits through `_set`.
+3. Push `before` onto `_history`.
+
+**`undo`** pops the newest note and hands its pairs to `_set` directly, not to `_commit`, so an undo is never
+recorded and there is nothing to redo. After an undo the grid is exactly as it was just before the reverted change,
+that is, just after the change before it, so the next undo can revert that one in turn: successive undos revert the
+changes in reverse order. A replacement needs no code of its own: its note holds the old rectangle, which its undo
+puts back.
+
+**What is not a change** never reaches `_commit`, so it leaves no note: a call that raises fails its check first,
+and an `add` that gives an id the rectangle it names already returns early. A note for it would use up an undo that
+reverts nothing.
+
+**The example** of the statement, with the note each call pushes and each undo pops:
+
+```text
+add("p", 0, 0, 3, 3)   push (("p", None),)
+add("q", 0, 0, 1, 1)   push (("q", None),)
+add("p", 1, 1, 2, 2)   push (("p", (0, 0, 3, 3)),)
+remove("q")            push (("q", (0, 0, 1, 1)),)
+add("p", 1, 1, 2, 2)   no note: "p" names this rectangle already
+remove("q")            KeyError, no note
+undo()                 pop (("q", (0, 0, 1, 1)),): "q" is back
+undo()                 pop (("p", (0, 0, 3, 3)),): "p" is (0, 0, 3, 3) again
+undo()                 pop (("q", None),): "q" is gone
+undo()                 pop (("p", None),): "p" is gone, the grid is empty
+undo()                 _history is empty: False
+```
+
+**Cost.** An undo costs what the change cost, since `_set` paints the same rectangles, and the history holds one
+small tuple per change.
 
 ```python
 class CoverageGrid:
@@ -441,15 +481,29 @@ class CoverageGrid:
 
 ### Part 5
 
-The counts say how many rectangles cover a cell but not which ones, so with the data of Part 4 `remove_all_at`
-would scan all $n$ rectangles: $O(n)$ even when one rectangle, or none, covers the cell. So each cell keeps the
-set of ids that cover it instead of their number. `count` is the size of that set, still $O(1)$, and painting adds
-or discards an id where it added or subtracted 1, still $O(1)$ per cell. Only `_paint` and `count` change;
-`_set`, `_commit` and `undo` are those of Part 4. `remove_all_at` copies the set of the cell into a sorted list
-and commits one change with an edit `(id, None)` for each of its $k$ ids, which costs $O(A + k \log k)$. One undo
-hands all $k$ noted pairs back to `_set` and needs no code of its own. The sets live in a dict keyed by cell, and
-a set that becomes empty is dropped, so memory follows the total area of the rectangles on the grid instead of
-`rows` × `cols`.
+**The idea.** The counts say how many rectangles cover a cell but not which ones, so with the data of Part 4
+`remove_all_at` would scan all $n$ rectangles: $O(n)$ even when one rectangle, or none, covers the cell. So each
+cell keeps the set of ids that cover it instead of their number, in a dict `_cover` keyed by cell.
+
+**What changes.** `count` is the size of the cell's set, still $O(1)$, and `_paint` adds or discards an id where it
+added or subtracted 1, still $O(1)$ per cell. `_set`, `_commit` and `undo` are those of Part 4. A set that becomes
+empty is dropped, so memory follows the total area of the rectangles on the grid instead of `rows` × `cols`. Since
+a cell without rectangles has no entry, `count` checks the cell itself (`_check_cell`): the dict would answer 0 for
+a cell off the grid instead of raising `ValueError`.
+
+**`remove_all_at(r, c)`** works in four steps:
+
+1. Check the cell.
+2. Copy the cell's set into a sorted list `ids`: the result must be sorted and a set has no fixed order, and the
+   removals below empty this very set, so it cannot be returned itself.
+3. If `ids` is empty, return it without committing: the call is not a change, and an empty note would use up an
+   undo that reverts nothing.
+4. Otherwise commit one change with an edit `(id, None)` for each of the $k$ ids.
+
+The cost is $O(k \log k)$ for the sort plus $O(A)$ for painting the $k$ rectangles off. One undo hands all $k$
+noted pairs back to `_set` and needs no code of its own. In the example, `remove_all_at(2, 1)` returns
+`["blue", "red"]` and pushes the note `(("blue", (2, 0, 5, 2)), ("red", (0, 1, 3, 3)))`, and the next `undo`
+hands it back to `_set`, which puts both rectangles back at once.
 
 ```python
 class CoverageGrid:

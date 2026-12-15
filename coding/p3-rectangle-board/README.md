@@ -219,13 +219,47 @@ class Board:
 
 ### Part 3
 
-Now that `undo` arrives, this is the right moment in an interview to refactor mutations into reversible
-`Change` records. Every board operation removes some `(id, rectangle)` pairs and inserts some others:
-applying a `Change` deletes `removed` and inserts `added`, and its `.inverse()` swaps the two tuples.
-We add `self._history`, funnel all state changes through `_apply(change)` and all recorded operations
-through `_commit(change)`, and update `add` and `remove` to commit a `Change`. `undo` pops the top change
-and applies its inverse through `_apply` — not `_commit`, so reverting is not itself recorded. There is
-no redo, so nothing is pushed anywhere else. `undo` costs time proportional to the size of the change.
+**The idea.** Every operation takes some `(id, rectangle)` pairs off the board and puts some others on, so we
+record it as a `Change`: a tuple `added` of the pairs it inserts and a tuple `removed` of the pairs it deletes. Its
+`inverse()` swaps the two tuples, and undoing an operation means applying the inverse of its change. Now that
+`undo` arrives, this is the right moment in an interview to refactor `add` and `remove` around `Change`.
+
+**Two helpers.** `_apply(change)` deletes the `removed` pairs and inserts the `added` ones; it is the only place
+that mutates the board. `_commit(change)` applies a change and pushes it onto `_history`. `add` and `remove`
+validate their arguments before they commit, so a call that raises changes nothing and records nothing: it is not
+an operation.
+
+**`undo`** pops the newest change and applies its inverse through `_apply`, not `_commit`, so reverting is not
+itself recorded; there is no redo, so nothing is pushed anywhere else. Since `undo` always reverts the latest
+operation not yet reverted, the board is exactly as that operation left it, and deleting its `added` pairs and
+reinserting its `removed` pairs gives back the board from before it, with the same ids. Z-order is id order, so
+the z-order comes back too.
+
+**The id counter.** `_next_id` only ever goes up and `undo` does not touch it, so an undone `add` does not give its
+id back, and the next `add` takes a new one, as the statement requires.
+
+**The example** of the statement, with the history after each call; `+k` is the change that adds the pair of id
+`k`, `-k` the one that removes it:
+
+```text
+call               returns  history (newest last)   ids()
+add(0, 0, 4, 3)    1        +1                      [1]
+add(2, 1, 6, 5)    2        +1 +2                   [1, 2]
+add(1, 1, 3, 2)    3        +1 +2 +3                [1, 2, 3]
+remove(2)          None     +1 +2 +3 -2             [1, 3]
+add(5, 0, 8, 2)    4        +1 +2 +3 -2 +4          [1, 3, 4]
+undo()             True     +1 +2 +3 -2             [1, 3]
+undo()             True     +1 +2 +3                [1, 2, 3]
+add(0, 4, 2, 6)    5        +1 +2 +3 +5             [1, 2, 3, 5]
+undo()             True     +1 +2 +3                [1, 2, 3]
+```
+
+After the second undo the dict holds its keys in the order 1, 3, 2, since 2 was inserted last; `ids()` sorts them
+back into the z-order `[1, 2, 3]`.
+
+**Cost.** `undo` costs time proportional to the size of the change it reverts. The history holds one small tuple
+per operation and no copy of the board, so memory grows with the number of operations, not with the board size
+times the number of operations.
 
 ```py
 from typing import NamedTuple
@@ -287,14 +321,13 @@ class Board:
         return True
 ```
 
-The history holds one small tuple per operation and no copy of the board, so memory grows with the
-number of operations, not with the board size times the number of operations.
-
 ### Part 4
 
-Scan every rectangle, keep the largest id among those covering the cell, and delegate to `remove`.
-$O(n)$ per call. The `ValueError` check comes first, so an out-of-board cell is an error and not just
-an uncovered cell.
+Scan every rectangle, keep the largest id among those covering the cell, and delegate to `remove`, so a successful
+call is recorded as exactly one operation and an uncovered cell records nothing. The largest id is the topmost
+rectangle because z-order is id order; the order in which the dict yields its keys would not do, since an undone
+removal reinserts its id at the end. $O(n)$ per call. The `ValueError` check comes first, so an out-of-board cell
+is an error and not just an uncovered cell.
 
 ```py
 class Board:
@@ -328,7 +361,8 @@ mutation already goes through `_apply`, the index is maintained in that one func
 
 For `remove_many`, validate the whole list first, then commit a single change whose `removed` holds every
 pair. Nothing is modified before validation ends, which makes the call atomic; the change is recorded once,
-which makes `undo` revert it as one step. $O(k)$ for $k$ ids.
+which makes `undo` revert it as one step. An empty list passes the validation but returns before `_commit`: an
+empty change on the history would use up an `undo` that reverts nothing. $O(k)$ for $k$ ids.
 
 The other reading of "batch removal" (`remove_all_at`) removes every rectangle that covers a given cell
 instead of a list of ids. It is the same change with another way of finding the ids: collect the covering

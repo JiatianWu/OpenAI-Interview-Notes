@@ -198,23 +198,79 @@ class Rotations:
 
 ### Part 2
 
-**Pieces.** Look at a team's overrides from above: at each time only the last added override that covers it is
-visible. The visible parts are disjoint intervals, the *pieces*, each with the responder of its override. Kept in a
-list sorted by start, the pieces also have their ends in ascending order, and `t` lies in the first piece that ends
-after `t` unless that piece starts after `t`. One bisection on the ends finds it, so `route` takes $O(\log m)$ time
-and falls back to the rotation when no piece covers `t`.
+**The idea.** Overrides can cover one another, but at any time only one of them counts: the last added override
+that covers that time. So instead of the raw overrides we store what is left visible once they are stacked up.
 
-**Adding an override `[s, e)`** paints it over the pieces. The pieces that overlap it form a contiguous run of the
-list, from the first piece that ends after `s` to the last one that starts before `e`. The new piece replaces the
-run, together with what sticks out of the run on the left (the part of the first piece before `s`) and on the right
-(the part of the last piece after `e`). An add creates at most three pieces and removes the ones it covers for good,
-so there are fewer than `2m` pieces and all removals over `m` adds cost $O(m)$ together. Per add this is one
-bisection, amortised $O(1)$ removals and the list splice, which moves up to $O(m)$ references in one memory move; a
-balanced search tree would bring it to $O(\log m)$.
+**Pieces.** Think of each override as a strip of paper laid down in the order the overrides were added, later strips
+on top. Looking from above, at each time you see the top strip, the last added override that covers that time. The
+visible parts are disjoint intervals, the *pieces*, each carrying the responder of its override. A later override
+can cut an earlier one into several pieces or hide it completely. In the example, the pieces after each add are:
 
-**Timeline.** Walk from `start`: inside a piece, emit the rest of the piece; in a gap, emit the rotation's shifts
-one at a time, each cut short by the next piece. A run merges into the previous one when the responder is the same.
-Every step ends at a piece boundary, a shift boundary or `end`, which gives the required cost.
+```text
+add yew [50, 120)   ->  [50, 120) yew
+add ash [100, 110)  ->  [50, 100) yew, [100, 110) ash, [110, 120) yew
+add elm [180, 230)  ->  [50, 100) yew, [100, 110) ash, [110, 120) yew, [180, 230) elm
+```
+
+**Why the ends are sorted too.** The pieces are kept in a list sorted by start. Since they are disjoint, a piece
+that starts earlier ends before the next one starts, so their ends are in ascending order as well, and we can bisect
+on them.
+
+**`route(t)`.** A piece that ends at or before `t` lies entirely to the left of `t` and cannot cover it, so the only
+candidate is the first piece that ends after `t`; one `bisect_right` on the ends finds it in $O(\log m)$ time. If
+that piece starts at or before `t`, `t` is inside it and we return its responder. If it starts after `t`, or there
+is no such piece, `t` falls in a gap between pieces, no override covers it, and we fall back to the rotation.
+
+**`add_override(s, e)`.** The new override is the last added, so on `[s, e)` it beats everything, and we lay it on
+top of the pieces:
+
+1. Find the pieces that overlap `[s, e)`. Pieces that end at or before `s` lie to the left, so the overlap starts
+   at the first piece that ends after `s` (index `lo`, found by bisection) and goes on while the pieces start before
+   `e` (up to index `hi`). The overlapping pieces are the contiguous run `pieces[lo:hi]`.
+2. The run may stick out of `[s, e)` at both ends: its first piece may start before `s`, and we keep its part
+   before `s`; its last piece may end after `e`, and we keep its part after `e`. Everything in between is covered by
+   the new override and dropped.
+3. Replace `pieces[lo:hi]` with the left remainder, the new piece `[s, e)` and the right remainder. Adding ash
+   `[100, 110)` in the example overlaps only `[50, 120) yew`, which sticks out on both sides, so it becomes
+   `[50, 100) yew`, `[100, 110) ash` and `[110, 120) yew`.
+
+**Cost of an add.** An add creates at most three pieces, and the pieces it covers are deleted for good. Each piece
+is created once and deleted at most once, and `m` adds create at most `3m` pieces, so the loop over the overlapping
+pieces takes $O(m)$ steps over all adds together, amortised $O(1)$ per add; an add also raises the number of pieces
+by at most two, so there are fewer than `2m` of them. What remains is the splice `pieces[lo:hi] = new`, which shifts
+the rest of the list: up to $O(m)$ references, but in one memory move. A balanced search tree would bring it to
+$O(\log m)$.
+
+**`set_rotation`** replaces only the rotation; `setdefault` leaves the list of pieces alone, so the overrides stay in
+force under the new rotation.
+
+**`timeline(start, end)`.** Walk a time `t` from `start` to `end`, with an index `j` on the first piece that ends
+after `t` (one bisection at the start). At each step:
+
+- if piece `j` has started (it starts at or before `t`), `t` is inside it: emit up to the piece's end or `end`,
+  whichever comes first, and move `j` on;
+- otherwise `t` is in a gap: ask the rotation who is on call at `t` and when that shift ends, and emit up to the end
+  of the shift, the start of the next piece or `end`, whichever comes first;
+- if the new run has the same responder as the previous one, extend the previous run instead, since consecutive
+  runs must have different responders.
+
+The example over `[0, 250)`:
+
+```text
+t = 0    gap: the rotation has oak until 100, the next piece starts at 50    ->  (0, 50, "oak")
+t = 50   piece [50, 100) yew                                               ->  (50, 100, "yew")
+t = 100  piece [100, 110) ash                                              ->  (100, 110, "ash")
+t = 110  piece [110, 120) yew                                              ->  (110, 120, "yew")
+t = 120  gap: the rotation has elm until 200, the next piece starts at 180  ->  (120, 180, "elm")
+t = 180  piece [180, 230) elm, the same responder, so the last run grows    ->  (120, 230, "elm")
+t = 230  gap: the rotation has fir until 300, and no piece is left          ->  (230, 250, "fir")
+```
+
+**Cost of a timeline.** Every step ends at a piece boundary, a shift boundary or `end`, so the number of steps is
+proportional to the number of pieces and shifts that intersect `[start, end)`. Every piece boundary is an endpoint
+of some override, so if `k` overrides intersect `[start, end)`, at most `2k + 1` pieces do. With the bisection at the
+start, `timeline` takes $O(\log m)$ time plus time proportional to the shifts and overrides that intersect
+`[start, end)`, not to `end - start`.
 
 ```python
 import bisect

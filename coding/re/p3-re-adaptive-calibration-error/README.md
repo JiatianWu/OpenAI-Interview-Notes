@@ -168,16 +168,35 @@ $n \bmod R$ are binned, and how bins of unequal size are weighted. The statement
 
 ### Part 1
 
-Multiplying out the weight removes every division inside a bin:
+**One running sum per bin.** $\mathrm{acc}(B)$ and $\mathrm{conf}(B)$ are means over the $|B|$ examples of the bin,
+so multiplying out the weight cancels $|B|$ and removes every division inside a bin:
 
 $$\frac{|B|}{n}\bigl|\mathrm{acc}(B) - \mathrm{conf}(B)\bigr| = \frac{1}{n}\Bigl|\sum\_{i \in B} \bigl([\hat y_i = y_i] - c_i\bigr)\Bigr|,$$
 
-where $\hat y_i$ is the prediction and $y_i$ the label, so one running sum of $[\hat y_i = y_i] - c_i$ per bin is
-enough, in a single pass over the rows. The bin of a confidence $c$ is the number of edges $b/M$ strictly below it,
-which `bisect_left` returns, and that sends a value on an edge to the bin on its left, as the closed right ends
-require. The edges are computed as `b / n_bins`, each the
-double nearest to $b/M$, so a confidence written as `0.8` meets the edge `8 / 10` exactly; a running sum of `0.1`
-reaches only `0.7999999999999999` after eight steps and would push `0.8` one bin up (shown in the checks).
+where $\hat y_i$ is the prediction and $y_i$ the label. So one running sum of $[\hat y_i = y_i] - c_i$ per bin,
+`residual[m]`, is enough, in a single pass over the rows, and the ECE is the sum of their absolute values divided by
+$n$; an empty bin keeps its 0 and adds nothing. The prediction is `row.index(conf)`, the first maximum, so a tie
+goes to the smallest class, as the statement requires. In the example:
+
+```text
+bin          rows      residual[m], the sum of [pred == label] - c
+[0, 0.2]     none      0
+(0.2, 0.4]   2         (0 - 0.40)                              = -0.4
+(0.4, 0.6]   1, 3, 5   (1 - 0.50) + (0 - 0.60) + (0 - 0.45)    = -0.55
+(0.6, 0.8]   none      0
+(0.8, 1]     0, 4      (1 - 0.85) + (1 - 0.90)                 =  0.25
+ECE = (0 + 0.4 + 0.55 + 0 + 0.25) / 6 = 0.2
+```
+
+**Finding the bin.** With $M$ = `n_bins`, a confidence $c$ belongs to bin $m$ when $m/M < c \le (m+1)/M$, which
+says that exactly $m$ of the inner edges $1/M, \dots, (M-1)/M$ lie strictly below $c$ (none for $c = 0$, which goes
+to bin 0). `bisect_left(edges, conf)` returns that count, so it gives the bin directly. A confidence on an edge,
+such as $c = 0.4$ in row 2, is not strictly above that edge and stays in the bin on its left, as the closed right
+ends require.
+
+**Exact edges.** The edges are computed as `b / n_bins`, each the double nearest to $b/M$, so a confidence written
+as `0.8` meets the edge `8 / 10` exactly; a running sum of `0.1` reaches only `0.7999999999999999` after eight steps
+and would push `0.8` one bin up (shown in the checks).
 
 ```python
 import bisect
@@ -210,19 +229,28 @@ def expected_calibration_error(probs: list[list[float]], labels: list[int], n_bi
 
 ### Part 2
 
-The same identity holds for each class and bin, so
+**Reduction to Part 1.** Once the outcomes of every tie block are shared (below), $\mathrm{acc}(B)$ is the mean of
+the shared outcomes $h_{ik}$ in the bin, so Part 1's identity holds for every class $k$ and bin $r$. Averaging over
+the $K$ classes then gives
 
 $$\mathrm{ACE} = \frac{1}{Kn}\sum\_{k=0}^{K-1}\sum\_{r=0}^{R-1}\Bigl|\sum\_{i \in B\_{k,r}} (h\_{ik} - p\_{ik})\Bigr|,$$
 
-and the work is one sort per class, $O(Kn \log n)$ in all. Bin $r$ is the slice
-`[r * n // R : (r + 1) * n // R]` of the sorted list. For the tie rule, a scan over the sorted list finds each run
-of equal probabilities and overwrites its outcomes with their mean; a bin edge that cuts through a run then splits
-the run's hits in proportion to the positions on each side, whatever order the sort left the tied examples in.
+so the code adds the $KR$ absolute bin sums into `total` and divides once by $Kn$. Bin $r$ is the slice
+`[r * n // R : (r + 1) * n // R]` of the sorted lists `conf` and `hit`, which holds $\lfloor n/R \rfloor$ positions
+or one more. In the example the six bin sums are 0.2 and 0 for class 0, 0.3 and 0.9 for class 1, and 0.2 and 0.6 for
+class 2; each pair adds up to $n = 5$ times the class's total in the statement (0.04, 0.24 and 0.16), and the
+`total` of 2.2 gives $\mathrm{ACE} = 2.2/15$.
 
-The rule changes real answers. Without it the example scores $2.8/15 \approx 0.18667$ when ties keep row order, and
-$3.2/15 \approx 0.21333$ when rows 1 and 2, the two tied rows of class 0, trade places; the shared outcomes give
-$2.2/15$ in both cases. Ties are common in practice: probabilities stored with four decimals tie at `0.0` for most of
-the nine classes a confident MNIST model does not predict.
+**Tie blocks.** After the sort, a tie block is a run of equal values `conf[start:end]`. The scan finds each run and
+overwrites its outcomes `hit[start:end]` with their mean $H/L$, where $L$ = `end - start` is the length of the run
+and $H$ its number of hits. Every position of the run then carries the same value, whatever order the sort left the
+tied rows in, so a bin edge that cuts through the run gives the $j$ positions on one side $jH/L$ of its hits, in
+proportion. The work is one sort per class, $O(Kn \log n)$ in all; the scan and the bins are linear.
+
+**Why the tie rule matters.** It changes real answers. Without it the example scores $2.8/15 \approx 0.18667$ when
+ties keep row order, and $3.2/15 \approx 0.21333$ when rows 1 and 2, the two tied rows of class 0, trade places; the
+shared outcomes give $2.2/15$ in both cases. Ties are common in practice: probabilities stored with four decimals
+tie at `0.0` for most of the nine classes a confident MNIST model does not predict.
 
 ```python
 def adaptive_calibration_error(probs: list[list[float]], labels: list[int], n_bins: int) -> float:
@@ -264,29 +292,62 @@ def adaptive_calibration_error(probs: list[list[float]], labels: list[int], n_bi
 
 ### Part 3
 
-Write $\beta = 1/T$, and let $`\mathbb{E}_\beta`$ and $`\mathrm{Var}_\beta`$ be the mean and variance of the entries of
-$z_i$ under the probabilities $\mathrm{softmax}(\beta z_i)$. Differentiating $\log \sum_k e^{\beta z_{ik}}$ once gives
-the softmax-weighted mean of $z_i$ and twice its variance, so for the summed NLL
+**Working with the inverse temperature.** Write $\beta = 1/T$. Minimizing over $\beta \in (0, \infty)$ is the same
+as minimizing over $T$, and the NLL is convex in $\beta$, though not in $T$. The code works with the summed NLL, $n$
+times the mean, which has the same minimizer. Let $`\mathbb{E}_\beta`$ and $`\mathrm{Var}_\beta`$ be the mean and
+variance of the entries of $z_i$ under the probabilities $`p_{ik} = \mathrm{softmax}(\beta z_i)_k`$. Differentiating
+$\log \sum_k e^{\beta z_{ik}}$ gives $\sum_k z_{ik} e^{\beta z_{ik}} / \sum_j e^{\beta z_{ij}}$, which is
+$`\mathbb{E}_\beta[z_i]`$; differentiating that mean, with
+$`dp_{ik}/d\beta = p_{ik}(z_{ik} - \mathbb{E}_\beta[z_i])`$, gives
+$`\sum_k p_{ik}(z_{ik} - \mathbb{E}_\beta[z_i]) z_{ik} = \mathrm{Var}_\beta(z_i)`$. So
 
 $$\mathrm{NLL}(\beta) = \sum\_{i=1}^{n}\Bigl(\log \sum\_{k} e^{\beta z\_{ik}} - \beta z\_{i y_i}\Bigr), \qquad \mathrm{NLL}'(\beta) = \sum\_{i=1}^{n}\bigl(\mathbb{E}\_{\beta}[z_i] - z\_{i y_i}\bigr), \qquad \mathrm{NLL}''(\beta) = \sum\_{i=1}^{n} \mathrm{Var}\_{\beta}(z_i) \ge 0.$$
 
-The NLL is convex in $\beta$ (not in $T$), so $\mathrm{NLL}'$ never decreases. It runs from
-$`\mathrm{NLL}'(0) = \sum_i (\bar z_i - z_{i y_i})`$, with $\bar z_i$ the plain mean of row $i$, to
-$`\mathrm{NLL}'(\infty) = \sum_i (\max_k z_{ik} - z_{i y_i})`$. A minimizer in $(0, \infty)$ exists exactly when the
-first is negative and the second positive. The first fails when the labelled logits are no better than average,
-so the NLL falls all the way to $T \to \infty$. The second fails when every label already has the largest logit,
-so the NLL keeps falling as $T \to 0$. Once the sign change is known, doubling `hi` brackets the root of
-$\mathrm{NLL}'$, and Newton steps on $\mathrm{NLL}'$ converge from there. A step that leaves the bracket is replaced
-by bisection, and convexity guarantees that every step shrinks the bracket.
+`_slope_and_curvature` returns these two derivatives as `slope` and `curvature`. Like `softmax`, it subtracts the
+row maximum `top` before exponentiating: the factor $e^{-\beta \cdot \mathrm{top}}$ cancels in the probabilities,
+and every exponent is $\le 0$, so nothing overflows. It computes the variance in a second pass around the mean,
+since $E[z^2] - E[z]^2$ cancels badly, and can even go negative, for large logits.
 
-In the example every row is a permutation of $(3, 0, 0)$, so with $p = e^{3\beta}/(e^{3\beta} + 2)$ every
-$`\mathbb{E}_\beta[z_i]`$ equals $3p$ and $\mathrm{NLL}'(\beta) = 15p - 12$. It vanishes at $p = 4/5$, that is
-$e^{3\beta} = 8$ and $\beta = \ln 2$. The fitted confidence equals the accuracy $4/5$, so the ECE drops to 0.
+**When a minimizer exists.** Since $\mathrm{NLL}'' \ge 0$, $\mathrm{NLL}'$ never decreases. At $\beta = 0$ the
+softmax is uniform, so $`\mathrm{NLL}'(0) = \sum_i (\bar z_i - z_{i y_i})`$, with $\bar z_i$ the plain mean of row
+$i$; as $\beta \to \infty$ the softmax puts all its mass on the largest logits, so $\mathrm{NLL}'$ rises to
+$`\mathrm{NLL}'(\infty) = \sum_i (\max_k z_{ik} - z_{i y_i})`$. A minimizer in $(0, \infty)$ exists exactly when
+the first is negative and the second positive (`slope_at_zero < 0 < slope_at_inf`). The first fails when the
+labelled logits are no better than average, so the NLL falls all the way to $T \to \infty$. The second, a sum of
+terms $\ge 0$, fails when every label already has the largest logit, so the NLL keeps falling as $T \to 0$. In both
+cases `fit_temperature` raises `ValueError`.
 
-The synthetic 10-class set of the checks, whose logits are 2.5 times too large, shows what scaling does to the
-metrics. Fitted on 2000 held-out rows, $T = 2.571$. On 2000 test rows with 15 bins, ECE falls from 0.223 to 0.023 and
-ACE from 0.045 to 0.012, while the accuracy of 0.6125 cannot change. ACE starts lower because most of its $KR$
-bins hold the small probabilities of classes that are not predicted, whose gaps are small in absolute terms.
+**Finding the root.** `fit_temperature` keeps a bracket `lo < hi` around the root of $\mathrm{NLL}'$, with
+$\mathrm{NLL}'$ negative at `lo` and non-negative at `hi`:
+
+1. Start with `lo = 0` and `hi = 1`; while $\mathrm{NLL}'$ is still negative at `hi`, move `lo` up to `hi` and
+   double `hi`. This ends, since $\mathrm{NLL}'(\beta)$ rises to $\mathrm{NLL}'(\infty) > 0$.
+2. At the current `beta`, first the midpoint, compute `slope` and `curvature`. Since $\mathrm{NLL}'$ never
+   decreases, the sign of `slope` says on which side of the root `beta` lies: `beta` becomes the new `lo` if
+   `slope < 0` and the new `hi` otherwise, so the bracket shrinks around the root.
+3. Take the Newton step `beta - slope / curvature` if it lands strictly inside the new bracket, and bisect the
+   bracket otherwise (also when `curvature` is 0).
+4. Stop when the step is at most $10^{-15}$ times `beta`, and return `1 / beta`.
+
+**The example.** Every row is a permutation of $(3, 0, 0)$, so with $p = e^{3\beta}/(e^{3\beta} + 2)$ every
+$`\mathbb{E}_\beta[z_i]`$ equals $3p$; the labelled logits are 3 in four rows and 0 in the last, so
+$\mathrm{NLL}'(\beta) = 15p - 12$. It vanishes at $p = 4/5$, that is $e^{3\beta} = 8$ and $\beta = \ln 2$. The
+fitted confidence equals the accuracy $4/5$, so the ECE drops to 0. `fit_temperature` gets there by Newton steps
+alone:
+
+```text
+NLL'(0) = -7 < 0 < 3 = NLL'(inf), and NLL'(1) = 1.64 >= 0: no doubling, lo = 0, hi = 1, beta = 0.5
+beta = 0.5           NLL' = -1.63      ->  lo = 0.5          Newton step to 0.669613
+beta = 0.669613      NLL' = -0.173     ->  lo = 0.669613     Newton step to 0.692668
+beta = 0.692668      NLL' = -0.00345   ->  lo = 0.692668     Newton step to 0.69314697
+beta = 0.69314697    NLL' = -1.5e-6    ->  lo = 0.69314697   Newton step to 0.693147180560
+two more steps move beta by 4e-14 and 2e-16, below 1e-15 * beta: T = 1 / beta = 1.4426950408889634
+```
+
+**What scaling does to the metrics.** The synthetic 10-class set of the checks, whose logits are 2.5 times too
+large, shows it. Fitted on 2000 held-out rows, $T = 2.571$. On 2000 test rows with 15 bins, ECE falls from 0.223 to
+0.023 and ACE from 0.045 to 0.012, while the accuracy of 0.6125 cannot change. ACE starts lower because most of its
+$KR$ bins hold the small probabilities of classes that are not predicted, whose gaps are small in absolute terms.
 
 ```python
 import math

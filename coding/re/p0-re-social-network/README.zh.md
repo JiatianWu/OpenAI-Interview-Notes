@@ -299,7 +299,31 @@ def snapshot(self) -> int:
 
 这样查询是 O(1)，但图有 n 个用户、m 条边时，每个快照都要花 O(n + m) 的时间和内存。对一张几乎不变的图创建 s 个快照，就要占用 O(s (n + m)) 的内存，这正是题目禁止的那种拷贝。（只拷贝外层字典甚至是错的：字典里的集合仍然是实时状态里的那些对象。）
 
-这份拷贝的大部分内容都和上一份重复，因为两个快照之间只有少数几条边会变。所以我们不存状态，而是存变更。一次变更的*版本*（version）是在它之前已经创建的快照个数。于是快照 `s` 包含的正好是版本不超过 `s` 的那些变更。要知道一条边在快照 `s` 上的状态，就找它版本不超过 `s` 的最后一次变更，取那次变更设置的状态；没有这样的变更，就不是边。对每个曾经作为边的有序用户对 `(follower, followee)`，我们在 `_history` 中用单个列表按顺序记录它的 `(version, state)` 变更历史。版本只会按非降序追加，所以每个列表天然按版本有序，`bisect_right`（配合 `key=lambda e: e[0]`）能在 O(log h) 内找到那最后一次变更。`snapshot()` 只需要把版本计数器加一。每个用户只需要记一个数：该用户注册时的版本。这个数不超过 `s` 时，该用户属于快照 `s`。
+**思路**：这份拷贝的大部分内容都和上一份重复，因为两个快照之间只有少数几条边会变。所以我们不存状态，而是存变更；快照只需要标出自己落在这些变更中的哪个位置。
+
+**版本**：一次变更的*版本*（version）是在它之前已经创建的快照个数，也就是调用发生时计数器 `_n_snapshots` 的值。在快照 `s` 之前做的变更，前面最多只有 `0` 到 `s - 1` 这 `s` 个快照；在快照 `s` 之后做的变更，前面至少有 `s + 1` 个快照。所以快照 `s` 包含的正好是版本不超过 `s` 的那些变更。`snapshot()` 只需要把 `_n_snapshots` 加一，结束当前版本，什么也不拷贝。
+
+**变更历史**：对每个曾经作为边的用户对，`_history` 保存一个 `(version, state)` 列表，按调用顺序每次变更追加一项。`_n_snapshots` 从不减小，所以每个列表都按版本有序。一个用户对在快照 `s` 上的状态，就是它版本不超过 `s` 的最后一次变更所设置的状态；没有这样的变更，就不是边。
+
+**`follow` 和 `unfollow`** 都调用 `_update`，它把 `(_n_snapshots, state)` 追加到这个用户对的历史末尾。最新的一项就是实时状态，所以不用查找就能认出空操作：关注自己、重复关注、取消关注一个本来就不是边的用户对，都什么也不追加。每次调用最多追加一项。
+
+**`is_following`** 用 `_state` 读取版本不超过 `s` 的最后一次变更：在版本上做 `bisect_right`（配合 `key=lambda e: e[0]`），在 O(log h) 时间内得到所有版本不超过 `s` 的项之后的位置，这个位置前面的那一项就是要找的变更。有两个细节。版本恰好是 `s` 的变更是在快照 `s` 之前做的，中间没有隔着别的快照，所以要算进去，这就是用 `bisect_right` 而不是 `bisect_left` 的原因。同一个版本里有多次变更时，读到的是最后一次，也就是创建快照那一刻的状态。
+
+**用户和快照 id**：每个用户只需要记一个数 `_joined[user]`，即它注册时的版本。和变更同样的道理，这个数不超过 `s` 时，该用户属于快照 `s`。`_check` 在用户不属于快照 `s` 时报错；快照 id 不在 `0` 到 `_n_snapshots - 1` 之间时也报错，因为当前版本还没有结束，还不是快照。
+
+Part 1 例子结束后的变更历史，以及其中两个查询：
+
+```text
+("alice", "bob")    [(0, True), (1, False), (2, True)]
+("alice", "carol")  [(0, True)]
+("bob", "dave")     [(1, True)]
+("carol", "erin")   [(2, True), (2, False)]
+
+is_following("alice", "bob", 1)    版本不超过 1：(0, True)、(1, False)  →  False
+is_following("carol", "erin", 2)   版本不超过 2：(2, True)、(2, False)  →  False
+```
+
+`unfollow("alice", "dave")` 没有追加任何项，因为这个用户对本来就不是边。`grace` 在快照 2 之后才注册，`_joined["grace"] == 3`，所以在快照 2 上查询她会报错。
 
 ```py
 import bisect
@@ -368,26 +392,63 @@ class SocialNetwork:
 <details>
 <summary>English Original</summary>
 
-The first idea is to copy every user's followee set on each `snapshot()` and answer queries from the copy.
+The first idea is to copy every user's followee set on each `snapshot()` and answer queries from the copy:
 
 Queries are then O(1), but every snapshot costs O(n + m) time and memory for n users and m edges, so s
 snapshots of a graph that hardly changes hold O(s (n + m)) memory: this is the copy the statement rules
 out. (Copying only the outer dict is not even correct: its sets would still be the live ones.)
 
-Most of that copy repeats the previous one, because between two snapshots only a few edges change. So we
-store the changes instead of the states. The *version* of a change is the number of snapshots taken before
-it; snapshot `s` then contains exactly the changes with version at most `s`, and the state of an edge at
-snapshot `s` is the state set by its last change with version at most `s` (no such change: no edge). For
-every pair that has ever been an edge we keep a single history list of `(version, state)` entries in `_history`.
-Versions are only ever appended in non-decreasing order, so each list is sorted by version and `bisect_right`
-(with `key=lambda e: e[0]`) finds that last change in O(log h). `snapshot()` only increments the version counter. A user needs one number,
-the version at which it was registered: it belongs to snapshot `s` if that number is at most `s`.
+**The idea.** Most of that copy repeats the previous one, because between two snapshots only a few edges change.
+So we store the changes instead of the states, and a snapshot only marks where it falls among them.
+
+**Versions.** The *version* of a change is the number of snapshots taken before it: the counter `_n_snapshots` at
+the time of the call. A change made before snapshot `s` comes after at most the `s` snapshots `0` to `s - 1`, and a
+change made after it comes after at least `s + 1` snapshots, so snapshot `s` contains exactly the changes with
+version at most `s`. `snapshot()` only increments `_n_snapshots`, which closes the current version; nothing is
+copied.
+
+**Histories.** For every pair that has ever been an edge, `_history` keeps one list of `(version, state)` entries,
+one per change, in call order. Since `_n_snapshots` never decreases, each list is sorted by version. The state of a
+pair at snapshot `s` is the state set by its last change with version at most `s` (no such change: no edge).
+
+**`follow` and `unfollow`** both call `_update`, which appends `(_n_snapshots, state)` to the pair's history. The
+newest entry is the live state, so no search is needed to spot a no-op: a self-follow, a follow of a pair that
+already follows and an unfollow of a pair that does not append nothing. Each call adds at most one entry.
+
+**`is_following`** reads the last change with version at most `s` in `_state`: `bisect_right` on the versions
+(`key=lambda e: e[0]`) returns, in O(log h), the position just after the entries with version at most `s`, and the
+entry before that position is the change. Two details matter. A change with version exactly `s` was made before
+snapshot `s` with no snapshot in between, so it counts, which is why it is `bisect_right` and not `bisect_left`.
+And of several changes with the same version, the one read is the last, the state at the moment the snapshot was
+taken.
+
+**Users and snapshot ids.** A user needs one number, `_joined[user]`, the version at which it was registered; by
+the same argument as for changes, it belongs to snapshot `s` if that number is at most `s`. `_check` raises for a
+user not registered at `s`, and for a snapshot id outside `0` to `_n_snapshots - 1`: the current version is still
+open and is not a snapshot yet.
+
+The histories after the Part 1 example, and two of its queries:
+
+```text
+("alice", "bob")    [(0, True), (1, False), (2, True)]
+("alice", "carol")  [(0, True)]
+("bob", "dave")     [(1, True)]
+("carol", "erin")   [(2, True), (2, False)]
+
+is_following("alice", "bob", 1)    versions <= 1: (0, True), (1, False)  ->  False
+is_following("carol", "erin", 2)   versions <= 2: (2, True), (2, False)  ->  False
+```
+
+`unfollow("alice", "dave")` added no entry, since the pair was not an edge. `grace`, registered after snapshot 2,
+has `_joined["grace"] == 3`, so a query about her at snapshot 2 raises.
 
 </details>
 
 ### Part 2
 
-列表查询需要在不查看网络其余部分的前提下，找出在快照 `s` 上可能是边的用户对。我们在同一个 `SocialNetwork` 类上原地扩展，为每个用户维护两个索引 `_out` 和 `_in`（分别记录该用户曾经关注过的所有人，以及曾经关注过该用户的所有人），并在 `add_user` 中初始化为空集合以避免查询时误插入。每次 `follow` 用 O(1) 时间往两个索引里各加一项；取消关注时什么也不删，因为更早的快照里可能还有这条边。`get_following(u, s)` 用 Part 1 的二分查找（binary search）逐个检查 `u` 的索引里每一对在 `s` 上的状态，再把通过检查的用户排序。
+**索引**：列表查询需要在不查看网络其余部分的前提下，找出在快照 `s` 上可能是边的用户对。我们在同一个 `SocialNetwork` 类上原地扩展，为每个用户维护两个索引：`_out[u]` 记录 `u` 曾经关注过的所有人，`_in[v]` 记录曾经关注过 `v` 的所有人。每次 `follow` 用 O(1) 时间把 `followee` 加进 `_out[follower]`、把 `follower` 加进 `_in[followee]`；`unfollow` 什么也不删，因为更早的快照里可能还有这条边。所以 `u` 在任何快照上关注的人都在 `_out[u]` 里，此外可能还有一些在那个快照上并没有被 `u` 关注的人。两个索引都在 `add_user` 中初始化为空集合，所以查询时可以直接用下标访问，不会插入缺失的键。
+
+**`get_following(u, s)`**：`_following_at` 从 `_out[u]` 中留下 Part 1 的 `_state((u, v), s)` 为真的那些 `v`，`get_following` 再把它们排序，因为集合没有可靠的顺序；`get_followers` 对 `_in[u]` 做同样的事。整个过程只读 `u` 自己的索引，不碰网络的其余部分。例子里，Part 2 的调用之后 `_out["carol"]` 里有 `alice`、`bob`、`dave`、`erin` 和 `frank`，但这些用户对在快照 2 上都不是边（`carol -> erin` 在快照 2 之前就取消了，其余的都是快照 2 之后才关注的），所以 `get_following("carol", 2)` 返回 `[]`。
 
 ```py
 class SocialNetwork:
@@ -438,17 +499,29 @@ class SocialNetwork:
 <details>
 <summary>English Original</summary>
 
-A list query needs the pairs that may be edges at snapshot `s` without looking at the rest of the network.
-We extend `SocialNetwork` in place with two per-user indices, `_out` and `_in`, initialized to empty sets in
-`add_user` so lookups never insert missing keys: each `follow` adds to both indices in O(1), and an `unfollow`
-removes nothing, because an earlier snapshot may still hold the edge. `get_following(u, s)` tests each pair of
-`u`'s index at `s` with Part 1's binary search and sorts the survivors.
+**Indices.** A list query needs the pairs that may be edges at snapshot `s` without looking at the rest of the
+network. We extend `SocialNetwork` in place with two per-user indices: `_out[u]` holds every user `u` has ever
+followed, and `_in[v]` every user that has ever followed `v`. Each `follow` adds `followee` to `_out[follower]` and
+`follower` to `_in[followee]` in O(1), and an `unfollow` removes nothing, because an earlier snapshot may still
+hold the edge. So `_out[u]` contains everyone `u` follows at any snapshot, possibly with some users `u` does not
+follow at that snapshot. Both indices start as empty sets in `add_user`, so a query can index them directly and
+never inserts a missing key.
+
+**`get_following(u, s)`.** `_following_at` keeps the users `v` in `_out[u]` for which Part 1's `_state((u, v), s)`
+is true, and `get_following` sorts them, since a set has no reliable order; `get_followers` does the same with
+`_in[u]`. Only `u`'s own index is read, never the rest of the network. In the example, after the Part 2 calls
+`_out["carol"]` holds `alice`, `bob`, `dave`, `erin` and `frank`, but none of these pairs is an edge at snapshot 2
+(`carol -> erin` was removed before it, the others were added after it), so `get_following("carol", 2)` is `[]`.
 
 </details>
 
 ### Part 3
 
-在快照 `s` 上，对 `user_id` 关注的每个用户 `f`，`f` 所关注的每个用户 `c` 都计 1 分。`c` 在 `f` 的关注列表里最多出现一次，所以 `c` 的总分正好等于关注该用户的不同 `f` 的人数，也就是该候选用户的得分。以 `(-score, user id)` 为键调用 `heapq.nsmallest`，可以在 O(C log k) 时间内从 C 个候选用户里取出排名前 k 的，不必把所有候选用户排序；k 不小于 C 时返回全部候选用户。
+**计分**：在快照 `s` 上，对 `user_id` 关注的每个用户 `f`，`f` 所关注的每个用户 `c` 都在 `Counter` 类型的 `score` 里计 1 分。`c` 在 `f` 的关注列表里最多出现一次，所以 `c` 的总分正好等于关注它的不同 `f` 的人数，也就是它的得分。如果 `c` 就是 `user_id` 本人，或者在 `direct`（`user_id` 关注的用户集合）里，它就不是候选用户，不计分。
+
+**排序**：最好的候选用户得分最高，得分相同时用户 id 最小，所以它的键 `(-score[c], c)` 最小。`heapq.nsmallest(k, ...)` 在 O(C log k) 时间内从 C 个候选用户里取出键最小的 k 个，不必把所有候选用户排序；k 不小于 C 时返回全部候选用户。
+
+例子里，`recommend("alice", 3, 2)` 从 `direct = {"bob", "carol"}` 出发。`bob` 给 `dave` 和 `erin` 各计 1 分。`carol` 关注的人里，`alice` 是 `user_id` 本人，`bob` 在 `direct` 里，所以只有 `dave` 和 `frank` 各计 1 分。三个键是 `(-2, "dave")`、`(-1, "erin")` 和 `(-1, "frank")`，最小的两个给出 `["dave", "erin"]`。
 
 ```py
 import heapq
@@ -479,16 +552,43 @@ class SocialNetwork:
 <details>
 <summary>English Original</summary>
 
-Every followee `c` of every followee `f` of `user_id`, all taken at snapshot `s`, gets one point. The list of
-`f`'s followees holds `c` at most once, so `c`'s points are exactly the number of distinct `f` that follow
-it, which is its score. `heapq.nsmallest` with the key `(-score, user id)` returns the k best in
-O(C log k) for C candidates, without sorting all of them, and returns all of them when k is at least C.
+**Scores.** Every followee `c` of every followee `f` of `user_id`, all taken at snapshot `s`, gets one point in the
+`Counter` `score`. The list of `f`'s followees holds `c` at most once, so `c`'s points are exactly the number of
+distinct `f` that follow it, which is its score. A `c` that is `user_id` itself or is in `direct`, the set of users
+`user_id` follows, is not a candidate and gets no point.
+
+**Ranking.** The best candidate has the highest score and, among equal scores, the smallest user id, so it has the
+smallest key `(-score[c], c)`. `heapq.nsmallest(k, ...)` returns the k smallest in O(C log k) for C candidates,
+without sorting all of them, and returns all of them when k is at least C.
+
+In the example, `recommend("alice", 3, 2)` starts from `direct = {"bob", "carol"}`. `bob` gives a point to `dave`
+and `erin`. Of `carol`'s followees, `alice` is `user_id` and `bob` is in `direct`, so only `dave` and `frank` get a
+point. The keys are `(-2, "dave")`, `(-1, "erin")` and `(-1, "frank")`, and the two smallest give
+`["dave", "erin"]`.
 
 </details>
 
 ### Part 4
 
-只有在两个快照之间变更过的边，状态才可能不同。设 `lo < hi`，这些变更的版本落在 `(lo, hi]` 内，也就是快照 `lo` 创建之后、快照 `hi` 创建之前做的那些调用。我们在 `_update` 中把每次变更的用户对追加到一个全局日志里，并在每次 `snapshot()` 时记下日志当时的长度，这样要找的变更正好是日志里的一个切片。对切片里每个不同的用户对，再用 Part 1 的二分查找分别求出它在两个快照上的状态。`snapshot()` 仍然是 O(1)：它只多追加一个整数。下面是合并了 Parts 1–4 的完整可运行 `SocialNetwork` 实现。
+**哪些用户对可能不同**：记两个快照 id 中较小的为 `lo`、较大的为 `hi`。一个用户对在某个快照上的状态，由它版本不超过该快照 id 的最后一次变更决定。如果它没有版本落在 `(lo, hi]` 内的变更，那么它版本不超过 `hi` 的最后一次变更，也就是它版本不超过 `lo` 的最后一次变更，所以它在两个快照上的状态相同。只有版本落在 `(lo, hi]` 内的变更所涉及的用户对才可能不同，这些变更就是快照 `lo` 创建之后、快照 `hi` 创建之前做的那些调用。
+
+**日志**：`_update` 把每次变更的用户对追加到一个全局列表 `_log` 里，`snapshot()` 把日志当时的长度追加到 `_log_end`。它只多追加一个整数，所以 `snapshot()` 仍然是 O(1)。`_log` 只增不减，所以快照 `s` 之前做的变更正好是 `_log[:_log_end[s]]`，要找的变更就是切片 `_log[_log_end[lo]:_log_end[hi]]`。
+
+**`diff(snapshot_a, snapshot_b)`**：切片里每个不同的用户对，无论变了多少次，都只检查一次：用 Part 1 的 `_state` 分别求出它在 `snapshot_a` 和 `snapshot_b` 上的状态。只在 `snapshot_b` 上是边的放进 `added`，只在 `snapshot_a` 上是边的放进 `removed`，两边状态相同的（比如删除后又恢复的边）哪个列表都不进。状态取的是 `snapshot_a` 和 `snapshot_b` 上的，而不是 `lo` 和 `hi` 上的，所以 `diff(1, 0)` 返回的正好是 `diff(0, 1)` 的两个列表互换。切片里有 c 次变更时，开销是 O(c log h) 再加上结果排序的时间，与图的规模无关。
+
+例子的日志，按快照切开：
+
+```text
+_log_end[0] = 2    _log[0:2]   ("alice", "bob"), ("alice", "carol")
+_log_end[1] = 4    _log[2:4]   ("alice", "bob"), ("bob", "dave")
+_log_end[2] = 7    _log[4:7]   ("alice", "bob"), ("carol", "erin"), ("carol", "erin")
+_log_end[3] = 12   _log[7:12]  ("bob", "erin"), ("carol", "dave"), ("carol", "frank"), ("carol", "bob"),
+                               ("carol", "alice")
+```
+
+`diff(1, 2)` 读的是 `_log[4:7]`：`("alice", "bob")` 在快照 1 上不是边，在快照 2 上是边，所以放进 `added`；`("carol", "erin")` 在两个快照上都不是边，哪个列表都不进。
+
+下面是合并了 Parts 1–4 的完整可运行 `SocialNetwork` 实现。
 
 ```python
 import bisect
@@ -633,11 +733,37 @@ class SocialNetwork:
 <details>
 <summary>English Original</summary>
 
-Only an edge that changed between the two snapshots can differ. With `lo < hi`, those are the changes with
-version in `(lo, hi]`, that is, the calls made after snapshot `lo` was taken and before snapshot `hi` was.
-We append the pair of every change to one global log in `_update` and record, at each `snapshot()`, the length
-of the log so far; the changes in question are then one slice of the log. Each distinct pair in the slice is
-evaluated at both snapshots with Part 1's binary search. `snapshot()` stays O(1): it appends one integer.
+**Which pairs can differ.** Let `lo` and `hi` be the smaller and the larger of the two snapshot ids. The state of a
+pair at a snapshot is set by its last change with version at most that snapshot's id. If a pair has no change with
+version in `(lo, hi]`, its last change with version at most `hi` is also its last with version at most `lo`, so its
+state is the same at both snapshots. Only the pairs of the changes with version in `(lo, hi]` can differ, that is,
+of the calls made after snapshot `lo` was taken and before snapshot `hi` was.
+
+**The log.** `_update` appends the pair of every change to one global list, `_log`, and `snapshot()` appends the
+current length of the log to `_log_end`; one integer, so `snapshot()` stays O(1). As `_log` only grows, the changes
+made before snapshot `s` are exactly `_log[:_log_end[s]]`, and the changes in question are the slice
+`_log[_log_end[lo]:_log_end[hi]]`.
+
+**`diff(snapshot_a, snapshot_b)`.** Each distinct pair of the slice is tested once, however often it changed, with
+Part 1's `_state` at `snapshot_a` and at `snapshot_b`. An edge only at `snapshot_b` goes to `added`, an edge only at
+`snapshot_a` goes to `removed`, and a pair with the same state at both, such as an edge removed and restored, goes
+to neither. The states are taken at `snapshot_a` and `snapshot_b`, not at `lo` and `hi`, so `diff(1, 0)` returns
+the lists of `diff(0, 1)` swapped. With c changes in the slice this costs O(c log h) plus the sorting of the
+result, whatever the size of the graph.
+
+The log of the example, cut at the snapshots:
+
+```text
+_log_end[0] = 2    _log[0:2]   ("alice", "bob"), ("alice", "carol")
+_log_end[1] = 4    _log[2:4]   ("alice", "bob"), ("bob", "dave")
+_log_end[2] = 7    _log[4:7]   ("alice", "bob"), ("carol", "erin"), ("carol", "erin")
+_log_end[3] = 12   _log[7:12]  ("bob", "erin"), ("carol", "dave"), ("carol", "frank"), ("carol", "bob"),
+                               ("carol", "alice")
+```
+
+`diff(1, 2)` reads `_log[4:7]`: `("alice", "bob")` is not an edge at snapshot 1 but is one at snapshot 2, so it is
+added; `("carol", "erin")` is an edge at neither, so it is in neither list.
+
 Below is the complete, runnable `SocialNetwork` combining Parts 1–4.
 
 Costs, with h the number of changes of one pair, D(u) the number of users `u` has ever followed (or, for

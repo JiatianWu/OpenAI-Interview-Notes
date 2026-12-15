@@ -139,18 +139,22 @@ Verify the result against central finite differences and against automatic diffe
 <details>
 <summary>Show the reference solution</summary>
 
-Three points worth confirming before coding: returning `0.0` when every position is masked is a choice —
-`torch.nn.functional.cross_entropy(..., reduction='mean')` returns `nan` (`0 / 0`) in that same situation;
-label smoothing here
-spreads $\varepsilon$ over all $V$ classes, including the target class itself, rather than only over the
-other $V - 1$ classes — both are choices, and PyTorch's `label_smoothing` argument follows the first one;
-and whether the input is logits, as assumed, or already probabilities.
+Three points worth confirming before coding:
+
+- **The value when every position is masked.** Returning `0.0` then is a choice:
+  `torch.nn.functional.cross_entropy(..., reduction='mean')` returns `nan` (`0 / 0`) in that same situation.
+- **How label smoothing is spread.** Here it spreads $\varepsilon$ over all $V$ classes, including the target
+  class itself, rather than only over the other $V - 1$ classes. Both are choices, and PyTorch's
+  `label_smoothing` argument follows the first one.
+- **The form of the input.** Whether the input is logits, as assumed, or already probabilities.
 
 If it is a probability array `probs` of shape `(B, T, V)`, there is no maximum to shift: the loss is
 $-\log$ of the entry at the target class, computed as `-np.log(np.clip(chosen, eps, 1.0))` with a small
-`eps` such as `1e-12`: a probability that already rounded to `0` makes `log` return `-inf`, and the clip
-caps the loss at the finite value $-\log \varepsilon$ instead of recovering the true value. Log-softmax of
-logits (Part 1) never forms a probability, so it stays exact where `probs` would underflow (see the checks).
+`eps` such as `1e-12`. A probability that already rounded to `0` makes `log` return `-inf`, and the clip
+caps the loss at the finite value `-log(eps)` instead of recovering the true value. Log-softmax of logits
+(Part 1) never forms a probability, so it stays exact where `probs` would underflow: for the logits
+`[0, -800]` with target 1, `cross_entropy` returns the true loss 800, while the clipped probability gives
+$-\log 10^{-12} \approx 27.6$ (see the checks).
 
 ### Part 1
 
@@ -162,7 +166,12 @@ $$\log \sum_v e^{z_v} = m + \log \sum_v e^{z_v - m}.$$
 Every exponent $z_v - m$ is $\le 0$ and the one at $v = \arg\max$ is exactly $0$, so the sum on the right
 always lies in $[1, V]$, whatever the scale of $z$: it can neither overflow nor underflow to zero. The
 loss is $\ell = -(z_y - m) + \log \sum_v e^{z_v - m}$, which never calls `log` on a probability — only on
-this bounded sum.
+this bounded sum. In the example the two positions give $\ell = 0.4170$ and $0.0134$, whose mean is 0.2152.
+
+`_log_softmax` takes the maximum with `keepdims=True`, so the maxima keep the shape `(B, T, 1)` and every
+row subtracts its own maximum. Without it they have shape `(B, T)`, and broadcasting lines them up with the
+last two axes instead; when `T == V` this can run without an error and silently subtract the wrong maxima.
+`np.take_along_axis` then picks the entry of the target class at every position.
 
 ```python
 import numpy as np
@@ -198,7 +207,9 @@ Converting `mask` to a boolean array (`valid = mask.astype(bool)`) and indexing 
 `targets[valid]` handles both requirements in one step: masked positions are dropped from both the sum
 and the count, their targets are never read, and their logits are never evaluated (avoiding
 `nan * 0 = nan` if padded logits contain `NaN` or `Inf`). When `valid` is all `False`, return `0.0`;
-otherwise Part 1's `cross_entropy` applies directly to the `(N, V)` and `(N,)` slices.
+otherwise Part 1's `cross_entropy` applies directly to the `(N, V)` and `(N,)` slices. The conversion
+matters: indexing with an integer array of 0s and 1s would be fancy indexing, which reads each entry as an
+index along the batch axis instead of a keep flag (the checks compare an int mask with a bool mask).
 
 ```python
 def cross_entropy_masked(logits: np.ndarray, targets: np.ndarray, mask: np.ndarray) -> float:
@@ -224,7 +235,10 @@ where $\overline{\log q} = \frac{1}{V}\sum_v \log q_v$ is the plain mean of $\lo
 vocabulary. Both terms come from `log_probs = _log_softmax(logits[valid])`: $-\log q_y$ is `nll` and
 $-\overline{\log q}$ is `smooth_loss`, combined as
 `(1.0 - label_smoothing) * nll + label_smoothing * smooth_loss` without ever building a $(B, T, V)$
-target tensor.
+target tensor. In the example the two valid positions have `nll` 0.4170 and 0.0134 and `smooth_loss`
+1.3837 and 3.3467, so with $\varepsilon = 0.2$ their losses are 0.6104 and 0.6801, whose mean is 0.6452.
+Smoothing costs the confident second position the most: it puts log-probability $-5.01$ on each of the two
+other classes.
 
 ```python
 def cross_entropy_smoothed(logits: np.ndarray, targets: np.ndarray, mask: np.ndarray,
@@ -260,28 +274,40 @@ and $\mathrm{KL}(p \Vert q)$ are literally the same function of `logits`, off by
 Minimizing the loss over `logits` is minimizing $\mathrm{KL}(p \Vert q)$.
 
 **(b)** With label smoothing, the target $p$ of Part 3 still does not depend on `logits`, so
-$H(p)$ is again a `logits`-independent constant, but now a positive one:
+$H(p)$ is again a `logits`-independent constant, but now a positive one. The target class has
+$p_y = (1 - \varepsilon) + \varepsilon/V$ and each of the other $V - 1$ classes $\varepsilon/V$, so
 
 $$H(p) = -\Bigl[(1 - \varepsilon) + \tfrac{\varepsilon}{V}\Bigr] \log\Bigl[(1 - \varepsilon) + \tfrac{\varepsilon}{V}\Bigr] - (V - 1) \cdot \frac{\varepsilon}{V} \log \frac{\varepsilon}{V}.$$
 
 $\mathrm{KL}(p \Vert q) \ge 0$, with equality iff $q = p$, which is reachable because softmax can equal
 any distribution with strictly positive entries (take `logits = log(p)`, up to an additive constant that
 softmax cancels). So $H(p)$ is exactly the infimum of the loss at that position: with a one-hot target it
-can approach but never go below `0`, and with smoothing it can never go below $H(p) > 0$. For the example
-of Part 3 ($V = 3$, $\varepsilon = 0.2$, target class $0$), $H(p) \approx 0.4851$, below the `0.6452` that
-Part 3's example computed for one particular choice of `logits`.
+can approach but never go below `0`, and with smoothing it can never go below $H(p) > 0$. $H(p)$ depends
+only on $V$ and $\varepsilon$, not on which class is the target, so in the example of Part 3 ($V = 3$,
+$\varepsilon = 0.2$) both positions have $H(p) \approx 0.4851$, and so does their mean: below the `0.6452`
+that Part 3's example computed for one particular choice of `logits`.
 
-**(c)** Since $\log q_j = z_j - \log \sum_k e^{z_k}$, $\partial \log q_j / \partial z_i = \delta_{ij} -
-q_i$. Then
+**(c)** Since $\log q_j = z_j - \log \sum_k e^{z_k}$, and the derivative of $\log \sum_k e^{z_k}$ with
+respect to $z_i$ is $e^{z_i} / \sum_k e^{z_k} = q_i$, we get
+$\partial \log q_j / \partial z_i = \delta_{ij} - q_i$. Then
 
 $$\frac{\partial H(p, q)}{\partial z_i} = -\sum_j p_j \frac{\partial \log q_j}{\partial z_i} = -\sum_j p_j(\delta\_{ij} - q_i) = -p_i + q_i \sum_j p_j = q_i - p_i,$$
 
-using $\sum_j p_j = 1$. Averaging over $N$ unmasked positions scales every one of their gradients by
-$1/N$, and a masked position contributes the zero vector. In code, we evaluate
-`probs = np.exp(_log_softmax(logits[valid]))` only on the $N$ valid positions, subtract the uniform
-smoothing term $\varepsilon / V$ and the one-hot term $(1 - \varepsilon)$ at the target indices to form
-$q - p$ without allocating an extra $(B, T, V)$ target tensor, and scatter `g / n_valid` back into a
-zero-initialized `grad` array.
+using $\sum_j p_j = 1$ and that $p$ does not depend on $z$. Averaging over $N$ unmasked positions scales
+every one of their gradients by $1/N$, and a masked position, which is not in the loss, contributes the
+zero vector. `cross_entropy_grad` builds this without allocating a $(B, T, V)$ target tensor:
+
+1. `probs = np.exp(_log_softmax(logits[valid]))` is $q$ at the $N$ valid positions only;
+2. `g = probs - label_smoothing / V` subtracts the uniform part $\varepsilon / V$ of $p$ everywhere, and the
+   indexed `-=` subtracts the one-hot part $1 - \varepsilon$ at each target class, so `g` is $q - p$;
+3. `grad[valid] = g / n_valid` scatters the rows back into a zero-initialized `grad`, so masked rows stay
+   zero, even when their logits are `NaN` or `Inf`.
+
+At the second position of the example, with $\varepsilon = 0.2$: $q = (0.0066, 0.0066, 0.9867)$ and
+$p = (0.0667, 0.0667, 0.8667)$, so $q - p = (-0.0600, -0.0600, 0.1200)$, and dividing by $N = 2$ gives the
+gradient row $(-0.0300, -0.0300, 0.0600)$. The positive entry at the target class means that a gradient
+step lowers that logit: smoothing pushes back on a prediction more confident than
+$p_y = 1 - \varepsilon + \varepsilon / V$.
 
 ```python
 def cross_entropy_grad(logits: np.ndarray, targets: np.ndarray, mask: np.ndarray,

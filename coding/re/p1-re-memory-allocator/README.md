@@ -93,13 +93,36 @@ some interviewers forbid libraries, so the code below uses only the standard lib
 
 ### Part 1
 
-Keep the free blocks in a plain list sorted by start address. `allocate` scans left to right and stops
-at the first block of sufficient size — first fit, by construction. `free` finds the index `i` of the
-first block starting at or after `address`, inserts `[address, size]` at `i`, merges with the right
-neighbour if it touches (keeping `i` valid), and then merges with the left neighbour — handling all four
-merge cases uniformly. The `allocated` map
-is both the validation and the memory of sizes: `address` is a legal argument of `free` exactly when
-it is a key of `allocated`, and the value is the number of bytes to release.
+**Free list.** Keep the free blocks in `gaps`, a plain list of `[start, size]` pairs sorted by start address; it is
+not called `free`, because an attribute `self.free` would shadow the `free` method. The `allocated` map is both the
+validation and the memory of sizes: `address` is a legal argument of `free` exactly when it is a key of `allocated`,
+and the value is the number of bytes to release.
+
+**`allocate(size)`** scans `gaps` left to right and stops at the first block of sufficient size, which is first fit
+by construction. A block of exactly `size` bytes is deleted; a larger one keeps its remaining bytes free as
+`[start + size, gap_size - size]`.
+
+**`free(address)`** pops the block's size from `allocated`, then:
+
+1. Find `i`, the index of the first gap that starts after `address`. The gaps are sorted and disjoint, and no gap
+   starts inside the released block `[address, address + size)`, which is allocated. So a left neighbour, which
+   would end at `address`, can only be `gaps[i - 1]`, and a right neighbour, which would start at
+   `address + size`, can only be `gaps[i]`.
+2. Insert `[address, size]` at `i`.
+3. If the right neighbour, now `gaps[i + 1]`, touches, merge it in. Popping index `i + 1` leaves the new block at
+   index `i`, which is why the right merge comes first.
+4. If the left neighbour `gaps[i - 1]` touches, merge the block at `i` into it.
+
+The two checks cover all four cases: no merge, left only, right only, both. The example of the statement, with the
+gaps written as `[start, size]`:
+
+```text
+free(5)    i = 0   neither neighbour touches                      gaps: [5, 5]
+free(10)   i = 1   the left one [5, 5] touches                    gaps: [5, 10]
+free(20)   i = 1   neither neighbour touches                      gaps: [5, 10], [20, 5]
+free(15)   i = 1   both touch: right [20, 5], then left [5, 10]   gaps: [5, 20]
+free(0)    i = 0   the right one [5, 20] touches                  gaps: [0, 25]
+```
 
 ```python
 class MemoryAllocator:
@@ -147,15 +170,41 @@ live in a plain list — `list.insert`, `list.pop` and `del`, which shift every 
 
 ### Part 2
 
-The two operations ask two different questions. `allocate` asks for the smallest sufficient size, and
-among equal sizes the lowest address: that is the first element at or after `(size, 0)` in a list of
-pairs `(size, start)` sorted the way Python compares tuples, size first and address second, so the
-tie-break costs no extra code. `free` asks for the free blocks that end at `address` and start at
-`address + size`: in a list of `(start, size)` pairs ordered by start address, those are the two elements
-on either side of the slot where `(address, 0)` would go. Neither order answers the other question — the
-size order has discarded which blocks are adjacent — so we keep both symmetric indexes `by_start` and
-`by_size`. Blocks appear and disappear only in `_add` and `_remove`, which update both together, so the
-indexes cannot drift apart.
+**The idea.** The two operations ask two different questions, and each becomes one binary search in a list sorted
+the right way. Neither order answers the other question (the size order has discarded which blocks are adjacent),
+so we keep both: `by_start` holds every free block as `(start, size)` and `by_size` the same blocks as
+`(size, start)`, each sorted the way Python compares tuples, first element first.
+
+**`allocate(size)`** wants the smallest sufficient size and, among equal sizes, the lowest address. Addresses are at
+least 0, so in `by_size` every block of size at least `size` sorts at or after `(size, 0)` and every smaller block
+before it. The first pair at or after `(size, 0)`, which `bisect_left` finds, is therefore the smallest sufficient
+block, and among blocks of that size the one with the lowest address: the tie-break costs no extra code. If the
+block is larger than `size`, its rest goes back as the free block `(start + size, block_size - size)`.
+
+**`free(address)`** wants the free blocks that end at `address` and that start at `address + size`. No free block
+starts inside the released block, so in `by_start` they can only be the two pairs on either side of the slot where
+`(address, 0)` would go, which `bisect_left` returns as `i`: `left = by_start[i - 1]` and `right = by_start[i]`.
+Both are read before anything is removed, because a removal shifts the positions in `by_start`. A left neighbour
+that touches moves the start of the merged block down, a right neighbour that touches only adds its size, and the
+merged block is added once at the end.
+
+**Keeping the indexes in step.** Blocks appear and disappear only in `_add` and `_remove`, which update both lists
+together, so the indexes cannot drift apart.
+
+The examples of the statement:
+
+```text
+capacity 30, free [0, 12) and [15, 21)                 by_size [(6, 15), (12, 0)]
+allocate(5)   bisect_left -> 0: (6, 15)   returns 15   by_size [(1, 20), (12, 0)]
+allocate(1)   bisect_left -> 0: (1, 20)   returns 20   by_size [(12, 0)]
+
+capacity 20, free [4, 8) and [12, 16)                  by_size [(4, 4), (4, 12)]
+allocate(3)   bisect_left -> 0: (4, 4)    returns 4    by_size [(1, 7), (4, 12)]
+allocate(3)   bisect_left -> 1: (4, 12)   returns 12   by_size [(1, 7), (1, 15)]
+```
+
+In the Part 1 example, `free(15)` finds `by_start = [(5, 10), (20, 5)]` and `i = 1`, so `left = (5, 10)` and
+`right = (20, 5)`; both touch, both are removed, and `(5, 20)` is added.
 
 ```python
 import bisect
@@ -218,7 +267,7 @@ class BestFitAllocator:
         self._add(start, total)
 ```
 
-Complexity. `bisect_left` finds a position in $O(\log n)$, so the *search* in both operations is
+**Complexity.** `bisect_left` finds a position in $O(\log n)$, so the *search* in both operations is
 $O(\log n)$. A Python list is an array, though: `insort` and `del` at that position shift every later
 element, so each update is $O(n)$ in the worst case — a fast memory move in practice, well within
 budget for $2 \times 10^5$ calls, but not $O(\log n)$. Each call makes at most two removals and one

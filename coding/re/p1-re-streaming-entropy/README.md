@@ -98,6 +98,15 @@ handles both).
 
 ### Part 1
 
+Straight from the definition: exponentiate, normalize, and return $-\sum_i p_i \log p_i$. This is correct for
+moderate logits (the example gives 0.4761) but breaks in two ways, as the warnings in the code say:
+
+- **Overflow.** `np.exp(1000.0)` is `inf` (every exponent above about 709.8 overflows), so for
+  `[1000.0, 1002.0, 998.0]` every entry of `exp_x` is `inf` and `p = inf / inf` is `nan`.
+- **Underflow.** For `[0.0, -800.0, -900.0]` nothing overflows, but $e^{-800}$ underflows to exactly `0.0`
+  (every exponent below about $-745$ does), so $p = (1, 0, 0)$, `np.log(0.0)` is `-inf`, and the term
+  `0.0 * -inf` is `nan` instead of its limit 0.
+
 ```python
 import numpy as np
 
@@ -117,22 +126,31 @@ def softmax_entropy(logits: np.ndarray) -> float:
 
 ### Part 2
 
-Write $Z = \sum_k e^{x_k}$, so $p_i = e^{x_i}/Z$ and $\log p_i = x_i - \log Z$. Factor out the largest
-exponent $m = \max_k x_k$: since $e^{x_i} = e^m e^{x_i - m}$,
+**Factoring out the maximum.** Write $Z = \sum_k e^{x_k}$, so $p_i = e^{x_i}/Z$ and $\log p_i = x_i - \log Z$.
+Factor out the largest exponent $m = \max_k x_k$: since $e^{x_i} = e^m e^{x_i - m}$,
 
 $$Z = e^m s, \qquad \log Z = m + \log s, \qquad s = \sum_k e^{x_k - m}.$$
 
-Every exponent $x_k - m$ is $\le 0$, and the one at the maximizing $k$ is exactly $0$, so every term of
-$s$ lies in $(0, 1]$ and $s \ge 1$: the sum can never overflow and never vanish, no matter how large or
+Every exponent $x_k - m$ is $\le 0$, and the one at the maximizing $k$ is exactly $0$, so every term of $s$
+lies in $(0, 1]$ and $1 \le s \le N$: the sum can never overflow and never vanish, no matter how large or
 spread out $x$ is. That is the reason for subtracting $m$ before exponentiating.
 
-Writing $\log p_i$ as $(x_i - m) - \log s$ never calls `log` on a probability — it only takes the log of
-$s$, which is always finite and $\ge 1$. Computing $p_i$ first and calling `np.log` on it is different:
-$p_i = e^{x_i - m}/s$ can underflow to exactly `0.0` when $x_i - m$ is very negative, and `np.log(0.0)`
-is `-inf`, the same failure as in Part 1. The centered form sidesteps this while still reusing
-`exp_shifted = np.exp(x - m)` once for both $s$ and $p_i = e^{x_i - m}/s$: even if $p_i$ underflows to
-`0.0`, we never call `np.log(p_i)`, so its product with the centered `log_p_i` is `0.0` times a finite
-number, not `0.0` times `-inf`.
+**Never the log of a probability.** Writing $\log p_i$ as $(x_i - m) - \log s$ never calls `log` on a
+probability; it only takes the log of $s$, which is always finite and $\ge 1$. Computing $p_i$ first and
+calling `np.log` on it is different: $p_i = e^{x_i - m}/s$ can underflow to exactly `0.0` when $x_i - m$ is
+very negative, and `np.log(0.0)` is `-inf`, the same failure as in Part 1. The code still computes
+`exp_shifted = np.exp(shifted)` once and reuses it for both `s` and `p`. An entry of `p` that underflows to
+`0.0` then meets a finite entry of `log_p`, and `0.0` times a finite number is `0.0`, which is also the right
+contribution, since $p \log p \to 0$ as $p \to 0$. On the statement's input:
+
+```text
+x             [1000, 1002, 998]                   m = 1002
+shifted       [-2, 0, -4]
+exp_shifted   [0.135335, 1, 0.018316]             s = 1.153651, log s = 0.142932
+log_p         [-2.142932, -0.142932, -4.142932]   shifted - log s
+p             [0.117310, 0.866813, 0.015876]      exp_shifted / s
+H = -sum(p * log_p) = 0.251388 + 0.123895 + 0.065774 = 0.4411
+```
 
 ```python
 def softmax_entropy_stable(logits: np.ndarray) -> float:
@@ -157,8 +175,8 @@ def softmax_entropy_stable(logits: np.ndarray) -> float:
 
 ### Part 3
 
-The block-wise parts reuse one identity. Substituting $\log p_i = x_i - \log Z$ into the definition of
-$H$ and using $\sum_i p_i = 1$,
+**An identity without the probabilities.** The block-wise parts reuse one identity. Substituting
+$\log p_i = x_i - \log Z$ into the definition of $H$ and using $\sum_i p_i = 1$,
 
 $$H(p) = -\sum_i p_i(x_i - \log Z) = \log Z - \sum_i p_i x_i.$$
 
@@ -172,10 +190,21 @@ Substituting both into $H$ cancels $m$:
 
 $$H(p) = \log s - \frac{u}{s}.$$
 
-$s$ and $u$ are both sums over $i$ and can be accumulated block by block once $m$ is known. A first pass
-over the blocks gets $m$; a second accumulates $s$ and $u$ together — no third pass is needed, since
-$u/s$ already gives the probability-weighted average of the centered logits $x_i - m$ without ever
-forming an individual $p_i$.
+**Two passes.** $s$ and $u$ are both sums over $i$ and can be accumulated block by block once $m$ is known,
+so a first pass over the blocks finds $m$ and a second accumulates $s$ and $u$ together. No third pass is
+needed, since $u/s$ already gives the probability-weighted average of the centered logits $x_i - m$ without
+ever forming an individual $p_i$. Only the scalars `m`, `s` and `u` live from one block to the next, and
+`_chunks` casts each block to `float64` on its own, so no array of size $N$ is built. Every term of $u$ is
+$t e^t$ with $t = x_i - m \le 0$, which lies in $[-1/e, 0]$, so $u$ cannot overflow either. On the example,
+with `block_size = 2`:
+
+```text
+pass 1: maxima of [1.5, -2.0], [4.0, -0.5], [3.0]    ->  m = 4.0
+pass 2: block [1.5, -2.0]   shifted [-2.5, -6.0]     s += 0.084564   u += -0.220085
+        block [4.0, -0.5]   shifted [0.0, -4.5]      s += 1.011109   u += -0.049990
+        block [3.0]         shifted [-1.0]           s += 0.367879   u += -0.367879
+s = 1.463552, u = -0.637955, H = log s - u / s = 0.380866 + 0.435895 = 0.8168
+```
 
 ```python
 def _chunks(x, block_size):
@@ -212,18 +241,34 @@ def softmax_entropy_blockwise(logits: np.ndarray, block_size: int = 2) -> float:
 
 ### Part 4
 
-Each chunk can supply its own local $(m, s, u)$, computed exactly as in Part 3 but relative to its own
-maximum. Merging an already-processed triple $(m_0, s_0, u_0)$ with a new chunk's triple
-$(m_1, s_1, u_1)$ into one triple relative to $m = \max(m_0, m_1)$ means re-centering every sum on $m$.
-For $s$: $\sum e^{x_k - m} = \sum e^{x_k - m_0} e^{m_0 - m} = s_0 e^{m_0 - m}$ for the terms already
-centered on $m_0$, and likewise for the $m_1$-centered terms, so $s = s_0 e^{m_0 - m} + s_1 e^{m_1 - m}$.
+**One triple per chunk.** A chunk can be read only once, so the global maximum is not known in advance.
+Instead each chunk supplies its own triple $(m, s, u)$, computed exactly as in Part 3 but relative to its own
+maximum (`_centered_stats`), and `_fold` merges it into one running triple, so only three scalars survive
+between chunks.
 
-For $u$, write $\delta = m_0 - m \le 0$ and substitute $x_k - m = (x_k - m_0) + \delta$:
+**Re-centering.** Merging the running triple $(m_0, s_0, u_0)$ with a new chunk's triple $(m_1, s_1, u_1)$
+means re-centering every sum on $m = \max(m_0, m_1)$. Write $d_0 = m_0 - m$ and $d_1 = m_1 - m$ (`d0` and `d1`
+in the code), both $\le 0$. For a term of the running triple, $x_k - m = (x_k - m_0) + d_0$, so
 
-$$\sum_k e^{x_k - m}(x_k - m) = e^{\delta}\sum_k e^{x_k - m_0}\bigl((x_k - m_0) + \delta\bigr) = e^{\delta}\bigl(u_0 + \delta s_0\bigr),$$
+$$\sum_k e^{x_k - m} = e^{d_0} s_0, \qquad \sum_k e^{x_k - m}(x_k - m) = e^{d_0}\sum_k e^{x_k - m_0}\bigl((x_k - m_0) + d_0\bigr) = e^{d_0}\bigl(u_0 + d_0 s_0\bigr),$$
 
-and symmetrically for the $m_1$-centered terms. Folding a new chunk into the running triple is exactly
-this merge, and the final triple gives $H$ by the Part 3 formula.
+and the same holds for the chunk's terms with $d_1$. Adding both gives $s = s_0 e^{d_0} + s_1 e^{d_1}$ and
+$u = (u_0 + d_0 s_0) e^{d_0} + (u_1 + d_1 s_1) e^{d_1}$, where `scale0` and `scale1` are $e^{d_0}$ and
+$e^{d_1}$. Both scales lie in $(0, 1]$, so re-centering only scales sums down and cannot overflow. The final
+triple gives $H$ by the Part 3 formula.
+
+**Edge cases.** The running triple starts as `None` rather than a sentinel such as $(-\infty, 0, 0)$: folding
+a chunk into that sentinel would give $d_0 = -\infty$ and $d_0 s_0 = -\infty \cdot 0$, which is `nan`. Empty
+chunks are skipped, since `np.max` of an empty array raises, and a stream without a single element raises
+`ValueError`. The three slices of the example, arriving one at a time:
+
+```text
+chunk [1.5, -2.0]: own (1.5, 1.030197, -0.105691)    running (1.5, 1.030197, -0.105691)
+chunk [4.0, -0.5]: own (4.0, 1.011109, -0.049990)    d0 = -2.5, d1 = 0     running (4.0, 1.095673, -0.270075)
+chunk [3.0]:       own (3.0, 1.0, 0.0)               d0 = 0, d1 = -1       running (4.0, 1.463552, -0.637955)
+```
+
+The final triple is the $(m, s, u)$ of Part 3, so $H = 0.8168$ again.
 
 ```python
 def _centered_stats(x):

@@ -239,15 +239,28 @@ for a batch of rows, `X_query @ W + b`.
 
 ### Part 1
 
-**(a)** 最直接的无循环写法是用广播（broadcasting）相减：`X_query[:, None, :] - X_train[None, :, :]`，然后平方，再沿最后一个轴求和。这样做结果正确，但要分配一个 `(m, n, d)` 的数组。把平方展开，就能去掉第三个轴：
+**(a) 思路**：最直接的无循环写法是用广播（broadcasting）相减：`X_query[:, None, :] - X_train[None, :, :]`，然后平方，再沿最后一个轴求和。这样做结果正确，但要分配一个 `(m, n, d)` 的数组，每个查询点、每个训练点、每个坐标各占一个差值。把平方展开就能避免它，因为展开式里同时涉及两个点的只有它们的内积这一项：
 
 $$\lVert q - x \rVert^2 = (q - x)^\top (q - x) = \lVert q \rVert^2 - 2 q^\top x + \lVert x \rVert^2 .$$
 
-记 $Q$ = `X_query`、$`X`$ = `X_train`，$`m \times n`$ 的平方距离矩阵在 $(j, i)$ 处的元素是
+**所有点对只需一次矩阵乘法**：记 $Q$ = `X_query`、$`X`$ = `X_train`，所有点对的内积正是 $`Q X^\top`$ 的各个元素，所以 $`m \times n`$ 的平方距离矩阵在 $(j, i)$ 处的元素是
 
 $`\displaystyle D_{ji} = \lVert q_j \rVert^2 + \lVert x_i \rVert^2 - 2 (Q X^\top)_{ji} .`$
 
-三项的形状分别是 `(m, 1)`、`(n,)` 和 `(m, n)`，广播相加后得到 `(m, n)`。开销主要在矩阵乘法上：时间 $O(mnd)$，额外内存 $O(mn)$。平方根是增函数，所以欧氏距离和平方距离的 argmin 相同，根本不需要算出欧氏距离本身。
+**形状**：平方范数每个点只算一次：`query_sq` 的形状是 `(m,)`，`train_sq` 的形状是 `(n,)`。在 `dist_sq` 里，`query_sq[:, None]` 的形状是 `(m, 1)`，把 $`\lVert q_j \rVert^2`$ 加到第 $`j`$ 行的每个元素上；`train_sq[None, :]` 的形状是 `(1, n)`，把 $`\lVert x_i \rVert^2`$ 加到第 $`i`$ 列的每个元素上；广播之后两者都变成 `(m, n)`，与 `X_query @ X_train.T` 的形状相同。如果漏掉 `[:, None]`，$`m \ne n`$ 时相加直接报错；$`m = n`$ 时则不会报错，却把 $`\lVert q_j \rVert^2`$ 加到了第 $`j`$ 列而不是第 $`j`$ 行。
+
+**并列与标签**：`np.argmin` 在每一行返回最小值第一次出现的下标，这正是题目的并列处理规则：同样近的点里取下标最小的。然后 `y_train[nearest_idx]` 把下标换成标签。题目的例子里，`dist_sq` 的各行就是题目表格中的各行：
+
+```text
+train_sq              (4,)    [0, 4, 4, 18]
+query_sq              (3,)    [1, 5, 13]
+X_query @ X_train.T   (3, 4)  [[0, 2, 0, 3], [0, 4, 2, 9], [0, 4, 6, 15]]
+dist_sq               (3, 4)  [[1, 1, 5, 13], [5, 1, 5, 5], [13, 9, 5, 1]]
+nearest_idx           (3,)    [0, 1, 3]    第 0 行的最小值出现在下标 0 和 1，argmin 取 0
+y_train[nearest_idx]  (3,)    [2, 0, 1]
+```
+
+**开销**：矩阵乘法需要 $O(mnd)$ 时间；范数、广播相加和 argmin 只多出 $`O((m + n) d + mn)`$。额外内存是 `dist_sq` 占用的 $O(mn)$。平方根是增函数，所以欧氏距离和平方距离的 argmin 相同，根本不需要算出欧氏距离本身。
 
 ```python
 import numpy as np
@@ -273,11 +286,19 @@ def predict_1nn(X_train: np.ndarray, y_train: np.ndarray, X_query: np.ndarray) -
     return y_train[nearest_idx]  # (m,), warning: we need the label, not the index
 ```
 
-**(b)** L1 距离无法像平方欧氏距离那样展开为矩阵乘法：
+**(b) 为什么 (a) 的方法不适用**：L1 距离无法像平方欧氏距离那样展开。平方欧氏距离按坐标展开得到 $(q_k - x_k)^2 = q_k^2 - 2 q_k x_k + x_k^2$，可拆为只含 $q$ 的项、只含 $x$ 的项和乘积项；各坐标的乘积项加起来就是内积 $q^\top x$，所有点对只需一次矩阵乘法。而 $`\lvert q_k - x_k \rvert`$ 没有这样的拆分，没有矩阵乘法可以代劳，每对点的 $d$ 个坐标差值都必须显式算出来。
 
-- **为什么 (a) 的方法不适用**：平方欧氏距离按坐标展开得到 $(q_k - x_k)^2 = q_k^2 - 2 q_k x_k + x_k^2$，可拆为只含 $q$ 的项、只含 $x$ 的项和乘积项 $q_k x_k$；各坐标的乘积项求和即内积 $q^\top x$，所有点对只需一次矩阵乘法。而 $`\lvert q_k - x_k \rvert`$ 没有这样的可分离结构，无法交给矩阵乘法计算，必须显式构造每对点的 $d$ 个坐标差值。
-- **直接广播的内存瓶颈**：用广播 `X_query[:, None, :] - X_train[None, :, :]` 得到形状为 `(m, n, d)` 的数组，再取 `np.abs` 并沿最后一个轴求和，即可得到 `(m, n)` 距离矩阵。时间复杂度仍是 $O(mnd)$，但做的是逐元素运算而非矩阵乘法，同等规模下比 (a) 慢得多；真正的限制在于内存——`float64` 需要 $8mnd$ 字节，在 $`m = n = 2000`$、$`d = 50`$ 时高达 1.6 GB。
-- **按查询分块控制峰值内存**：`X_query` 各行相互独立，每次只送入 `block` 行即可将峰值内存降至 $8 \cdot \text{block} \cdot nd$ 字节（`block = 64` 时仅约 51 MB）。若改为对 $d$ 个坐标循环，每次把 `np.abs(X_query[:, k, None] - X_train[None, :, k])` 累加到 `(m, n)` 数组上，虽只需 $O(mn)$ 内存，但属于对坐标的 Python 循环，题目不允许。
+**直接广播**：用广播 `X_query[:, None, :] - X_train[None, :, :]` 得到形状为 `(m, n, d)` 的数组，再取 `np.abs` 并沿最后一个轴求和，就得到 `(m, n)` 的距离矩阵。时间仍是 $O(mnd)$，但做的是逐元素运算而不是矩阵乘法，同等规模下比 (a) 慢得多。真正的限制在于内存：`float64` 需要 $8mnd$ 字节，在 $`m = n = 2000`$、$`d = 50`$ 时高达 1.6 GB。
+
+**按查询分块**：`X_query` 的各行互不相关，所以循环每次只送入 `block` 行：`diff` 的形状是 `(block, n, d)`，`dist_l1` 的形状是 `(block, n)`，每一行的 `np.argmin` 同样取第一个最小值，填进 `nearest_idx[start:end]`。峰值内存降到 $8 \cdot \text{block} \cdot nd$ 字节，`block = 64` 时约 51 MB，前提是同一时刻不会有第二个这么大的数组：`np.abs(diff, out=diff)` 把绝对值直接写回 `diff`，不另开新数组；`del diff` 在每轮结束时释放这一块，否则下一轮计算新的差值时，名字 `diff` 仍然占着上一块。取 `block = 2` 时，题目的例子分两块运行，第二块更短，因为切片到 `X_query` 的末尾就停了：
+
+```text
+start = 0, end = 2   diff (2, 4, 2)   dist_l1 [[4, 2, 2, 2], [1, 3, 1, 5]]   →  nearest_idx[0:2] = [1, 0]
+start = 2, end = 4   diff (1, 4, 2)   dist_l1 [[6, 4, 4, 2]]                 →  nearest_idx[2:4] = [3]
+y_train[nearest_idx] = y_train[[1, 0, 3]] = [0, 2, 1]
+```
+
+**对坐标循环**：如果改为对 $d$ 个坐标循环，每次把 `np.abs(X_query[:, k, None] - X_train[None, :, k])` 累加到 `(m, n)` 数组上，只需 $O(mn)$ 内存，但这是对坐标的 Python 循环，题目不允许。
 
 ```python
 def predict_1nn_l1(X_train: np.ndarray, y_train: np.ndarray, X_query: np.ndarray,
@@ -303,56 +324,108 @@ def predict_1nn_l1(X_train: np.ndarray, y_train: np.ndarray, X_query: np.ndarray
 <details>
 <summary>English Original</summary>
 
-**(a)** The direct loop-free version subtracts with broadcasting, `X_query[:, None, :] - X_train[None, :, :]`,
-then squares and sums over the last axis. It is correct but allocates an `(m, n, d)` array. Expanding
-the square removes the third axis:
+**(a) The idea.** The direct loop-free version subtracts with broadcasting,
+`X_query[:, None, :] - X_train[None, :, :]`, then squares and sums over the last axis. It is correct but allocates
+an `(m, n, d)` array, one difference for every query, training point and coordinate. Expanding the square avoids
+it, because the only term of the expansion that involves both points is their inner product:
 
 $$\lVert q - x \rVert^2 = (q - x)^\top (q - x) = \lVert q \rVert^2 - 2 q^\top x + \lVert x \rVert^2 .$$
 
-With $Q$ = `X_query` and $X$ = `X_train`, entry $(j, i)$ of the $m \times n$ matrix of squared distances is
+**One matrix product for all pairs.** With $Q$ = `X_query` and $X$ = `X_train`, the inner products of all pairs
+are the entries of $Q X^\top$, so entry $(j, i)$ of the $m \times n$ matrix of squared distances is
 
 $$D\_{ji} = \lVert q_j \rVert^2 + \lVert x_i \rVert^2 - 2 (Q X^\top)\_{ji} .$$
 
-The three terms have shapes `(m, 1)`, `(n,)` and `(m, n)`, and broadcasting adds them to `(m, n)`. The
-matrix product dominates: $O(mnd)$ time and $O(mn)$ extra memory. The square root is increasing, so the
-Euclidean distance itself has the same argmin and is never needed.
+**Shapes.** The squared norms are computed once per point: `query_sq` has shape `(m,)` and `train_sq` shape
+`(n,)`. In `dist_sq`, `query_sq[:, None]` has shape `(m, 1)` and adds $\lVert q_j \rVert^2$ to every entry of row
+$j$, and `train_sq[None, :]` has shape `(1, n)` and adds $\lVert x_i \rVert^2$ to every entry of column $i$;
+broadcasting brings both to `(m, n)`, the shape of `X_query @ X_train.T`. Without `[:, None]` the sum fails when
+$m \ne n$, and when $m = n$ it silently adds $\lVert q_j \rVert^2$ to column $j$ instead of row $j$.
 
-**(b)** The L1 distance does not expand like the squared one. For the squared distance each coordinate gives
-$(q_k - x_k)^2 = q_k^2 - 2 q_k x_k + x_k^2$: a term of $q$ alone, a term of $x$ alone and a product, and
-the products add up to the inner product $q^\top x$, one matrix product for all pairs. $\lvert q_k - x_k \rvert$
-has no such split, so there is no matrix product to hand the work to and the $d$ differences of every
-pair have to be formed. Broadcasting `X_query[:, None, :] - X_train[None, :, :]` gives an `(m, n, d)` array,
-and `np.abs` followed by a sum over the last axis gives the `(m, n)` distances. The time is still
-$O(mnd)$, but it is elementwise work instead of a matrix product, so it runs much slower than (a) at
-equal size. The memory is the real constraint: $8mnd$ bytes for float64, 1.6 GB at $m = n = 2000$,
-$d = 50$. The rows of `X_query` are independent, so we send `block` of them at a time and the peak
-falls to $8 \cdot \text{block} \cdot nd$ bytes, 51 MB for `block = 64`. A loop over the $d$ coordinates that adds
-`np.abs(X_query[:, k, None] - X_train[None, :, k])` to an `(m, n)` array needs only $O(mn)$ memory, but
-it is a Python loop over coordinates, which is excluded.
+**Ties and labels.** In each row, `np.argmin` returns the first index where the minimum occurs, which is the rule
+of the statement: the smallest index among the closest points. `y_train[nearest_idx]` then turns the indices into
+labels. In the example, the rows of `dist_sq` are the rows of the table in the statement:
+
+```text
+train_sq              (4,)    [0, 4, 4, 18]
+query_sq              (3,)    [1, 5, 13]
+X_query @ X_train.T   (3, 4)  [[0, 2, 0, 3], [0, 4, 2, 9], [0, 4, 6, 15]]
+dist_sq               (3, 4)  [[1, 1, 5, 13], [5, 1, 5, 5], [13, 9, 5, 1]]
+nearest_idx           (3,)    [0, 1, 3]    row 0 has its minimum at 0 and 1, argmin takes 0
+y_train[nearest_idx]  (3,)    [2, 0, 1]
+```
+
+**Cost.** The matrix product takes $O(mnd)$ time; the norms, the sums and the argmin add only
+$O((m + n) d + mn)$. The extra memory is $O(mn)$ for `dist_sq`. The square root is increasing, so the Euclidean
+distance itself has the same argmin and is never needed.
+
+**(b) Why the method of (a) does not apply.** The L1 distance does not expand like the squared one. For the
+squared distance each coordinate gives $(q_k - x_k)^2 = q_k^2 - 2 q_k x_k + x_k^2$: a term of $q$ alone, a term of
+$x$ alone and a product, and the products add up to the inner product $q^\top x$, one matrix product for all
+pairs. $\lvert q_k - x_k \rvert$ has no such split, so there is no matrix product to hand the work to, and the $d$
+differences of every pair have to be formed.
+
+**Broadcasting the differences.** `X_query[:, None, :] - X_train[None, :, :]` gives an `(m, n, d)` array, and
+`np.abs` followed by a sum over the last axis gives the `(m, n)` distances. The time is still $O(mnd)$, but it is
+elementwise work instead of a matrix product, so it runs much slower than (a) at equal size. The memory is the
+real constraint: $8mnd$ bytes for float64, 1.6 GB at $m = n = 2000$, $d = 50$.
+
+**Blocks of queries.** The rows of `X_query` are independent, so the loop sends `block` of them at a time: `diff`
+has shape `(block, n, d)`, `dist_l1` has shape `(block, n)`, and the `np.argmin` of each row, again the first
+minimum, fills `nearest_idx[start:end]`. The peak falls to $8 \cdot \text{block} \cdot nd$ bytes, 51 MB for
+`block = 64`, as long as no second array of that size is alive: `np.abs(diff, out=diff)` writes the absolute
+values over `diff` instead of into a new array, and `del diff` frees the block at the end of each iteration;
+without it, the name `diff` would keep the old block alive while the next difference is computed. With
+`block = 2` the example of the statement runs in two blocks, the second one shorter because the slice stops at the
+end of `X_query`:
+
+```text
+start = 0, end = 2   diff (2, 4, 2)   dist_l1 [[4, 2, 2, 2], [1, 3, 1, 5]]   ->  nearest_idx[0:2] = [1, 0]
+start = 2, end = 4   diff (1, 4, 2)   dist_l1 [[6, 4, 4, 2]]                 ->  nearest_idx[2:4] = [3]
+y_train[nearest_idx] = y_train[[1, 0, 3]] = [0, 2, 1]
+```
+
+**A loop over the coordinates** that adds `np.abs(X_query[:, k, None] - X_train[None, :, k])` to an `(m, n)` array
+needs only $O(mn)$ memory, but it is a Python loop over coordinates, which is excluded.
 
 </details>
 
 ### Part 2
 
-**(a)** 固定一个查询点 $q$，看 $D$ 中它对应的那一行。$`\lVert q \rVert^2`$ 这一项对所有 $i$ 都相同。它只是把整行平移一个常数，所以既不改变最小值的下标，也不改变哪些元素并列。去掉这一项，再取相反数：
+**(a) 去掉平移项**：固定一个查询点 $q$，看 $D$ 中它对应的那一行。$`\lVert q \rVert^2`$ 这一项对所有 $i$ 都相同。它只是把整行平移一个常数，所以既不改变最小值的下标，也不改变哪些元素并列。去掉这一项，再取相反数：
 
 $$z_i = 2 x_i^\top q - \lVert x_i \rVert^2 = \lVert q \rVert^2 - \lVert q - x_i \rVert^2 .$$
 
-它是 $q$ 的仿射函数，也就是 $z = W_1 q + b_1$，其中
+**这一层**：它是 $q$ 的仿射函数，也就是 $z = W_1 q + b_1$，其中
 
 $`\displaystyle W_1 = 2X \in \mathbb{R}^{n \times d} \quad (\text{第 } i \text{ 行是 } 2 x_i^\top), \qquad (b_1)_i = -\lVert x_i \rVert^2 ,`$
 
-两者都只依赖训练集。$`z_i`$ 等于一个常数减去平方距离，所以 $z$ 最大的位置恰好就是距离最小的位置，于是 $\arg\max_i z_i = \mathrm{nn}(q)$，并列的情况也完全相同。被去掉的那一项是 $q$ 的二次函数，任何仿射层都算不出它。之所以用不着它，只是因为 argmax 不受平移的影响。
+两者都只依赖训练集。被去掉的那一项是 $q$ 的二次函数，任何仿射层都算不出它。之所以用不着它，只是因为 argmax 不受平移的影响。
 
-softmax 不改变 argmax。所有 $`p_i = \mathrm{softmax}(z)_i`$ 共用同一个正的分母，而 $t \mapsto e^t$ 严格递增，所以 $p_i > p_k$ 当且仅当 $z_i > z_k$，$`p_i = p_k`$ 当且仅当 $z_i = z_k$。大小顺序和并列关系都保持不变。不过在浮点运算里，softmax 仍可能把两个不同的 logits 舍入成同一个概率，所以代码对 logits 取 argmax，它和精确运算下概率最大的下标是同一个。
+**并列**：$`z_i`$ 等于同一个常数 $`\lVert q \rVert^2`$ 减去到 $`x_i`$ 的平方距离，所以 $z$ 取最大值的下标恰好就是距离取最小值的下标。argmax 和 $\mathrm{nn}$ 都在这些下标里取最小的那个，所以 $`\arg\max_i z_i = \mathrm{nn}(q)`$，并列时也是如此。
+
+**softmax 不改变 argmax**：所有 $`p_i = \mathrm{softmax}(z)_i`$ 共用同一个正的分母，而 $t \mapsto e^t$ 严格递增，所以 $p_i > p_k$ 当且仅当 $z_i > z_k$，$`p_i = p_k`$ 当且仅当 $z_i = z_k$。大小顺序和并列关系都保持不变，证明完毕。不过在浮点运算里，softmax 仍可能把两个不同的 logits 舍入成同一个概率：`softmax([[-1e-17, 0.]])` 是 `[[0.5, 0.5]]`，它的 argmax 是 0，而较大的 logit 在下标 1。所以代码对 logits 取 argmax，它和精确运算下概率最大的下标是同一个。
 
 对 Part 1 的数据和查询点 $q_1 = (2, 1)$，有 $\lVert q_1 \rVert^2 = 5$，并且
 
 $`\displaystyle W_1 = \begin{pmatrix} 0 & 0 \\ 4 & 0 \\ 0 & 4 \\ 6 & 6 \end{pmatrix},\quad b_1 = \begin{pmatrix} 0 \\ -4 \\ -4 \\ -18 \end{pmatrix},\quad z = W_1 q_1 + b_1 = \begin{pmatrix} 0 \\ 4 \\ 0 \\ 0 \end{pmatrix},\quad 5 - z = \begin{pmatrix} 5 \\ 1 \\ 5 \\ 5 \end{pmatrix}`$
 
-最后一个向量就是 Part 1 表格里 $q_1$ 的那一行。$`(W_1, b_1)`$ 并不唯一：对任意 $c > 0$ 和任意 $t$，用 $(cW_1, cb_1 + t\mathbf{1})$ 得到的 argmax 都相同，$`c`$ 的作用相当于温度的倒数。取 $c = 1$ 时，softmax 同样会消去 $\lVert q \rVert^2$ 这个平移量，所以这些概率就是高斯核权重：$`p_i = e^{-\lVert q - x_i \rVert^2} / \sum_k e^{-\lVert q - x_k \rVert^2}`$。
+最后一个向量就是 Part 1 表格里 $q_1$ 的那一行。
 
-**(b)** `logits` 的第 $j$ 行是单个查询点公式的转置：$`(W_1 q_j + b_1)^\top = q_j^\top W_1^\top + b_1^\top`$。把 $m$ 行叠起来得到 $Z = Q W_1^\top + \mathbf{1} b_1^\top$，因此 `W = W_1.T = 2 * X_train.T`，形状为 `(d, n)`；`b = b_1`，由广播加到每一行上。`torch.nn.Linear(d, n)` 同时用到了这两种约定：它保存的权重形状是 `(n, d)`，也就是 $W_1$；计算时用的是 `x @ weight.T + bias`。
+**其他选法**：$`(W_1, b_1)`$ 并不唯一：对任意 $c > 0$ 和任意 $t$，用 $(cW_1, cb_1 + t\mathbf{1})$ 得到的 argmax 都相同，因为 $`c z_i + t`$ 与 $`z_i`$ 给出的下标顺序一样；$`c`$ 的作用相当于温度的倒数。softmax 不受公共平移的影响，$`e^{z_i + t} / \sum_k e^{z_k + t} = e^{z_i} / \sum_k e^{z_k}`$，所以取 $c = 1$ 时，它同样会消去 $\lVert q \rVert^2$ 这个平移量，这些概率就是高斯核权重：$`p_i = e^{-\lVert q - x_i \rVert^2} / \sum_k e^{-\lVert q - x_k \rVert^2}`$。
+
+**(b) 从列向量到行**：`logits` 的第 $j$ 行是单个查询点公式的转置：$`(W_1 q_j + b_1)^\top = q_j^\top W_1^\top + b_1^\top`$。把 $m$ 行叠起来得到 $Z = Q W_1^\top + \mathbf{1} b_1^\top$，因此 `W = W_1.T = 2 * X_train.T`，形状为 `(d, n)`；`b = b_1`，由广播加到每一行上。`torch.nn.Linear(d, n)` 同时用到了这两种约定：它保存的权重形状是 `(n, d)`，也就是 $W_1$；计算时用的是 `x @ weight.T + bias`。
+
+**`softmax`**：logits 随点的平方范数增长，而 `np.exp` 的自变量到 710 左右就溢出成 `inf`，所以直接套公式时，像 `[1872, 1873]` 这样的 logits 就已经得到 `nan`（`inf / inf`）。softmax 不受公共平移的影响，所以代码先减去每一行最大的 logit：结果不变，每个指数都不超过 0，最大的恰好是 0，所以分母至少是 1。最大值和求和都沿 `axis=-1` 进行，每个查询点各得一个分布，所以同一个函数既能处理形状为 `(n,)` 的单个查询点，也能处理形状为 `(m, n)` 的一批查询点。
+
+**前向传播**：`predict_1nn_affine` 只在 `logits = X_query @ W + b` 里用到 `X_query`，然后做 softmax，再按 `logits` 每一行的 argmax 到 `y_train` 里取标签。对 Part 1 的数据，`logits` 的第 $`j`$ 行等于 $`\lVert q_j \rVert^2`$ 减去 `dist_sq` 的第 $`j`$ 行，第 0 行保留了 $`q_0`$ 在下标 0 和 1 之间的并列：
+
+```text
+logits (3, 4)      probs (3, 4)，四舍五入             argmax   标签
+[0, 0, -4, -12]    [0.4955, 0.4955, 0.0091, 0.0000]   0        2
+[0, 4, 0, 0]       [0.0174, 0.9479, 0.0174, 0.0174]   1        0
+[0, 4, 8, 12]      [0.0000, 0.0003, 0.0180, 0.9817]   3        1
+```
 
 ```python
 def affine_layer(X_train: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -397,41 +470,65 @@ def predict_1nn_affine(X_train: np.ndarray, y_train: np.ndarray,
 <details>
 <summary>English Original</summary>
 
-**(a)** Fix a query $q$ and look at its row of $D$. The term $\lVert q \rVert^2$ is the same for every
-$i$. It shifts the whole row by a constant, so it changes neither the index of the minimum nor which
+**(a) Dropping the shift.** Fix a query $q$ and look at its row of $D$. The term $\lVert q \rVert^2$ is the same
+for every $i$. It shifts the whole row by a constant, so it changes neither the index of the minimum nor which
 entries tie. Drop it and flip the sign:
 
 $$z_i = 2 x_i^\top q - \lVert x_i \rVert^2 = \lVert q \rVert^2 - \lVert q - x_i \rVert^2 .$$
 
-This is affine in $q$, namely $z = W_1 q + b_1$ with
+**The layer.** This is affine in $q$, namely $z = W_1 q + b_1$ with
 
 $$W_1 = 2X \in \mathbb{R}^{n \times d} \quad (\text{row } i \text{ is } 2 x_i^\top), \qquad (b_1)\_i = -\lVert x_i \rVert^2 ,$$
 
-and both depend on the training set only. Because $z_i$ is a constant minus the squared distance, $z$
-is largest exactly where the distance is smallest, so $\arg\max_i z_i = \mathrm{nn}(q)$ with the same
-ties. The dropped term is quadratic in $q$, so no affine layer could have produced it. It is not needed
-only because the argmax ignores a shift.
+and both depend on the training set only. The dropped term is quadratic in $q$, so no affine layer could have
+produced it. It is not needed only because the argmax ignores a shift.
 
-The softmax does not change the argmax. All $`p_i = \mathrm{softmax}(z)_i`$ share one positive
-denominator and $t \mapsto e^t$ is strictly increasing, so $p_i > p_k$ if and only if $z_i > z_k$, and
-$p_i = p_k$ if and only if $z_i = z_k$. Order and ties are preserved. In floating point the softmax can still
-round two distinct logits to the same probability, so the code takes the argmax of the logits, the same index
-in exact arithmetic.
+**Ties.** Since $z_i$ is the same constant $\lVert q \rVert^2$ minus the squared distance to $x_i$, the indices
+where $z$ is largest are exactly the indices where the distance is smallest. The argmax and $\mathrm{nn}$ both take
+the smallest index of this set, so $\arg\max_i z_i = \mathrm{nn}(q)$, ties included.
+
+**The softmax keeps the argmax.** All $`p_i = \mathrm{softmax}(z)_i`$ share one positive denominator and
+$t \mapsto e^t$ is strictly increasing, so $p_i > p_k$ if and only if $z_i > z_k$, and $p_i = p_k$ if and only if
+$z_i = z_k$. Order and ties are preserved, which completes the proof. In floating point the softmax can still
+round two distinct logits to the same probability: `softmax([[-1e-17, 0.]])` is `[[0.5, 0.5]]`, whose argmax is
+0, while the larger logit is at index 1. So the code takes the argmax of the logits, the same index in exact
+arithmetic.
 
 For the data of Part 1 and the query $q_1 = (2, 1)$ with $\lVert q_1 \rVert^2 = 5$:
 
 $`\displaystyle W_1 = \begin{pmatrix} 0 & 0 \\ 4 & 0 \\ 0 & 4 \\ 6 & 6 \end{pmatrix},\quad b_1 = \begin{pmatrix} 0 \\ -4 \\ -4 \\ -18 \end{pmatrix},\quad z = W_1 q_1 + b_1 = \begin{pmatrix} 0 \\ 4 \\ 0 \\ 0 \end{pmatrix},\quad 5 - z = \begin{pmatrix} 5 \\ 1 \\ 5 \\ 5 \end{pmatrix}`$
 
-The last vector is the row of $q_1$ in the table of Part 1. The pair $(W_1, b_1)$ is not unique:
-$(cW_1, cb_1 + t\mathbf{1})$ with any $c > 0$ and any $t$ has the same argmax, and $c$ acts as an inverse
-temperature. With $c = 1$ the softmax cancels the shift by $\lVert q \rVert^2$ as well, so the
-probabilities are Gaussian kernel weights, $p_i = e^{-\lVert q - x_i \rVert^2} / \sum_k e^{-\lVert q - x_k \rVert^2}$.
+The last vector is the row of $q_1$ in the table of Part 1.
 
-**(b)** Row $j$ of `logits` is the transpose of the single-query formula:
+**Other layers.** The pair $(W_1, b_1)$ is not unique: $(cW_1, cb_1 + t\mathbf{1})$ with any $c > 0$ and any $t$
+has the same argmax, since $c z_i + t$ orders the indices as $z_i$ does, and $c$ acts as an inverse temperature.
+The softmax ignores a common shift, $e^{z_i + t} / \sum_k e^{z_k + t} = e^{z_i} / \sum_k e^{z_k}$, so with $c = 1$
+it cancels the shift by $\lVert q \rVert^2$ as well, and the probabilities are Gaussian kernel weights,
+$p_i = e^{-\lVert q - x_i \rVert^2} / \sum_k e^{-\lVert q - x_k \rVert^2}$.
+
+**(b) Rows instead of columns.** Row $j$ of `logits` is the transpose of the single-query formula:
 $(W_1 q_j + b_1)^\top = q_j^\top W_1^\top + b_1^\top$. Stacking the $m$ rows gives
 $Z = Q W_1^\top + \mathbf{1} b_1^\top$, hence `W = W_1.T = 2 * X_train.T` of shape `(d, n)`, and `b = b_1`,
 which broadcasting adds to every row. `torch.nn.Linear(d, n)` uses both conventions at once: it stores
 a weight of shape `(n, d)`, which is $W_1$, and computes `x @ weight.T + bias`.
+
+**`softmax`.** The logits grow like the squared norms of the points, and `np.exp` overflows to `inf` from about
+710 on, so the direct formula already gives `nan` (`inf / inf`) for logits such as `[1872, 1873]`. Since the
+softmax ignores a common shift, the code first subtracts the largest logit of each row: the result is unchanged,
+every exponent is at most 0 and the largest is exactly 0, so the denominator is at least 1. The maximum and the sum
+are taken over `axis=-1`, one distribution per query, so the same function serves one query of shape `(n,)` and a
+batch of shape `(m, n)`.
+
+**The forward pass.** `predict_1nn_affine` uses `X_query` only in `logits = X_query @ W + b`, applies the softmax
+and looks up `y_train` at the argmax of each row of `logits`. For the data of Part 1, row $j$ of `logits` is
+$\lVert q_j \rVert^2$ minus row $j$ of `dist_sq`, and row 0 keeps the tie of $q_0$ between indices 0 and 1:
+
+```text
+logits (3, 4)      probs (3, 4), rounded              argmax   label
+[0, 0, -4, -12]    [0.4955, 0.4955, 0.0091, 0.0000]   0        2
+[0, 4, 0, 0]       [0.0174, 0.9479, 0.0174, 0.0174]   1        0
+[0, 4, 8, 12]      [0.0000, 0.0003, 0.0180, 0.9817]   3        1
+```
 
 The layer has one output unit per training point and $nd + n$ parameters, none of them trained: the
 network stores the training set in its weights.

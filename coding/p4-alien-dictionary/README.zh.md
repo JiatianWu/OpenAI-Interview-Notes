@@ -181,9 +181,21 @@ the word but not right after it.
 
 **规则。** 有序只是对相邻单词的要求，所以 `words` 在某个字母表下有序，当且仅当每对相邻单词都符合顺序。看一对单词 `u`、`v`。如果它们在某些位置上不同，第一个不同的位置 `u[i] != v[i]` 单独决定结果：这对单词符合顺序，当且仅当 `u[i]` 排在 `v[i]` 之前。这就是一条*规则*（rule）`u[i] < v[i]`；位置 `i` 之后的字母不产生规则。如果两个单词没有不同的位置，其中一个就是另一个的前缀。Part 1 保证较短的那个在前，这在任何字母表下都成立，所以这对单词不产生规则。因此，`words` 的可行字母表正好是遵守所有规则的字母顺序，也就是这样一张有向图的*拓扑序*（topological order）：顶点是字母，边是规则。
 
-**最靠前的那个。** *Kahn 算法*（Kahn's algorithm）一次放一个字母，逐步构造拓扑序。如果有规则指向某个字母的那些字母都已经放好，就称这个字母*就绪*（free）。任何一个就绪字母都可以放到下一位。每个可行字母表都以某个就绪字母开头；反过来，每个就绪字母也都是某个可行字母表的开头：其余字母构成一张没有环的图，这张图有拓扑序，而且其中没有字母必须排在这个就绪字母之前。所以第一位最好的选择是在 `words` 中最先出现的就绪字母，后面每一位都可以同样论证。用一个按首次出现排序的*最小堆*（min-heap）存放就绪字母，每次取出的就是这个字母。
+**最靠前的那个。** *Kahn 算法*（Kahn's algorithm）一次放一个字母，逐步构造拓扑序。如果有规则指向某个字母的那些字母都已经放好，就称这个字母*就绪*（free）。任何一个就绪字母都可以放到下一位。每个可行字母表都以某个就绪字母开头；反过来，每个就绪字母也都是某个可行字母表的开头：其余字母构成一张没有环的图（有字母表遵守所有规则，所以规则中没有环），这张图有拓扑序，而且其中没有字母必须排在这个就绪字母之前。所以第一位最好的选择是在 `words` 中最先出现的就绪字母，后面每一位都可以同样论证。用一个按首次出现排序的*最小堆*（min-heap）存放就绪字母，每次取出的就是这个字母。
 
-设 `S` 是所有单词的总长度。找出规则花 `O(S)` 时间，最多得到 `len(words) - 1` 条规则；堆里最多有 26 个字母。所以总时间是 `O(S)`。
+**在代码中。** `rank[ch]` 是 `ch` 首次出现的位置。`words` 中的每个字母都有一个，包括没有任何规则提到的字母，例如例子中的 `l`，因为字母表必须给用到的所有字母排序。`after[x]` 存放必须排在 `x` 之后的字母，`n_before[y]` 统计规则 `x < y` 中 `x` 还没放好的条数，降到 0 时 `y` 就绪。两对单词给出的同一条规则只存一次：放好 `x` 时 `n_before[y]` 只减一次，所以一条规则如果算了两次，`y` 就会永远等下去。例子里的规则是 `k < r`、`z < k`、`z < v`、`k < o` 和 `o < v`，每次弹出之前，堆 `free` 中的内容是：
+
+```text
+free（按首次出现排序）      弹出
+z l                         z
+k l                         k
+o r l                       o
+r l v                       r
+l v                         l
+v                           v
+```
+
+**代价。** 设 `S` 是所有单词的总长度。找出规则花 `O(S)` 时间，最多得到 `len(words) - 1` 条规则；堆里最多有 26 个字母。所以总时间是 `O(S)`。
 
 ```python
 import heapq
@@ -236,22 +248,41 @@ orders* of the directed graph whose vertices are the letters and whose edges are
 **The first of them.** *Kahn's algorithm* builds a topological order one letter at a time. A letter is *free* when
 every letter with a rule into it is placed already, and any free letter may go next. Every alphabet for `words`
 starts with a free letter, and every free letter starts some alphabet: the other letters form a graph without a
-cycle, which has a topological order, and none of them has to come before the free letter. So the best first
-letter is the free letter that appears first in `words`, and the same argument applies to every later place. A
-min-heap of the free letters keyed by first appearance picks it.
+cycle (some alphabet obeys all the rules, so they have none), which has a topological order, and none of them has
+to come before the free letter. So the best first letter is the free letter that appears first in `words`, and the
+same argument applies to every later place. A min-heap of the free letters keyed by first appearance picks it.
 
-With `S` the total length of the words, finding the rules takes `O(S)` time and gives at most `len(words) - 1`
-rules, and the heap holds at most 26 letters, so the time is `O(S)`.
+**In the code.** `rank[ch]` is the place where `ch` first appears. Every letter of `words` gets one, also a letter
+that no rule mentions, such as `l` in the example, since an alphabet must order all the letters used. `after[x]`
+holds the letters that must come after `x`, and `n_before[y]` counts the rules `x < y` whose `x` is not placed yet,
+so `y` becomes free when it drops to 0. A rule given by two pairs is stored once: placing `x` lowers `n_before[y]`
+once, so a rule counted twice would leave `y` waiting forever. In the example the rules are `k < r`, `z < k`,
+`z < v`, `k < o` and `o < v`, and the heap `free` holds, before each pop:
+
+```text
+free, by first appearance   popped
+z l                         z
+k l                         k
+o r l                       o
+r l v                       r
+l v                         l
+v                           v
+```
+
+**Cost.** With `S` the total length of the words, finding the rules takes `O(S)` time and gives at most
+`len(words) - 1` rules, and the heap holds at most 26 letters, so the time is `O(S)`.
 
 </details>
 
 ### Part 2
 
-**前缀冲突。** 如果一对单词中后一个是前一个的真前缀，这对单词在任何字母表下都不符合顺序。按顺序扫描单词对，在第一对这样的单词处停下，得到的就是最小的 `i`。
+**前缀冲突。** 如果一对单词中后一个是前一个的真前缀，这对单词在任何字母表下都不符合顺序。这项检查在收集规则时进行：按顺序扫描单词对，在第一对这样的单词处抛出异常，所以得到的是最小的 `i`，而且它发生在找环之前。在题目的最后一个例子里，规则 `o < k`、`k < v`、`v < o` 构成一个环，但抛出的异常带的是 `prefix_at = 3`。
 
-**环。** 没有前缀冲突时，可行字母表存在，当且仅当规则中没有环：拓扑序遵守每条规则；而一个遵守环 `c0 < c1 < ... < c0` 的顺序会把 `c0` 排在它自己之前。Kahn 算法能区分这两种情况。没有环时，每一步都有就绪字母，所以它能放好所有字母；环上的字母永远不会就绪，因为每个字母都在等它前面的那个。如果算法提前停下，剩下的每个字母都有一条来自另一个剩下字母的规则，这正是它没有就绪的原因。从任意一个剩下的字母出发，反复走到这样的字母：路线只经过剩下的字母，所以一定会重复某个字母。两次经过之间的那一段倒过来读，就是一个环。
+**环。** 没有前缀冲突时，可行字母表存在，当且仅当规则中没有环：拓扑序遵守每条规则；而一个遵守环 `c0 < c1 < ... < c0` 的顺序会把 `c0` 排在它自己之前。Kahn 算法能区分这两种情况。环上的字母永远不会就绪，因为每个字母都在等它前面的那个，所以有环时算法会提前停下。反过来，如果算法提前停下，剩下的每个字母都有一条来自另一个剩下字母的规则，这正是它没有就绪的原因。从任意一个剩下的字母出发，反复走到这样的字母：路线只经过剩下的字母，所以一定会重复某个字母。两次经过之间的那一段倒过来读，就是一个环。所以没有环时，Kahn 算法能放好所有字母。
 
-**唯一性。** 如果某一步有两个字母 `x` 和 `y` 都就绪，先放 `x` 和先放 `y` 都能补全成可行字母表，而且这两个字母表不同。如果每一步都只有一个就绪字母，每个可行字母表在这一步都必须放这个字母。所以可行字母表唯一，当且仅当每次从堆中取字母时，堆里都只有一个字母。
+**找出环。** 代码从最先出现的剩下字母出发往回走，每次走到 `before[ch] & left` 中最先出现的那个字母。它只走到剩下的字母，因为每个剩下的字母前面都有字母，而已经放好的字母前面可能一个都没有。`seen_at` 记录每个字母在路线中的位置；路线第二次走到某个字母时，代码取出从它第一次出现开始的那一段，再接上这个字母，然后倒过来。在第四个例子里，一开始就没有就绪字母，路线是 `o → v → k → o`，倒过来就是环 `["o", "k", "v", "o"]`。
+
+**唯一性。** 如果某一步有两个字母 `x` 和 `y` 都就绪，先放 `x` 和先放 `y` 都能补全成可行字母表，而且这两个字母表不同。如果每一步都只有一个就绪字母，每个可行字母表在这一步都必须放这个字母。所以可行字母表唯一，当且仅当每次从堆中取字母时，堆里都只有一个字母。代码在每次弹出之前检查 `len(free) > 1`；在第一个例子里，第一次弹出时 `z` 和 `l` 都已就绪，所以 `unique` 是 `False`。
 
 ```python
 import heapq
@@ -318,19 +349,30 @@ def recover_alphabet(words: list[str]) -> tuple[str, bool]:
 <summary>English Original</summary>
 
 **Prefix violations.** A pair whose second word is a proper prefix of the first is out of order under every
-alphabet. Scanning the pairs in order and stopping at the first such pair gives the smallest `i`.
+alphabet. The check runs while the rules are collected, scanning the pairs in order and raising at the first such
+pair, so it gives the smallest `i`, and it comes before any search for a cycle: in the last example of the
+statement the rules `o < k`, `k < v` and `v < o` form a cycle, but the exception carries `prefix_at = 3`.
 
 **Cycles.** Without prefix violations, an alphabet exists exactly when the rules contain no cycle: a topological
 order obeys every rule, and an order that obeyed a cycle `c0 < c1 < ... < c0` would put `c0` before itself. Kahn's
-algorithm tells the two cases apart. Without a cycle some letter is free at every step, so it places every letter;
-the letters of a cycle never become free, since each waits for the one before it. When it stops early, every
-letter left has a rule from another letter left, which is why it is not free. Start at any letter left and step to
-such a letter again and again: the walk stays among the letters left, so it repeats a letter, and the stretch
-between the two visits, read backwards, is a cycle.
+algorithm tells the two cases apart. The letters of a cycle never become free, since each waits for the one before
+it, so with a cycle it stops early. Conversely, when it stops early, every letter left has a rule from another
+letter left, which is why it is not free. Start at any letter left and step to such a letter again and again: the
+walk stays among the letters left, so it repeats a letter, and the stretch between the two visits, read backwards,
+is a cycle. So without a cycle Kahn's algorithm places every letter.
+
+**Finding the cycle.** The code walks backwards from the letter left that appears first, each time to the letter
+of `before[ch] & left` that appears first. It steps only to letters left, since every letter left has one before
+it but a placed letter may have none. `seen_at` records where each letter was visited; when the walk reaches a
+letter a second time, the code keeps the part from its first visit, closes it with that letter and reverses it. In
+the fourth example no letter is free at the start, the walk goes `o → v → k → o`, and reversed,
+`["o", "k", "v", "o"]` is the cycle.
 
 **Uniqueness.** If at some step two letters `x` and `y` are free, placing `x` next and placing `y` next both extend
 to alphabets, and the two differ. If exactly one letter is free at every step, every alphabet must place that
 letter there. So the alphabet is unique exactly when the heap holds a single letter every time a letter is taken.
+The code checks `len(free) > 1` before every pop; in the first example `z` and `l` are both free at the first pop,
+so `unique` is `False`.
 
 </details>
 

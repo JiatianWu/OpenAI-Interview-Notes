@@ -175,8 +175,10 @@ for Part 4 rather than operational transformation.
 
 ### Part 1
 
-The buffer is a Python `list` of characters, not a `str`; slice assignment does the shifting for both
-`insert` and `delete`, each $O(n)$ in the number of characters that move.
+The buffer is a Python `list` of characters, not a `str`: an edit then moves only the characters after the edit
+point, which slice assignment does in one memory move, while rebuilding a `str` would copy the whole text on every
+edit. `insert` and `delete` take time proportional to the number of characters that move plus the length of the
+inserted or removed text, and `read` and `text` join the characters they return.
 
 ```py
 class TextBuffer:
@@ -218,10 +220,35 @@ class TextBuffer:
 
 ### Part 2
 
-Evolve `TextBuffer` in place: add `_undo` and `_redo` stacks to `__init__` and split the raw buffer
-mutations into `_raw_insert` and `_raw_delete`. Public `insert` and `delete` delegate to them and push
-non-empty edits onto `_undo` (clearing `_redo`); `undo` and `redo` replay through
-`_raw_insert`/`_raw_delete`, so reversing an edit is never itself recorded.
+**The idea.** Record every edit, with what it takes to reverse it, on a stack, so that `undo` always reverses the
+most recent one; a second stack keeps the undone edits for `redo`.
+
+**What is recorded.** `TextBuffer` gains the stacks `_undo` and `_redo`, and the raw buffer mutations move into
+`_raw_insert` and `_raw_delete`. Public `insert` and `delete` delegate to them, then push `(kind, pos, payload)`
+onto `_undo` and clear `_redo`. For an insert the payload is the inserted text; for a delete it is the removed text
+that `_raw_delete` returns, which is exactly what undoing the delete has to put back. An edit that changes nothing
+(an empty `text`, or `start == end`) is not pushed and leaves both stacks alone.
+
+**`undo` and `redo`.** `undo` pops the latest record and applies its inverse: an insert of `payload` at `pos` is
+undone by deleting `[pos, pos + len(payload))`, a delete by inserting `payload` at `pos`; the record then goes onto
+`_redo`. `redo` pops it back, applies it again and returns it to `_undo`. Both replay through
+`_raw_insert`/`_raw_delete`, so reversing an edit is never itself recorded. The recorded `pos` is still right: the
+buffer is what applying the records on `_undo` in order to the initial text gives, so when the top one is popped,
+the buffer is just as that edit left it; and the top of `_redo` is the last edit undone, with no new edit since (a
+new edit clears `_redo`), so the buffer is just as it was before that edit. The example of the statement, with
+`ins 3 "s"` standing for the record `("insert", 3, "s")` and the top of each stack on the right:
+
+```text
+call               text       _undo                        _redo
+                   cat        []                           []
+insert(3, "s")     cats       [ins 3 "s"]                  []
+insert(0, "wild")  wildcats   [ins 3 "s", ins 0 "wild"]    []
+undo()             cats       [ins 3 "s"]                  [ins 0 "wild"]
+undo()             cat        []                           [ins 0 "wild", ins 3 "s"]
+redo()             cats       [ins 3 "s"]                  [ins 0 "wild"]
+insert(4, "!")     cats!      [ins 3 "s", ins 4 "!"]       []
+redo()             cats!      [ins 3 "s", ins 4 "!"]       []     returns False
+```
 
 ```py
 class TextBuffer:
@@ -284,13 +311,29 @@ class TextBuffer:
 
 ### Part 3
 
-`TextBuffer` keeps a lazily built trie in `self._trie`, invalidated (`self._trie = None`) inside
-`_raw_insert` and `_raw_delete` whenever the text actually changes — which automatically stays in sync
-with `undo`/`redo` and handles words splitting or merging across edit boundaries without error-prone
-incremental trie surgery. When `self._trie` is `None`, `suggest` tokenizes the current text, counts with
-`Counter`, and builds the trie once ($O(n)$ for a buffer of $n$ characters); consecutive queries without
-edits reuse the cached trie directly, walking to the prefix node ($`O(\lvert \text{prefix} \rvert)`$),
-collecting its subtree, and sorting the $m$ matches in $O(m \log m)$. Below is the complete, runnable
+**The idea.** Treat the trie as a cache of the current text: build it when `suggest` needs it, and throw it away
+whenever the text changes, instead of updating it on every edit.
+
+**Invalidation.** `_raw_insert` and `_raw_delete` set `self._trie = None` whenever the text actually changes. Every
+change goes through them, `undo` and `redo` included, so the cache is never stale. And since the trie is rebuilt
+from the whole text, a word that an edit splits or merges (a space typed into `cats` leaves `ca` and `ts`) needs no
+special handling, where an incremental update would have to re-tokenize the words around every edit.
+
+**`suggest(prefix, k)`.** `k < 0` raises `ValueError` and `k == 0` returns `[]` at once. Otherwise:
+
+1. If `self._trie` is `None`, tokenize the text with `WORD_RE`, count the words with `Counter`, and build the trie,
+   with each word's count stored at its last letter: $O(n)$ for a buffer of $n$ characters. Queries without edits
+   in between reuse it.
+2. Walk from the root along the letters of `prefix`, in $`O(\lvert \text{prefix} \rvert)`$; if a letter is missing,
+   no word matches.
+3. Collect every word in the subtree below with its count; `count` is nonzero exactly at the nodes where a word of
+   the buffer ends.
+4. Sort the $m$ matches by `(-count, word)`, in $O(m \log m)$, and return the first `k`. Python compares strings by
+   code point, so uppercase letters come before lowercase ones and `"Zoo"` before `"apple"`, as the statement asks.
+
+In the example, the counts are `the` 2 and `cat`, `sat`, `on`, `mat` 1 each, so `suggest("", 3)` sorts the five
+matches into `the, cat, mat, on, sat` and returns the first three. `delete(4, 8)` then empties the cache, and the
+next `suggest("ca", 5)` rebuilds the trie without `cat` and returns `[]`. Below is the complete, runnable
 `TextBuffer` combining Parts 1–3.
 
 ```python
@@ -425,15 +468,36 @@ class TextBuffer:
 
 ### Part 4
 
-Every character gets an absolute, self-contained position: a `Fraction` strictly between the positions
-of its two visible neighbours at the moment it is typed (0 and 1 are the document's fixed ends), tagged
-with `(site_id, a local counter)` to make it unique. A position never refers to another operation —
-unlike a scheme naming a left neighbour by id (RGA, WOOT) — so a replica's entire state is two sets:
-the inserts it has applied, and the ids of characters deleted anywhere. `text()` sorts the first by
-`(pos, site, seq)` and hides the second, so it depends on the *set* of operations applied and not on
-their arrival order: a repeated delivery, or a deletion overtaking its own character, lands on the same
-document. The point in the gap is **random** rather than its midpoint, so two replicas filling the same
-gap get different positions and a later insert between those two characters still has room.
+**The idea.** Give every character an absolute, self-contained position, so that the document is simply the
+inserted characters sorted by position, minus the deleted ones. Then nothing depends on the order in which the
+operations arrive.
+
+**Positions.** `local_insert(index, ch)` takes the positions of the two visible neighbours of the gap, `left` and
+`right` (0 and 1 stand for the document's fixed ends), and picks a `Fraction` strictly between them. The id
+`char_id = (site_id, counter)` makes the character unique, and the operation `("insert", _Entry(pos, char_id, ch))`
+carries everything a replica needs. A position never refers to another operation, unlike a scheme that names a
+left neighbour by id (RGA, WOOT).
+
+**State and `apply`.** A replica's entire state is two sets: the inserts it has applied, kept in `_entries` sorted
+by `(pos, char_id, ch)`, and `_deleted`, the ids of characters deleted on any replica. Applying an insert adds its
+entry unless its id is already in `_inserted`, the ids of the inserts applied so far, so a repeated delivery changes
+nothing. Applying a delete adds the id to `_deleted`, even if the insert that creates the character has not arrived
+yet. `text()` shows the entries in order and skips every id in `_deleted`.
+
+**Why the replicas converge.** Both sets only grow, and adding elements to a set gives the same set in any order
+and however many times each is added. Two replicas that have applied the same operations therefore hold the same
+two sets, sort the same entries and hide the same ids: the documents agree whatever the deliveries did. A deletion
+that overtakes its own character, for instance, puts the id into `_deleted` first, and the character is hidden the
+moment it arrives.
+
+**An example.** Replica A types `abc`, so `a`, `b` and `c` get increasing positions $p_a < p_b < p_c$, and B
+applies the three inserts. Then A deletes `b` while, concurrently, B inserts `Y` between `b` and `c`, at a position
+$p_Y$ with $p_b < p_Y < p_c$. Once the two operations are exchanged, both replicas hold the entries `a, b, Y, c` in
+this order and hide `b`, so both show `aYc`: deleting `b` does not move `Y`, whose position does not depend on `b`.
+
+**Random, not the midpoint.** The point in the gap is **random** rather than its midpoint, so two replicas filling
+the same gap get different positions. With midpoints they would get the same position; their ids would still order
+them, but no position would lie strictly between the two, so nothing could be inserted between them later.
 
 ```python
 import bisect
@@ -512,9 +576,8 @@ class CRDTDoc:
             raise ValueError(f"unknown operation: {op!r}")
 ```
 
-Two replicas that have applied the same operations hold the same two sets, so they sort the same
-entries and hide the same ids: the documents agree whatever the deliveries did. One run of the example
-above converges both replicas to `text() == "iH"`.
+In the example of the statement, `H` and `i` both land somewhere between 0 and 1, and their two positions decide the
+order; one run converges both replicas to `text() == "iH"`.
 
 ### Follow-ups
 

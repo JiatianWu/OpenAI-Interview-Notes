@@ -123,19 +123,55 @@ Worth confirming before coding: whether the dispatcher may start a thread per ca
 
 ### Part 1
 
-The trap is the obvious design: submit every request to a thread pool at once and let the job wait for its
-dependencies' Futures inside the worker. That spends a thread on waiting, and under any cap it holds a slot
-that a ready call could have used. Instead we launch a call only when it is ready. Each waiting call keeps a
-count of its unfinished dependencies; `Future.add_done_callback` on each dependency counts it down, and the
-callback that brings it to zero either launches the call or — if any dependency failed or was cancelled —
-immediately fails its Future with `DependencyError` without spawning a thread or taking a pool slot. Whoever
-completes a dependency, whether a worker thread or a caller cancelling it, therefore drives its dependents
-forward, and nothing ever polls.
+**The idea.** The obvious design is a trap: submit every request to a thread pool at once and let the job wait for
+its dependencies' Futures inside the worker. That spends a thread on waiting, and under any cap it holds a slot
+that a ready call could have used. Instead a call gets a thread only once it is ready, and until then nothing waits
+or polls for it: each dependency counts the call down when its Future completes, and the last one launches the
+call, or fails it if some dependency failed or was cancelled.
 
-One lock guards the dispatcher's table of Futures and the counters. Two rules keep it deadlock-free: we never
-call `add_done_callback` while holding it, since on an already completed Future the callback runs at once,
-in this same thread, and takes the lock itself; and we launch or fail the Future outside it. A plain `Lock`
-is then enough, no `RLock`.
+**`process_request(request)`** never blocks:
+
+1. Under the lock, it rejects a `call_id` the agent already submitted, looks up the Future of every dependency and
+   rejects an unknown one (`dict.fromkeys` drops a dependency listed twice), and only then stores the new Future in
+   `_futures`. A rejected request therefore leaves nothing behind.
+2. A call without dependencies is launched at once.
+3. Otherwise `remaining` starts at the number of dependencies, `add_done_callback` registers `on_dep_done` on the
+   Future of each one, and the new Future is returned while the call waits.
+
+**`on_dep_done(dep)`** runs once for each dependency, on whichever thread completes that dependency (for instance
+the worker that ran it, or a caller that cancelled it: `cancel()` runs the done-callbacks too), or at once inside
+`add_done_callback` if the dependency is already done. Under the lock it decrements `remaining` and records in
+`dep_failed` whether `dep` failed or was cancelled. The callback that brings `remaining` to zero then acts, outside
+the lock:
+
+- if some dependency failed or was cancelled, it fails the Future with `DependencyError` at once, without a thread
+  or a pool slot. It calls `set_running_or_notify_cancel()` first, which returns `False` if the caller has already
+  cancelled the Future, and the Future then stays cancelled: `set_exception` on a cancelled Future would raise;
+- otherwise it calls `_launch`, unless the caller has cancelled the Future while it waited.
+
+**`_launch` and `_run`.** `_launch` starts one thread per ready call. `_run` calls `set_running_or_notify_cancel()`
+again, since the caller may cancel between the launch and the start; once it returns `True` the Future is running
+and can no longer be cancelled. Then `_run` calls `run_tool` and stores its result, or the exception it raised: an
+exception that escaped would leave the Future unfinished, and its dependents would wait forever. Completing the
+Future runs its done-callbacks, the `on_dep_done` of its dependents, and that is how a finished call drives its
+dependents forward.
+
+**The example**, with calls 0 and 1 blocking until we let them finish:
+
+```text
+f0: request (0, 0)               no dependencies: launched, starts
+f1: request (0, 1)               no dependencies: launched, starts
+f2: request (0, 2), deps (0, 1)  remaining = 2, on_dep_done registered on f0 and on f1
+call 0 finishes                  on_dep_done: remaining = 1, call 2 still waits
+call 1 finishes                  on_dep_done: remaining = 0, no failure: call 2 launched, starts
+```
+
+**One lock, no deadlock.** One lock guards `_futures` and the counters. It is a plain `Lock`, not an `RLock`, so a
+thread that asked for it while holding it would wait for itself forever; two rules prevent that. We never call
+`add_done_callback` under the lock, since on an already completed Future the callback runs at once, in this same
+thread, and takes the lock itself. And the last callback acts only after releasing the lock, since `set_exception`
+runs the Future's own done-callbacks, the `on_dep_done` of its dependents, at once in this thread, and they take
+the lock too; launching outside it simply keeps the lock short.
 
 ```python
 import threading
@@ -216,25 +252,42 @@ class ToolDispatcher:
             future.set_result(result)  # this runs the done-callbacks, which launch the dependents
 ```
 
-Every request does $O(d)$ work for its $d$ dependencies plus one thread start, and each dependency edge
+**Cost.** Every request does $O(d)$ work for its $d$ dependencies plus one thread start, and each dependency edge
 fires exactly one callback.
 
 ### Part 2
 
-Part 1's dispatcher is already the answer. It keys everything by `(agent_id, call_id)`; registering a call
-and looking up its dependencies happen under one lock, so concurrent `process_request` calls cannot lose an
-entry or see half a registration; and since a ready call gets its own thread and never queues behind
-anything, one agent's slow call cannot delay another's. The counter is updated under the lock because
-callbacks of different dependencies run on different worker threads and may fire at the same instant:
-an unguarded `remaining -= 1` could lose a decrement and the call would never launch.
+Part 1's dispatcher is already the answer. Each rule of Part 2 holds for a reason already in the code:
+
+- **Agents never mix.** `_futures` is keyed by `(agent_id, call_id)`, and a request's dependencies are looked up
+  under its own `agent_id`, so the same `call_id` in two agents names two different entries.
+- **Concurrent `process_request` calls do not interfere.** The duplicate check, the lookup of the dependencies and
+  the registration happen in one critical section, so no call can lose an entry or see half a registration.
+- **No agent delays another.** A ready call gets its own thread at once and never queues behind anything, so a slow
+  or blocked call holds up only its own thread and its own dependents.
+- **Every accepted call is launched or failed exactly once, so its Future completes.** The decrements of
+  `remaining` are made under the lock, so exactly one callback sees it reach zero. Without the lock this breaks:
+  the callbacks of different dependencies run on different worker threads and may fire at the same instant, and
+  `remaining -= 1` reads the counter, then writes it. Two callbacks could both read 2 and both write 1; the counter
+  would never reach zero, and the call would never launch.
 
 ### Part 3
 
-A `ThreadPoolExecutor(max_workers=max_concurrency)` is exactly the limit: at most that many workers, so at
-most that many tool calls run at once over all agents. Since a call reaches the pool only once it is ready,
-no worker ever sits on a dependency, and the pool's internal queue is FIFO, which gives "in the order they
-became ready". Only `_launch` changes; a `threading.Semaphore(max_concurrency)` taken around `run_tool` in
-Part 1's per-call threads would also cap the running calls, but it leaves one parked thread per waiting call.
+**The pool is the limit.** A `ThreadPoolExecutor(max_workers=max_concurrency)` has at most that many workers, so at
+most that many tool calls run at once over all agents. Only `_launch` changes: it submits the call to the pool
+instead of starting a thread.
+
+**A waiting call takes no slot.** A call reaches the pool only when it is launched, which happens once it is ready,
+so no worker ever sits on a dependency.
+
+**Order.** `_launch` runs at the moment a call becomes ready, in `process_request` or in the callback of its last
+dependency, so the calls enter the pool in the order they became ready. The pool's internal queue is FIFO, and a
+worker that finishes a call takes the oldest queued one. In the example, `(2, 0)` enters the queue when it is
+requested, while `(0, 1)` enters it only when `(0, 0)` finishes, behind `(2, 0)`. So the worker freed by `(0, 0)`
+takes `(2, 0)`, and `(0, 1)` waits for `(1, 0)` to finish.
+
+**Why not a semaphore.** A `threading.Semaphore(max_concurrency)` taken around `run_tool` in Part 1's per-call
+threads would also cap the running calls, but it leaves one parked thread per waiting call.
 
 ```python
 from concurrent.futures import ThreadPoolExecutor
@@ -294,15 +347,31 @@ round 3: ready (0, 2) (1, 2)         ->  runs (0, 2) (1, 2)    # (1, 2) is ready
 schedule_rounds(requests, 2)  ->  [[(0, 0), (1, 0)], [(1, 1), (0, 1)], [(0, 2), (1, 2)]]
 ```
 
-All calls are known up front and the rounds run in lockstep, so one pass computes the schedule, with no
-threads: Kahn's topological sort with a FIFO queue, cut into rounds of at most `max_concurrency` calls. The
-queue holds the ready calls that have not run yet, the longest-waiting first, and each round takes the calls
-at its front. They all finish at the end of the round, so only then do the calls waiting for them count down
-their unfinished dependencies; those that reach zero join the back of the queue in their order in
-`requests`. A call that found no free slot stays ahead of them, which is the order of rule 2 and the
-round-by-round form of Part 3's FIFO pool. The order is the one trap: sorting the ready calls of every round
-by position in `requests` looks the same, but in the example it runs `(0, 1)` and `(0, 2)` before `(1, 1)`
-and needs a fourth round.
+**The idea.** All calls are known up front and the rounds run in lockstep, so one pass computes the schedule, with
+no threads: Kahn's topological sort with a FIFO queue of ready calls, cut into rounds of at most `max_concurrency`
+calls.
+
+**`ready` and the rounds.** A first pass checks the calls as `process_request` does and builds `dependents` (for
+each call, the calls that wait for it) and `n_unfinished_deps`. The queue `ready` holds the ready calls that have
+not run yet, the longest-waiting first; at the start it holds the calls without dependencies, in their order in
+`requests`. Each round:
+
+1. takes up to `max_concurrency` calls from the front of `ready`: they are the round's calls, in slot order;
+2. then, since they all finish at the end of the round, counts down `n_unfinished_deps` of every call that waits
+   for them. Not earlier: a call freed while the round is being filled could join it, in the same round as its
+   dependency;
+3. appends the calls whose count reached zero to the back of `ready`, sorted, which is their order in `requests`.
+
+A dependency listed twice is counted twice in `n_unfinished_deps` and appears twice in `dependents`, so it is also
+counted down twice.
+
+**Why this is the order of rule 2.** A call that found no free slot stays at the front, ahead of every call freed
+after it, and the calls freed in the same round follow their order in `requests`. This is the round-by-round form
+of Part 3's FIFO pool. In the example, `ready` at the start of each round is exactly the list of ready calls in the
+table: in round 2, `(1, 1)` is left over from round 1, and `(0, 1)` and `(0, 2)`, freed by `(0, 0)`, are behind it.
+
+**The trap** is the order: sorting the ready calls of every round by position in `requests` looks the same, but in
+the example it runs `(0, 1)` and `(0, 2)` before `(1, 1)` and needs a fourth round.
 
 ```python
 from collections import deque
@@ -348,12 +417,16 @@ def schedule_rounds(requests: Sequence[ToolRequest], max_concurrency: int) -> li
     return rounds
 ```
 
-No round is empty: the first call in `requests` that has not run yet depends only on calls earlier in the
-list, and those have all run. So $n$ calls take at most $n$ rounds. Every call enters and leaves the queue
-once and every dependency is counted down once; with the sort of the calls freed in each round, the schedule
-takes $O(n \log n + e)$ time for $e$ dependencies in total. It is also the offline simulation of the last
-follow-up with every duration equal to one: the running calls all finish at the end of the round, and a call
-freed later always queues behind those freed earlier, so its two heaps become a list and a queue.
+**No round is empty.** The first call in `requests` that has not run yet depends only on calls earlier in the list,
+and those have all run in earlier rounds, so its `n_unfinished_deps` is zero and it waits in `ready`. The loop
+`while ready` therefore does not stop before every call has run, and $n$ calls take at most $n$ rounds.
+
+**Cost.** Every call enters and leaves the queue once and every dependency is counted down once; with the sort of
+the calls freed in each round, the schedule takes $O(n \log n + e)$ time for $e$ dependencies in total.
+
+It is also the offline simulation of the last follow-up with every duration equal to one: the running calls all
+finish at the end of the round, so its heap of running calls, ordered by finish time, becomes a plain list; and a
+call freed later always queues behind those freed earlier, so its heap of ready calls becomes a FIFO queue.
 
 ### Follow-ups
 

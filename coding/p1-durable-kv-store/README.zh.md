@@ -312,9 +312,22 @@ behind, and that `get` on a missing key returns `None` rather than raising.
 
 ### Part 1
 
-像 `key + ":" + value + "\n"` 这样依赖分隔符的格式，只要键或值中出现分隔符就会产生歧义；虽然理论上可以通过转义解决，但前提是转义字符本身在每处出现时也必须转义，极易在细节上出错。
+**为什么不用分隔符**：像 `key + ":" + value + "\n"` 这样的格式，只要键或值里出现分隔符就会产生歧义，而例子里已经出现了：键 `"time:now"`、值 `"12:00"` 会写成 `time:now:12:00`，读回来却成了键 `"time"`、值 `"now:12:00"`；`"🙂\n"` 末尾的换行也会让它所在的记录提前结束。转义在理论上能解决这个问题，但前提是转义字符本身在每处出现时也要转义，极易在细节上出错。
 
-*长度前缀*（length-prefixed）编码彻底消除了这一问题：每个字符串前先写入其占用的字节数，读取时无需扫描分隔符，也不禁止任何字节序列。下面的代码在每个字符串前写入固定的 8 字节大端序（big-endian）长度；若使用 4 字节（即 32 位转换辅助函数的宽度），也足以支持任意短于 4 GiB 的字符串。
+**长度前缀字符串**：*长度前缀*（length-prefixed）编码彻底消除了这个问题。`_encode_str` 先把字符串的字节数写成固定 8 字节（`INT_SIZE`）的大端序（big-endian）整数，再写字节本身；`_read_str` 在 `pos` 处读出这个长度，然后恰好取出其后这么多字节。读取时从不在数据里搜索分隔符，所以字符串里不禁止任何字节序列。长度数的是 UTF-8 编码后的字节，而不是字符：`"🙂\n"` 是两个字符，却占五个字节。错误处理方式 `surrogatepass` 放行孤立代理项（lone surrogate），例如 `"\ud800"`：Python 的 `str` 可以包含它，严格的 UTF-8 却拒绝编码它。若用 4 字节（即 32 位转换辅助函数的宽度），也足以支持任意短于 4 GiB 的字符串。
+
+**整个存储**：`_serialize_store` 把每一对写成键后面紧跟值，`_deserialize_store` 每次读两个字符串，直到 `pos` 到达末尾。例子中的存储占 80 个字节，其中 `[n]` 表示用 8 个字节写出的长度 `n`：
+
+```text
+字节  0-15    键    [8] time:now
+字节 16-28    值    [5] 12:00
+字节 29-36    键    [0]
+字节 37-53    值    [9] empty key
+字节 54-66    键    [5] emoji
+字节 67-79    值    [5] 🙂\n
+```
+
+**`save` 与 `load`**：`save` 用一次 `fs.write` 把这些字节写进文件 `store`，这次写入替换整个文件，所以后一次保存完全取代前一次。如果从未保存过，`load` 找不到文件，存储保持为空。
 
 ```python
 INT_SIZE = 8  # every integer we store (string length, record length, manifest field) is 8 bytes, big-endian
@@ -378,27 +391,69 @@ class KVStore:
 <details>
 <summary>English Original</summary>
 
-A delimiter-based format such as `key + ":" + value + "\n"` is ambiguous the moment a key or value
-contains the delimiter. Escaping fixes that in principle, but only if the escape character is itself
-escaped everywhere it occurs, which is easy to get subtly wrong. A *length-prefixed* encoding removes
-the problem: every string is preceded by the number of bytes it occupies, so reading never searches the
-data for a separator and no byte sequence is forbidden. The code puts a fixed 8-byte big-endian length
-in front of every string; 4 bytes, the width of a 32-bit conversion helper, would do for strings shorter than 4 GiB.
+**Why not a delimiter.** A format such as `key + ":" + value + "\n"` is ambiguous as soon as a key or value
+contains the delimiter, and the example already does: the key `"time:now"` with the value `"12:00"` is written as
+`time:now:12:00` and reads back as the key `"time"` with the value `"now:12:00"`, and the newline at the end of
+`"🙂\n"` would end its record early. Escaping fixes that in principle, but only if the escape character is itself
+escaped everywhere it occurs, which is easy to get subtly wrong.
+
+**Length-prefixed strings.** A *length-prefixed* encoding removes the problem. `_encode_str` writes the number of
+bytes of the string as a fixed 8-byte (`INT_SIZE`) big-endian integer, then the bytes themselves; `_read_str` reads
+that length at `pos` and takes exactly that many bytes after it. Reading never searches the data for a separator,
+so no byte sequence is forbidden inside a string. The length counts the bytes of the UTF-8 encoding, not the
+characters: `"🙂\n"` is two characters but five bytes. The `surrogatepass` error handler lets through a lone
+surrogate such as `"\ud800"`, which a Python `str` may hold and strict UTF-8 refuses to encode. 4 bytes, the width
+of a 32-bit conversion helper, would do for strings shorter than 4 GiB.
+
+**The store.** `_serialize_store` writes each pair as its key followed by its value, and `_deserialize_store`
+reads two strings at a time until `pos` reaches the end. The example store takes 80 bytes, where `[n]` stands for
+the length `n` in 8 bytes:
+
+```text
+bytes  0-15   key    [8] time:now
+bytes 16-28   value  [5] 12:00
+bytes 29-36   key    [0]
+bytes 37-53   value  [9] empty key
+bytes 54-66   key    [5] emoji
+bytes 67-79   value  [5] 🙂\n
+```
+
+**`save` and `load`.** `save` writes these bytes to the file `store` with one `fs.write`, which replaces the whole
+file, so a later save fully replaces an earlier one. If nothing was ever saved, `load` finds no file and leaves
+the store empty.
 
 </details>
 
 ### Part 2
 
-**定长切分与整体反序列化。** Part 1 序列化出的字节串完全不感知文件边界，遵守大小上限最简洁的做法正是维持这种解耦：先序列化为完整字节串，再按固定偏移切片。超过 `max_file_size` 的键或值无需特殊处理，因为切片根本不关心记录边界。相应地，一条记录可能横跨多个分片，因此 `load()` 必须先将所有分片拼回完整字节串，再交给 Part 1 的 `_deserialize_store` 解析（逐分片解析会遇到被截断的长度头或多字节 UTF-8 字符）。`save` 和 `load` 只是 `_write_snapshot` 与 `_read_snapshot` 的薄封装，后者负责在普通字典与文件集之间转换。
+**按固定偏移切分**：Part 1 序列化出的字节串完全不感知文件，遵守大小上限最简单的做法就是保持这一点：先序列化，再按固定偏移切分字节串。超过 `max_file_size` 的键或值无需特殊处理，因为切分根本不看记录边界。代价是一条记录可能横跨两个分片，所以 `load()` 要先把所有分片拼回完整的字节串，再交给 Part 1 的 `_deserialize_store` 解析；逐个分片解析会遇到半个长度字段或半个字符。`max_file_size=64` 时，例子的 80 个字节被切成字节 0–63 和字节 64–79 两个分片，切口正好落在键 `"emoji"`（字节 62–66）中间。`save` 和 `load` 只是 `_write_snapshot` 与 `_read_snapshot` 的薄封装，后两者负责在普通字典与文件之间转换。
 
-**用代号（generation）与清单（manifest）保证崩溃原子性。** 若每次保存都原地覆盖 `chunk_0`、`chunk_1`……，写到一半崩溃就会导致新旧分片混杂，`load()` 将拼出从未存在过的状态。因此每个分片文件名都带上所属*代号*（generation），并由一个很小的*清单*（manifest，即元数据文件）记录当前生效的代号及其分片数。`save()` 的执行顺序为：读取当前代号 $g$ → 将全部新分片写入代号 $g + 1$ → 写入清单 → 删除旧文件。由于每次 `fs` 调用都是原子的，崩溃只可能落在两次调用之间，对应两种安全情形：
+**代号与清单**：需要小心的是被中断的 `save()`。如果每次保存都原地覆盖 `chunk_0`、`chunk_1`……，写到一半崩溃就会让新旧分片混在一起，`load()` 会拼出一个从未存在过的存储。所以每个分片的文件名都带上*代号*（generation），即 `chunk_<generation>_<index>`，再由一个很小的*清单*（manifest，即元数据文件）记录当前生效的代号及其分片数。`_write_snapshot` 分三步：
 
-- **写清单之前崩溃**：清单仍指向第 $g$ 代，而本次保存从未改动第 $g$ 代的任何文件，因此 `load()` 完整恢复上一次保存的内容。
-- **写清单之后崩溃**：新清单引用的全部第 $g + 1$ 代分片均已落盘，无论后续清理进行到哪一步，`load()` 都完整恢复本次保存的内容。写清单这一步就是*提交点*（commit point）。
+1. 从清单读出当前代号 $g$，把全部分片写在第 $g + 1$ 代下（还没有清单时写在第 0 代下）。
+2. 写入清单，此后清单指向第 $g + 1$ 代。
+3. 删除新清单没有列出的所有分片文件。
 
-**彻底清理残留分片。** 被中断的保存会遗留未被清单引用的分片，且下一次保存会继续复用代号 $g + 1$。这不会误导 `load()`（新保存提交前会覆写它自己清单所需的所有分片），但如果上次残留的分片下标更大，或者崩溃发生在删除阶段导致部分第 $g$ 代分片残留，它们就会永远占用空间。因此清理阶段应删除除当前新一代分片以外的所有 `chunk_*` 文件，而不仅仅是第 $g$ 代。
+**提交点**：`save()` 对 `fs` 的每次调用都是原子的，所以崩溃只会落在两次调用之间，分两种情况：
 
-**完整性校验与最小上限。** 清单还记录了序列化字节串的总长度与 CRC-32 校验和。正常崩溃不会导致校验失配，它用于防范外部因素删除或篡改某个分片——一旦失配，`load()` 抛出 `CorruptStoreError` 而非静默返回错误数据。清单由 4 个 8 字节整数构成，共 32 字节；当 `max_file_size < 32` 时写清单会抛出 `ValueError`，`save()` 直接向上传播，且因为失败发生在提交点之前，`load()` 仍会恢复上一次保存的内容。
+- 写清单之前崩溃：清单仍指向第 $g$ 代，而本次保存没有动过第 $g$ 代的任何文件，所以 `load()` 返回上一次保存的内容；
+- 写清单之后崩溃：新清单列出的每个分片都已就位，所以无论删除进行到哪一步，`load()` 都返回本次保存的内容。
+
+写清单这一步就是*提交点*（commit point）。接着上面的例子，执行 `put("time:now", "12:30")` 后再保存一次，会依次进行下面这些调用；最后一列是进程在该调用之后立刻崩溃时，新实例上的 `load()` 返回的内容。
+
+```text
+fs 调用            调用之后的文件                                           崩溃后 load() 的结果
+（保存之前）       manifest(gen 0) chunk_0_0 chunk_0_1                      第一次保存
+write chunk_1_0    manifest(gen 0) chunk_0_0 chunk_0_1 chunk_1_0            第一次保存
+write chunk_1_1    manifest(gen 0) chunk_0_0 chunk_0_1 chunk_1_0 chunk_1_1  第一次保存
+write manifest     manifest(gen 1) chunk_0_0 chunk_0_1 chunk_1_0 chunk_1_1  第二次保存
+delete chunk_0_0   manifest(gen 1) chunk_0_1 chunk_1_0 chunk_1_1            第二次保存
+delete chunk_0_1   manifest(gen 1) chunk_1_0 chunk_1_1                      第二次保存
+```
+
+**残留分片**：被中断的保存会留下没有任何清单列出的分片文件，下一次保存又会再次使用同一个代号 $g + 1$。这不会误导 `load()`，因为一次保存在提交之前，会重写它的清单将要列出的每个分片。但如果被中断的那次保存写出的分片比下一次多，它下标较大的那些分片永远不会被覆盖；如果崩溃发生在删除阶段，第 $g$ 代的分片也会留下来。这就是第 3 步要删除新清单没有列出的所有分片文件、而不只是第 $g$ 代分片的原因。
+
+**校验和与最小上限**：清单还记录了序列化字节串的总长度与 CRC-32 校验和。崩溃不会让它们与分片对不上；它们防范的是被外部因素删除或篡改的分片，遇到这种情况 `load()` 抛出 `CorruptStoreError`，而不是悄悄返回错误的存储。清单由 4 个 8 字节整数构成，共 32 字节：`max_file_size` 小于 32 时，写清单会抛出 `ValueError`，`save()` 直接把它向上传播。这发生在提交点之前，所以 `load()` 仍然返回上一次保存的内容。
 
 ```python
 import zlib
@@ -469,35 +524,59 @@ class ChunkedKVStore(KVStore):
 <details>
 <summary>English Original</summary>
 
-The serialized bytes of Part 1 know nothing about files, and the simplest way to respect the cap is to
-keep it that way: serialize first, then slice the byte string at fixed offsets. A key or value longer
-than `max_file_size` needs no special case, because the slicing never looks at record boundaries. The price is
-that a record can straddle two chunks, so `load()` joins all the chunks first and only then hands the whole byte
-string to the `_deserialize_store` of Part 1; parsing chunk by chunk would meet half a length field or half a
-character. `save` and `load` are thin wrappers around `_write_snapshot` and `_read_snapshot`, which move a plain
-dict to and from the files.
+**Slicing the bytes.** The serialized bytes of Part 1 know nothing about files, and the simplest way to respect
+the cap is to keep it that way: serialize first, then slice the byte string at fixed offsets. A key or value
+longer than `max_file_size` needs no special case, because the slicing never looks at record boundaries. The
+price is that a record can straddle two chunks, so `load()` joins all the chunks first and only then hands the
+whole byte string to the `_deserialize_store` of Part 1; parsing chunk by chunk would meet half a length field or
+half a character. With `max_file_size=64`, the 80 bytes of the example become two chunks, bytes 0–63 and bytes
+64–79, and the cut falls inside the key `"emoji"` (bytes 62–66). `save` and `load` are thin wrappers around
+`_write_snapshot` and `_read_snapshot`, which move a plain dict to and from the files.
 
-What needs care is the interrupted `save()`. If a save overwrote `chunk_0`, `chunk_1`, … in place,
-dying halfway would leave new chunks next to old ones, and `load()` would rebuild a store that never
-existed. So every chunk name carries a *generation* number, and a small *manifest* (the metadata file) records which
-generation is current, together with its chunk count. `save()` reads the current generation $g$ from
-the manifest, writes all its chunks under $g + 1$, then writes the manifest, and only then deletes.
-Every call `save()` makes on `fs` is atomic, so a crash falls between two calls, and there are two cases.
-Before the manifest write, the manifest still names generation $g$, whose files this save has not touched:
-`load()` returns the previous save. After it, every chunk the new manifest names is already in place:
-`load()` returns the new save, however far the deletions got. The manifest write is the commit point.
+**Generations and the manifest.** What needs care is the interrupted `save()`. If a save overwrote `chunk_0`,
+`chunk_1`, … in place, dying halfway would leave new chunks next to old ones, and `load()` would rebuild a store
+that never existed. So every chunk name carries a *generation* number, `chunk_<generation>_<index>`, and a small
+*manifest* (the metadata file) records which generation is current, together with its chunk count.
+`_write_snapshot` works in three steps:
 
-An interrupted save leaves chunk files that no manifest names, and the next save uses the same number
-$g + 1$ again. That cannot mislead `load()`, because a save rewrites every chunk its manifest will name
-before it commits; but leftovers with higher indices would stay forever, and so would chunks of
-generation $g$ if the crash came during the deletions. The cleanup therefore deletes every chunk file
-outside the new generation, not only those of generation $g$.
+1. Read the current generation $g$ from the manifest and write all the chunks under generation $g + 1$ (under
+   generation 0 if there is no manifest yet).
+2. Write the manifest, which from then on names generation $g + 1$.
+3. Delete every chunk file that the new manifest does not name.
 
-The manifest also stores the length and the CRC-32 of the serialized bytes. No crash can make them
-disagree with the chunks; they guard against a chunk that something else deleted or altered, for which
-`load()` raises `CorruptStoreError` instead of returning a silently wrong store. The manifest is four
-8-byte integers, 32 bytes: with a `max_file_size` below 32 its write raises `ValueError`, which `save()`
-lets propagate. That happens before the commit point, so `load()` still returns the previous save.
+**The commit point.** Every call `save()` makes on `fs` is atomic, so a crash falls between two calls, and there
+are two cases:
+
+- before the manifest write, the manifest still names generation $g$, whose files this save has not touched, so
+  `load()` returns the previous save;
+- after it, every chunk the new manifest names is already in place, so `load()` returns the new save, however
+  far the deletions got.
+
+The manifest write is the *commit point*. Continuing the example, a second save after `put("time:now", "12:30")`
+makes the calls below; the last column is what `load()` on a new instance returns if the process dies right after
+the call.
+
+```text
+fs call            files afterwards                                         load() after a crash
+(before the save)  manifest(gen 0) chunk_0_0 chunk_0_1                      first save
+write chunk_1_0    manifest(gen 0) chunk_0_0 chunk_0_1 chunk_1_0            first save
+write chunk_1_1    manifest(gen 0) chunk_0_0 chunk_0_1 chunk_1_0 chunk_1_1  first save
+write manifest     manifest(gen 1) chunk_0_0 chunk_0_1 chunk_1_0 chunk_1_1  second save
+delete chunk_0_0   manifest(gen 1) chunk_0_1 chunk_1_0 chunk_1_1            second save
+delete chunk_0_1   manifest(gen 1) chunk_1_0 chunk_1_1                      second save
+```
+
+**Leftovers.** An interrupted save leaves chunk files that no manifest names, and the next save uses the same
+number $g + 1$ again. That cannot mislead `load()`, because a save rewrites every chunk its manifest will name
+before it commits. But if the interrupted save wrote more chunks than the next one, its chunks with the higher
+indices are never overwritten, and chunks of generation $g$ stay behind if the crash came during the deletions.
+This is why step 3 deletes every chunk file that the new manifest does not name, not only those of generation $g$.
+
+**Checksum and the smallest cap.** The manifest also stores the length and the CRC-32 of the serialized bytes. No
+crash can make them disagree with the chunks; they guard against a chunk that something else deleted or altered,
+for which `load()` raises `CorruptStoreError` instead of returning a silently wrong store. The manifest is four
+8-byte integers, 32 bytes: with a `max_file_size` below 32 its write raises `ValueError`, which `save()` lets
+propagate. That happens before the commit point, so `load()` still returns the previous save.
 
 </details>
 
@@ -563,7 +642,7 @@ class ThreadSafeKVStore(ChunkedKVStore):
 <details>
 <summary>English Original</summary>
 
-This part is spoken, not coded; the code above only shows where the locks go. The answer is an argument: the
+This part is spoken, not coded; the code at the end only shows where the locks go. The answer is an argument: the
 races, then what `save()` promises, then which locks deliver it.
 
 **The races.** `put` and `get` touch the map, `save` reads the map and writes `fs`, `load` reads `fs` and
@@ -610,16 +689,30 @@ manifest, and the cleanup must not delete what a `load` is reading. The order is
 
 ### Part 4
 
-每次 `put` 或 `delete` 向单个日志文件追加一条*记录*（record），`load()` 按顺序重放这些记录。删除必须用独立的记录类型——*墓碑*（tombstone）——表示，而不能写成写入空值，因为 `put(key, "")` 是合法且语义不同的操作。
+**记录**：每次 `put` 或 `delete` 向同一个日志文件追加一条*记录*（record），`load()` 按顺序重放这些记录。`_encode_record` 把一条记录排成三段：payload 的长度（8 字节）、CRC-32 校验和（4 字节）和 payload 本身；payload 是一个表示操作的字节（`PUT` 或 `DELETE`），后面是键，put 记录再加上值，它们都按 Part 1 的方式编码。记录的大小只取决于它的键和值，所以 `put` 和 `delete` 的开销不随日志变长而增加；两者都先追加日志、再改内存映射，所以映射里永远不会出现日志中没有的操作。删除必须用独立的记录类型，即*墓碑*（tombstone），而不能写成写入空值，因为 `put(key, "")` 是合法且语义不同的操作。
 
-写到一半的追加会在日志末尾残留坏尾部，因此记录格式采用 `长度 + CRC-32 校验和 + payload` 的布局以可靠检测各类损坏：
+**识别撕裂的尾部**：在 `fs.append` 中途崩溃，会让日志以正在追加的那条记录的一个片段结尾，这个片段还可能已经损坏。遇到下面三种情况时，`_read_record` 返回 `None` 而不是一条记录：
 
-- **截断或损坏的长度字段**：当剩余字节数不足记录头，或声明的 `length` 超出剩余字节数（包括长度被破坏成极大值）时，直接判定为不完整记录。
-- **字节内容损坏**：长度足够但内容被篡改或清零时，由 CRC-32 校验和拦下。
-- **校验和必须同时覆盖长度字段与 payload**：否则 12 个全零字节（撕裂追加的常见产物）会被误判为长度 0 的合法记录（因为 `crc32(b"") == 0`），并在解析空 payload 时抛异常。
-- **停止重放并截断坏尾部**：重放遇到第一条坏记录即终止（其后已无法可靠定位记录边界），随后 `load()` 必须截掉坏尾部；否则后续新追加的记录会落在坏尾部之后，永远无法被下一次 `load()` 重放。
+- 剩下的字节不到 `HEADER_SIZE` = 12 个，连长度和校验和都不完整；
+- 记录头里的长度超出了数据末尾，因为记录被截断了，或者长度字段被破坏成了一个极大的数；
+- 字节都在，但 CRC-32 与内容对不上，因为片段虽然够长，却已损坏。
 
-`compact()` 为每个当前存活的键写出一条 `PUT` 记录；此时不再需要墓碑，因为新日志里已没有需要被抵消的旧记录。由于 `fs.write` 是原子的，`compact()` 被中断时旧日志会原样保留。
+校验和同时覆盖长度字段与 payload：否则 12 个全零字节（撕裂追加的常见产物）会作为长度为 0 的记录通过全部三项检查（因为 `crc32(b"") == 0`），解析它的空 payload 时就会抛异常。
+
+**重放**：`load()` 从 `pos = 0` 开始逐条读取记录，把每条记录应用到一个新字典上，并把 `pos` 移到这条记录的末尾。遇到第一个 `None` 就彻底停止，因为坏记录之后已无法可靠地定位记录。随后它把日志重写为 `data[:pos]`，截掉坏尾部：如果坏尾部留着，之后追加的记录都会落在它后面，再也没有哪次 `load()` 能读到它们。假设日志里已有三条记录，进程在追加第四条，即 38 字节的 `put("", "empty key")` 记录时，写了 20 个字节就崩溃了：
+
+```text
+pos = 0    一条 42 字节的记录：PUT "time:now" "12:00"
+pos = 42   一条 39 字节的记录：PUT "emoji" "🙂\n"
+pos = 81   一条 29 字节的记录：DELETE "time:now"
+pos = 110  只剩 20 字节，记录头却声明了 12 + 26 = 38 字节：返回 None，重放停止
+```
+
+`load()` 把日志重写为前 110 个字节，存储为 `{"emoji": "🙂\n"}`。
+
+**重放的代价**：每条记录只解析一次，而且只从 `data` 中切出它自己的字节，所以重放的时间与日志大小成线性关系，对 $N$ 条记录是 $O(N)$。如果每次都把记录从 `data` 的开头切掉，就要把日志剩下的部分整个复制一遍，总共是 $O(N^2)$。
+
+**`compact()`** 为每个当前存活的键写出一条 put 记录；此时不再需要墓碑，因为新日志里已没有需要被抵消的旧记录。由于 `fs.write` 是原子的，`compact()` 被中断时旧日志会原样保留。
 
 ```python
 PUT, DELETE = 1, 0
@@ -693,22 +786,47 @@ class LogKVStore(KVStore):
 <details>
 <summary>English Original</summary>
 
-Each `put` or `delete` appends one *record* to a single log file, and `load()` replays the records in
-order. A deletion is a record type of its own (a *tombstone*), not a put of an empty value, because
+**Records.** Each `put` or `delete` appends one *record* to a single log file, and `load()` replays the records
+in order. `_encode_record` lays a record out as the length of its payload (8 bytes), a CRC-32 checksum (4 bytes)
+and the payload: one byte for the operation, `PUT` or `DELETE`, then the key and, for a put, the value, each
+encoded as in Part 1. A record's size depends only on its key and value, so the cost of `put` and `delete` does
+not grow with the log; both append first and change the map second, so the map never shows an operation that the
+log does not hold. A deletion is a record type of its own (a *tombstone*), not a put of an empty value, because
 `put(key, "")` is a legal and different operation.
 
-A torn append leaves a bad tail, and the record layout — length, checksum, payload — has to expose it.
-A tail that is too short is caught by comparing the announced length with the bytes actually present; a
-length field damaged into a huge number fails the same comparison. A tail that is long enough but wrong
-is caught by the CRC-32. The checksum covers the length field as well as the payload: otherwise twelve
-zero bytes, a typical torn tail, would pass both checks as a record of length 0 (`crc32(b"") == 0`), and
-parsing its empty payload would raise. Replay stops at the first bad record, because nothing after it
-can be located reliably. `load()` then cuts the bad tail off; if it stayed, later records would be
-appended behind it and no `load()` would ever reach them.
+**Detecting a torn tail.** A crash in the middle of `fs.append` leaves the log ending in a fragment of the record
+being appended, possibly damaged. `_read_record` returns `None` instead of a record when:
 
-`compact()` writes one put record per live key; tombstones are no longer needed, since the new log holds
-no older record for them to cancel. `fs.write` is atomic, so an interrupted `compact()` leaves the old
-log in place.
+- fewer than `HEADER_SIZE` = 12 bytes are left, so not even the length and the checksum are complete;
+- the length in the header reaches past the end of the data, because the record was cut off or its length field
+  was damaged into a huge number;
+- all the bytes are there, but the CRC-32 does not match them, because the fragment is long enough but damaged.
+
+The checksum covers the length field as well as the payload: otherwise twelve zero bytes, a typical torn tail,
+would pass all three checks as a record of length 0 (`crc32(b"") == 0`), and parsing its empty payload would
+raise.
+
+**Replay.** `load()` reads records from `pos = 0`, applies each one to a new dict and moves `pos` to the record's
+end. It stops for good at the first `None`, because nothing after a bad record can be located reliably. Then it
+cuts the bad tail off by rewriting the log as `data[:pos]`: if the tail stayed, later records would be appended
+behind it and no `load()` would ever reach them. Say the log holds three records and the process died 20 bytes
+into appending a fourth, the 38-byte record of `put("", "empty key")`:
+
+```text
+pos = 0    a record of 42 bytes: PUT "time:now" "12:00"
+pos = 42   a record of 39 bytes: PUT "emoji" "🙂\n"
+pos = 81   a record of 29 bytes: DELETE "time:now"
+pos = 110  20 bytes left, but the header announces 12 + 26 = 38: None, the replay stops
+```
+
+`load()` rewrites the log as its first 110 bytes, and the store is `{"emoji": "🙂\n"}`.
+
+**Cost of a replay.** Each record is parsed once, and only its own bytes are sliced out of `data`, so the replay
+takes time linear in the size of the log, $O(N)$ for $N$ records. Cutting each record off the front of `data`
+instead would copy the rest of the log every time, $O(N^2)$ in total.
+
+**`compact()`** writes one put record per live key; tombstones are no longer needed, since the new log holds no
+older record for them to cancel. `fs.write` is atomic, so an interrupted `compact()` leaves the old log in place.
 
 </details>
 

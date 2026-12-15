@@ -148,10 +148,18 @@ which is Part 3.
 ### Part 1
 
 A request stops counting `window` seconds after it was admitted, and timestamps never decrease, so requests stop
-counting in the order in which they were admitted: the window is a queue. Keep the admission times in a deque;
-each call first pops from the left the times that no longer count, then compares the length with
-`global_limit`. Every admitted request is appended once and popped at most once, so a call takes amortised
-constant time, and the deque never holds more than `global_limit` times.
+counting in the order in which they were admitted: the window is a queue. `_admitted` keeps the admission times in
+a deque, oldest first, and `allow(timestamp)` does three things:
+
+1. It raises `ValueError` if `timestamp` is below `_last_time`, the timestamp of the previous call. `_last_time`
+   starts at 0, so a negative timestamp raises on the first call too.
+2. It pops from the left the times that no longer count, those more than `window` seconds before `timestamp`; a
+   time exactly `window` old still counts and stays.
+3. If `global_limit` times are left, it returns `False` and records nothing, so a rejected request takes no room.
+   Otherwise it appends `timestamp` and returns `True`.
+
+Every admitted request is appended once and popped at most once, so a call takes amortised constant time. A time is
+appended only when fewer than `global_limit` are left, so the deque never holds more than `global_limit` times.
 
 ```python
 from collections import deque
@@ -186,14 +194,50 @@ class GlobalLimiter:
 
 ### Part 2
 
-The first design that comes to mind adds a deque per user. It gives the right answers, but a user's deque is
-pruned only when that user calls again, so a user who sends one request and never returns keeps an entry for
-good, and memory grows with the number of users ever seen. Since both limits share one window, there is a better
-way: the requests of a user that count are exactly that user's entries in the global window. So the global deque
-stores `(time, user)` pairs, and a count per user is all the user limit needs. Popping an entry from the global
-deque lowers its user's count, and a count that reaches zero is deleted. The deque never holds more than
-`global_limit` entries and the dict never more than `global_limit` keys, however many users there are. Both limits
-decide before anything is recorded, which is what keeps a rejected request from taking room.
+**The idea.** Both limits look back over the same window, so the requests of a user that count are exactly that
+user's entries in the global window. So we keep Part 1's global deque with the user stored next to each time, plus
+a count per user that the evictions from the deque keep up to date: the user limit needs no window of its own.
+
+**Why not a deque per user.** The first design that comes to mind adds a deque per user. It gives the right
+answers, but a user's deque is pruned only when that user calls again, so a user who sends one request and never
+returns keeps an entry for good, and memory grows with the number of users ever seen.
+
+**State.** `_admitted` is the global deque of `(time, user_id)` pairs, oldest first. `_n_counting` maps a user to
+the number of their pairs in `_admitted` and has no key for a user without one.
+
+**`allow(user_id, timestamp)`.**
+
+1. As in Part 1, a timestamp below `_last_time` raises `ValueError`.
+2. Pop from the left the pairs that no longer count. Each pop lowers its user's count by one, and a count that
+   reaches zero is deleted.
+3. Read `n_user = _n_counting.get(user_id, 0)` and return `False` if `len(_admitted) >= global_limit` or
+   `n_user >= user_limit`. `.get` adds no key, so a rejected user leaves nothing behind, where a `defaultdict`
+   would create an entry for every user it is asked about.
+4. Otherwise append `(timestamp, user_id)`, set the user's count to `n_user + 1` and return `True`.
+
+Both limits decide in step 3, before anything is recorded in step 4, so a request rejected by either limit takes
+room in neither. The example, with the state after each call:
+
+```text
+call              result  _admitted                               _n_counting
+allow("u1", 0)    True    (0, u1)                                 u1: 1
+allow("u1", 10)   True    (0, u1) (10, u1)                        u1: 2
+allow("u1", 20)   False   (0, u1) (10, u1)                        u1: 2
+allow("u2", 30)   True    (0, u1) (10, u1) (30, u2)               u1: 2, u2: 1
+allow("u3", 30)   True    (0, u1) (10, u1) (30, u2) (30, u3)      u1: 2, u2: 1, u3: 1
+allow("u4", 40)   False   (0, u1) (10, u1) (30, u2) (30, u3)      u1: 2, u2: 1, u3: 1
+allow("u1", 60)   False   (0, u1) (10, u1) (30, u2) (30, u3)      u1: 2, u2: 1, u3: 1
+allow("u1", 61)   True    (10, u1) (30, u2) (30, u3) (61, u1)     u1: 2, u2: 1, u3: 1
+allow("u4", 71)   True    (30, u2) (30, u3) (61, u1) (71, u4)     u1: 1, u2: 1, u3: 1, u4: 1
+```
+
+At 61 the pop of `(0, u1)` lowers `u1`'s count to 1 before the user limit is checked, so `u1` is admitted again.
+The rejection at 40 leaves no key for `u4`.
+
+**Memory and time.** A pair is appended only when fewer than `global_limit` are in the deque, so it never holds
+more than `global_limit`. Every key of `_n_counting` has a count of at least 1 and the counts add up to
+`len(_admitted)`, so there are at most `global_limit` keys, however many users there are. Every admitted request is
+appended once and popped at most once, so a call takes amortised constant time.
 
 ```python
 from collections import deque

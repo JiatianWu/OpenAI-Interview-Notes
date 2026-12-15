@@ -348,9 +348,25 @@ and how much data may be dropped; Part 2 keeps about 91% of the items, Part 3 al
 
 **(a)** 一次 `groupby` 加命名聚合（named aggregation）即可。
 
-**(b)** 计算参照时要把标注者 $j$ 自己排除在外，这一点很重要：一个样本有三个标签时，如果多数把 $j$ 也算进去，那么只要有一个同伴标签和 $j$ 标得一样，多数就会和 $j$ 一致。用 `transform` 取每个样本的总计，减去本行自己的标签，就一次得到所有行的同伴标签计数，不必对每个标注者各扫一遍。
+**(b) 参照里不能有被评的标注者自己。** 一行的同伴标签是该样本上的其他标签，而不是全部标签。一个样本有三个标签时，$`j`$ 加上一个和它标得一样的同伴，就已经占了三票中的两票，所以把 $`j`$ 算进去的多数，只要有一个同伴同意 $`j`$，就会与 $`j`$ 一致。
 
-之所以需要平衡版本，是因为类别不平衡。总是标 0 的标注者，在同伴多数为 0 的每个样本上都与同伴多数一致，而这类样本约占 84%，所以按普通一致率，他就能排进好标注者之列。但该标注者的平衡一致率却是 1/2，相当于抛硬币，与类别比例无关。
+**一次算出每一行的同伴计数。** `transform` 按样本求出总计，再把它写回该样本的每一行，所以减去本行自己的标签，剩下的就是本行的同伴：`n_peers` 是样本的标签数减 1，`peer_ones` 是样本中 1 的个数减去本行的标签。这样只需扫一遍所有行，不必对每个标注者各扫一遍。
+
+**`margin` 的符号。** 同伴里有 `peer_ones` 个 1 和 `n_peers - peer_ones` 个 0，所以 `margin = 2 * peer_ones - n_peers` 就是同伴中 1 的个数减去 0 的个数。同伴多数为 1 时它为正，同伴多数为 0 时为负，同伴并列或没有同伴时为 0，这些行由 `valid` 排除。示例中的三个样本：
+
+```text
+样本  标签             行       n_peers  peer_ones  margin  同伴多数      一致
+0     a=1 b=1 c=1 d=0  a、b、c  3        2           1      1             是
+                       d        3        3           3      1             否
+2     a=1 b=1 d=0      a、b     2        1           0      并列，不计入
+                       d        2        2           2      1             否
+4     b=1 c=0 d=0      b        2        0          -2      0             否
+                       c、d     2        1           0      并列，不计入
+```
+
+**平衡一致率。** 类别不平衡，普通一致率会偏袒标 0 的标注者：总是标 0 的标注者，在同伴多数为 0 的每个样本上都与同伴一致，而这类样本约占 84%，所以按普通一致率，他就能排进好标注者之列。平衡一致率对两部分一致率取平均：在同伴多数为 0 的行上，这位标注者得 1；在同伴多数为 1 的行上，他得 0。所以他的平衡一致率是 (1 + 0) / 2 = 1/2，相当于抛硬币，与类别比例无关。
+
+**没有定义时为 `nan`。** 这两部分一致率就是 `per_class` 的两列，即按标注者和同伴多数分组后 `agree` 的均值。其中一列缺失时，`mean(axis=1, skipna=False)` 给出 `nan`；即使没有任何一行的同伴多数为 1，`reindex(columns=[0, 1])` 也会保留两列，使这时的均值同样为 `nan`；最后的 `reindex` 让没有任何一行计入比较的标注者得到 `nan`。
 
 ```python
 def annotator_summary(labels: pd.DataFrame) -> pd.DataFrame:
@@ -394,14 +410,40 @@ def peer_agreement(labels: pd.DataFrame) -> pd.DataFrame:
 
 **(a)** One `groupby` with named aggregations.
 
-**(b)** Leaving annotator $j$ out of its own reference matters: with three labels on an item, a majority
-that includes $j$ agrees with $j$ whenever one peer does. Per-item totals minus the row's own label give
-the peers' count for every row at once, with `transform`, instead of one pass per annotator.
+**(b) Leave the annotator out of its own reference.** A row is compared with its peers, the other labels of its
+item, and not with all of them: with three labels on an item, $j$ and a single agreeing peer already make two of
+the three votes, so a majority that includes $j$ agrees with $j$ whenever one peer does.
 
-The balanced version is needed because the classes are imbalanced. An annotator that always says 0
-agrees with its peers on every item whose majority is 0, about 84% of them, which puts it among the good
-annotators on plain agreement. Its balanced agreement is 1/2, the level of a coin, whatever the class
+**Peer counts for every row at once.** `transform` computes a total per item and writes it back on every row of the
+item, so subtracting the row's own label leaves the row's peers: `n_peers` is the item's number of labels minus 1,
+and `peer_ones` its number of 1s minus the row's label. This takes one pass over the rows instead of one pass per
+annotator.
+
+**The sign of `margin`.** The peers hold `peer_ones` 1s and `n_peers - peer_ones` 0s, so
+`margin = 2 * peer_ones - n_peers` is the number of 1s minus the number of 0s among them. It is positive for a peer
+majority of 1, negative for one of 0, and 0 for a tie or a row with no peer, which `valid` leaves out. Three
+items of the example:
+
+```text
+item  labels           rows     n_peers  peer_ones  margin  peer majority  agrees
+0     a=1 b=1 c=1 d=0  a, b, c  3        2           1      1              yes
+                       d        3        3           3      1              no
+2     a=1 b=1 d=0      a, b     2        1           0      tie, left out
+                       d        2        2           2      1              no
+4     b=1 c=0 d=0      b        2        0          -2      0              no
+                       c, d     2        1           0      tie, left out
+```
+
+**Balanced agreement.** The classes are imbalanced, and plain agreement rewards saying 0: an annotator that always
+says 0 agrees with its peers on every item whose majority is 0, about 84% of them, which puts it among the good
+annotators. Balanced agreement averages the agreement on the rows the peers call 0, where this annotator scores 1,
+and on those they call 1, where it scores 0, so it gets (1 + 0) / 2 = 1/2, the level of a coin, whatever the class
 balance.
+
+**`nan` where undefined.** The two fractions are the columns of `per_class`, the mean of `agree` per annotator and
+peer majority. `mean(axis=1, skipna=False)` gives `nan` when one of them is missing; `reindex(columns=[0, 1])`
+keeps both columns even when no row has a peer majority of 1, so that the mean is `nan` there too; and the final
+`reindex` gives `nan` to an annotator none of whose rows was compared.
 
 At `seed=0`, the 8035 labels split into 3 to 5 per item. The three random annotators have `pos_rate`
 ≈ 0.5 and the two lazy ones ≈ 0.03, against about 0.2 for the others, so the summary alone already
@@ -412,6 +454,10 @@ agreement, the five bad annotators lie between 0.49 and 0.54 and all the others 
 </details>
 
 ### Part 2
+
+**`majority_vote`** 看的是 `frac_ones`，即一个样本各个 0/1 标签的均值：大于 1/2 表示 1 占严格多数，小于 1/2 表示 0 占严格多数，恰好等于 1/2（标签数为偶数，0 和 1 各占一半）就是并列，丢弃该样本。
+
+**`clean_labels`** 保留平衡一致率不低于 `min_balanced` 的标注者，再对他们的标签做多数投票。`nan >= min_balanced` 的结果是 False，所以从未计入比较的标注者也会被丢弃。
 
 ```python
 def majority_vote(labels: pd.DataFrame) -> pd.DataFrame:
@@ -430,7 +476,7 @@ def clean_labels(labels: pd.DataFrame, min_balanced: float = 0.6) -> pd.DataFram
     return majority_vote(labels[labels["annotator_id"].isin(keep)])
 ```
 
-**选哪个指标。** 测试集里约 17% 是 1，所以全部预测 0 的准确率就已经有 0.83：准确率反映不出模型找到了多少个 1。类别 1 的 F1 不受大量容易判断的负例影响，精确率和召回率则能看出一个改动帮的是哪一边。AUROC 与决策阈值无关，而这种标签噪声移动的恰恰是决策阈值，所以 AUROC 几乎不变（见下表）。
+**选哪个指标。** 测试集里约 17% 是 1，所以全部预测 0 的准确率就已经有 0.83：准确率反映不出模型找到了多少个 1。类别 1 的 F1 是 $`2\,\mathrm{TP} / (2\,\mathrm{TP} + \mathrm{FP} + \mathrm{FN})`$，其中没有真负例（true negative）这一项，所以大量容易判断的负例不会影响它；精确率和召回率则能看出一个改动帮的是哪一边。AUROC 与决策阈值无关，而这种标签噪声移动的恰恰是决策阈值，所以 AUROC 几乎不变（见下表）。
 
 ```python
 # the three training sets differ in their flip rates rho_0 = P(label 1 | y = 0) and rho_1 = P(label 0 | y = 1)
@@ -460,21 +506,28 @@ results = pd.DataFrame({
 
 清洗丢掉了五个差标注者，把 F1 从 0.25 提高到 0.77，2000 个样本保留了 1822 个。另外 178 个样本要么只有差标注者的标签，要么剩下的标签并列。AUROC 始终是 0.98。
 
-原因在于噪声的形式。如果标签错误只取决于真实类别，那么在 $x$ 处得到标签 1 的概率是
+**噪声模型。** 如果标签错误只取决于真实类别，那么 $`x`$ 处的标签 1 有两个来源：类别 1 的样本被标对，或者类别 0 的样本被标错：
 
 $`\displaystyle P(\tilde y = 1 \mid x) = (1 - \rho_1)\, \eta(x) + \rho_0\, (1 - \eta(x)) = \rho_0 + (1 - \rho_0 - \rho_1)\, \eta(x), \qquad \eta(x) = P(y = 1 \mid x).`$
 
-只要 $\rho_0 + \rho_1 < 1$，它就是 $\eta$ 的单调递增函数，因此样本的排序不变，AUROC 也就几乎不变。
+**AUROC 为什么不变。** 只要 $`\rho_0 + \rho_1 < 1`$，它就是 $`\eta`$ 的递增函数，因为它的斜率是 $`1 - \rho_0 - \rho_1`$。所以学 $`P(\tilde y = 1 \mid x)`$ 的模型给样本的排序与 $`\eta`$ 相同；AUROC 只取决于这个排序，因此不变。
 
-真正发生偏移的是决策阈值。设分类器学到的是 $P(\tilde y = 1 \mid x)$，并在该概率超过 1/2 时预测 1，则它实际上是在 $\eta(x) \ge c = (1/2 - \rho_0) / (1 - \rho_0 - \rho_1)$ 时才预测 1；当且仅当 $\rho_0 = \rho_1$ 时，$`c`$ 才等于 1/2。在原始行上，偷懒和中等标注者漏掉了很多 1，使得 $\rho_1 = 0.38 > \rho_0 = 0.18$，于是模型只在 $\eta \approx 0.73$ 以上才预测 1：精确率高达 1，召回率却只有 0.14。清洗之所以有效，是因为它同时压低了两个翻转率，并让它们更接近。
+**F1 为什么会变：决策阈值。** 分类器学的是 $`P(\tilde y = 1 \mid x)`$，并在它不低于 1/2 时预测 1，也就是在 $`\rho_0 + (1 - \rho_0 - \rho_1) \eta(x) \ge 1/2`$ 时预测 1，即 $`\eta(x) \ge c = (1/2 - \rho_0) / (1 - \rho_0 - \rho_1)`$。由于 $`c - 1/2 = (\rho_1 - \rho_0) / (2 (1 - \rho_0 - \rho_1))`$，当且仅当 $`\rho_0 = \rho_1`$ 时决策阈值等于 1/2，$`\rho_1 > \rho_0`$ 时则大于 1/2。在原始行上，偷懒和中等标注者漏掉了很多 1，$`\rho_1 = 0.38 > \rho_0 = 0.18`$，于是模型只在 $`\eta \approx 0.73`$ 以上才预测 1：它判为 1 的测试样本全都是 1（精确率 1），但大多数 1 都被漏掉了（召回率 0.14）。清洗之所以有效，是因为它同时压低了两个翻转率，并让它们更接近，把决策阈值拉回到 0.54。
 
 <details>
 <summary>English Original</summary>
 
+**`majority_vote`** looks at `frac_ones`, the mean of an item's 0/1 labels: above 1/2 is a strict majority of 1s,
+below 1/2 one of 0s, and exactly 1/2, an even number of labels split evenly, is a tie, so the item is dropped.
+
+**`clean_labels`** keeps the annotators whose balanced agreement is at least `min_balanced` and takes the majority
+vote of their labels. Since `nan >= min_balanced` is False, an annotator that was never compared is dropped too.
+
 **Which metric.** About 17% of the test items are 1, so predicting 0 everywhere already has accuracy
-0.83: accuracy hides how many 1s are found. F1 on class 1 does not move with the many easy negatives,
-and precision and recall show which side a change helps. AUROC does not depend on the cut, and the cut is
-what this label noise moves, so the AUROC barely changes (see the table).
+0.83: accuracy hides how many 1s are found. F1 on class 1, 2 TP / (2 TP + FP + FN), has no term for the true
+negatives, so the many easy negatives do not move it, and precision and recall show which side a change helps.
+AUROC does not depend on the cut, and the cut is what this label noise moves, so the AUROC barely changes (see the
+table).
 
 At `seed=0`; the last three columns use the true training classes, which only a synthetic set has:
 $\rho_0$ is the fraction of class-0 rows labelled 1 and $\rho_1$ the fraction of class-1 rows labelled 0.
@@ -488,18 +541,23 @@ $\rho_0$ is the fraction of class-0 rows labelled 1 and $\rho_1$ the fraction of
 Cleaning drops the five bad annotators and raises F1 from 0.25 to 0.77, keeping 1822 of the 2000 items:
 the other 178 had only bad labels or a tie among the labels that remain. The AUROC stays at 0.98 throughout.
 
-The reason is in the noise. When the label errors depend only on the true class, the probability of a
-label 1 at $x$ is
+**The noise model.** When the label errors depend only on the true class, a label 1 at $x$ comes either from a
+class-1 item labelled correctly or from a class-0 item labelled wrongly:
 
 $$P(\tilde y = 1 \mid x) = (1 - \rho_1)\\, \eta(x) + \rho_0\\, (1 - \eta(x)) = \rho_0 + (1 - \rho_0 - \rho_1)\\, \eta(x), \qquad \eta(x) = P(y = 1 \mid x).$$
 
-It is an increasing function of $\eta$ whenever $\rho_0 + \rho_1 < 1$, so the order of the items, and
-with it the AUROC, does not change. What changes is the cut: a classifier that learns
-$P(\tilde y = 1 \mid x)$ and predicts 1 above 1/2 predicts 1 where
-$\eta(x) \ge c = (1/2 - \rho_0) / (1 - \rho_0 - \rho_1)$, which is 1/2 exactly when $\rho_0 = \rho_1$.
-On the raw rows the lazy and mid annotators miss many 1s, $\rho_1 = 0.38 > \rho_0 = 0.18$, so the model
-predicts 1 only above $\eta \approx 0.73$: precision 1, recall 0.14. Cleaning works here by bringing the
-two flip rates down and closer together.
+**Why the AUROC stays.** This is an increasing function of $\eta$ whenever $\rho_0 + \rho_1 < 1$, since its slope
+is $1 - \rho_0 - \rho_1$. A model of $P(\tilde y = 1 \mid x)$ therefore orders the items as $\eta$ does, and the
+AUROC, which depends only on that order, does not change.
+
+**Why F1 moves: the cut.** A classifier that learns $P(\tilde y = 1 \mid x)$ and predicts 1 above 1/2 predicts 1
+where $\rho_0 + (1 - \rho_0 - \rho_1) \eta(x) \ge 1/2$, that is where
+$\eta(x) \ge c = (1/2 - \rho_0) / (1 - \rho_0 - \rho_1)$. Since
+$c - 1/2 = (\rho_1 - \rho_0) / (2 (1 - \rho_0 - \rho_1))$, the cut is 1/2 exactly when $\rho_0 = \rho_1$ and above
+1/2 when $\rho_1 > \rho_0$. On the raw rows the lazy and mid annotators miss many 1s,
+$\rho_1 = 0.38 > \rho_0 = 0.18$, so the model predicts 1 only above $\eta \approx 0.73$: every test item it calls 1
+is a 1 (precision 1), but it misses most of the 1s (recall 0.14). Cleaning works here by bringing the two flip rates
+down and closer together, which brings the cut back to 0.54.
 
 </details>
 
@@ -509,18 +567,21 @@ two flip rates down and closer together.
 
 $`\displaystyle e_i = \sum_{j \,:\, l_{ij} = 1} \log \frac{\alpha_j}{1 - \beta_j} + \sum_{j \,:\, l_{ij} = 0} \log \frac{1 - \alpha_j}{\beta_j} .`$
 
-当且仅当 $\alpha_j + \beta_j = 1$ 时，两项都为 0。所以标签与类别无关的标注者（抛硬币的，或总是标 0 的）对任何样本都没有贡献。
+当且仅当 $`\alpha_j + \beta_j = 1`$ 时，两项都为 0，也就是标签 1 在 $`y = 0`$ 时和在 $`y = 1`$ 时一样可能。标签与类别无关的标注者（抛硬币的，或总是标 0 的）正属于这种情况，所以他对任何样本都没有贡献。代码里，`map` 把每位标注者的 `alpha` 和 `beta` 放到他的各行上，`log_lr` 是每一行的那一项，最后按样本求和。
 
-**(b)** EM 的两步对应如下：
+**(b)** EM 把各个 $`p_i`$ 存在 `posterior` 里，初值是每个样本的标签中 1 所占的比例，即软多数投票（soft majority vote），然后反复执行：
 
-- **E 步**：由贝叶斯公式得 $\log(p_i / (1 - p_i)) = \log(\pi / (1 - \pi)) + e_i$。
-- **M 步**：给定各个 $p_i$，标注者 $j$ 的行里类别 1 的期望行数是 $\sum p_i$，这些行里该标注者标成 1 的期望行数是 $\sum p_i l$，因此 $\alpha_j$ 取两者之比时似然最大；用同样的方法可求得 $\beta_j$ 和 $\pi$。加一平滑（add-one smoothing）保证 $\alpha_j$ 和 $\beta_j$ 始终落在 $(0, 1)$ 内，避免出现无穷大的对数。
+1. **M 步**，固定各个 $`p_i`$。样本 $`i`$ 的一行以概率 $`p_i`$ 属于类别 1，所以标注者 $`j`$ 的行里，类别 1 的期望行数是 $`\sum p_i`$（`sums["p"]`），其中他标成 1 的期望行数是 $`\sum p_i l`$（`sums["tp"]`）。作为 $`\alpha_j`$ 的函数，期望对数似然是 $`\sum p_i (l \log \alpha_j + (1 - l) \log(1 - \alpha_j))`$，相当于一枚硬币在 $`\sum p_i`$ 次抛掷中出现 $`\sum p_i l`$ 次正面，在两者之比处取最大值。$`\beta_j`$ 用同样的方法由 `sums["tn"]` 和 `sums["q"]` 得到，$`\pi`$ 是各个 $`p_i`$ 的均值。
+2. **E 步**，固定各个参数。由贝叶斯公式，样本 $`i`$ 的后验几率（posterior odds）等于先验几率乘以似然比，因为 $`P(\text{labels of } i)`$ 被约掉了，所以 $`\log(p_i / (1 - p_i)) = \log(\pi / (1 - \pi)) + e_i`$：`logit` 把先验的对数几率加到 (a) 的 `evidence` 上，再经过 sigmoid 得到新的 $`p_i`$。
+3. 当没有任何 $`p_i`$ 的变化达到 `tol`（`change`），或者已经迭代满 `n_iter` 轮时，停止。
 
-**(c)** 训练标签以 0 为决策阈值划分证据，而不是以 1/2 为阈值划分后验：
+**平滑与保护。** 加一平滑（add-one smoothing）让 $`\alpha_j`$ 和 $`\beta_j`$ 落在 $`(0, 1)`$ 内，对数始终有限：由于 $`0 \le \sum p_i l \le \sum p_i`$，分子至少是 1，至多是分母减 1。`p_clip` 同样让先验留在 $`(0, 1)`$ 内：所有标签都相同时，先验恰好是 0 或 1；EM 塌缩到单一类别时，先验趋向 0 或 1。把 `logit` 截断到 ±500，可以避免 `np.exp` 溢出。
 
-- 将证据阈值设在 0 对应等先验下的决策，它最小化的是 $\rho_0 + \rho_1$（而非整体标签错误率），并使 $\rho_0$ 和 $\rho_1$ 保持接近；类别的基础比率（base rate）留给分类器自己去学。
-- 若改用后验，则每个样本的证据都会叠加 $\log(\pi / (1 - \pi)) \approx -1.6$，导致边界附近的样本全部被划为 0，$`\rho_1`$ 增大，Part 2 中的决策阈值偏移问题就会再次出现。
-- 样本权重 $\lvert \tanh(e / 2) \rvert$ 让标注接近五五开的样本比标签明确的样本占比更低，同时又不必直接丢弃它们。
+**(c) 训练标签为什么以 0 为阈值划分证据。** 把样本 $`i`$ 标成 1，出错的概率是 $`1 - p_i`$，错在类别 0 的样本上；标成 0，出错的概率是 $`p_i`$，错在类别 1 的样本上。最小化整体标签错误率时，两种错误同等计数，在 $`p_i > 1/2`$ 时标 1。但 $`\rho_1`$ 用类别 1 的样本数（约 $`n \pi`$）去除类别 1 上的错误，$`\rho_0`$ 用约 $`n (1 - \pi)`$ 去除类别 0 上的错误，所以最小化 $`\rho_0 + \rho_1`$ 时，应在 $`p_i / \pi > (1 - p_i) / (1 - \pi)`$ 时标 1，也就是后验几率超过先验几率时；由 E 步，这等价于 $`e_i > 0`$。这正是等先验下的决策。下表中它给出 $`\rho_0 = \rho_1 = 0.10`$，所以 Part 2 的决策阈值是 1/2；类别的基础比率（base rate）留给分类器自己去学。
+
+**改用后验以 1/2 为阈值。** 后验的 logit 是 $`\log(\pi / (1 - \pi)) + e_i \approx e_i - 1.6`$，所以这相当于在证据约为 1.6 处划分：边界附近的样本被划为 0，$`\rho_1`$ 增大到 0.20，Part 2 中的决策阈值又上移到 0.61。
+
+**样本权重。** 等先验下样本 $`i`$ 的后验是 $`\sigma(e_i)`$，而 $`\lvert \tanh(e_i / 2) \rvert = \lvert 2 \sigma(e_i) - 1 \rvert`$ 是两个类别概率之差：标签让样本停在五五开时为 0，标签明确时接近 1。于是不确定的样本比明确的样本占比更低，又不必直接丢弃。用示例中给定的 $`\alpha`$ 和 $`\beta`$，样本 4（证据 1.50）的权重是 0.64，样本 0（证据 5.49）的权重是 0.99。
 
 ```python
 def item_evidence(labels: pd.DataFrame, annotators: pd.DataFrame) -> pd.Series:
@@ -609,21 +670,47 @@ likelihood ratios add up over the rows of the item:
 
 $$e_i = \sum\_{j \\,:\\, l\_{ij} = 1} \log \frac{\alpha_j}{1 - \beta_j} + \sum\_{j \\,:\\, l\_{ij} = 0} \log \frac{1 - \alpha_j}{\beta_j} .$$
 
-Both terms are 0 exactly when $\alpha_j + \beta_j = 1$, so an annotator whose label does not depend on
-the class (a coin, or always 0) adds nothing to any item.
+Both terms are 0 exactly when $\alpha_j + \beta_j = 1$, that is when a label 1 is as likely under $y = 0$ as under
+$y = 1$. An annotator whose label does not depend on the class (a coin, or always 0) is such a case, so it adds
+nothing to any item. In the code, `map` puts each annotator's `alpha` and `beta` on its rows, `log_lr` is the term
+of every row, and the sum runs per item.
 
-**(b)** By Bayes' rule $\log(p_i / (1 - p_i)) = \log(\pi / (1 - \pi)) + e_i$, the E-step. Given the
-$p_i$, the expected number of class-1 rows of $j$ is $\sum p_i$ and the expected number of those it
-labels 1 is $\sum p_i l$, so the likelihood is largest at their ratio: that, with $\beta_j$ and $\pi$
-the same way, is the M-step. The add-one smoothing keeps both in $(0, 1)$, where the logarithms are
-finite.
+**(b)** EM keeps the $p_i$ in `posterior`, starting from the fraction of 1s among the labels of each item (the
+soft majority vote), and repeats:
 
-**(c)** The training label cuts the evidence at 0, not the posterior at 1/2. The cut at 0 is the
-decision with equal priors, which minimises $\rho_0 + \rho_1$ rather than the overall label error, and
-keeps the two close together; the classifier learns the base rate by itself. The posterior adds
-$\log(\pi / (1 - \pi)) \approx -1.6$ to every item, so the borderline items go to 0, $\rho_1$ grows,
-and the cut of Part 2 moves up again. The weight lets an item whose labels leave it near even odds
-count less than a clear one, without dropping it.
+1. **M-step**, the $p_i$ fixed. A row of item $i$ is of class 1 with probability $p_i$, so annotator $j$ has
+   $\sum p_i$ class-1 rows in expectation (`sums["p"]`) and labels $\sum p_i l$ of them 1 (`sums["tp"]`). As a
+   function of $\alpha_j$ the expected log likelihood is $\sum p_i (l \log \alpha_j + (1 - l) \log(1 - \alpha_j))$,
+   that of a coin with $\sum p_i l$ heads in $\sum p_i$ tosses, which is largest at their ratio. $\beta_j$ comes
+   from `sums["tn"]` and `sums["q"]` the same way, and $\pi$ is the mean of the $p_i$.
+2. **E-step**, the parameters fixed. By Bayes' rule the posterior odds of item $i$ are its prior odds times its
+   likelihood ratio, since $P(\text{labels of } i)$ cancels, so
+   $\log(p_i / (1 - p_i)) = \log(\pi / (1 - \pi)) + e_i$: `logit` adds the prior log odds to the `evidence` of
+   (a), and the sigmoid gives the new $p_i$.
+3. Stop when no $p_i$ moved by `tol` or more (`change`), or after `n_iter` rounds.
+
+**Smoothing and guards.** The add-one smoothing keeps $\alpha_j$ and $\beta_j$ in $(0, 1)$, where the logarithms
+are finite: since $0 \le \sum p_i l \le \sum p_i$, the numerator is at least 1 and at most the denominator minus 1.
+`p_clip` keeps the prior inside $(0, 1)$ as well: the prior is exactly 0 or 1 when all the labels are equal, and
+tends to 0 or 1 when EM collapses to one class. Clipping `logit` to ±500 keeps `np.exp` from overflowing.
+
+**(c) Why the label cuts the evidence at 0.** Labelling item $i$ as 1 is wrong with probability $1 - p_i$, on a
+class-0 item; labelling it 0 is wrong with probability $p_i$, on a class-1 item. Minimising the overall label
+error counts both mistakes the same and labels 1 when $p_i > 1/2$. But $\rho_1$ divides the mistakes on class 1 by
+the number of class-1 items, about $n \pi$, and $\rho_0$ those on class 0 by about $n (1 - \pi)$, so minimising
+$\rho_0 + \rho_1$ labels 1 when $p_i / \pi > (1 - p_i) / (1 - \pi)$: when the posterior odds exceed the prior odds,
+which by the E-step means $e_i > 0$. This is the decision with equal priors. In the table below it gives
+$\rho_0 = \rho_1 = 0.10$, so the cut of Part 2 is 1/2; the classifier learns the base rate by itself.
+
+**Cutting the posterior at 1/2 instead.** The posterior logit is $\log(\pi / (1 - \pi)) + e_i \approx e_i - 1.6$,
+so this cuts the evidence at about 1.6: the borderline items go to 0, $\rho_1$ grows to 0.20, and the cut of Part 2
+moves up again, to 0.61.
+
+**The weight.** With equal priors the posterior of item $i$ is $\sigma(e_i)$, and
+$\lvert \tanh(e_i / 2) \rvert = \lvert 2 \sigma(e_i) - 1 \rvert$ is the gap between the two class probabilities:
+0 for an item its labels leave at even odds, near 1 for a clear one. An uncertain item thus counts less than a
+clear one, without being dropped. With the example's $\alpha$ and $\beta$, item 4 (evidence 1.50) gets the weight
+0.64 and item 0 (evidence 5.49) gets 0.99.
 
 At `seed=0` EM puts the prior at 0.172 (the true training rate is 0.159). The two lazy annotators get
 a sensitivity of 0.04 and a specificity of about 0.96, the three random ones about 0.5 and 0.5, so all

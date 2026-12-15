@@ -383,9 +383,27 @@ per seat per pass, not five consecutive cards per player.
 
 ### Part 1
 
-把五个点数按出现次数分组，再把各组按大小、然后按点数从大到小排序。各组的大小构成这手牌的*形状*（shape），它直接给出所有与顺子和同花无关的牌型：`(4, 1)` 是四条，`(3, 2)` 是葫芦，`(3, 1, 1)` 是三条，`(2, 2, 1)` 是两对，`(2, 1, 1, 1)` 是一对，`(1, 1, 1, 1, 1)` 是高牌。按同样顺序排列的点数，正好就是表中的决胜点数：四张排在第五张前面，三张排在两张前面，较大的对子排在较小的对子前面、较小的对子排在第五张前面，单张从大到小。一次排序就得到了键的两个部分。
+**一次排序得到键的大部分**：`counts` 把每个点数值映射到这个点数的牌数，`groups` 把这些 `(rank, size)` 二元组先按大小、再按点数排序，都是从大到小。各组的大小构成这手牌的*形状*（shape），它直接给出所有与顺子和同花无关的牌型（`SHAPES`）：`(4, 1)` 是四条，`(3, 2)` 是葫芦，`(3, 1, 1)` 是三条，`(2, 2, 1)` 是两对，`(2, 1, 1, 1)` 是一对，`(1, 1, 1, 1, 1)` 是高牌。按同样顺序排列的点数 `ranks` 正好就是表中的决胜点数，因为表中总是先比大的组、再比小的组，大小相同的组从大到小比：四张排在第五张前面，三张排在两张前面，较大的对子排在较小的对子前面、较小的对子排在第五张前面，单张从大到小。题目中的三个示例：
 
-顺子和同花都需要五个不同的点数，也就是形状 `(1, 1, 1, 1, 1)`。所以有重复点数的手牌不可能是顺子或同花，代码可以先检查这两种牌型，尽管四条和葫芦排在它们前面。五个不同的点数连续，当且仅当最大值减最小值等于 4；唯一的另一种顺子是 `(14, 5, 4, 3, 2)`，最高点数为 5。同花顺先于同花，同花先于顺子；三者都不是的手牌，由形状决定牌型。每手牌的代价是 O(1)。
+```text
+手牌              groups (rank, size)      shape            ranks                键
+7H KS 7D KC 7S    (7, 3) (13, 2)           (3, 2)           (7, 13)              (6, (7, 13))
+4C QD 4S 9H QH    (12, 2) (4, 2) (9, 1)    (2, 2, 1)        (12, 4, 9)           (2, (12, 4, 9))
+QS KH AD 2C 3S    五组，每组一张           (1, 1, 1, 1, 1)  (14, 13, 12, 3, 2)   (0, (14, 13, 12, 3, 2))
+```
+
+**顺子和同花**都有五个不同的点数：顺子按定义如此；同花的五张牌互不相同又花色相同，所以任意两张的点数都不同。因此有重复点数的手牌既不是顺子也不是同花，代码可以先检查这两种牌型，尽管四条和葫芦排在它们前面。对五个不同的点数，`top` 是顺子的最高点数，不是顺子时为 0：
+
+- 这五个点数连续，当且仅当 `ranks[0] - ranks[4] == 4`，因为从 `ranks[4]` 到 `ranks[4] + 4` 只有五个整数，五个不同的整数必须用上全部五个；这时 `top = ranks[0]`；
+- 唯一的另一种顺子是 `(14, 5, 4, 3, 2)`，A 当作 1，这时 `top = 5`：示例 `3D AH 5C 2S 4D` 得到 `(4, (5,))`。除此之外不能首尾相接：上面的 `QS KH AD 2C 3S` 有 `ranks[0] - ranks[4] == 12`，又不是 `(14, 5, 4, 3, 2)`，所以是高牌。
+
+**牌型**由下面三种情况决定：
+
+- `top` 非零：`is_flush` 时是同花顺，否则是顺子，决胜点数是 `(top,)`；
+- 否则，`is_flush` 时是同花，决胜点数是 `ranks`，即它的五个点数从大到小；
+- 否则是 `SHAPES[shape]`，决胜点数是 `ranks`。
+
+在这一切之前，`check_cards`（Part 2 和 Part 4 也会复用）拒绝不是牌的字符串和重复出现的牌，`hand_key` 还拒绝不是五张牌的手牌。每手牌的代价是 O(1)。
 
 ```python
 from collections import Counter
@@ -438,24 +456,51 @@ def hand_key(hand: list[str]) -> tuple[int, tuple[int, ...]]:
 <details>
 <summary>English Original</summary>
 
-Group the five ranks by how often they occur, and sort the groups by size, then by rank, both descending. The sizes,
-the *shape* of the hand, name every category that does not involve a straight or a flush: `(4, 1)` four of a kind,
-`(3, 2)` full house, `(3, 1, 1)` three of a kind, `(2, 2, 1)` two pair, `(2, 1, 1, 1)` one pair, `(1, 1, 1, 1, 1)` high
-card. The ranks in the same order are already the deciding ranks of the table: the four before the fifth card, the
-three before the two, the higher pair before the lower pair before the fifth card, and the single cards high to low.
-One sort gives both halves of the key.
+**One sort gives most of the key.** `counts` maps each rank value to the number of cards of that rank, and `groups`
+sorts these `(rank, size)` pairs by size, then by rank, both descending. The sizes, the *shape* of the hand, name
+every category that does not involve a straight or a flush (`SHAPES`): `(4, 1)` four of a kind, `(3, 2)` full house,
+`(3, 1, 1)` three of a kind, `(2, 2, 1)` two pair, `(2, 1, 1, 1)` one pair, `(1, 1, 1, 1, 1)` high card. The ranks in
+the same order, `ranks`, are already the deciding ranks of the table, since the table compares a larger group before
+a smaller one and groups of the same size high to low: the four before the fifth card, the three before the two, the
+higher pair before the lower pair before the fifth card, and the single cards high to low. Three of the statement's
+examples:
 
-Straights and flushes need five different ranks, the shape `(1, 1, 1, 1, 1)`, so no hand with a repeated rank is
-ever one of them, and the code may test for them first although four of a kind and a full house rank higher. Five
-different ranks are consecutive exactly when the highest minus the lowest is 4, and the only other straight is
-`(14, 5, 4, 3, 2)`, with top rank 5. A straight flush comes before a flush, a flush before a straight, and a hand that
-is none of the three takes its category from its shape. A hand costs O(1).
+```text
+hand              groups (rank, size)      shape            ranks                key
+7H KS 7D KC 7S    (7, 3) (13, 2)           (3, 2)           (7, 13)              (6, (7, 13))
+4C QD 4S 9H QH    (12, 2) (4, 2) (9, 1)    (2, 2, 1)        (12, 4, 9)           (2, (12, 4, 9))
+QS KH AD 2C 3S    five groups of size 1    (1, 1, 1, 1, 1)  (14, 13, 12, 3, 2)   (0, (14, 13, 12, 3, 2))
+```
+
+**Straights and flushes** both have five different ranks: a straight by definition, and a flush because its five
+cards are distinct and share a suit, so no two of them share a rank. So a hand with a repeated rank is neither, and
+the code may test for them first although four of a kind and a full house rank higher. For five different ranks,
+`top` is the top rank of a straight, or 0 if the hand is none:
+
+- the ranks are consecutive exactly when `ranks[0] - ranks[4] == 4`, since five different whole numbers from
+  `ranks[4]` to `ranks[4] + 4` must be all five of them; then `top = ranks[0]`;
+- the only other straight is `(14, 5, 4, 3, 2)`, the ace counted as 1, and then `top = 5`: the example
+  `3D AH 5C 2S 4D` gets `(4, (5,))`. Nothing else wraps around: `QS KH AD 2C 3S` above has
+  `ranks[0] - ranks[4] == 12` and is not `(14, 5, 4, 3, 2)`, so it is a high card.
+
+**The category** then follows from three cases:
+
+- `top` is set: a straight flush if `is_flush`, else a straight, with `(top,)` as the deciding ranks;
+- otherwise, if `is_flush`: a flush, with `ranks`, its five ranks high to low;
+- otherwise: `SHAPES[shape]`, with `ranks`.
+
+Before any of this, `check_cards`, which Parts 2 and 4 reuse, rejects a string that is not a card and a card that
+appears twice, and `hand_key` rejects a hand that does not have five cards. A hand costs O(1).
 
 </details>
 
 ### Part 2
 
-先做校验，所以不合法的调用不会发出任何牌。第 `i` 张牌发给座位 `i mod n`。Python 的字典保持插入顺序，所以按座位顺序建好的字典，输出时也是座位顺序。找赢家时，每手牌只评估一次，最大的键就是最好的手牌，键等于它的玩家都是赢家。对 `n` 位玩家，两个函数都是 O(n)。
+**先校验**：`check_table` 在发出任何一张牌之前运行，所以不合法的调用不会发出任何牌。它检查玩家人数、重复的标识和每个标识的格式：`isascii()` 排除了 `é` 这类单靠 `isalnum()` 会接受的字母；`"".isalnum()` 为 `False`，所以空标识也会被拒绝。`check_cards(deck)` 检查整个牌堆，所以不合法或重复的牌即使永远不会发出，也会被发现；最后才检查牌堆的长度。
+
+**`deal`**：对每个 `i < 5n`，牌 `deck[i]` 发给 `players[i % n]`，每一轮给每个座位发一张。字典按座位顺序创建，而 Python 的字典保持插入顺序，所以输出时也是座位顺序。
+
+**`winners`**：每手牌只评估一次。键的比较与手牌的比较一致，所以键等于最大键 `best` 的玩家不会被任何人胜过，其他玩家都会被拥有 `best` 的玩家胜过。所以赢家就是键等于 `best` 的玩家，顺序与 `hands` 相同。示例中的键是 `(4, (13,))`、`(4, (13,))` 和 `(2, (14, 4, 13))`，所以 north 和 east 获胜。`deal` 要校验整个牌堆，时间是 O(n + len(deck))；`winners` 的时间是 O(n)。
 
 ```python
 def check_table(players: list[str], deck: list[str], n_cards: int) -> None:
@@ -496,9 +541,19 @@ def winners(hands: dict[str, list[str]]) -> list[str]:
 <details>
 <summary>English Original</summary>
 
-Validation comes first, so a bad call deals nothing. Card `i` goes to seat `i mod n`. A Python dict keeps insertion
-order, so the dict built in seat order reports in seat order. For the winners, each hand is evaluated once, the largest
-key is the best hand, and every player whose key equals it wins. Both functions are O(n) for `n` players.
+**Validation first.** `check_table` runs before any card is dealt, so a bad call deals nothing. It checks the number
+of players, repeated ids and the form of each id: `isascii()` rules out letters such as `é` that `isalnum()` alone
+accepts, and `"".isalnum()` is `False`, so the empty id is rejected too. `check_cards(deck)` runs over the whole deck,
+so an invalid or repeated card is caught even if it would never be dealt; the length of the deck comes last.
+
+**`deal`.** Card `deck[i]` goes to `players[i % n]` for `i < 5n`, one card per seat per pass. The dict is created
+with the players in seat order, and a Python dict keeps insertion order, so it reports in seat order.
+
+**`winners`.** Each hand is evaluated once. Keys compare as hands do, so a player whose key equals the largest one,
+`best`, is beaten by no one, and every other player is beaten by a player who has it. So the winners are the players
+whose key equals `best`, in the order of `hands`. In the example the keys are `(4, (13,))`, `(4, (13,))` and
+`(2, (14, 4, 13))`, so north and east win. `deal` takes O(n + len(deck)) time, since it validates the whole deck, and
+`winners` takes O(n).
 
 </details>
 

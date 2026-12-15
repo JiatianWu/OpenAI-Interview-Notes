@@ -109,8 +109,9 @@ the head is belongs to the implementation, and Part 2 depends on it.
 
 ### Part 1
 
-Walk from the head. `add` after position `index-1` needs the predecessor, so it stops one node early; `index == 0` is
-the only case without a predecessor.
+Walk from the head. To insert at `index`, `add` links the new node after its predecessor, the node holding
+`a[index-1]`, so the walk stops one node early; `index == 0` is the only case without a predecessor, and there the new
+node becomes the head.
 
 ```python
 class Node:
@@ -157,13 +158,20 @@ Both operations cost $O(n)$.
 
 ### Part 2
 
-**Why the head must be the last element.** Insert at `index = i`. Every element with index at least `i` moves up by
-one, and nodes never move, so the node that must be `checkpoints[j]` afterwards, for `j*k > i`, is the node that held
-`a[j*k - 1]` before: the *predecessor in index order* of the old checkpoint. A node whose `next` leads to the larger
-index (head = `a[0]`) cannot step to its predecessor; finding it costs a walk of up to `k` links per checkpoint, $O(n)$
-in all, and storing the nodes before the checkpoints only moves the problem one node back. With the head holding `a[n-1]`
-and `next` of the node holding `a[m]` leading to the node holding `a[m-1]`, the predecessor in index order is simply
-`next`, and every later checkpoint moves by one link read.
+**The idea.** An insert at index `i` gives every element from `i` on an index one higher, but the nodes stay where
+they are, so every checkpoint above `i` has to move to another node. The add stays cheap if each checkpoint can move
+with a single link read, and the direction of the chain decides whether it can.
+
+**Where a checkpoint moves.** After the insert, index `j*k`, for `j*k > i`, holds the element that was at `j*k - 1`.
+So the new `checkpoints[j]` is the node that held `a[j*k - 1]`: the *predecessor in index order* of the old
+checkpoint.
+
+**Why the head must be the last element.** With the head at `a[0]`, `next` leads from `a[m]` to `a[m+1]`, toward
+larger indices, and a node cannot step back to its predecessor. Finding it takes a walk of up to `k` links from the
+previous checkpoint, $O(n)$ over all checkpoints, and storing the nodes before the checkpoints only moves the problem
+one node back. So we turn the chain around: the head holds `a[n-1]`, and `next` of the node holding `a[m]` leads to
+the node holding `a[m-1]`. The predecessor in index order is then simply `next`, and every later checkpoint moves by
+one link read.
 
 **The invariant.** The chain is `head = node(a[n-1]) -> node(a[n-2]) -> ... -> node(a[0]) -> None`, and
 `checkpoints[j] = node(a[j*k])`.
@@ -174,14 +182,26 @@ and `next` of the node holding `a[m]` leading to the node holding `a[m-1]`, the 
 1. Link a new node after `anchor`: `new.next = anchor.next`, `anchor.next = new`. The chain now reads
    `node(a[n-1]) -> ... -> anchor -> new -> node(a[i-1]) -> ...`, which is the chain of `b` (`anchor` holds `b[i+1]`,
    `new` holds `b[i]`), and `head`, which holds `b[n] = a[n-1]`, is unchanged.
-2. A checkpoint with `j*k < i` is unchanged, since `b[j*k] = a[j*k]` is the same node.
-3. A checkpoint with `j*k = i` was `anchor`; `b[i]` is `new = anchor.next`.
-4. A checkpoint with `i < j*k <= n-1` was `node(a[j*k])` and is not `anchor`; `b[j*k] = a[j*k-1]` is the node it linked to,
-   which step 1 did not change. So steps 3 and 4 are the same statement: **after step 1, `checkpoints[j] = checkpoints[j].next`
-   for every `j >= ceil(i/k)`**.
-5. If `n` is a multiple of `k`, `b` has the new index `n = (n/k)*k`, and `b[n] = a[n-1]` is the old head; append it.
+2. Then move every checkpoint with `j >= ceil(i/k)` by one link: **`checkpoints[j] = checkpoints[j].next`**. A
+   checkpoint with `j*k < i` stays, since `b[j*k] = a[j*k]` is the same node, and for the others the move is right:
+   - `j*k = i`: the checkpoint was `anchor`, and `b[i]` is `new = anchor.next`. This is why step 1 comes first:
+     before it, `anchor.next` is still the old next node.
+   - `i < j*k <= n-1`: the checkpoint was `node(a[j*k])`, not `anchor`, and `b[j*k] = a[j*k-1]` is the node it links
+     to, a link that step 1 did not change.
+3. If `n` is a multiple of `k`, index `n`, which exists now that the size is `n + 1`, needs a new checkpoint.
+   `b[n] = a[n-1]` is the old head, so `old_head` is appended.
 
-`add(n, v)` is a new head with no index changing, plus step 5 with `b[n] = v`.
+`add(n, v)` is a new head with no index changing, plus step 3 with `b[n] = v`, the new node.
+
+The example with `k = 3`, with the chain read from the head:
+
+```text
+call            chain from head        checkpoints
+add a, ..., g   g f e d c b a          a d g
+add(1, "X")     g f e d c b X a        a c f      X after anchor b; checkpoints[1]: d -> c, checkpoints[2]: g -> f
+add(8, "h")     h g f e d c b X a      a c f      new head h; n = 8 is not a multiple of 3
+add(9, "i")     i h g f e d c b X a    a c f i    new head i; n = 9 is a multiple of 3, append i
+```
 
 **`get(i)`.** The nearest checkpoint at or above `i` is `j = ceil(i/k)`, holding `a[j*k]`, and the chain leads from larger
 to smaller indices, so walk `j*k - i <= k-1` links. If `j*k > n-1` there is no such checkpoint; the head holds `a[n-1]`,
@@ -249,16 +269,23 @@ class CheckpointVector:
 
 ### Part 3
 
-With a fixed `k`, `n/k + k` is smallest, `2 sqrt(n)`, at `k = sqrt(n)`, so `k` has to follow `n`. Keep `k` a power of two
-with `n <= k*k`: before an `add` that would break it (`n == k*k`), double `k` and rebuild `checkpoints` in one walk from
-the head, which holds `a[n-1]`, down to `a[0]`.
+**The idea.** With a fixed `k`, an add costs about `n/k + k` link reads (Part 2), which is smallest, `2 sqrt(n)`, at
+`k = sqrt(n)`, so `k` has to follow `n` as the vector grows.
+
+**The rule.** Keep `k` a power of two with `n <= k*k`: before an `add` that would break it (`n == k*k`), double `k`
+and rebuild `checkpoints` in one walk from the head, which holds `a[n-1]`, down to `a[0]`. In the example, `k` doubles
+from 1 to 2 before the second add (at `n = 1`) and from 2 to 4 before the fifth (at `n = 4`); at `n = 10` it is still
+4, and the checkpoints hold `v0, v4, v8`.
 
 - `n <= k*k` holds after every call, so `k >= sqrt(n)`. Right after a doubling `n = (k/2)^2`, and `n` only grows, so
   `k/2 <= sqrt(n)` for good (for `n >= 1`): `k <= 2 sqrt(n)`.
-- A call that does not rebuild costs `k - 1 + 1 + ceil(n/k) <= 3 sqrt(n) + 1` link reads (Part 2), and `get` at most
-  `2 sqrt(n)`.
-- Rebuilds happen at `n = 1, 4, 16, ..., 4^t`, each costing `n` link reads. Over `m` calls the sum is below
-  `1 + 4 + ... + 4^t < 4m/3` (as `4^t < m`). Total: $O(m\sqrt{m})$.
+- An add that does not rebuild costs at most `k - 1 + 1 + ceil(n/k)` link reads (Part 2), which is at most
+  `3 sqrt(n) + 1` since `k <= 2 sqrt(n)` and `ceil(n/k) <= n/k + 1 <= sqrt(n) + 1`; a `get` costs at most
+  `k - 1 < 2 sqrt(n)`.
+- Rebuilds happen when `n` reaches `k*k` for `k = 1, 2, 4, ...`, that is at `n = 1, 4, 16, ..., 4^t`, each costing `n`
+  link reads. The rebuild at `n = 4^t` comes after `4^t` adds, so over `m` calls `4^t < m`, and the rebuilds cost less
+  than `1 + 4 + ... + 4^t < 4m/3` link reads in all. Every call adds at most `3 sqrt(m) + 1` other link reads, as
+  `n <= m`, so the total is $O(m\sqrt{m})$.
 
 ```python
 class AutoVector(CheckpointVector):

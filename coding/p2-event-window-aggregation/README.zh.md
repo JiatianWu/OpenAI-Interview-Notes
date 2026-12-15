@@ -330,7 +330,32 @@ only a `react` does).
 
 ### Part 1
 
-维护一个全局 FIFO 队列 `_order`，按到达顺序（此处即时间戳顺序）存放所有事件；同时为每个键维护一个双端队列（`deque`）存放该会话自身的时间戳。由于两者顺序完全一致，从 `_order` 队头淘汰的事件必然也位于对应会话双端队列的队头。
+**思路**：窗口的右端是 `T`，即所有会话中记录过的最大时间戳，所以为一个会话记录事件，可能把其他会话的事件挤出窗口。内存规则还要求：一个会话一旦在窗口内没有事件，就要立刻被遗忘，哪怕之后再也没人查询它。每个会话一个时间戳双端队列（deque）可以回答计数，但它只有在自己的会话被用到时才会被清理。所以在这些按会话的队列之外，我们再维护一个存放所有事件的全局 FIFO 队列：不论事件属于哪个会话，它都按事件离开窗口的顺序遇到它们。
+
+**状态**：`_max_ts` 就是 `T`。`_order` 按到达顺序（此处即时间戳顺序）存放窗口内每个事件的 `(timestamp, key)`。`_per_key` 把每个键 `(user_id, chat_id)` 映射到这个会话在窗口内的时间戳队列；窗口内没有事件的会话不占键。键之所以是二元组，是因为 `chat_id` 只在同一用户内唯一。
+
+**`record_event`**：
+
+1. 如果 `timestamp` 更大，就把 `_max_ts` 提高到 `timestamp`，再把事件追加到 `_order` 和所属会话的队列。
+2. 淘汰窗口左侧的所有事件：只要 `_order` 队头的时间戳小于 `threshold = T - window + 1`，就弹出它，并同时弹出所属会话队列的队头。左端点本身仍在窗口内，所以 15 分钟的窗口是 `[T - 14, T]`。
+3. 队列被弹空的会话从 `_per_key` 中删除。
+
+**为什么 `_order` 的队头也是所属会话队列的队头**：两者按同样的顺序追加，而且只有这个循环会弹出它们。同一会话中更早的事件在 `_order` 里也排在更前面，早已连同它在会话队列中的那一项一起被弹出，所以 `_order` 队头的事件就是它所属会话队列中剩下的最早一项。
+
+**为什么第 3 步的删除就是全部的内存保证**：循环结束后，`_per_key` 里的每个队列都非空，而且只含窗口内的时间戳，所以 `_per_key` 恰好包含窗口内有事件的会话。没有这一步删除，出现过的每个会话都会留下一个空队列。
+
+**`recent_count`** 返回会话队列的长度，没有队列时返回 0。它不做任何淘汰：`T` 只在 `record_event` 中改变，窗口也只在那里移动。用题目的例子走一遍，键用 `chat_id` 表示：
+
+```text
+record_event     T    threshold   从 _order 淘汰         调用后的 _per_key
+alice, a1, 1     1    -13                               a1: [1]
+alice, a1, 1     1    -13                               a1: [1, 1]
+alice, a2, 3     3    -11                               a1: [1, 1], a2: [3]
+alice, a1, 17    17   3           (1, a1), (1, a1)      a1: [17], a2: [3]
+alice, a1, 18    18   4           (3, a2)               a1: [17, 18]
+```
+
+在 18 时，时间戳为 3 的事件离开窗口，`a2` 的队列被弹空，`a2` 被删除，所以对它调用 `recent_count` 返回 0。
 
 ```python
 from collections import deque
@@ -368,9 +393,48 @@ class RecentEventCounter:
 <details>
 <summary>English Original</summary>
 
-Keep one global FIFO, `_order`, holding every event in arrival order (== timestamp order here), next to
-a `deque` per key holding that key's own timestamps. Both share one order, so a timestamp evicted from
-the front of `_order` is always at the front of its own key's deque too.
+**The idea.** The window ends at `T`, the largest timestamp recorded for any chat, so recording an event for one
+chat can push the events of other chats out of the window. The memory rule also wants a chat forgotten as soon as
+it has no event in the window, even if nobody ever asks about it again. A deque of timestamps per chat answers the
+counts, but it would be pruned only when its own chat is used. So next to the per-chat deques we keep one global
+FIFO of every event, which meets the events in the order in which they leave the window, whatever their chat.
+
+**State.** `_max_ts` is `T`. `_order` holds `(timestamp, key)` for every event in the window, in arrival order,
+which is timestamp order here. `_per_key` maps each key `(user_id, chat_id)` to the deque of that chat's timestamps
+in the window, and has no entry for a chat without one. The key is the pair because `chat_id` is unique only within
+a user.
+
+**`record_event`.**
+
+1. Raise `_max_ts` to `timestamp` if it is larger, and append the event to `_order` and to its chat's deque.
+2. Evict every event left of the window: while the timestamp at the front of `_order` is below
+   `threshold = T - window + 1`, pop it, and pop its chat's deque too. The left edge itself is still inside, so a
+   15-minute window is `[T - 14, T]`.
+3. A chat whose deque becomes empty is deleted from `_per_key`.
+
+**Why the front of `_order` is also the front of its chat's deque.** Both are appended in the same order, and only
+this loop pops them. Every earlier event of the same chat came earlier in `_order` and has already been popped,
+together with its entry in the chat's deque, so the event at the front of `_order` is the oldest one left in its
+chat's deque.
+
+**Why the delete in step 3 is the whole memory guarantee.** After the loop, every deque in `_per_key` is non-empty
+and holds only timestamps in the window, so `_per_key` has exactly the chats with an event in the window. Without
+the delete, every chat ever seen would keep an empty deque.
+
+**`recent_count`** returns the length of the chat's deque, or 0 if it has none. It evicts nothing: `T` changes only
+in `record_event`, so the window moves only there. The example, with keys written by their `chat_id`:
+
+```text
+record_event     T    threshold   evicted from _order   _per_key after the call
+alice, a1, 1     1    -13                               a1: [1]
+alice, a1, 1     1    -13                               a1: [1, 1]
+alice, a2, 3     3    -11                               a1: [1, 1], a2: [3]
+alice, a1, 17    17   3           (1, a1), (1, a1)      a1: [17], a2: [3]
+alice, a1, 18    18   4           (3, a2)               a1: [17, 18]
+```
+
+At 18 the event at 3 leaves the window, `a2`'s deque becomes empty and `a2` is deleted, so `recent_count` returns 0
+for it.
 
 Every event enters `_order` once and leaves at most once, so `record_event` is amortized O(1);
 `recent_count` is a dict lookup plus `len` of a `deque` (O(1) in Python, not a scan).
@@ -379,7 +443,36 @@ Every event enters `_order` once and leaves at most once, so `record_event` is a
 
 ### Part 2
 
-沿用同样的“FIFO 队列 + 惰性失效检查（lazy staleness）”思路，但只有 `react` 事件需要排队等待过期，`end_chat` 直接立即生效。同时按 `user_id` 维护更粗粒度的活跃计数器 `_active_count`：每当某个会话的活跃状态发生翻转，对应用户的计数便加 1 或减 1。`message` 事件从不触碰会话状态，而是单独进入第二个 FIFO 队列 `_message_queue` 并同步更新 `_message_count`，并在时间戳滑出窗口时与同龄事件一并淘汰。
+**思路**：一个会话处于活跃状态，当且仅当它最近一次 `react` 在窗口内，并且此后没有记录过 `end_chat`。所以我们为每个活跃会话保存它最近一次 `react` 的时间戳，并让这个 `react` 像 Part 1 的事件那样过期。`end_chat` 不需要排队等待：事件按顺序到达，它排在目前记录过的每个 `react` 之后，所以立刻结束会话。查询是按用户的，所以每个用户维护一个活跃会话计数，会话每开始或停止活跃一次，计数就加一或减一。
+
+**状态**：
+
+- `_last_react` 把 `(user_id, chat_id)` 映射到会话最近一次 `react` 的时间戳；一个键存在，当且仅当这个会话处于活跃状态。
+- `_react_queue` 是只放 `react` 事件的 Part 1 式 FIFO 队列：按到达顺序存放 `(timestamp, user_id, chat_id)`。
+- `_active_count` 把用户映射到他的活跃会话数。`bump` 调整计数，计数归零时删除这一项，所以没有活跃会话的用户不占键。
+- `_message_queue` 和 `_message_count` 对消息做同样的事：一个存放 `(timestamp, user_id)` 的 FIFO 队列，以及每个用户一个计数，同样由 `bump` 维护。
+
+**`record`** 先应用事件本身：
+
+- `message` 进入 `_message_queue`，并让所属用户的消息计数加一；它从不触碰会话状态；
+- 会话不在 `_last_react` 中时，`react` 激活它，并让所属用户的活跃计数加一；每个 `react` 都把 `_last_react[key]` 设为自己的时间戳，并进入 `_react_queue`；
+- `end_chat` 如果发现会话在 `_last_react` 中，就把它删除，并让所属用户的活跃计数减一。
+
+然后像 Part 1 一样，淘汰队列中位于窗口 `[T - window + 1, T]` 左侧的所有事件。弹出一条消息，就让所属用户的消息计数减一。弹出一个 `react` 时，只有 `_last_react` 里这个会话的值仍是这个时间戳，才把会话置为非活跃；否则这一项已经*失效*（stale），直接跳过：要么会话后来又有 `react` 取代了它（新的那项仍在队列中），要么 `end_chat` 已经让会话变为非活跃。例子的最后两次记录正好展示了这两种情况：
+
+```text
+record(bruno, b1, react, 17)    T = 17，窗口是 [3, 17]
+    弹出 react (0, alice, a1)   失效：a1 在 3 时已结束，不在 _last_react 中
+    弹出 react (2, alice, a2)   失效：_last_react[(alice, a2)] 是 5，来自后来的 react
+    _active_count：alice 1，bruno 1    _message_count：alice 2（3 和 4 两条消息仍在窗口内）
+record(bruno, b2, react, 20)    T = 20，窗口是 [6, 20]
+    弹出 react (5, alice, a2)   有效：a2 置为非活跃，alice 的活跃计数降到 0，被删除
+    弹出消息 (3, alice)         alice 的消息计数降到 1
+    弹出消息 (4, alice)         alice 的消息计数降到 0，被删除
+    _active_count：bruno 2       _message_count：空
+```
+
+**内存与时间**：队列中的每一项，不论是否失效，时间戳都在窗口内；`bump` 也不会留下计数为 0 的用户项，所以状态符合内存规则。每个事件只进入队列一次、最多离开一次，所以 `record` 为均摊 $O(1)$，两个查询都只是一次字典查找。
 
 ```python
 def bump(counts: dict, user_id: str, delta: int) -> None:
@@ -439,23 +532,95 @@ class SessionActivityTracker:
 <details>
 <summary>English Original</summary>
 
-Reuse the same FIFO-plus-lazy-staleness idea, but only `react` events need scheduling: an `end_chat` takes
-effect immediately. A coarser per-`user_id` counter, `_active_count`, moves by exactly one whenever a
-chat's own active/inactive status flips. A `message` never touches the chat state; it only joins a second
-FIFO, `_message_queue`, with its own per-user counter, `_message_count`, and leaves it at the same moment
-as any other event of that age.
+**The idea.** A chat is active exactly while its latest `react` is in the window and no `end_chat` has been
+recorded after it. So for each active chat we keep the timestamp of its latest `react`, and let that `react` expire
+the way Part 1's events do. An `end_chat` needs no scheduling: events arrive in order, so it comes after every
+`react` recorded so far and ends the chat at once. Queries are per user, so a count of active chats per user moves
+by one whenever a chat starts or stops being active.
+
+**State.**
+
+- `_last_react` maps `(user_id, chat_id)` to the timestamp of the chat's latest `react`, and holds a key exactly
+  while the chat is active.
+- `_react_queue` is Part 1's FIFO, for `react` events only: `(timestamp, user_id, chat_id)` in arrival order.
+- `_active_count` maps a user to the number of their active chats. `bump` adds to a count and deletes it when it
+  reaches 0, so a user without active chats has no entry.
+- `_message_queue` and `_message_count` do the same for messages: a FIFO of `(timestamp, user_id)` and a count per
+  user, also kept by `bump`.
+
+**`record`** first applies the event:
+
+- a `message` joins `_message_queue` and bumps its user's message count; it never touches the chat state;
+- a `react` of a chat not in `_last_react` activates it and bumps its user's active count, and every `react` sets
+  `_last_react[key]` to its timestamp and joins `_react_queue`;
+- an `end_chat` removes the chat from `_last_react`, lowering its user's active count, if it was there.
+
+Then it evicts every queued event left of the window `[T - window + 1, T]`, as in Part 1. A popped message lowers
+its user's message count. A popped `react` deactivates its chat only if `_last_react` still holds this very
+timestamp for it. Otherwise the entry is *stale* and is skipped: a later `react` of the chat has replaced it and is
+still queued, or an `end_chat` has deactivated the chat already. The last two records of the example show both
+kinds:
+
+```text
+record(bruno, b1, react, 17)    T = 17, the window is [3, 17]
+    pop react (0, alice, a1)    stale: a1 was ended at 3 and is not in _last_react
+    pop react (2, alice, a2)    stale: _last_react[(alice, a2)] is 5, from a later react
+    _active_count: alice 1, bruno 1    _message_count: alice 2 (the messages at 3 and 4 are inside)
+record(bruno, b2, react, 20)    T = 20, the window is [6, 20]
+    pop react (5, alice, a2)    current: a2 is deactivated, alice's active count drops to 0 and is deleted
+    pop message (3, alice)      alice's message count drops to 1
+    pop message (4, alice)      alice's message count drops to 0 and is deleted
+    _active_count: bruno 2      _message_count: empty
+```
+
+**Memory and time.** Every queued entry, stale or not, has a timestamp in the window, and `bump` leaves no per-user
+entry at 0, so the state meets the memory rule. Every event enters a queue once and leaves it at most once, so
+`record` is amortized O(1), and both queries are one dict lookup.
 
 </details>
 
 ### Part 3
 
-在乱序到达场景下，“方法最后处理的那条事件”不再可靠：按调用顺序，一条 `end_chat` 之后可能到达一条时间戳更早的迟到 `react`。因此改为为每个会话维护两个历史最大值 `last_react` 和 `last_end`——两者均单调不减，从构造上就完全与到达顺序无关；会话处于活跃状态，当且仅当 `last_react` 落在窗口内且 `last_end <= last_react`。
+**思路**：按调用顺序，一条 `end_chat` 之后现在可能到达一条时间戳*更早*的迟到 `react`，所以 Part 2 的规则（最后记录的事件说了算）不再成立。规则 2 改由时间戳决定，所以我们为每个会话维护两个历史最大值（running maximum）`last_react` 和 `last_end`。最大值与各个值的到达顺序无关，所以状态也与到达顺序无关。`last_end <= last_react` 的会话称为 *react 主导*（react-dominant），对应代码中的 `react_dominant`，平局判给 `react`；否则称为 *end 主导*（end-dominant）。会话处于活跃状态，当且仅当它是 react 主导，并且 `last_react` 在窗口内。
 
-`_clock` 保存规则 3 中的时钟上界 $C$。根据规则 1，每条记录的 `timestamp` 都是真实时钟的下界，因此单靠写入事件就能推动 `_clock` 前进——这保证了即便连续调用大量 `record` 且中间毫无查询，状态大小依然有界。一旦 `max(last_react, last_end) + window <= _clock`，即可安全遗忘该会话：此后所有被接受的事件，`timestamp` 至少为 `_clock - window + 1`，严格大于这两个最大值，因此下一条被接受的事件自然会成为新的最大值，删除旧记录不会丢失任何信息。
+**时钟**：`_clock` 保存规则 3 中的上界 $C$，即目前见过的最大 `now` 或 `timestamp`。根据规则 1，每条记录的 `timestamp` 都是真实时钟的下界，所以 `record` 和查询一样会推动 `_clock` 前进；正是这一点保证了即便连续调用大量 `record`、中间没有任何查询，状态大小依然有界。`timestamp <= _clock - window` 的 `record` 按规则 3 直接丢弃。
 
-用一个以“遗忘时刻”为键的最小堆（min-heap）同时承担两种淘汰任务：当 `react` 主导（计为活跃）时，键为 `last_react + window`，弹出时将对应会话置为非活跃并删除；当 `end_chat` 主导时，键为 `last_end + window`，弹出时仅删除会话记录。每次入堆都携带当时的 `(last_react, last_end)` 快照，出堆时据此区分有效条目与已被后续事件取代的过期条目。
+**会话何时可以遗忘**：记 `M = max(last_react, last_end)`，即会话最近的已知时间戳。一旦 `M + window <= _clock`，`M` 就已离开窗口 `[C - window + 1, C]`，这个会话的记录可以删除：
 
-`message` 完全不依赖会话状态：它只计入所属用户的消息数，并在自身时间戳不超过 `_clock - window` 时被淘汰，这由第二个存放 `(timestamp, user_id)` 的最小堆负责。
+- 会话不处于活跃状态，因为 `last_react <= M` 也在窗口之外，而 $C$ 不会变小；
+- 此后被接受的每个 `record`，`timestamp` 至少是 `_clock - window + 1`，大于两个旧的最大值，所以新事件自己就是同类事件的最大值；另一类事件的旧最大值低于此后到来的所有时间戳，再也不会影响任何比较。
+
+所以删除这条记录不会改变任何答案，而这正是内存规则的要求。
+
+**一个堆承担两种任务**：会话每次 `record` 都向堆中压入 `(forget_at, user_id, chat_id, last_react, last_end)`，其中 `forget_at = M + window`，即可以遗忘这个会话的第一个 $C$ 值。`_advance` 弹出所有 `forget_at <= _clock` 的条目。对 react 主导的会话，`M` 就是 `last_react`，所以 `forget_at` 也正是它的 `react` 离开窗口的时刻：弹出时把会话置为非活跃并删除。对 end 主导的会话，它本来就不活跃，弹出时只删除记录。
+
+**堆中的失效条目**：同一会话后来的 `record` 会压入新条目，旧条目留在堆里。每个条目都带着压入时的 `(last_react, last_end)`，所以弹出时如果发现 `_chat` 中的最大值已经不同，或者会话已不在 `_chat` 中，就把它当作失效条目跳过。`_chat` 还保存 `counted`，表示这个会话是否计入了 `_active_count`：改变 `react_dominant` 的 `record` 会翻转它，并让计数加一或减一；弹出当前有效的条目时，已计入的会话先退出计数，再删除记录。
+
+**消息**完全不需要会话状态：一条消息计入所属用户的 `_message_count`，等它自己的时间戳不超过 `_clock - window` 时被遗忘，这由第二个存放 `(timestamp, user_id)` 的最小堆 `_messages` 负责找出。
+
+用例子中的会话事件走一遍（每次调用都是 alice 的），a1 在 `_chat` 中的记录写成 `(last_react, last_end, counted)`，并列出每次 `record` 压入的 `forget_at`：
+
+```text
+record(a1, react, 20)      a1: (20, -inf, True)    压入 35
+active_sessions(20) -> 1
+record(a1, end_chat, 18)   a1: (20, 18, True)      压入 35    react 仍占主导：没有影响
+active_sessions(21) -> 1
+record(a1, end_chat, 22)   a1: (20, 22, False)     压入 37    alice 的活跃计数降到 0
+active_sessions(22) -> 0
+record(a1, react, 21)      a1: (21, 22, False)     压入 37    end_chat 仍占主导
+active_sessions(23) -> 0
+record(a1, react, 24)      a1: (24, 22, True)      压入 39    alice 的活跃计数又变回 1
+active_sessions(24) -> 1
+record(a2, react, 9)       9 <= 24 - 15：丢弃
+```
+
+例子结束时，堆里有 a1 的五个条目，只有 `forget_at` 为 39 的最后一个与 `_chat` 一致：
+
+```text
+active_sessions(35) -> 1   弹出 forget_at 为 35 的两个条目：都已失效
+active_sessions(37) -> 1   弹出 forget_at 为 37 的两个条目：都已失效
+active_sessions(39) -> 0   弹出 forget_at 为 39 的条目：有效，a1 置为非活跃并被删除
+```
 
 ```python
 import heapq
@@ -533,25 +698,68 @@ class OutOfOrderSessionTracker:
 <details>
 <summary>English Original</summary>
 
-"The last event this method happened to process" is no longer a safe summary: in call order an `end_chat`
-can be followed by a late `react` whose own `timestamp` is *earlier*. Track two running maxima per chat
-instead, `last_react` and `last_end`; each only ever grows, so both are independent of arrival order by
-construction, and the chat is active iff `last_react` is inside the window and `last_end <= last_react`.
+**The idea.** In call order an `end_chat` can now be followed by a late `react` whose own `timestamp` is *earlier*,
+so Part 2's rule, that the event recorded last wins, no longer holds. Rule 2 decides by timestamps instead, so we
+keep two running maxima per chat, `last_react` and `last_end`. A maximum does not depend on the order in which its
+values arrive, so neither does the state. A chat is *react-dominant* when `last_end <= last_react`
+(`react_dominant` in the code; a tie goes to `react`) and *end-dominant* otherwise, and it is active iff it is
+react-dominant and `last_react` is inside the window.
 
-`_clock` carries rule 3's bound $C$. Rule 1 makes every recorded `timestamp` a lower bound on the real
-clock, so ingesting alone moves `_clock` forward — which is what bounds the state through a long run of
-`record` calls with no query in between. A chat can be forgotten once
-`max(last_react, last_end) + window <= _clock`: every call accepted from then on carries a `timestamp`
-of at least `_clock - window + 1`, above both maxima, so the next accepted event becomes the new maximum on
-its own, and dropping the entry loses nothing.
+**The clock.** `_clock` carries rule 3's bound $C$, the largest `now` or `timestamp` seen so far. Rule 1 makes
+every recorded `timestamp` a lower bound on the real clock, so `record` moves `_clock` forward just as the queries
+do; that is what bounds the state through a long run of `record` calls with no query in between. A `record` with
+`timestamp <= _clock - window` is dropped at once, as rule 3 allows.
 
-One min-heap keyed by that "forget-at" time does double duty: while react-dominant (counted active) the
-key is `last_react + window` and popping it deactivates the chat; while end_chat-dominant it is
-`last_end + window` and popping it only drops the entry. Each push carries the
-`(last_react, last_end)` behind it, so a pop can tell a current entry from a superseded one.
+**When a chat can be forgotten.** Let `M = max(last_react, last_end)`, the chat's most recent known timestamp. Once
+`M + window <= _clock`, `M` has left the window `[C - window + 1, C]`, and the chat's entry can be dropped:
 
-A `message` needs no chat state at all: it is counted for its user and forgotten once its own timestamp is
-at most `_clock - window`, which a second min-heap of `(timestamp, user_id)` finds.
+- the chat is not active, since `last_react <= M` is outside the window too, and $C$ never decreases;
+- every `record` accepted from then on carries a `timestamp` of at least `_clock - window + 1`, above both old
+  maxima, so the new event is the maximum of its type on its own, and the old maximum of the other type, being
+  below every timestamp still to come, never decides a comparison again.
+
+So dropping the entry changes no answer, and it is exactly what the memory rule asks for.
+
+**One heap for both jobs.** Every `record` of a chat pushes `(forget_at, user_id, chat_id, last_react, last_end)`
+with `forget_at = M + window`, the first value of $C$ at which the chat can be forgotten. `_advance` pops every
+entry with `forget_at <= _clock`. For a react-dominant chat `M` is `last_react`, so `forget_at` is also the moment
+its `react` leaves the window: the pop deactivates the chat and drops it. For an end-dominant chat, which is not
+active anyway, the pop only drops it.
+
+**Stale heap entries.** A later `record` of the chat pushes a new entry and leaves the old one in the heap. Each
+entry carries the `(last_react, last_end)` it was pushed with, so a pop that finds other maxima in `_chat`, or no
+entry at all, skips it as stale. `_chat` also stores `counted`, whether the chat is in `_active_count`: a `record`
+that changes `react_dominant` flips it and moves the count by one, and when the current entry is popped, a counted
+chat leaves the count before its entry is deleted.
+
+**Messages** need no chat state at all: a message is counted for its user in `_message_count` and forgotten once
+its own timestamp is at most `_clock - window`, which a second min-heap, `_messages`, of `(timestamp, user_id)`
+finds.
+
+The chat events of the example (every call is for alice), with a1's entry in `_chat` as
+`(last_react, last_end, counted)` and the `forget_at` each `record` pushes:
+
+```text
+record(a1, react, 20)      a1: (20, -inf, True)    push 35
+active_sessions(20) -> 1
+record(a1, end_chat, 18)   a1: (20, 18, True)      push 35    the react still dominates: no effect
+active_sessions(21) -> 1
+record(a1, end_chat, 22)   a1: (20, 22, False)     push 37    alice's active count drops to 0
+active_sessions(22) -> 0
+record(a1, react, 21)      a1: (21, 22, False)     push 37    the end_chat still dominates
+active_sessions(23) -> 0
+record(a1, react, 24)      a1: (24, 22, True)      push 39    alice's active count is 1 again
+active_sessions(24) -> 1
+record(a2, react, 9)       9 <= 24 - 15: dropped
+```
+
+After the example the heap holds five entries for a1, and only the last one, with `forget_at` 39, matches `_chat`:
+
+```text
+active_sessions(35) -> 1   pops the two entries with forget_at 35: both stale
+active_sessions(37) -> 1   pops the two entries with forget_at 37: both stale
+active_sessions(39) -> 0   pops the entry with forget_at 39: current, a1 is deactivated and dropped
+```
 
 Every `record` pushes one heap entry and every entry is popped at most once, stale or not, so both
 `record` and eviction are amortized $O(\log n)$; `active_sessions` and `message_count` add one dict lookup.

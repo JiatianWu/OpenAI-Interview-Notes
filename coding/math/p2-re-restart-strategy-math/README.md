@@ -77,25 +77,34 @@ known distribution.
 
 ### Part 1
 
-Since $T \ge 0$, the inequality $a \cdot \mathbf{1}[T \ge a] \le T$ holds for every $a > 0$. Taking
-expectations gives Markov's inequality $P(T \ge a) \le E[T] / a$, hence
+**Markov's inequality.** For every $a > 0$, $a \cdot \mathbf{1}[T \ge a] \le T$: if $T \ge a$ the left side is
+$a \le T$, and otherwise it is $0 \le T$, since $T \ge 0$. Taking expectations gives Markov's inequality
+$P(T \ge a) \le E[T] / a$, hence
 
 $$P(T > 5) \le P(T \ge 5) \le \frac{1}{5}.$$
 
-For $P(T \ge 5)$ the bound is attained: $T = 5$ with probability $1/5$ and $T = 0$ otherwise has mean 1.
-For $P(T > 5)$ it is not, because $P(T > 5) = 1/5$ would force
+**Attained or only approached.** For $P(T \ge 5)$ the bound is attained: $T = 5$ with probability $1/5$ and
+$T = 0$ otherwise has mean 1. For $P(T > 5)$ it is not, because $P(T > 5) = 1/5$ would force
 $E[T] \ge E\bigl[T \cdot \mathbf{1}[T > 5]\bigr] > 5 \cdot \frac{1}{5} = 1$. It is approached, however:
-$T = 5 + \varepsilon$ with probability $1/(5 + \varepsilon)$ and $T = 0$ otherwise again has mean 1, and
-its tail $P(T > 5) = 1/(5 + \varepsilon)$ tends to $1/5$. So $1/5$ is the best bound, as a supremum and
-not as a maximum. In the same way $S(t) = P(T > t)$, the *survival function* of $T$, has
-$\sup S(t) = 1/t$ for every $t \ge 1$, approached by the mass $1/t$ just above $t$.
+$T = 5 + \varepsilon$ with probability $1/(5 + \varepsilon)$ and $T = 0$ otherwise again has mean 1, and its
+tail $P(T > 5) = 1/(5 + \varepsilon)$ tends to $1/5$. So $1/5$ is the best bound, as a supremum and not as a
+maximum.
+
+**The survival function.** The same holds at every timeout $t \ge 1$: $S(t) = P(T > t)$, the
+*survival function* of $T$, has $\sup S(t) = 1/t$, approached by the mass $1/t$ just above $t$. Below 1 the
+bound $1/t$ exceeds 1 and says nothing: a request that always takes $T = 1$ has $S(t) = 1$ for every $t < 1$.
 
 ### Part 2
 
-The two attempts are independent, so the schedule fails with probability $S(5)^2 \le 1/25$. The
-distribution of Part 1 brings both factors close to $1/5$ at once, because both attempts have the same
-timeout. The guarantee is therefore exactly $1 - 1/25 = 0.96$. The single attempt $(10)$ has
-$1 - 1/10 = 0.9$.
+**The failure probability.** The schedule fails only if both attempts are abandoned, that is, if both draws
+exceed 5. The attempts are independent, so this has probability $S(5)^2$, at most $1/25$ by Part 1.
+
+**The guarantee** is 1 minus the supremum of the failure probability over all distributions with $T \ge 0$ and
+$E[T] = 1$. The distribution of Part 1 with the mass $1/(5 + \varepsilon)$ at $5 + \varepsilon$ brings both
+factors close to $1/5$ at once, because both attempts have the same timeout: it fails with probability
+$1/(5 + \varepsilon)^2 \to 1/25$. The guarantee is therefore exactly $1 - 1/25 = 0.96$. The single attempt
+$(10)$ fails with probability $S(10) \le 1/10$, approached by the mass $1/10$ just above 10, so its guarantee
+is $1 - 1/10 = 0.9$.
 
 ### Part 3
 
@@ -113,30 +122,47 @@ $(1 + \varepsilon)^{-10} \to 1$.
 
 ### Part 4
 
-Minimise the failure probability $(m/10)^m$ through its logarithm $f(m) = m \ln(m/10)$, first over
-real $m$:
+**The real optimum.** Minimise the failure probability $(m/10)^m$ through its logarithm $f(m) = m \ln(m/10)$,
+first over real $m$:
 
 $$f'(m) = \ln\frac{m}{10} + 1 = 0 \quad\Longrightarrow\quad m = \frac{10}{e} \approx 3.68 .$$
 
-$f''(m) = 1/m > 0$, so $f$ is convex and the best integer is 3 or 4. Since $0.3^3 = 0.027$ and
-$0.4^4 = 0.0256$, four attempts of 2.5 minutes each are best, with the guarantee
-$1 - 0.0256 = 0.9744$. For comparison, $m = 2$ gives $0.96$ and $m = 5$ gives $0.9688$. By Part 3 these
-numbers are the exact worst case of each schedule, not only bounds. The trade-off: every additional
-attempt adds a factor to the product, but moves each factor $m/10$ closer to 1. The real-valued optimum
-has the timeout $10/m = e$ for every budget, so under this criterion an attempt is abandoned after
-about $e \approx 2.7$ times the mean.
+**The best integer.** $f''(m) = 1/m > 0$, so $f$ is convex: it falls up to $10/e$ and rises after it, and the
+best integer is one of its two neighbours, 3 or 4. Since $0.3^3 = 0.027$ and $0.4^4 = 0.0256$, four attempts
+of 2.5 minutes each are best, with the guarantee $1 - 0.0256 = 0.9744$. By Part 3 these numbers are the exact
+worst case of each schedule, not only bounds:
+
+```text
+m   timeout   worst-case failure (m/10)^m   guarantee
+1   10        0.1                           0.9
+2   5         0.04                          0.96
+3   3.33      0.027                         0.973
+4   2.5       0.0256                        0.9744
+5   2         0.03125                       0.96875
+6   1.67      0.046656                      0.953344
+```
+
+**The trade-off.** Every additional attempt adds a factor to the product, but moves each factor $m/10$ closer
+to 1. The real-valued optimum has the timeout $10/m = e$ for every budget, so under this criterion an attempt
+is abandoned after about $e \approx 2.7$ times the mean.
 
 ### Part 5
 
-Yes: the exponential distribution with rate 1, $S(t) = e^{-t}$, which has mean 1. Every schedule fails
-with probability
+**The exponential distribution.** Yes: the exponential distribution with rate 1, $S(t) = e^{-t}$, which has
+mean 1. Every schedule fails with probability
 
 $$\prod\_{i=1}^{m} S(t_i) = e^{-(t_1 + \dots + t_m)} = e^{-10} \approx 4.5 \times 10^{-5}.$$
 
 This is the *memoryless property* $P(T > s + t \mid T > s) = P(T > t)$: an attempt that has already run
-for $s$ minutes is exactly as good as a fresh one. Conversely, if all schedules fail with the same
-probability, then $S(s + t) = S(s) S(t)$ whenever $s + t \le 10$, whose only non-increasing solutions
-are $S(t) = e^{-\lambda t}$, so within the budget the distribution has to be exponential.
+for $s$ minutes is exactly as good as a fresh one.
+
+**The only such distribution.** Conversely, suppose all schedules fail with the same probability. Then
+splitting one attempt into two changes nothing: for $s, t > 0$ with $r = 10 - s - t > 0$, the schedules
+$(s + t, r)$ and $(s, t, r)$ give $S(s + t) S(r) = S(s) S(t) S(r)$, and dividing by $S(r) \ge S(10) > 0$ leaves
+$S(s + t) = S(s) S(t)$; the schedules $(10)$ and $(s, t)$ give the same for $s + t = 10$. Here $S(10) > 0$,
+since otherwise $m$ equal timeouts would fail with probability $S(10/m)^m = 0$ for every $m$, so $T \le 10/m$
+for every $m$ and $T = 0$, against $E[T] = 1$. The only non-increasing solutions of $S(s + t) = S(s) S(t)$ are
+$S(t) = e^{-\lambda t}$, so within the budget the distribution has to be exponential.
 
 ### Part 6
 
@@ -148,13 +174,25 @@ factor 1), and by the AM–GM inequality a product with a fixed sum is largest w
 equal. Judged by this bound, unequal timeouts never help and Part 4 is final: $(2.5, 7.5)$ scores
 $1/(2.5 \cdot 7.5) \approx 0.053$, worse than the $0.04$ of $(5, 5)$.
 
-**By the true worst case.** For unequal timeouts the product bound is not the guarantee. The factor
-$S(t_i)$ comes close to $1/t_i$ only if the mass $1/t_i$ sits just above $t_i$, which uses up the
-whole mean. All attempts draw from the same distribution, and one distribution cannot do this at two
-different timeouts. Think of the distribution as chosen by an *adversary* who knows the schedule.
+**By the true worst case.** For unequal timeouts the product bound is not the guarantee. Think of the
+distribution as chosen by an *adversary* who knows the schedule and has a mean of 1 to spend on making it fail.
+The factor $S(t_i)$ comes close to $1/t_i$ only if the mass $1/t_i$ sits just above $t_i$, and that mass alone
+contributes $t_i \cdot 1/t_i = 1$, the whole mean. All attempts draw from the same distribution, so the
+adversary cannot do this at two different timeouts. The distributions that hurt each schedule most show the
+difference:
+
+```text
+distribution with mean 1                         fails (5, 5)   fails (2.5, 7.5)
+mass 0.2 just above 5, the rest at 0             0.04           0
+mass 0.1 just above 2.5 and 7.5, the rest at 0   0.01           0.02
+```
+
+Against $(5, 5)$ the whole mean sits just above the one timeout; against $(2.5, 7.5)$ it must be shared by two
+timeouts, and the failure probability halves.
 
 *Two attempts.* Let the timeouts be $a \le b$ with $a + b = 10$, and write $s_1 = S(a)$, $s_2 = S(b)$,
-so $s_1 \ge s_2$. Since $`E[T] = \int_0^\infty S(t)\;dt`$ and $S$ is non-increasing,
+so $s_1 \ge s_2$. The mean is the area under the survival function, $`E[T] = \int_0^\infty S(t)\;dt`$, and as
+$S$ is non-increasing, its graph lies above the staircase of height $s_1$ on $[0, a)$ and $s_2$ on $[a, b)$:
 
 $$1 = E[T] \ge \int_0^a S(t)\\;dt + \int_a^b S(t)\\;dt \ge a s_1 + (b - a) s_2 .$$
 
@@ -165,41 +203,63 @@ maximises $s_1 s_2$ under these constraints. By AM–GM,
 
 $$a s_1 \cdot (b - a) s_2 \le \left(\frac{a s_1 + (b - a) s_2}{2}\right)^{2} \le \frac{1}{4}, \qquad\text{so}\qquad s_1 s_2 \le \frac{1}{4a(b - a)} = \frac{1}{4a(10 - 2a)},$$
 
-with equality for $s_1 = 1/(2a)$ and $s_2 = 1/(2(10 - 2a))$. This pair satisfies $s_2 \le s_1 \le 1$
-exactly when $1/2 \le a \le 10/3$, and the worst-case failure probability is then $1/(4a(10 - 2a))$.
-It is smallest where $a(10 - 2a)$ is largest, at $a = 2.5$:
+with equality for $s_1 = 1/(2a)$ and $s_2 = 1/(2(10 - 2a))$, that is when the adversary spends half of the
+mean on each step of the staircase, $a s_1 = (b - a) s_2 = 1/2$. This pair satisfies $s_2 \le s_1 \le 1$ exactly
+when $1/2 \le a \le 10/3$, and the worst-case failure probability is then $1/(4a(10 - 2a))$. It is smallest
+where $a(10 - 2a)$ is largest, at $a = 2.5$, where its derivative $10 - 4a$ vanishes:
 
 $$\text{schedule } (2.5,\\; 7.5), \qquad \text{worst-case failure probability } \frac{1}{4 \cdot 2.5 \cdot 5} = \frac{1}{50}, \qquad \text{guarantee } 0.98 .$$
 
-Outside that range a constraint is active: for $a > 10/3$ the maximum is at $s_1 = s_2 = 1/b$, with
-failure probability $1/(10 - a)^2 > 9/400$, and for $a < 1/2$ it is at $s_1 = 1$, with failure
-probability $(1 - a)/(10 - 2a) > 1/18$. Both exceed $1/50$, so $(2.5, 7.5)$ is the best schedule with
-two attempts. Its guarantee $0.98$ beats the $0.96$ of $(5, 5)$ and the $0.9744$ of four equal attempts.
-The adversary's distribution against it has mass $0.1$ just above $2.5$, mass $0.1$ just above $7.5$ and
-mass $0.8$ at 0.
+Outside that range this pair breaks a constraint, which then holds with equality at the maximum:
+
+- for $a > 10/3$ it would have $s_2 > s_1$, and the maximum is at $s_1 = s_2 = 1/b$, with failure probability
+  $1/(10 - a)^2 > 9/400$;
+- for $a < 1/2$ it would have $s_1 > 1$, and the maximum is at $s_1 = 1$, with failure probability
+  $(1 - a)/(10 - 2a) > 1/18$.
+
+Both exceed $1/50$, so $(2.5, 7.5)$ is the best schedule with two attempts. Its guarantee $0.98$ beats the
+$0.96$ of $(5, 5)$ and the $0.9744$ of four equal attempts. The adversary's distribution against it is the
+second row of the table: mass $0.1$ just above $2.5$, mass $0.1$ just above $7.5$ and mass $0.8$ at 0.
 
 *With $`m`$ attempts.* Sort the timeouts, $t_1 \le \dots \le t_m$, and let $d_i = t_i - t_{i-1}$ with
-$t_0 = 0$, and $s_i = S(t_i)$. The integral argument gives $\sum_i d_i s_i \le 1$ for every distribution,
-and the budget reads $\sum_i (m - i + 1) d_i = \sum_i t_i = 10$. Two observations settle $m \le 10$:
+$t_0 = 0$, and $s_i = S(t_i)$. The same staircase gives $\sum_i d_i s_i \le 1$ for every distribution. The gap
+$d_i$ is part of the $m - i + 1$ timeouts $t_i, \dots, t_m$, so the budget reads
+$\sum_i (m - i + 1) d_i = \sum_i t_i = 10$. Two observations settle $m \le 10$:
 
-- With the gaps $d_i = \frac{10}{m (m - i + 1)}$, AM–GM over the $m$ terms $d_i s_i$ gives
-  $\prod_i d_i s_i \le m^{-m}$, so $\prod_i s_i \le 1 / (m^m \prod_i d_i) = m!/10^m$ for every distribution.
-- Against any schedule the adversary can put mass $1/10$ just above every timeout and the rest at 0.
-  The mean is $\sum_i t_i / 10 = 1$ and $S(t_i) \ge (m - i + 1)/10$, so the failure probability comes
-  arbitrarily close to a value of at least $m!/10^m$.
+- *What the designer can guarantee.* For every distribution, AM–GM over the $m$ terms $d_i s_i$ gives
+  $\prod_i d_i s_i \le m^{-m}$, so $\prod_i s_i \le 1 / (m^m \prod_i d_i)$. The designer makes this bound
+  smallest by maximising $\prod_i d_i$ under the budget; by AM–GM again, that happens when the $m$ terms
+  $(m - i + 1) d_i$ of the budget are equal, each $10/m$. These gaps, $d_i = \frac{10}{m (m - i + 1)}$, have
+  $\prod_i d_i = 10^m / (m^m \cdot m!)$, so $\prod_i s_i \le m!/10^m$ for every distribution.
+- *What the adversary can force.* Against any schedule the adversary can put mass $1/10$ just above every
+  timeout and the rest at 0, which needs $m \le 10$. The mean is $\sum_i t_i / 10 = 1$, and the mass above
+  $t_i$ includes the masses just above $t_i, \dots, t_m$, so $S(t_i) \ge (m - i + 1)/10$ and the failure
+  probability comes arbitrarily close to a value of at least $m!/10^m$.
 
-The best guarantee with $m \le 10$ attempts is therefore exactly $1 - m!/10^m$: $0.98$ for $m = 2$,
-$0.994$ for $m = 3$ with the timeouts $`(10/9,\; 25/9,\; 55/9) \approx (1.11,\; 2.78,\; 6.11)`$, and $0.9976$
-for $m = 4$. One more attempt multiplies the failure probability by $(m + 1)/10$, so it falls until
-$m = 9$, where $9!/10^9 = 10!/10^{10} \approx 3.6 \times 10^{-4}$. With more than 10 attempts the
-adversary treats the 10 largest timeouts in the same way, so no schedule of any length has a guarantee
-above $1 - 9!/10^9 \approx 0.9996$.
+The best guarantee with $m \le 10$ attempts is therefore exactly $1 - m!/10^m$: $0.98$ for $m = 2$, $0.994$ for
+$m = 3$ and $0.9976$ for $m = 4$. For $m = 3$ the gaps are $10/9$, $15/9$ and $30/9$, so the timeouts are
+$`(10/9,\; 25/9,\; 55/9) \approx (1.11,\; 2.78,\; 6.11)`$, and against them the adversary's distribution has
+$S(t_i) = 0.3$, $0.2$ and $0.1$, with the product $0.006$. One more attempt multiplies the failure probability
+by $(m + 1)/10$, so it falls until $m = 9$, where $9!/10^9 = 10!/10^{10} \approx 3.6 \times 10^{-4}$. With more
+than 10 attempts the adversary treats the 10 largest timeouts in the same way, so no schedule of any length has
+a guarantee above $1 - 9!/10^9 \approx 0.9996$.
 
-*Known distribution.* The failure probability $\prod_i S(t_i)$ is then exact, and the *hazard rate*
-$h(t) = f(t)/S(t)$, with $f$ the density of $T$, decides. From $`\ln S(t) = -\int_0^t h(u)\;du`$, a
-decreasing $h$ gives $S(s + t) \ge S(s) S(t)$, so splitting an attempt lowers the failure probability.
-An increasing $h$ reverses the inequality and the single attempt $(10)$ is best, and a constant $h$ is
-the exponential distribution of Part 5.
+*Known distribution.* The failure probability $\prod_i S(t_i)$ is then exact, and the *hazard rate* decides:
+$h(t) = f(t)/S(t)$, with $f$ the density of $T$, is the rate at which an attempt that has run for $t$ minutes
+finishes. From $`\ln S(t) = -\int_0^t h(u)\;du`$, an attempt that has run for $s$ minutes survives $t$ more
+minutes with probability $`S(s + t)/S(s) = \exp\bigl(-\int_s^{s+t} h(u)\;du\bigr)`$, and a fresh one with
+probability $`S(t) = \exp\bigl(-\int_0^t h(u)\;du\bigr)`$.
+
+- A decreasing $h$ makes the first integral the smaller one, so $S(s + t) \ge S(s) S(t)$: splitting an attempt
+  of $s + t$ minutes into two of $s$ and $t$ replaces the factor $S(s + t)$ by the smaller $S(s) S(t)$ and
+  lowers the failure probability.
+- An increasing $h$ reverses the inequality, so merging attempts lowers the failure probability and the single
+  attempt $(10)$ is best.
+- A constant $h$ is the exponential distribution of Part 5, where neither changes anything.
+
+Scaled to mean 1, the Weibull distribution with shape 0.5 has a decreasing $h$, and $(5, 5)$ fails with
+probability 0.0018 against 0.0114 for $(10)$; with shape 2, $h$ increases and $(10)$ fails with probability
+$7.8 \times 10^{-35}$ against $8.8 \times 10^{-18}$ for $(5, 5)$.
 
 ### Follow-ups
 

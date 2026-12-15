@@ -157,8 +157,9 @@ range `[a, b]` is `[a, b + 1)`), and how `top` breaks a tie (here by the smaller
 The times arrive sorted, so the list of stored times stays sorted when each new time goes at its end. The records
 of `[start, end)` are then one slice of the list: it starts at the first time `>= start`, at position
 `bisect_left(times, start)`, and stops before the first time `>= end`, at position `bisect_left(times, end)`. The
-difference of the two positions is the count: two binary searches, $O(\log n)$. Counting needs only the times, so
-the fields are not kept.
+difference of the two positions is the count: two binary searches, $O(\log n)$. For `start > end` that difference
+could be negative, so `count` returns 0 for an empty range before it bisects. Counting needs only the times, so the
+fields are not kept.
 
 ```python
 import bisect
@@ -184,21 +185,28 @@ class LogStore:
 
 ### Part 2
 
-**One sorted list per field value.** Next to the list of all times, keep a list for every pair `(field, value)`
-that has occurred, with the times of the records that have this field and value, each next to its record id (the
-record's position in arrival order). Records arrive in time order, so appending keeps every list sorted, and the
-entries of a list with a time in `[start, end)` are again one slice found by two binary searches. One condition
-costs $O(\log n)$: the answer is the length of the slice of its list.
+**One sorted list per field value.** Next to `_all`, the list of all times, keep a list for every pair
+`(field, value)` that has occurred, `_index[field][value]`, with the times of the records that have this field and
+value. Each time sits next to its record id, the record's position in arrival order, which indexes `_fields`.
+Records arrive in time order, so appending keeps every list sorted, and the entries of a list with a time in
+`[start, end)` are again one slice, which `_span` finds by two binary searches. One condition costs $O(\log n)$:
+the answer is the length of the slice of its list, and 0 at once if the pair has never occurred.
 
 **Several conditions.** A matching record lies in the slice of every condition, so take the shortest slice and
 check the other conditions on each of its records: $O(c \log n)$ for the `c` slices, plus $O(c)$ per record of the
 shortest one.
 
-**Top values.** There are two ways to count the values of `field` in a range. The slice of the list of
-`(field, v)` gives the count of each value `v`: $O(d \log n)$. Or walk the `r` records of the range and count their
-values: $O(r)$. Both give the same counts, so take the cheaper one; the cost stays within $O(d \log n)$, and a
-narrow range is cheap even for a field with many values. `heapq.nsmallest` with the key `(-count, value)` then picks
-the `k` pairs in the required order.
+**Top values.** There are two ways to count the values of `field` in a range:
+
+- the slice of each list `(field, v)` gives the count of `v`, $O(\log n)$ per value and $O(d \log n)$ in all; a
+  value whose slice is empty is left out, or it would come out with a count of 0;
+- or walk the `r` records of the range and count their values, $O(r)$.
+
+Both give the same counts, so take the cheaper one. The slice of `_all` gives `r`, and `top` walks the records when
+`r` is at most `d` times the bit length of `n` (about $d \log n$), and bisects otherwise. Either way the cost stays
+within $O(d \log n)$, and a narrow range is cheap even for a field with many values. In the example,
+`top("svc", 3, 12, 21)` has `r = 4` records against `d = 2` values and `n = 6`, whose bit length is 3, so it walks
+the records. `heapq.nsmallest` with the key `(-count, value)` then picks the `k` pairs in the required order.
 
 ```python
 import bisect

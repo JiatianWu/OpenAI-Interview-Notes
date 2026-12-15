@@ -210,22 +210,37 @@ not).
 
 ### Part 1
 
-上述起点后移规则，本质上就是经典的贪心区间调度问题：有 `limit` 台相同的机器，每次把新作业分配给最早空闲的那台（区间划分 / 固定房间数的“会议室”问题）。
+**思路**：照字面执行规则，需要逐个键统计覆盖数，而键的绝对值可达 $10^9$。但这条规则正是固定房间数的区间划分问题的经典贪心：把每个分片交给 `limit` 台机器中最早空闲的那台；用最小堆（min-heap）保存各台机器的空闲键，不用看任何一个具体的键就能找到这台机器。
 
-用最小堆（min-heap）维护各台机器下一次变空闲的键（初始时所有机器都空闲）：
+**机器**：设想有 `limit` 台相同的机器。每个已保留分片在其中一台上运行，同一台机器上的分片互不重叠，所以每台机器对一个键至多覆盖一次。一台机器的*空闲键*（free key）是它最后一个分片终点的下一个键，从这个键起机器空闲；没用过的机器处处空闲。
 
-- 处理分片 $s$ 时，取出空闲键最小的机器，记其空闲键为 $t$。
-- 若 $t \le s.start$，$`s`$ 保留原始起点；否则起点后移为 $t$（即 $\max(s.start, t)$）。
-- 若该新起点大于 $s.end$，则将这台机器原样放回堆中并丢弃 $s$；否则保留 $s$，并将该机器的空闲键更新为 $s.end + 1$。
+**放置分片**：循环按 `(start, end, id)` 顺序处理分片，对每个分片 `sh`：
 
-**为何 $\max(s.start, t)$ 恰好是规则要求的最小键？** 每台机器在区间 $[s.start, \text{该机器空闲键} - 1]$ 的每个键上都处于忙碌状态——它最近分配到的区间要么保留了原始起点（因分片按起点升序处理，故不大于 $s.start$），要么紧接在这台机器上一区间结束之后（归纳同样成立）。因此 $[s.start, t - 1]$ 中的每个键都被全部 `limit` 台机器覆盖；而在 $\max(s.start, t)$ 处被选中的机器空闲。当该键超过 $s.end$ 时即丢弃 $s$，恰好对应步骤 3。
+1. 选最早空闲的机器。使用中的机器不足 `limit` 台时，选一台没用过的，它在 `sh.start` 就已空闲，所以 `earliest_free = sh.start`；否则从堆 `free_keys` 中弹出最小的空闲键作为 `earliest_free`。
+2. 分片从 `new_start = max(sh.start, earliest_free)` 开始：机器在 `sh.start` 已空闲就保留原始起点，否则从机器变空闲的键开始。
+3. 若 `new_start > sh.end`，丢弃该分片，并把 `earliest_free` 放回堆中，因为这台机器没有被使用。否则保留分片，生成新的 `Shard(sh.id, new_start, sh.end)`，不修改输入，并把这台机器新的空闲键 `sh.end + 1` 放入堆中。
 
-**为何只需后移一次、覆盖数绝不会超过 `limit`？**
+题目的例子，`limit = 2`：
 
-- 每台机器只有在上一个区间完全结束后才会接收新分片，因此单台机器的区间两两不相交；一共 `limit` 台机器，任意键的覆盖数都不可能超过 `limit`。
-- 无需在 $[\text{新起点}, s.end]$ 内部继续排查覆盖数是否会再次升回 `limit`：被选中的机器在全部 `limit` 台机器中空闲键*最小*，它一旦空闲便会在之后所有键上持续贡献 $0$；其余 `limit - 1` 台机器每台至多贡献 $1$，因此在新起点及之后的任意键上，加入 $s$ 后的覆盖数至多为 `limit`。
+```text
+分片                earliest_free  new_start  结果                      之后的 free_keys
+north   [5, 40]     5（未用过）    5          保留为 [5, 40]            [41]
+south   [5, 42]     5（未用过）    5          保留为 [5, 42]            [41, 43]
+east    [5, 44]     41             41         保留为 [41, 44]           [43, 45]
+west    [5, 120]    43             43         保留为 [43, 120]          [45, 121]
+inland  [6, 42]     45             45 > 42    丢弃，45 放回堆中         [45, 121]
+coast   [130, 150]  45             130        保留为 [130, 150]         [121, 151]
+```
 
-**为何起点后移不会制造新空洞？** 后移跳过的每个键、以及被丢弃分片的每个键，在已保留分片中都已拥有 `limit` $\ge 1$ 的覆盖数，而已保留分片之后不会再缩短。因此步骤 5 的空洞就是输入原本存在的空洞，每个空洞只需延长单个分片即可将覆盖数从 $0$ 提升到 $1$。
+**为什么 `new_start` 正是规则要求的起点**：考虑正在放置的分片 `sh` 和一台使用中的机器。这台机器上的每个分片，要么保留了原始起点，要么被后移到机器的空闲键，也就是紧接在这台机器上一个分片之后开始。从机器的最后一个分片往回找，直到最近一个保留了原始起点的分片，这些分片连续覆盖一段键，一直到空闲键减一；这段键的起点是一个原始起点，由于分片按起点顺序处理，它不大于 `sh.start`。所以这台机器覆盖从 `sh.start` 到空闲键减一的每一个键，此后不再覆盖任何键。于是在任意键 `k >= sh.start` 上，已保留分片的覆盖数等于空闲键大于 `k` 的机器数；它小于 `limit`，当且仅当有机器没用过或在 `k` 处已空闲。第一个这样的键就是 `max(sh.start, earliest_free)`。这个键超过 `sh.end` 时，`sh` 的每个键的覆盖数都已经是 `limit`，规则丢弃它。
+
+**为什么覆盖数不会超过 `limit`**：分片只会在机器的空闲键或之后加入这台机器，所以同一台机器上的分片互不重叠；一共 `limit` 台机器，任何键的覆盖数都不会超过 `limit`。因此后移一次就够了：加入 `sh` 不会让 `[new_start, sh.end]` 中任何键的覆盖数超过 `limit`，规则无须在这段区间内继续查找。
+
+**为什么后移不会制造空洞**：后移跳过的每个键，以及被丢弃分片的每个键，在已保留分片中的覆盖数都已经是 `limit` $\ge 1$，而已保留分片之后不会再缩短。因此步骤 5 的空洞恰好就是输入中原本存在的空洞，每个空洞只需延长一个分片，就能把覆盖数从 $0$ 提升到 $1$。
+
+**补洞**：把已保留分片按步骤 4 区间的 `(start, end, id)` 排序，从左到右扫描，同时维护 `frontier`（目前覆盖到的最大键）和 `frontier_owner`（覆盖到 `frontier` 的那个已保留分片）。满足 `sh.start > frontier + 1` 的分片前面留下空洞 `[frontier + 1, sh.start - 1]`，而 `frontier_owner` 恰好终止于空洞前一个键，于是把它延长到 `sh.start - 1`。判断 `sh.end > frontier` 用的是严格大于，所以多个分片终止于同一个键时，最先扫到的那个仍是所有者：起点最小者，起点相同再取 `id` 最小者，与步骤 5 的要求一致。例子中，coast 从 130 开始时，`frontier` 是 west 覆盖到的 120，于是 west 被延长，补上空洞 `[121, 129]`。
+
+**扫描的两端**：扫描可以从 `kept[0].start` 开始，因为第一个被处理的分片不会被后移（那时还没有机器在使用），所以 `kept[0].start` 就是最小的原始起点，它之前没有空洞。最后一个已保留分片之后也无须处理，因为最大的原始终点和输入分片的每个键一样，始终被覆盖。
 
 ```python
 import heapq
@@ -284,54 +299,97 @@ def rebalance(limit: int, shards: list[Shard]) -> list[Shard]:
     return kept
 ```
 
-复杂度分析：初始排序耗时 $O(n \log n)$；最小堆中至多同时保存 `limit` 个空闲键，因此 $n$ 个分片各自执行一次出堆与入堆，单次代价为 $O(\log(\min(n, limit)))$；补洞阶段的两次排序同样耗时 $O(n \log n)$。总体时间复杂度为 $O(n \log n)$，全程无需逐个遍历键。
+**代价**：排序耗时 $O(n \log n)$；堆中至多同时保存 `limit` 个空闲键，所以 $n$ 个分片各自做一次出堆与入堆，每次 $O(\log(\min(n, limit)))$；补洞阶段的两次排序同样是 $O(n \log n)$。总计 $O(n \log n)$，全程不需要逐个查看键。
 
 <details>
 <summary>English Original</summary>
 
-The shift rule is exactly the classic greedy for assigning jobs to the earliest-available one of
-`limit` identical machines (interval partitioning / "meeting rooms" with a fixed room count).
-Track, for each machine, the next key at which it is free (every machine starts free). Give shard
-$s$ to the machine with the smallest free key $t$: if $t \le s.start$, $s$ keeps its own start,
-otherwise its start becomes $t$; if that start is past $s.end$, hand the machine back unused and
-drop $s$, otherwise the machine's free key becomes $s.end + 1$.
+**The idea.** Applied literally, the rule counts coverage key by key, and keys go up to $10^9$ in magnitude. But
+the rule is the classic greedy of interval partitioning with a fixed number of rooms: it gives each shard to
+whichever of `limit` machines frees up first, and a min-heap of the machines' free keys finds that machine without
+looking at a single key.
 
-This start, $\max(s.start, t)$, is exactly the key the rule looks for. Every machine is busy on
-every key from $s.start$ up to its free key minus one: its latest range either kept its own start,
-which is at most $s.start$ because shards arrive in start order, or was shifted to begin right
-where the machine's previous range ended, and the same argument applies to that range. So every
-key in $[s.start, t - 1]$ is covered by all `limit` machines, while at $\max(s.start, t)$ the
-chosen machine is free; when that key is past $s.end$, the rule drops $s$, as step 3 requires.
+**Machines.** Picture `limit` identical machines. Every kept shard runs on one of them, and the shards on one
+machine never overlap, so each machine covers a key at most once. A machine's *free key* is the key right after the
+end of its last shard, from which on it is free; an unused machine is free everywhere.
 
-Because a shard only ever joins a machine once that machine's previous range has fully ended,
-every machine's own assigned ranges are pairwise disjoint, so at most one of them can cover any
-given key -- with `limit` machines, coverage can never exceed `limit`. A single shift is enough,
-with no need to check further inside $[\text{new start}, s.end]$ for a later key where coverage
-climbs back to `limit`: the chosen machine has the *smallest* free key among all `limit` machines,
-so once it is free it stays free at every later key too, contributing $0$ there for good; the
-other `limit - 1` machines contribute at most $1$ each, so together they cover any key at or past
-$\text{new start}$ at most `limit - 1` times, and adding $s$ brings that to at most `limit`.
+**Placing a shard.** The loop takes the shards in `(start, end, id)` order and, for each shard `sh`:
 
-Shifts never open a hole: every key a shift skips, and every key of a dropped shard, already has
-coverage `limit` $\ge 1$ among the kept shards, and kept shards are never shortened afterwards. So
-the holes of step 5 are exactly the holes already present in the input, and filling each with a
-single shard raises its coverage from $0$ to $1$.
+1. Picks the machine that frees up first. While fewer than `limit` machines are in use, that is an unused one,
+   free already at `sh.start`, so `earliest_free = sh.start`; otherwise `earliest_free` is the smallest free key,
+   popped from the heap `free_keys`.
+2. Starts the shard at `new_start = max(sh.start, earliest_free)`: its own start if the machine is free there,
+   otherwise the key where the machine frees up.
+3. If `new_start > sh.end`, drops the shard and pushes `earliest_free` back, since the machine was not used.
+   Otherwise keeps the shard as a new `Shard(sh.id, new_start, sh.end)`, leaving the input untouched, and pushes
+   the machine's new free key `sh.end + 1`.
 
-Sorting is $O(n \log n)$; the heap never holds more than `limit` free times, so each of the $n$
-shards costs $O(\log(\min(n, limit)))$ for one pop and one push, and the two sorts in the gap-fill
-pass are $O(n \log n)$ again -- $O(n \log n)$ total, and no step ever inspects an individual key.
+The example, with `limit = 2`:
+
+```text
+shard               earliest_free  new_start  result                    free_keys after
+north   [5, 40]     5 (unused)     5          kept as [5, 40]           [41]
+south   [5, 42]     5 (unused)     5          kept as [5, 42]           [41, 43]
+east    [5, 44]     41             41         kept as [41, 44]          [43, 45]
+west    [5, 120]    43             43         kept as [43, 120]         [45, 121]
+inland  [6, 42]     45             45 > 42    dropped, 45 pushed back   [45, 121]
+coast   [130, 150]  45             130        kept as [130, 150]        [121, 151]
+```
+
+**Why `new_start` is the start the rule asks for.** Take the shard `sh` being placed, and one machine in use. Each
+shard of that machine either kept its own start or was shifted to start at the machine's free key, right after the
+machine's previous shard. Going back from the machine's last shard to the last one that kept its own start, the
+shards cover an unbroken run of keys up to the free key minus one, and the run begins at an original start, which
+is at most `sh.start` because shards are processed in start order. So the machine covers every key from `sh.start`
+up to its free key minus one, and nothing after. At a key `k >= sh.start`, the coverage over *kept* is therefore
+the number of machines whose free key is greater than `k`; it is below `limit` exactly when some machine is unused
+or free at `k`. The first such key is `max(sh.start, earliest_free)`. When that key is past `sh.end`, every key of
+`sh` already has coverage `limit`, and the rule drops it.
+
+**Why coverage never exceeds `limit`.** A shard joins a machine only at or after its free key, so the shards of a
+machine never overlap, and with `limit` machines no key is covered more than `limit` times. One shift is therefore
+enough: adding `sh` cannot push any key of `[new_start, sh.end]` above `limit`, so the rule never has to look
+further inside the range.
+
+**Why shifts open no hole.** Every key a shift skips, and every key of a dropped shard, already has coverage
+`limit` $\ge 1$ among the kept shards, and kept shards are never shortened afterwards. So the holes of step 5 are
+exactly the holes already present in the input, and filling each with a single shard raises its coverage from $0$
+to $1$.
+
+**Filling the holes.** The kept shards are sorted by the `(start, end, id)` of their step-4 ranges and swept from
+left to right, with `frontier`, the largest key covered so far, and `frontier_owner`, the kept shard that reaches
+it. A shard with `sh.start > frontier + 1` leaves the hole `[frontier + 1, sh.start - 1]`, and `frontier_owner`,
+which ends at the key just before the hole, is extended to `sh.start - 1`. The test `sh.end > frontier` is strict,
+so among shards that end at the same key the first one swept stays the owner: the smallest start, then the smallest
+id, as step 5 asks. In the example, `frontier` is 120, reached by west, when coast starts at 130, so west is
+extended over the hole `[121, 129]`.
+
+**The two ends of the sweep.** It can start at `kept[0].start`: the first shard processed is never shifted, since
+no machine is in use yet, so `kept[0].start` is the smallest input start and no hole lies before it. Nothing is
+needed after the last kept shard either, since the largest input end, like every key of an input shard, stays
+covered.
+
+**Cost.** Sorting is $O(n \log n)$; the heap never holds more than `limit` free keys, so each of the $n$ shards
+costs $O(\log(\min(n, limit)))$ for one pop and one push, and the two sorts in the gap-fill pass are $O(n \log n)$
+again: $O(n \log n)$ in total, and no step ever inspects an individual key.
 
 </details>
 
 ### Part 2
 
-采用*一致性哈希*（consistent hashing）配合*虚拟节点*（virtual node，简称 vnode）。将哈希值空间视为一个首尾相接的环：把每个分片映射到环上的 `num_vnodes` 个虚拟节点，同时将每个键哈希到同一个环上，并把键分配给沿顺时针方向离它最近的虚拟节点（越过最大哈希值则绕回最小节点）。
+**思路**：用哈希给每个分片和每个键一个固定的位置，键归它之后最近的那个分片位置。这样增删一个分片时，只有紧挨着这个分片自身位置的键会移动，键的归属也与以往变动的先后顺序无关。
 
-实现细节：使用确定性的 `hashlib.md5` 而非 Python 内置的 `hash()`（后者受 `PYTHONHASHSEED` 影响，跨进程会随机变化），从而保证虚拟节点位置仅取决于分片 id，满足第一条要求。哈希环用两个按哈希值升序排列的平行列表保存，`locate` 通过二分查找（`bisect`）找到首个哈希值不小于键哈希的虚拟节点，越界时绕回下标 0。
+**哈希环**：把哈希值首尾相接想成一个圆，即*哈希环*（ring）。每个分片在环上占 `num_vnodes` 个点，即它的*虚拟节点*（virtual node，简称 vnode），位置是字符串 `"{shard_id}#0"`、`"{shard_id}#1"` 等的哈希值；每个键的位置是 `str(key)` 的哈希值。键归顺时针方向离它最近的虚拟节点，越过最大哈希值后绕回最小的。这就是带虚拟节点的*一致性哈希*（consistent hashing）。
 
-**为何满足最小迁移？** 插入新的虚拟节点 $v$ 时，归属发生变化的恰好是 $v$ 与其逆时针前驱节点之间那段弧上的键——它们从该弧原先的归属分片迁移到 $v$ 所属分片，其余所有弧不受任何影响。删除虚拟节点则是逆过程：该弧上的键全部移交给顺时针后继虚拟节点。`add_shard` 和 `remove_shard` 各自仅影响 `num_vnodes` 段弧，因此只有必须迁移的键才会移动。
+**`locate`**：哈希环存成两个按哈希值升序排列的平行列表：`ring_hashes`，以及 `ring_owners`，其中 `ring_owners[i]` 是位于 `ring_hashes[i]` 的虚拟节点所属的分片。`bisect_left` 找到第一个哈希值不小于键哈希的虚拟节点；下标等于列表长度时绕回 0。
 
-**为何需要虚拟节点？** 若每个分片在环上只有 1 个点，弧长方差极大：在 20 个分片的实测中，最大分片占比达到公平份额 $1/N$ 的 3.5 倍。引入虚拟节点后，每个分片的份额是 `num_vnodes` 段独立弧长之和，相对标准差收敛到约 $`1/\sqrt{\text{num\_vnodes}}`$——取 `num_vnodes = 150` 时理论约 8%，在同样 20 个分片上的实测值为 11%。
+**为什么用 `hashlib.md5`**：Python 内置的 `hash()` 对字符串的结果每个进程都不同，因为 `PYTHONHASHSEED` 会把它随机化；而 `ring_hash` 在任何进程里结果都一样。所以虚拟节点的位置只取决于分片 id；两个列表又始终按哈希值排序，所以无论分片按什么顺序加入，哈希环都完全相同，这正是第一条要求。
+
+**只迁移必须迁移的键**：插入一个新虚拟节点 $v$，归属改变的恰好是 $v$ 与它前一个虚拟节点之间那段弧上的键：它们从原先拥有整段弧的分片转到 $v$ 所属的分片，其他弧以及其他键都不受影响。删除虚拟节点正好相反：这段弧上的键转给它后面的下一个虚拟节点，其他都不变。`add_shard(x)` 只插入 `x` 的虚拟节点，所以移动的键现在都归 `x`；`remove_shard(x)` 只删除 `x` 的虚拟节点，所以移动的键原来都归 `x`。
+
+**为什么需要虚拟节点**：虚拟节点是为第三条要求服务的。若每个分片在环上只有一个点，弧长差异极大：在 20 个分片的实测中，最大份额达到公平份额 $1/N$ 的 3.5 倍。每个分片的份额是 `num_vnodes` 段独立弧长之和，所以相对标准差缩小到约 $`1/\sqrt{\text{num\_vnodes}}`$：取 150 时约 8%，在同样 20 个分片上实测为 11%。
+
+在题目的例子里，键 `0..29_999` 中，三个分片分别拥有 10,049 个（amber）、10,192 个（cobalt）和 9,759 个（jade）。加入 slate 后有 7,333 个键移动，约占四分之一，全部转到 slate，且来自全部三个分片；再删除 cobalt，移动的恰好是 cobalt 的 7,548 个键，分别转到 amber、jade 和 slate，其他键都不动。
 
 ```python
 import bisect
@@ -378,34 +436,48 @@ class ShardRouter:
         return self.ring_owners[i]
 ```
 
-复杂度分析：设环上共有 $T$ 个虚拟节点，则 `locate` 为 $O(\log T)$；`add_shard` 会执行 `num_vnodes` 次 `list.insert`，每次移动尾部元素的代价为 $O(T)$，合计 $`O(\text{num\_vnodes} \cdot T)`$；`remove_shard` 通过单次线性扫描重建两个列表，复杂度为 $O(T)$（与 `num_vnodes` 无关）。若将普通列表替换为平衡树或跳表（skip list），`add_shard` 也可降至 $`O(\text{num\_vnodes} \log T)`$。
+**代价**：设环上共有 $T$ 个虚拟节点，则 `locate` 为 $O(\log T)$；`add_shard` 会执行 `num_vnodes` 次 `list.insert`，每次移动尾部元素的代价为 $O(T)$，合计 $`O(\text{num\_vnodes} \cdot T)`$；`remove_shard` 通过单次线性扫描重建两个列表，复杂度为 $O(T)$（与 `num_vnodes` 无关）。若将普通列表替换为平衡树或跳表（skip list），`add_shard` 也可降至 $`O(\text{num\_vnodes} \log T)`$。
 
-实测与替代方案：在 12 个分片、每分片 150 个虚拟节点的环上，加入第 13 个分片导致键 `0..19_999` 中 8.1% 发生迁移，接近理想值 $`1/13 \approx 7.7\%`$；删除 13 个分片中的 1 个则迁移了 8.4%。另一种替代方案是*最高随机权重哈希*（rendezvous hashing）：将每个键直接路由给 `(key, shard_id)` 哈希值最大的分片，无需维护哈希环即可满足全部三条要求，代价是单次 `locate` 为 $O(N)$。
+**实测与替代方案**：在 12 个分片、每分片 150 个虚拟节点的环上，加入第 13 个分片导致键 `0..19_999` 中 8.1% 发生迁移，接近理想值 $`1/13 \approx 7.7\%`$；删除 13 个分片中的 1 个则迁移了 8.4%。另一种替代方案是*最高随机权重哈希*（rendezvous hashing）：将每个键直接路由给 `(key, shard_id)` 哈希值最大的分片，无需维护哈希环即可满足全部三条要求，代价是单次 `locate` 为 $O(N)$。
 
 <details>
 <summary>English Original</summary>
 
-Use *consistent hashing* with *virtual nodes*: hash each shard to `num_vnodes` points (vnodes) on a
-ring of hash values, hash each key onto the same ring, and give the key to the nearest vnode
-clockwise from it, wrapping past the largest back to the smallest. Hash with `hashlib.md5` -- not
-the built-in `hash()`, which `PYTHONHASHSEED` randomizes across processes -- so the vnode positions
-depend only on the shard ids, as the first requirement asks. Keep the ring as two parallel lists
-sorted by hash; `locate` is a `bisect` lookup for the first vnode at or after the key's own hash,
-wrapping to index 0 past the end.
+**The idea.** Give every shard and every key a fixed position, chosen by a hash, and let a key belong to the next
+shard position after its own. Adding or removing a shard then moves only the keys next to that shard's own
+positions, and no key's owner depends on the order of past changes.
 
-A key's owner is the nearest vnode clockwise from it. Inserting one new vnode $v$ changes
-the owner of exactly the keys in the arc between $v$ and the vnode immediately before it -- they
-move from whatever shard owned that whole arc before to $v$'s shard; every other arc, and hence
-every other key, is untouched. Removing a vnode is the same statement backwards: its arc's keys
-move to the vnode now immediately after it, and nothing else changes. Since `add_shard` and
-`remove_shard` each touch exactly `num_vnodes` such arcs, only keys in those arcs ever move.
+**The ring.** Picture the hash values bent into a circle, the *ring*. Each shard is placed at `num_vnodes` points
+of it, its *virtual nodes* (vnodes), at the hashes of the strings `"{shard_id}#0"`, `"{shard_id}#1"`, and so on;
+each key is placed at the hash of `str(key)`. A key belongs to the first vnode clockwise from it, wrapping past the
+largest hash back to the smallest. This is *consistent hashing* with virtual nodes.
 
-The vnodes are there for the third requirement. With one point per shard, arc lengths vary widely:
-among 20 shards, the largest share measured was 3.5 times the fair $1/N$. A shard's share is the
-sum of `num_vnodes` independent arcs, so its relative spread shrinks to about
-$`1/\sqrt{\text{num\_vnodes}}`$: 8% at 150, and 11% measured over the same 20 shards.
+**`locate`.** The ring is stored as two parallel lists sorted by hash: `ring_hashes`, and `ring_owners`, where
+`ring_owners[i]` is the shard of the vnode at `ring_hashes[i]`. `bisect_left` finds the first vnode at or after the
+key's hash, and an index equal to the length of the list wraps to 0.
 
-`locate` is $O(\log T)$ for a ring of $T$ vnodes total. `add_shard` does `num_vnodes` separate
+**Why `hashlib.md5`.** The built-in `hash()` of a string changes from one process to the next, since
+`PYTHONHASHSEED` randomizes it, while `ring_hash` gives the same value in every process. So the vnode positions
+depend only on the shard ids, and since both lists are kept sorted by hash, the ring is the same whatever order the
+shards were added in, which is the first requirement.
+
+**Only the keys that must move.** Inserting one new vnode $v$ changes the owner of exactly the keys in the arc
+between $v$ and the vnode immediately before it: they move from whatever shard owned that whole arc before to $v$'s
+shard, and every other arc, hence every other key, is untouched. Removing a vnode is the same statement backwards:
+its arc's keys move to the vnode now immediately after it, and nothing else changes. `add_shard(x)` inserts only
+vnodes of `x`, so every key that moves now belongs to `x`; `remove_shard(x)` removes only vnodes of `x`, so every
+key that moves belonged to `x`.
+
+**Why virtual nodes.** They are there for the third requirement. With one point per shard, arc lengths vary
+widely: among 20 shards, the largest share measured was 3.5 times the fair $1/N$. A shard's share is the sum of
+`num_vnodes` independent arcs, so its relative spread shrinks to about $`1/\sqrt{\text{num\_vnodes}}`$: 8% at 150,
+and 11% measured over the same 20 shards.
+
+On the example of the statement, over the keys `0..29_999`, the three shards own 10,049 (amber), 10,192 (cobalt)
+and 9,759 (jade) keys. Adding slate moves 7,333 keys, about a quarter, every one of them to slate and from all
+three shards; removing cobalt then moves exactly cobalt's 7,548 keys, to amber, jade and slate, and no other key.
+
+**Cost.** `locate` is $O(\log T)$ for a ring of $T$ vnodes total. `add_shard` does `num_vnodes` separate
 `list.insert` calls, each $O(T)$ to shift the tail of the list, so $`O(\text{num\_vnodes} \cdot T)`$
 per call; `remove_shard` rebuilds both lists in one linear pass instead, so it costs $O(T)$
 regardless of `num_vnodes`. A balanced tree or skip list in place of the plain list would bring

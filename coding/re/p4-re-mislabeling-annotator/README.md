@@ -142,22 +142,42 @@ the raw mismatch rate, which puts anyone with one wrong label out of one at the 
 
 ### Part 1
 
-**Cleaning.** The order of the steps matters. A stable sort by `submitted_at` keeps rows with equal times
-in table order, so `drop_duplicates(keep="last")` keeps the latest submission of every pair and, on a
-tie, the row further down. Only then are missing and blank labels dropped; dropping them first would let an
-earlier answer survive a later blank one. `fillna("")` turns a missing label into an empty string, so one
-test removes both, and it leaves the string methods a column of strings even when every label is missing.
+**Cleaning**, in this order:
 
-**Score.** Take a uniform prior on the probability $p$ that an answer of the annotator is a mismatch,
-and treat its $n$ compared answers as independent. After $k$ mismatches, the posterior density is
-proportional to $p^k (1 - p)^{n - k}$, the Beta distribution with parameters $a = k + 1$ and
-$b = n - k + 1$. Its mean is $B(a + 1, b) / B(a, b) = a / (a + b)$, from
-$B(a, b) = \Gamma(a) \Gamma(b) / \Gamma(a + b)$ and $\Gamma(a + 1) = a \Gamma(a)$, so the score is
-$(k + 1) / (n + 2)$. One wrong answer out of one scores 2/3 rather than 1, while 30 out of 40 scores
-31/42 ≈ 0.738, close to the raw 0.75: the score approaches the raw rate as the evidence grows. Sorting
-by `score`, then `n_compared`, then `annotator_id` settles every tie, since the score and `n_compared`
-together fix `n_mismatch`. The cleaning sorts the submissions once, $O(m \log m)$ for $m$ submissions,
-and the ranking is one `groupby`.
+1. Sort by `submitted_at` with a stable sort, which keeps rows with equal times in table order. Then
+   `drop_duplicates(keep="last")` keeps, for every pair, the latest submission and, on a tie, the row further down.
+2. Normalise the label of that submission: `fillna("")` turns a missing label into an empty string, then `strip`,
+   `lower` and `replace(r"\s+", " ")` remove the whitespace at both ends, lowercase the letters and collapse every
+   inner run of whitespace.
+3. Drop the answers whose label is now `""`, so that a missing label and a blank one fail the same test, and sort
+   by `item_id`, then `annotator_id`.
+
+The order matters: dropping blank labels before step 1 would let an earlier answer survive a later blank one, as
+`a4`'s cat would on item 1. `fillna("")` also leaves the string methods a column of strings when every label is
+missing. With no rows, `fillna` has nothing to turn into a string and the string methods could fail on the column,
+so an empty table returns early.
+
+**Score.** Take a uniform prior on the probability $p$ that an answer of the annotator is a mismatch, and treat its
+$n$ compared answers as independent. After $k$ mismatches, the posterior density is the likelihood
+$p^k (1 - p)^{n - k}$ times the constant prior, normalised: the Beta distribution with parameters $a = k + 1$ and
+$b = n - k + 1$, whose density is $p^{a - 1} (1 - p)^{b - 1} / B(a, b)$. Multiplying the density by $p$ raises $a$
+by one, so the mean is $B(a + 1, b) / B(a, b)$; with $B(a, b) = \Gamma(a) \Gamma(b) / \Gamma(a + b)$ and
+$\Gamma(x + 1) = x \Gamma(x)$ this is
+
+$$\frac{\Gamma(a + 1)\\, \Gamma(a + b)}{\Gamma(a)\\, \Gamma(a + b + 1)} = \frac{a}{a + b} = \frac{k + 1}{n + 2}.$$
+
+One wrong answer out of one scores 2/3 rather than 1, while 30 out of 40 scores 31/42 ≈ 0.738, close to the raw
+0.75: the score approaches the raw rate as the evidence grows.
+
+**Counting and ties.** `rank_against_gold` keeps the answers on gold items (`isin(gold.index)`) and flags those
+whose label differs from `item_id.map(gold)`. `rank_mismatches`, shared with Part 2, takes the annotator and the
+flag of every compared answer, and one `groupby` gives `n_compared` (`size`) and `n_mismatch` (`sum` of the flags).
+Sorting by `score`, then `n_compared`, then `annotator_id` settles every tie: since
+`n_mismatch = score * (n_compared + 2) - 1`, two rows equal on the first two keys are equal in every number, and
+`annotator_id` tells them apart.
+
+**Cost.** The cleaning sorts the submissions once, $O(m \log m)$ for $m$ submissions, and the ranking is one
+`groupby`.
 
 ```python
 import pandas as pd
@@ -211,14 +231,30 @@ def rank_against_gold(clean: pd.DataFrame, gold: pd.Series) -> pd.DataFrame:
 
 ### Part 2
 
-Counting is easier per item than per answer. `pd.crosstab` gives the number of answers with each label
-on each item; the peers of an answer are the other answers on its item, so their counts are the item's
-row minus one at the answer's own label. The answer has a peer label when the largest of these counts
-is reached by exactly one label and they add up to at least 2. Counting the answer's own vote would make
-it agree with every plurality it helps to form: on an item with the answers dog, dog and cat, each dog
-would score a match, while its peers, one dog and one cat, are tied. The table has one column per class,
-so this takes $O(N \cdot C)$ time and memory for $N$ answers and $C$ classes; with free-text labels, a
-merge of the per-item label counts avoids the dense table.
+**Count per item, not per answer.** `pd.crosstab` gives `counts`, the number of answers with each label on each
+item. The peers of an answer are the other answers on its item, so their counts are the item's row minus one at the
+answer's own label: `own` marks that label with a single True per row, and `peer_counts` is the item's row, looked
+up with `counts.loc`, minus `own`. An empty `clean` returns before this, since `peer_counts.max` fails on an empty
+table; `rank_mismatches` still gives the five columns.
+
+**The peer label.** `top` is the largest peer count. The answer is compared when `top` is reached by exactly one
+label (`unique_top`) and it has at least 2 peers, the sum of its peer counts; its peer label is then the label at
+the `argmax`. On item 3 of the example, whose answers count cat 1, dog 1 and sea lion 2:
+
+```text
+answer       peer_counts (cat, dog, sea lion)  top  peer label             mismatch
+a1 sea lion  1, 1, 1                           1    none, a three-way tie  not compared
+a2 dog       1, 0, 2                           2    sea lion               yes
+a3 sea lion  1, 1, 1                           1    none, a three-way tie  not compared
+a4 cat       0, 1, 2                           2    sea lion               yes
+```
+
+**Why drop the answer's own vote.** Counting it would make the answer agree with every plurality it helps to form:
+on an item with the answers dog, dog and cat, each dog would score a match, while its peers, one dog and one cat,
+are tied.
+
+**Cost.** The table has one column per class, so this takes $O(N \cdot C)$ time and memory for $N$ answers and $C$
+classes; with free-text labels, a merge of the per-item label counts avoids the dense table.
 
 ```python
 def rank_against_peers(clean: pd.DataFrame) -> pd.DataFrame:

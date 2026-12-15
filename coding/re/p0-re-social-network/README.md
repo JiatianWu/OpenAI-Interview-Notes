@@ -184,13 +184,49 @@ Queries are then O(1), but every snapshot costs O(n + m) time and memory for n u
 snapshots of a graph that hardly changes hold O(s (n + m)) memory: this is the copy the statement rules
 out. (Copying only the outer dict is not even correct: its sets would still be the live ones.)
 
-Most of that copy repeats the previous one, because between two snapshots only a few edges change. So we
-store the changes instead of the states. The *version* of a change is the number of snapshots taken before
-it; snapshot `s` then contains exactly the changes with version at most `s`, and the state of an edge at
-snapshot `s` is the state set by its last change with version at most `s` (no such change: no edge). For every pair that has ever been an edge we keep a single history list of `(version, state)` entries in `_history`.
-Versions are only ever appended in non-decreasing order, so each list is sorted by version and `bisect_right`
-(with `key=lambda e: e[0]`) finds that last change in O(log h). `snapshot()` only increments the version counter. A user needs one number,
-the version at which it was registered: it belongs to snapshot `s` if that number is at most `s`.
+**The idea.** Most of that copy repeats the previous one, because between two snapshots only a few edges change.
+So we store the changes instead of the states, and a snapshot only marks where it falls among them.
+
+**Versions.** The *version* of a change is the number of snapshots taken before it: the counter `_n_snapshots` at
+the time of the call. A change made before snapshot `s` comes after at most the `s` snapshots `0` to `s - 1`, and a
+change made after it comes after at least `s + 1` snapshots, so snapshot `s` contains exactly the changes with
+version at most `s`. `snapshot()` only increments `_n_snapshots`, which closes the current version; nothing is
+copied.
+
+**Histories.** For every pair that has ever been an edge, `_history` keeps one list of `(version, state)` entries,
+one per change, in call order. Since `_n_snapshots` never decreases, each list is sorted by version. The state of a
+pair at snapshot `s` is the state set by its last change with version at most `s` (no such change: no edge).
+
+**`follow` and `unfollow`** both call `_update`, which appends `(_n_snapshots, state)` to the pair's history. The
+newest entry is the live state, so no search is needed to spot a no-op: a self-follow, a follow of a pair that
+already follows and an unfollow of a pair that does not append nothing. Each call adds at most one entry.
+
+**`is_following`** reads the last change with version at most `s` in `_state`: `bisect_right` on the versions
+(`key=lambda e: e[0]`) returns, in O(log h), the position just after the entries with version at most `s`, and the
+entry before that position is the change. Two details matter. A change with version exactly `s` was made before
+snapshot `s` with no snapshot in between, so it counts, which is why it is `bisect_right` and not `bisect_left`.
+And of several changes with the same version, the one read is the last, the state at the moment the snapshot was
+taken.
+
+**Users and snapshot ids.** A user needs one number, `_joined[user]`, the version at which it was registered; by
+the same argument as for changes, it belongs to snapshot `s` if that number is at most `s`. `_check` raises for a
+user not registered at `s`, and for a snapshot id outside `0` to `_n_snapshots - 1`: the current version is still
+open and is not a snapshot yet.
+
+The histories after the Part 1 example, and two of its queries:
+
+```text
+("alice", "bob")    [(0, True), (1, False), (2, True)]
+("alice", "carol")  [(0, True)]
+("bob", "dave")     [(1, True)]
+("carol", "erin")   [(2, True), (2, False)]
+
+is_following("alice", "bob", 1)    versions <= 1: (0, True), (1, False)  ->  False
+is_following("carol", "erin", 2)   versions <= 2: (2, True), (2, False)  ->  False
+```
+
+`unfollow("alice", "dave")` added no entry, since the pair was not an edge. `grace`, registered after snapshot 2,
+has `_joined["grace"] == 3`, so a query about her at snapshot 2 raises.
 
 ```py
 import bisect
@@ -258,11 +294,19 @@ class SocialNetwork:
 
 ### Part 2
 
-A list query needs the pairs that may be edges at snapshot `s` without looking at the rest of the network.
-We extend `SocialNetwork` in place with two per-user indices, `_out` and `_in`, initialized to empty sets in
-`add_user` so lookups never insert missing keys: each `follow` adds to both indices in O(1), and an `unfollow`
-removes nothing, because an earlier snapshot may still hold the edge. `get_following(u, s)` tests each pair of
-`u`'s index at `s` with Part 1's binary search and sorts the survivors.
+**Indices.** A list query needs the pairs that may be edges at snapshot `s` without looking at the rest of the
+network. We extend `SocialNetwork` in place with two per-user indices: `_out[u]` holds every user `u` has ever
+followed, and `_in[v]` every user that has ever followed `v`. Each `follow` adds `followee` to `_out[follower]` and
+`follower` to `_in[followee]` in O(1), and an `unfollow` removes nothing, because an earlier snapshot may still
+hold the edge. So `_out[u]` contains everyone `u` follows at any snapshot, possibly with some users `u` does not
+follow at that snapshot. Both indices start as empty sets in `add_user`, so a query can index them directly and
+never inserts a missing key.
+
+**`get_following(u, s)`.** `_following_at` keeps the users `v` in `_out[u]` for which Part 1's `_state((u, v), s)`
+is true, and `get_following` sorts them, since a set has no reliable order; `get_followers` does the same with
+`_in[u]`. Only `u`'s own index is read, never the rest of the network. In the example, after the Part 2 calls
+`_out["carol"]` holds `alice`, `bob`, `dave`, `erin` and `frank`, but none of these pairs is an edge at snapshot 2
+(`carol -> erin` was removed before it, the others were added after it), so `get_following("carol", 2)` is `[]`.
 
 ```py
 class SocialNetwork:
@@ -312,10 +356,19 @@ class SocialNetwork:
 
 ### Part 3
 
-Every followee `c` of every followee `f` of `user_id`, all taken at snapshot `s`, gets one point. The list of
-`f`'s followees holds `c` at most once, so `c`'s points are exactly the number of distinct `f` that follow
-it, which is its score. `heapq.nsmallest` with the key `(-score, user id)` returns the k best in
-O(C log k) for C candidates, without sorting all of them, and returns all of them when k is at least C.
+**Scores.** Every followee `c` of every followee `f` of `user_id`, all taken at snapshot `s`, gets one point in the
+`Counter` `score`. The list of `f`'s followees holds `c` at most once, so `c`'s points are exactly the number of
+distinct `f` that follow it, which is its score. A `c` that is `user_id` itself or is in `direct`, the set of users
+`user_id` follows, is not a candidate and gets no point.
+
+**Ranking.** The best candidate has the highest score and, among equal scores, the smallest user id, so it has the
+smallest key `(-score[c], c)`. `heapq.nsmallest(k, ...)` returns the k smallest in O(C log k) for C candidates,
+without sorting all of them, and returns all of them when k is at least C.
+
+In the example, `recommend("alice", 3, 2)` starts from `direct = {"bob", "carol"}`. `bob` gives a point to `dave`
+and `erin`. Of `carol`'s followees, `alice` is `user_id` and `bob` is in `direct`, so only `dave` and `frank` get a
+point. The keys are `(-2, "dave")`, `(-1, "erin")` and `(-1, "frank")`, and the two smallest give
+`["dave", "erin"]`.
 
 ```py
 import heapq
@@ -345,11 +398,37 @@ class SocialNetwork:
 
 ### Part 4
 
-Only an edge that changed between the two snapshots can differ. With `lo < hi`, those are the changes with
-version in `(lo, hi]`, that is, the calls made after snapshot `lo` was taken and before snapshot `hi` was.
-We append the pair of every change to one global log in `_update` and record, at each `snapshot()`, the length
-of the log so far; the changes in question are then one slice of the log. Each distinct pair in the slice is
-evaluated at both snapshots with Part 1's binary search. `snapshot()` stays O(1): it appends one integer.
+**Which pairs can differ.** Let `lo` and `hi` be the smaller and the larger of the two snapshot ids. The state of a
+pair at a snapshot is set by its last change with version at most that snapshot's id. If a pair has no change with
+version in `(lo, hi]`, its last change with version at most `hi` is also its last with version at most `lo`, so its
+state is the same at both snapshots. Only the pairs of the changes with version in `(lo, hi]` can differ, that is,
+of the calls made after snapshot `lo` was taken and before snapshot `hi` was.
+
+**The log.** `_update` appends the pair of every change to one global list, `_log`, and `snapshot()` appends the
+current length of the log to `_log_end`; one integer, so `snapshot()` stays O(1). As `_log` only grows, the changes
+made before snapshot `s` are exactly `_log[:_log_end[s]]`, and the changes in question are the slice
+`_log[_log_end[lo]:_log_end[hi]]`.
+
+**`diff(snapshot_a, snapshot_b)`.** Each distinct pair of the slice is tested once, however often it changed, with
+Part 1's `_state` at `snapshot_a` and at `snapshot_b`. An edge only at `snapshot_b` goes to `added`, an edge only at
+`snapshot_a` goes to `removed`, and a pair with the same state at both, such as an edge removed and restored, goes
+to neither. The states are taken at `snapshot_a` and `snapshot_b`, not at `lo` and `hi`, so `diff(1, 0)` returns
+the lists of `diff(0, 1)` swapped. With c changes in the slice this costs O(c log h) plus the sorting of the
+result, whatever the size of the graph.
+
+The log of the example, cut at the snapshots:
+
+```text
+_log_end[0] = 2    _log[0:2]   ("alice", "bob"), ("alice", "carol")
+_log_end[1] = 4    _log[2:4]   ("alice", "bob"), ("bob", "dave")
+_log_end[2] = 7    _log[4:7]   ("alice", "bob"), ("carol", "erin"), ("carol", "erin")
+_log_end[3] = 12   _log[7:12]  ("bob", "erin"), ("carol", "dave"), ("carol", "frank"), ("carol", "bob"),
+                               ("carol", "alice")
+```
+
+`diff(1, 2)` reads `_log[4:7]`: `("alice", "bob")` is not an edge at snapshot 1 but is one at snapshot 2, so it is
+added; `("carol", "erin")` is an edge at neither, so it is in neither list.
+
 Below is the complete, runnable `SocialNetwork` combining Parts 1–4.
 
 ```python

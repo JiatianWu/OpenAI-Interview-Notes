@@ -313,11 +313,49 @@ rejected call leaves the old rotation in place. `route` takes $O(1)$ time.
 
 ### Part 2
 
-**片段**：从上往下看一个团队的替班，每个时刻只能看到覆盖它的替班中最后添加的那条。这些可见部分是互不相交的区间，称为*片段*（piece），每个片段带着所属替班的响应人。把片段按起点排序存进列表，它们的终点也是升序的。`t` 落在第一个终点大于 `t` 的片段里，除非这个片段的起点大于 `t`。在终点上做一次二分查找就能找到这个片段，所以 `route` 的时间是 $`O(\log m)`$；没有片段覆盖 `t` 时，退回到轮转。
+**思路**：替班之间会互相覆盖，但任何时刻真正生效的只有一条：覆盖这个时刻的替班里最后添加的那条。所以我们不存原始的替班，而是存它们叠在一起之后还露在外面的部分。
 
-**添加替班 `[s, e)`**：把它“画”在片段上面。与它重叠的片段在列表中是连续的一段，从第一个终点大于 `s` 的片段，到最后一个起点小于 `e` 的片段。用新片段替换这一段，同时保留这一段两端伸出去的部分：左边是第一个片段在 `s` 之前的部分，右边是最后一个片段在 `e` 之后的部分。一次添加最多产生三个片段，被它盖住的片段永久删除，所以片段总数少于 `2m`，`m` 次添加中的删除合计 $`O(m)`$。每次添加需要一次二分查找、均摊 $`O(1)`$ 次删除和一次列表拼接。拼接最多移动 $`O(m)`$ 个引用，但只是一次内存移动；换成平衡搜索树可以降到 $`O(\log m)`$。
+**片段**：把每条替班想成一张纸条，按添加顺序一张张铺上去，后加的压在上面。从上往下看，每个时刻露出来的是最上面那张，也就是覆盖这个时刻的替班里最后添加的那条。露出来的部分是一些互不相交的区间，称为*片段*（piece），每个片段带着所属替班的响应人。后加的替班可能把先前的一条切成几个片段，也可能把它完全盖住。题目的例子里，每次添加之后的片段是：
 
-**时间线**：从 `start` 往后走。在片段内，输出这个片段剩下的部分；在空隙里，逐个输出轮转的班次，每个班次在下一个片段的起点处截断。响应人与上一段相同时，并入上一段。每一步都结束在片段边界、班次边界或 `end` 上，所以满足题目要求的时间。
+```text
+添加 yew [50, 120)   →  [50, 120) yew
+添加 ash [100, 110)  →  [50, 100) yew、[100, 110) ash、[110, 120) yew
+添加 elm [180, 230)  →  [50, 100) yew、[100, 110) ash、[110, 120) yew、[180, 230) elm
+```
+
+**终点为什么也有序**：片段按起点排序存进列表。片段互不相交，起点靠前的片段一定在下一个片段开始之前就结束了，所以终点也是升序的，可以在终点上做二分查找。
+
+**`route(t)`**：终点不超过 `t` 的片段整个在 `t` 的左边，不可能覆盖 `t`，所以唯一的候选是第一个终点大于 `t` 的片段，在终点上用一次 `bisect_right` 就能找到，时间是 $`O(\log m)`$。这个片段的起点不超过 `t` 时，`t` 在片段里，返回它的响应人；它的起点大于 `t`，或者根本没有这样的片段时，`t` 落在片段之间的空隙里，没有替班覆盖它，退回到轮转。
+
+**`add_override(s, e)`**：新替班是最后添加的，在 `[s, e)` 上它压过一切，所以只要把它铺在片段的最上面：
+
+1. 找出与 `[s, e)` 重叠的片段。终点不超过 `s` 的片段都在左边，所以重叠从第一个终点大于 `s` 的片段开始（下标 `lo`，二分得到），一直往右，直到片段的起点不小于 `e` 为止（下标 `hi`）。重叠的片段就是连续的一段 `pieces[lo:hi]`。
+2. 这一段的两端可能伸出 `[s, e)`：第一个片段可能在 `s` 之前就开始了，保留它在 `s` 之前的部分；最后一个片段可能在 `e` 之后才结束，保留它在 `e` 之后的部分。中间的部分都被新替班盖住，直接丢掉。
+3. 用“左边伸出的部分、新片段 `[s, e)`、右边伸出的部分”替换 `pieces[lo:hi]`。例子里添加 ash `[100, 110)` 时，重叠的只有 `[50, 120) yew`，它两头都伸了出去，于是被切成 `[50, 100) yew`、`[100, 110) ash`、`[110, 120) yew` 三段。
+
+**添加的代价**：一次添加最多产生三个片段，被盖住的片段删掉后不会再回来。每个片段只创建一次、最多删除一次，而 `m` 次添加最多创建 `3m` 个片段，所以在所有添加中，遍历重叠片段的循环合计只走 $`O(m)`$ 步，均摊到每次是 $`O(1)`$；每次添加让片段数最多增加两个，所以片段总数少于 `2m`。剩下的开销是切片赋值 `pieces[lo:hi] = new`，它要把列表后面的元素整体挪动，最多移动 $`O(m)`$ 个引用，但只是一次内存移动；换成平衡搜索树可以降到 $`O(\log m)`$。
+
+**`set_rotation`** 只替换轮转，`setdefault` 不会动片段列表，所以换了轮转之后，已有的替班照样生效。
+
+**`timeline(start, end)`**：让时间 `t` 从 `start` 走到 `end`，同时用下标 `j` 指向第一个终点大于 `t` 的片段（开始时二分一次）。每一步：
+
+- 如果 `j` 号片段已经开始（起点不超过 `t`），`t` 就在片段里：输出到片段终点和 `end` 中较早的那个，然后 `j` 前进一位；
+- 否则 `t` 在空隙里：向轮转查出 `t` 时刻的值班人和这个班次的结束时刻，输出到班次结束、下一个片段的起点和 `end` 三者中最早的那个；
+- 如果新的一段和上一段是同一个响应人，就延长上一段，不另开一段，因为相邻两段的响应人必须不同。
+
+用例子在 `[0, 250)` 上走一遍：
+
+```text
+t = 0    空隙：轮转是 oak，班次到 100；下一个片段从 50 开始    →  (0, 50, "oak")
+t = 50   片段 [50, 100) yew                                   →  (50, 100, "yew")
+t = 100  片段 [100, 110) ash                                  →  (100, 110, "ash")
+t = 110  片段 [110, 120) yew                                  →  (110, 120, "yew")
+t = 120  空隙：轮转是 elm，班次到 200；下一个片段从 180 开始   →  (120, 180, "elm")
+t = 180  片段 [180, 230) elm，和上一段是同一个人，于是合并     →  (120, 230, "elm")
+t = 230  空隙：轮转是 fir，班次到 300；后面没有片段了           →  (230, 250, "fir")
+```
+
+**时间线的代价**：每一步都停在片段边界、班次边界或 `end` 上，所以步数与和 `[start, end)` 相交的片段数、班次数成正比。片段的边界都是某条替班的端点，所以如果有 `k` 条替班与 `[start, end)` 相交，相交的片段最多 `2k + 1` 个。再加上开始时的一次二分，`timeline` 的时间是 $`O(\log m)`$ 加上与相交的班次数和替班数成正比的时间，与 `end - start` 无关。
 
 ```python
 import bisect
@@ -397,23 +435,79 @@ class Schedules:
 <details>
 <summary>English Original</summary>
 
-**Pieces.** Look at a team's overrides from above: at each time only the last added override that covers it is
-visible. The visible parts are disjoint intervals, the *pieces*, each with the responder of its override. Kept in a
-list sorted by start, the pieces also have their ends in ascending order, and `t` lies in the first piece that ends
-after `t` unless that piece starts after `t`. One bisection on the ends finds it, so `route` takes $O(\log m)$ time
-and falls back to the rotation when no piece covers `t`.
+**The idea.** Overrides can cover one another, but at any time only one of them counts: the last added override
+that covers that time. So instead of the raw overrides we store what is left visible once they are stacked up.
 
-**Adding an override `[s, e)`** paints it over the pieces. The pieces that overlap it form a contiguous run of the
-list, from the first piece that ends after `s` to the last one that starts before `e`. The new piece replaces the
-run, together with what sticks out of the run on the left (the part of the first piece before `s`) and on the right
-(the part of the last piece after `e`). An add creates at most three pieces and removes the ones it covers for good,
-so there are fewer than `2m` pieces and all removals over `m` adds cost $O(m)$ together. Per add this is one
-bisection, amortised $O(1)$ removals and the list splice, which moves up to $O(m)$ references in one memory move; a
-balanced search tree would bring it to $O(\log m)$.
+**Pieces.** Think of each override as a strip of paper laid down in the order the overrides were added, later strips
+on top. Looking from above, at each time you see the top strip, the last added override that covers that time. The
+visible parts are disjoint intervals, the *pieces*, each carrying the responder of its override. A later override
+can cut an earlier one into several pieces or hide it completely. In the example, the pieces after each add are:
 
-**Timeline.** Walk from `start`: inside a piece, emit the rest of the piece; in a gap, emit the rotation's shifts
-one at a time, each cut short by the next piece. A run merges into the previous one when the responder is the same.
-Every step ends at a piece boundary, a shift boundary or `end`, which gives the required cost.
+```text
+add yew [50, 120)   ->  [50, 120) yew
+add ash [100, 110)  ->  [50, 100) yew, [100, 110) ash, [110, 120) yew
+add elm [180, 230)  ->  [50, 100) yew, [100, 110) ash, [110, 120) yew, [180, 230) elm
+```
+
+**Why the ends are sorted too.** The pieces are kept in a list sorted by start. Since they are disjoint, a piece
+that starts earlier ends before the next one starts, so their ends are in ascending order as well, and we can bisect
+on them.
+
+**`route(t)`.** A piece that ends at or before `t` lies entirely to the left of `t` and cannot cover it, so the only
+candidate is the first piece that ends after `t`; one `bisect_right` on the ends finds it in $O(\log m)$ time. If
+that piece starts at or before `t`, `t` is inside it and we return its responder. If it starts after `t`, or there
+is no such piece, `t` falls in a gap between pieces, no override covers it, and we fall back to the rotation.
+
+**`add_override(s, e)`.** The new override is the last added, so on `[s, e)` it beats everything, and we lay it on
+top of the pieces:
+
+1. Find the pieces that overlap `[s, e)`. Pieces that end at or before `s` lie to the left, so the overlap starts
+   at the first piece that ends after `s` (index `lo`, found by bisection) and goes on while the pieces start before
+   `e` (up to index `hi`). The overlapping pieces are the contiguous run `pieces[lo:hi]`.
+2. The run may stick out of `[s, e)` at both ends: its first piece may start before `s`, and we keep its part
+   before `s`; its last piece may end after `e`, and we keep its part after `e`. Everything in between is covered by
+   the new override and dropped.
+3. Replace `pieces[lo:hi]` with the left remainder, the new piece `[s, e)` and the right remainder. Adding ash
+   `[100, 110)` in the example overlaps only `[50, 120) yew`, which sticks out on both sides, so it becomes
+   `[50, 100) yew`, `[100, 110) ash` and `[110, 120) yew`.
+
+**Cost of an add.** An add creates at most three pieces, and the pieces it covers are deleted for good. Each piece
+is created once and deleted at most once, and `m` adds create at most `3m` pieces, so the loop over the overlapping
+pieces takes $O(m)$ steps over all adds together, amortised $O(1)$ per add; an add also raises the number of pieces
+by at most two, so there are fewer than `2m` of them. What remains is the splice `pieces[lo:hi] = new`, which shifts
+the rest of the list: up to $O(m)$ references, but in one memory move. A balanced search tree would bring it to
+$O(\log m)$.
+
+**`set_rotation`** replaces only the rotation; `setdefault` leaves the list of pieces alone, so the overrides stay in
+force under the new rotation.
+
+**`timeline(start, end)`.** Walk a time `t` from `start` to `end`, with an index `j` on the first piece that ends
+after `t` (one bisection at the start). At each step:
+
+- if piece `j` has started (it starts at or before `t`), `t` is inside it: emit up to the piece's end or `end`,
+  whichever comes first, and move `j` on;
+- otherwise `t` is in a gap: ask the rotation who is on call at `t` and when that shift ends, and emit up to the end
+  of the shift, the start of the next piece or `end`, whichever comes first;
+- if the new run has the same responder as the previous one, extend the previous run instead, since consecutive
+  runs must have different responders.
+
+The example over `[0, 250)`:
+
+```text
+t = 0    gap: the rotation has oak until 100, the next piece starts at 50    ->  (0, 50, "oak")
+t = 50   piece [50, 100) yew                                               ->  (50, 100, "yew")
+t = 100  piece [100, 110) ash                                              ->  (100, 110, "ash")
+t = 110  piece [110, 120) yew                                              ->  (110, 120, "yew")
+t = 120  gap: the rotation has elm until 200, the next piece starts at 180  ->  (120, 180, "elm")
+t = 180  piece [180, 230) elm, the same responder, so the last run grows    ->  (120, 230, "elm")
+t = 230  gap: the rotation has fir until 300, and no piece is left          ->  (230, 250, "fir")
+```
+
+**Cost of a timeline.** Every step ends at a piece boundary, a shift boundary or `end`, so the number of steps is
+proportional to the number of pieces and shifts that intersect `[start, end)`. Every piece boundary is an endpoint
+of some override, so if `k` overrides intersect `[start, end)`, at most `2k + 1` pieces do. With the bisection at the
+start, `timeline` takes $O(\log m)$ time plus time proportional to the shifts and overrides that intersect
+`[start, end)`, not to `end - start`.
 
 </details>
 

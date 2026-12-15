@@ -128,7 +128,27 @@ score of `1e4` makes `np.exp` return `inf`, and the row becomes `inf / inf = nan
 
 **Causal mask.** A score set to $-\infty$ before the softmax gets the weight $e^{-\infty} = 0$. Every
 row keeps its diagonal entry, so its maximum is finite: the shift computes $-\infty - m = -\infty$ and
-never $-\infty - (-\infty)$.
+never $-\infty - (-\infty)$. The code builds `visible = np.tril(...)`, true for $j \le i$, and `np.where` puts
+$-\infty$ everywhere else. Row 1 of the example:
+
+```text
+row 1 of the example, causal=True
+scores   [ 0.    , 0.7071, -inf ]    key 2 is hidden
+shifted  [-0.7071, 0.    , -inf ]    minus the row max 0.7071; -inf - 0.7071 = -inf
+exp      [ 0.4931, 1.    ,  0.  ]    their sum is 1.4931
+weights  [ 0.3302, 0.6698,  0.  ]    exp / sum: key 2 gets exactly 0
+```
+
+Row 0 keeps only its diagonal entry, so it shifts to `[0, -inf, -inf]`, gets the weights `[1, 0, 0]` and returns
+exactly `v[0]`.
+
+**Leading axes.** `@` treats every axis but the last two as a batch axis, so one product computes the scores for all
+the leading indices at once. `np.swapaxes(k, -1, -2)` transposes only the last two axes; `k.T` would reverse all of
+them and turn a `(B, n_head, T, d)` array into `(d, T, n_head, B)`. In `softmax`, the max and the sum run over the
+last axis with `keepdims=True`, so they keep that axis with length 1, and every row is shifted and divided by its
+own max and sum. Without `keepdims`, the max of a square `(T, T)` array has shape `(T,)` and broadcasts along the
+last axis: entry `(i, j)` would be shifted by the max of row `j`, a different constant for each entry of a row,
+which changes the weights without raising anything.
 
 ```python
 import numpy as np
@@ -171,14 +191,43 @@ def scaled_dot_product_attention(q: np.ndarray, k: np.ndarray, v: np.ndarray,
 
 ### Part 2
 
-`x @ w_q` puts head `h` in the columns `h * d_head` to `(h + 1) * d_head - 1`. Reshaping
-`(B, T, d_model)` to `(B, T, n_head, d_head)` cuts every row into `n_head` consecutive blocks, so the
-entry `[b, t, h, c]` is column `h * d_head + c`. Moving the head axis in front of the time axis gives
-`(B, n_head, T, d_head)`, and Part 1 runs on every `(b, h)` pair at once, with `(B, n_head)` as its
-leading axes. Merging is the inverse: back to `(B, T, n_head, d_head)`, then one reshape to
-`(B, T, d_model)` puts the output of head `h` into its own columns, and `w_o` mixes the heads. The
-projections cost $O(B T d_{model}^2)$ time and the attention $O(B T^2 d_{model})$; the weights take
-$O(B \cdot n_{head} \cdot T^2)$ memory.
+**The idea.** A head is Part 1 run on its own block of `d_head` columns. Instead of looping over the heads, we
+rearrange the projections so that the heads become one more leading axis, run Part 1 once for all the `(b, h)`
+pairs, and undo the rearrangement.
+
+**Splitting the heads.** `x @ w_q` puts head `h` in the columns `h * d_head` to `(h + 1) * d_head - 1`. NumPy reads
+an array in row-major order, last axis fastest, so reshaping `(B, T, d_model)` to `(B, T, n_head, d_head)` cuts
+every row of `d_model` numbers into `n_head` consecutive blocks of `d_head`: the entry `[b, t, h, c]` is column
+`h * d_head + c`. Moving the head axis in front of the time axis with `transpose(0, 2, 1, 3)` gives
+`(B, n_head, T, d_head)`, where `[b, h]` is the `(T, d_head)` matrix of head `h` in sequence `b`, and Part 1 runs
+on every `(b, h)` pair at once, with `(B, n_head)` as its leading axes.
+
+**Why not reshape straight to `(B, n_head, T, d_head)`.** That reshape has the right shape, but it reads the numbers
+of a sequence in memory order, one row after another, and cuts them into `n_head` blocks of `T * d_head` numbers.
+These blocks run along the rows, so each holds parts of a few positions instead of one column block of every
+position: positions are mixed into heads. In the example of the statement, whose weights are the identity, so that
+`x @ w_q` is `x`:
+
+```text
+x[0]                                [[1, 0, 2, 0], [0, 1, 0, 2]]   token 0, token 1
+reshape(1, 2, 2, 2), [0, t]         token 0: [[1, 0], [2, 0]]      token 1: [[0, 1], [0, 2]]
+transpose(0, 2, 1, 3), [0, h]       head 0: [[1, 0], [0, 1]]       head 1: [[2, 0], [0, 2]]
+wrong reshape(1, 2, 2, 2), [0, h]   head 0: [[1, 0], [2, 0]]       head 1: [[0, 1], [0, 2]]
+```
+
+The right split gives head 0 the columns 0 and 1 of both tokens, as the statement asks; the wrong one gives head 0
+the two halves of token 0, as if they were two positions.
+
+**Merging.** `y` has the shape `(B, n_head, T, d_head)` of the split. Merging inverts the split:
+`transpose(0, 2, 1, 3)` goes back to `(B, T, n_head, d_head)`, and one reshape to `(B, T, d_model)` puts the entry
+`[b, t, h, c]` into column `h * d_head + c`, so the output of head `h` lands in its own columns. `w_o` then mixes
+the heads.
+
+**Cost.** Each of the four projections multiplies `B * T` rows of `d_model` numbers by a `(d_model, d_model)` matrix,
+$O(B T d_{model}^2)$ time. Each of the `B * n_head` pairs computes a `(T, T)` score matrix from `d_head` columns
+and multiplies its weights by its `v`, $O(T^2 d_{head})$ time, so the attention takes
+$O(B \cdot n_{head} \cdot T^2 d_{head}) = O(B T^2 d_{model})$ time; the weights take $O(B \cdot n_{head} \cdot T^2)$
+memory.
 
 ```python
 def multi_head_attention(x: np.ndarray, w_q: np.ndarray, w_k: np.ndarray, w_v: np.ndarray,
@@ -208,8 +257,9 @@ def multi_head_attention(x: np.ndarray, w_q: np.ndarray, w_k: np.ndarray, w_v: n
 
 On random inputs this matches `torch.nn.MultiheadAttention(d_model, n_head, bias=False,
 batch_first=True)` once its `in_proj_weight` holds `w_q.T`, `w_k.T`, `w_v.T` stacked and its
-`out_proj.weight` holds `w_o.T`, with the causal mask passed as `attn_mask`. It also matches a loop over
-sequences, heads and positions written from the definitions (see the checks).
+`out_proj.weight` holds `w_o.T`, with the causal mask passed as `attn_mask`, where `True` marks a hidden key, the
+opposite of `visible`. It also matches a loop over sequences, heads and positions written from the definitions
+(see the checks).
 
 ### Follow-ups
 

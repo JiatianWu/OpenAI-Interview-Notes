@@ -197,14 +197,52 @@ an optimisation, not a requirement.
 
 ### Parts 1–2: frontier with neighbour counts
 
-Recomputing all counts every day costs $O(R \cdot C)$ per day, and a winding corridor of immune cells can
-make the stable day of order $R \cdot C$. Keep instead, for every cell, the number of its infected
-neighbours. Here a count only goes up, on a day on which a neighbour is infected, so after day $t$ only
-the neighbours of the cells infected on day $t$, the *frontier*, can reach $T$. Each cell enters the
-frontier at most once and updates its eight neighbours, so time and memory are $O(R \cdot C)$. With
-$T = 1$ this is the multi-source BFS, one level per day. A count grows by one at a time and equals $T$ at
-most once, so testing for equality adds a cell to the frontier at most once, without copying or marking
-the grid. Immune cells are never healthy and never join the frontier, so Part 2 needs no change.
+**The idea.** Recounting the infected neighbours of every cell each day costs $O(R \cdot C)$ per day, and the
+stable day can be of order $R \cdot C$: if immune cells wall off a winding corridor and $T = 1$, the infection
+moves along it one cell per day, and the corridor can fill about half the grid. But from one day to the next only
+a few counts change. So we keep, for every cell, the number of its infected neighbours in `n_infected_nb`, and
+update it only around the cells that have just been infected.
+
+**The frontier.** Call the cells infected on day $t$ the *frontier* of day $t$; the cells infected in the input
+form the frontier of day 0. A cell that is still healthy on day $t$ had fewer than $T$ infected neighbours on day
+$t - 1$, or it would have been infected on day $t$. Infected cells stay infected, so if it has $T$ or more on day
+$t$, one of its neighbours was infected on day $t$. Every cell infected on day $t + 1$ is therefore a neighbour of
+the frontier of day $t$, and those neighbours are the only cells we need to look at.
+
+**One round** of the loop turns the frontier of day `day` into `next_frontier`, the cells infected on day
+`day + 1`:
+
+1. Each frontier cell adds 1 to the count of each of its neighbours inside the grid.
+2. A neighbour whose count has just become `T` and that is healthy in the input joins `next_frontier`.
+3. If `next_frontier` is empty, the grid of day `day + 1` equals that of day `day`. Each grid is computed from the
+   previous one alone, so every later grid is the same, and `day` is the stable day. Otherwise `next_frontier`
+   becomes the frontier and `day` goes up by one. Its cells add to their neighbours' counts only in the next
+   round, as the synchronous update requires.
+
+**The example** with $T = 2$, one line per round:
+
+```text
+day 0  frontier (0, 0) (0, 1) (2, 4)          ->  reach 2: (1, 0) (1, 1)
+day 1  frontier (1, 0) (1, 1)                 ->  reach 2: (0, 2) (1, 2) (2, 0) (2, 1)
+day 2  frontier (0, 2) (1, 2) (2, 0) (2, 1)   ->  reach 2: (1, 3) (0, 3) (2, 2) (2, 3)
+day 3  frontier (1, 3) (0, 3) (2, 2) (2, 3)   ->  reach 2: (1, 4) (0, 4)
+day 4  frontier (1, 4) (0, 4)                 ->  none, return 4
+```
+
+$(2, 4)$ infects nobody, but the count of 1 it gives $(1, 3)$ on day 0 is kept, so $(1, 3)$ reaches 2 in the round
+of day 2, as soon as $(0, 2)$ adds its 1.
+
+**Equality, not `>=`.** The grid is never modified, so `grid[nr][nc] == HEALTHY` still holds for a cell infected
+after day 0. The test `== T` makes up for it: it runs right after each increment, and a count that goes up one at
+a time and never goes down becomes `T` at exactly one increment. So a cell joins a frontier at most once, without
+copying or marking the grid.
+
+**Cost.** Each cell joins a frontier at most once and then updates its eight neighbours, so the run takes
+$O(R \cdot C)$ time and memory, however late the stable day is. With $T = 1$ this is the multi-source BFS, one
+level per day.
+
+**Part 2** needs no change: an immune cell is never healthy, so it never joins a frontier, and since only frontier
+cells add to the counts, it never counts as an infected neighbour.
 
 ```python
 HEALTHY, INFECTED, IMMUNE = 0, 1, 2
@@ -241,21 +279,38 @@ def days_until_stable(grid: list[list[int]], T: int) -> int:
 
 ### Part 3: day-by-day simulation with recovery
 
-With recoveries, neighbour counts can now go down and each infected cell's timer matters, so we switch to
-a day-by-day simulation. Keep the infection day $t_0$ of every currently infected cell (`0` for cells
-already infected in the input). Each day, count every cell's infected neighbours, decide from today's
-state alone which healthy cells reach $T$ and will be infected tomorrow, then advance the day: cells
-infected $D$ days ago become immune, and the newly infected cells enter state `INFECTED`. Because
-recoveries happen after counting today's neighbours, an infected cell takes part in exactly $D$ steps
-before becoming immune. Every infected cell must still change state once more, and once none remain
-nothing can change again, so the loop stops on the exact stable day.
+**The idea.** With recoveries a count can go down as well as up, and each infected cell has a timer, so we switch
+to a plain day-by-day simulation. `state` is a copy of the grid, and `infected_on` maps every infected cell to its
+infection day $t_0$, `0` for the cells infected in the input.
 
-A day costs $O(R \cdot C)$. New infections happen on consecutive days (the sparse variant below shows
-why), at most $R \cdot C$ such days, and the last recovery comes $D$ days later, so the total is
-$O(R \cdot C \cdot (R \cdot C + D))$. For $T = 1$ there is a closed form: a cell infects all its healthy
-neighbours on the step right after its infection, whatever $D$ is, so the answer is that of Part 2 plus
-$D$ (0 if no cell is infected). With $T \ge 2$ an early recovery can stop the infection, as in the
-example.
+**One day**, one turn of the `while` loop:
+
+1. Count the infected neighbours of every cell into a fresh `n_infected_nb`, from `infected_on`.
+2. From these counts alone, list in `to_infect` the healthy cells with at least `T` infected neighbours. No cell
+   has changed state yet, so this reads day `day` only.
+3. Advance `day`. The cells infected $D$ days ago (`start + D == day`) become `IMMUNE` and leave `infected_on`.
+4. The cells of `to_infect` become `INFECTED` and enter `infected_on` with the new `day`.
+
+**Why the recoveries come after the counting.** A cell infected on day $t_0$ is in `infected_on` when step 1
+counts the days $t_0, \dots, t_0 + D - 1$, and step 3 removes it only when `day` reaches $t_0 + D$, after the
+counts of day $t_0 + D - 1$. So it infects in exactly $D$ steps, the last one being the step to day $t_0 + D$, as
+the statement requires.
+
+**Stopping.** Every cell in `infected_on` still has a change to come, its recovery, and with `infected_on` empty no
+cell can be infected or recover any more. So the loop ends on the stable day: the day of the last recovery, or 0
+if no cell is infected in the input.
+
+**Cost.** A day costs $O(R \cdot C)$. The days with new infections are consecutive, from day 1 on: a cell infected
+on day $t + 1$, with $t \ge 1$, had fewer than $T$ infected neighbours on day $t - 1$, or it would have been
+infected on day $t$, and at least $T$ on day $t$; recoveries only take infected neighbours away, so a neighbour
+was infected on day $t$. Each such day infects at least one cell, and each cell is infected at most once, so there
+are at most $R \cdot C$ of them, and the last recovery comes $D$ days after the last infection. The loop runs at
+most $R \cdot C + D$ days, $O(R \cdot C \cdot (R \cdot C + D))$ time in all.
+
+For $T = 1$ there is a closed form: a cell infects all its healthy neighbours on the step right after its
+infection, whatever $D$ is, so every cell is infected on the same day as in Part 2, and the answer is that of
+Part 2 plus $D$ (0 if no cell is infected in the input). With $T \ge 2$ an early recovery can stop the infection,
+as in the example.
 
 ```python
 def days_until_recovered(grid: list[list[int]], T: int, D: int) -> int:
@@ -297,19 +352,51 @@ def days_until_recovered(grid: list[list[int]], T: int, D: int) -> int:
 
 ### Part 4: adding death countdowns
 
-Part 4 introduces the `DEAD` state (`3`) and a death countdown. We extend Part 3's simulation with a
-second dictionary tracking the start day $s$ of every running countdown. Each day we still count
-infected neighbours once and decide from today's state alone both which healthy cells will be infected
-and which healthy or infected cells without a countdown reach $K$. After advancing the day, we apply the
-updates in the order new countdowns, deaths ($s + D$ is today), recoveries ($t_0 + D$ is today and no
-countdown), infections (only if the cell is still healthy). This order directly enforces rules 2 and 3:
-a countdown started today blocks a recovery due today, and a death due today overrides an infection due
-today. Either an infected cell or a running countdown guarantees a future state change, and without both
-nothing can change again, so the loop stops on the exact stable day.
+**The idea.** Part 4 adds the state `DEAD` (`3`) and a second dictionary, `countdown_on`, that maps every cell with
+a running countdown to its start day $s$.
 
-The per-day cost is still $O(R \cdot C)$, and the last death or recovery comes at most $D + 1$ days after
-the last infection, keeping total time $O(R \cdot C \cdot (R \cdot C + D))$. Passing `K=None` disables
-countdowns and recovers Part 3's behaviour.
+**One day** runs as in Part 3, with two more kinds of change:
+
+1. Count the infected neighbours of every cell, once.
+2. From these counts alone, list in `to_infect` the healthy cells with at least `T` infected neighbours, and in
+   `to_doom` the healthy or infected cells without a countdown with at least `K`. A cell can be in both lists, as
+   rule 1 allows.
+3. Advance `day`. The countdowns of `to_doom` start: `countdown_on[cell] = day`.
+4. The cells whose countdown started $D$ days ago die and leave `countdown_on`, and `infected_on` if they were
+   infected.
+5. The cells infected $D$ days ago recover, unless they are in `countdown_on`: an infected cell with a countdown
+   stays infected, and keeps infecting, until it dies.
+6. The cells of `to_infect` that are still healthy become infected.
+
+**Why this order.** Step 3 comes before step 5, so a countdown that starts today blocks a recovery due today, as
+rule 3 requires. Step 4 comes before step 6, so a cell whose countdown ends today is dead by step 6, and the check
+that it is still healthy skips its infection, as rule 2 requires. The test `not in countdown_on` in step 2 starts
+a countdown at most once, and a dead cell is neither healthy nor infected, so it is never listed again.
+
+**The example** with $T = 3$, $D = 2$ and $K = 2$, the changes of steps 3 to 6 on each day:
+
+```text
+day  countdowns start             deaths                       recoveries  infections
+1    (1, 0) (1, 1) (1, 2)         -                            -           (1, 1)
+2    (0, 0) (0, 1) (0, 2) (2, 1)  -                            (2, 2)      (1, 0) (1, 2)
+3    (2, 0)                       (1, 0) (1, 1) (1, 2)         -           (0, 2) (2, 1)
+4    -                            (0, 0) (0, 1) (0, 2) (2, 1)  -           -
+5    -                            (2, 0)                       -           -
+```
+
+On day 2, $(0, 0)$ and $(0, 1)$ are due to recover, $0 + 2 = 2$, but their countdowns have just started, so they
+stay infected until they die on day 4. After day 5 both dictionaries are empty, and `simulate` returns `(5, 8)`.
+
+**Stopping.** An infected cell will still recover or die, and a cell with a running countdown will still die. With
+both dictionaries empty no cell is infected, so no cell can be infected or start a countdown any more, and the
+loop ends on the stable day.
+
+**Cost.** A day still costs $O(R \cdot C)$, and the days with new infections are consecutive, by the argument of
+Part 3. After the last infection the infected cells only become fewer, so a cell with at least $K$ infected
+neighbours on a later day already had them on the day of the last infection, and its countdown started the next
+day at the latest. The last death or recovery therefore comes at most $D + 1$ days after the last infection, and
+the total stays $O(R \cdot C \cdot (R \cdot C + D))$. Passing `K=None` turns the countdowns off and gives back
+Part 3.
 
 ```python
 DEAD = 3
@@ -370,12 +457,16 @@ def simulate(grid: list[list[int]], T: int, D: int, K: int | None = None) -> tup
 
 ### Part 5: try every burn
 
-A burn changes which cells are infected later and when, and no score of a line computed on day 0 predicts
-that. Burning the line with the most infected cells is the obvious greedy choice and it fails on the
-example: column 4 holds two sources, but the source $(1, 2)$ left alive still reaches every column,
-while burning column 2 removes that source and walls the left half off. So we try all
-$R + C + 1$ choices, each one run of `simulate` on a copy with the line set to dead. That is
-$R + C + 1$ times the cost of Part 4, a few dozen runs on small grids.
+**Why not greedy.** A burn changes which cells are infected later and when, and no score of a line computed on
+day 0 predicts that. Burning the line with the most infected cells is the obvious greedy choice and it fails on
+the example: column 4 holds two sources, but the source $(1, 2)$ left alive still reaches every column, while
+burning column 2 removes that source and walls the left half off.
+
+**Try every choice.** So we try all $R + C + 1$ choices, each one run of `simulate` on a copy with the line set to
+dead. `simulate` needs no change for this: a `DEAD` cell is neither healthy nor infected, so it is never infected,
+never counted as an infected neighbour and never starts a countdown, and the dead cells counted at the end include
+the burnt ones, whatever their state was, immune cells included. That is $R + C + 1$ times the cost of Part 4, a
+few dozen runs on small grids.
 
 ```python
 def min_deaths(grid: list[list[int]], T: int, D: int, K: int) -> int:
@@ -426,25 +517,58 @@ $10^9$, $10^9 + 1$ and $10^9 + 2$, so the answer is `(1000000002, 0)`. With $K =
 two infected neighbours on day 2, starts a countdown on day 3 and dies on day $10^9 + 3$ instead of
 recovering, and the answer is `(1000000003, 1)`.
 
-A grid over the bounding box has up to $2^{64}$ positions and the stable day can exceed $10^9$, so
-neither a grid nor a loop over the days works. The states go into a dict keyed by $(r, c)$, and a missing
-position behaves exactly like an immune cell. Two facts limit the work to the number of changes:
+**The idea.** A grid over the bounding box has up to $2^{64}$ positions and the stable day can exceed $10^9$, so
+neither a grid nor a loop over the days works. The states go into a dict, `state`, keyed by $(r, c)$, and a missing
+position behaves exactly like an immune cell. We visit only the days on which something changes, and on each of
+them only the cells that can change. Two facts limit the work to the number of changes:
 
-1. A healthy cell with at least $T$ infected neighbours on day $t - 1$ is infected on day $t$. So a cell
-   that is still healthy on day $t$ and has at least $T$ infected neighbours on day $t$ gained one on day
-   $t$: a neighbour was infected on day $t$. Countdowns behave the same way, since a cell that is healthy
-   or infected on day $t$ was so on day $t - 1$. All new infections and countdowns of the step after day
-   $t$ are therefore among the neighbours of the cells infected on day $t$.
-2. All other changes are known in advance: a recovery on day $t_0 + D$ unless the cell has a countdown,
-   and a death on day $s + D$.
+1. A healthy cell with at least $T$ infected neighbours on day $t - 1$ is infected on day $t$. So a cell that is
+   still healthy on day $t$ and has at least $T$ infected neighbours on day $t$ gained one on day $t$: a neighbour
+   was infected on day $t$. Countdowns behave the same way: a cell that is healthy or infected on day $t$ and has
+   no countdown was so on day $t - 1$ too, so if it already had $K$ infected neighbours then, its countdown would
+   have started on day $t$. All new infections and countdowns of the step after day $t$ are therefore among the
+   neighbours of the cells infected on day $t$.
+2. All other changes are known in advance: a recovery on day $t_0 + D$ unless the cell has a countdown, and a death
+   on day $s + D$.
 
-We keep the changes still to come as events `(day, kind, r, c)` in a min-heap, jump straight to the next
-day that has events, apply them, and examine only the neighbours of the cells infected that day. The
-recovery of a cell with a countdown is skipped, and so is the infection of a cell that is no longer
-healthy (one whose countdown ends that day, since deaths sort first). Because the affected neighbours of
-a day are deduplicated into a set, a cell is pushed at most once to recover, once to die and once to be
-infected, so the run takes $O(n \log n)$ time and $O(n)$ memory for $n$ cells, whatever $D$ and the
-coordinates. The stable day is the day of the last event that changed a cell.
+**The events.** The changes still to come are events `(day, kind, r, c)` in a min-heap, `events`. The kinds are
+numbered `DIE`, `RECOVER`, `INFECT` in this order, so the events of one day come out deaths first. One turn of the
+loop handles one day:
+
+1. Each cell of `newly_infected`, the cells infected today, pushes its `RECOVER` event for `day + D` and adds 1 to
+   the counts of its neighbours (`update_neighbors`), which are collected in the set `affected`.
+2. Each cell of `affected` is checked once, by fact 1. If it is healthy and has at least `T` infected neighbours,
+   it pushes an `INFECT` event for `day + 1`. If it is healthy or infected, not in `doomed` and has at least `K`,
+   it joins `doomed` and pushes a `DIE` event for `day + 1 + D`, the end of a countdown that starts tomorrow;
+   today's events are all applied already, so the first recovery it can cancel is tomorrow's.
+3. If `events` is empty, nothing will change any more and we return. Otherwise `day` jumps to the day of the first
+   event.
+4. All events of that day are applied, deaths first. A death of an infected cell, and a recovery, take 1 off the
+   counts of the cell's neighbours. A recovery is skipped if the cell is in `doomed`, and an infection if the cell
+   is no longer healthy, which happens when its countdown ended that same day. Every applied event sets
+   `stable_day`, and the cells infected now form the next `newly_infected`.
+
+**The example** with $K = 2$ (and $T = 1$, $D = 10^9$), one line per day the loop visits:
+
+```text
+day 0         (M - 2, -M - 1) is infected: push RECOVER at 10^9 and INFECT (M - 1, -M) at 1
+day 1         INFECT (M - 1, -M): push RECOVER at 10^9 + 1 and INFECT (M, -M) at 2
+day 2         INFECT (M, -M): push RECOVER at 10^9 + 2; (M - 1, -M) now has 2 infected neighbours,
+              so it joins doomed: push DIE at 10^9 + 3
+day 10^9      RECOVER (M - 2, -M - 1)
+day 10^9 + 1  RECOVER (M - 1, -M) is skipped, the cell is in doomed
+day 10^9 + 2  RECOVER (M, -M)
+day 10^9 + 3  DIE (M - 1, -M), and no event is left: return (10^9 + 3, 1)
+```
+
+After day 2 the loop jumps straight to day $10^9$.
+
+**Cost.** Each cell is pushed at most once to recover, since it is infected at most once, and at most once to die,
+since `doomed` guards that. It is also pushed at most once to be infected: within a day `affected` is a set, and an
+`INFECT` event pushed today is for tomorrow; every event in the heap is later than today, so tomorrow is the next
+day the loop visits, and after it the cell is no longer healthy. Each infection, recovery and death updates at most
+eight counts, so the run takes $O(n \log n)$ time and $O(n)$ memory for $n$ cells, whatever $D$ and the
+coordinates. The stable day is the day of the last event that changed a cell, `stable_day`.
 
 ```python
 import heapq

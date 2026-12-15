@@ -82,15 +82,30 @@ separate places; and that the entries are integers, which lets a search over val
 
 ### Part 1
 
-Every row is sorted, so the smallest entry not taken yet is the first untaken entry of some row. This is the merge
-step of a *k-way merge*: a *min-heap* holds the next entry of every row, and each pop takes the smallest entry left
-and pushes the next entry of the same row. After `k - 1` pops, the top of the heap is the k-th smallest entry.
+**The idea.** Every row is sorted, so the smallest entry not taken yet is the first untaken entry of some row. This
+is the merge step of a *k-way merge*: the *min-heap* `heads` holds the next entry of each row as `(entry, r, c)`,
+and each pop takes the smallest entry left and pushes the next entry of the same row, if the row has one. After
+`k - 1` pops, the top of the heap is the k-th smallest entry. The example with `k = 4`:
 
-Only the first `min(m, k)` rows matter. Let `v` be the k-th smallest entry. Leaving rows out never lowers the k-th
-smallest, so these rows give at least `v`. They also hold `k` entries that are at most `v`: either the `k` smallest
-entries of the matrix all lie in them, or one of those, `matrix[r][c] <= v` with `r >= k`, lies below the `k`
-entries `matrix[0][0], ..., matrix[k-1][0]`, each at most `matrix[r][0] <= matrix[r][c]`. So the heap starts with
-`min(m, k)` entries and never grows, and the `k - 1` pops and pushes cost `O(log min(m, k))` each.
+```text
+heapify    heap: (-3, 0, 0) (-1, 1, 0) (2, 2, 0)
+pop -3     push (0, 0, 1)    heap: (-1, 1, 0) (0, 0, 1) (2, 2, 0)
+pop -1     push (0, 1, 1)    heap: (0, 0, 1) (0, 1, 1) (2, 2, 0)
+pop 0      push (0, 0, 2)    heap: (0, 0, 2) (0, 1, 1) (2, 2, 0)   ->  the top entry, 0, is the 4th smallest
+```
+
+**Only the first `min(m, k)` rows matter.** Let `v` be the k-th smallest entry of the matrix; the first `min(m, k)`
+rows have the same k-th smallest entry. If `m <= k` they are the whole matrix. Otherwise:
+
+- Their k-th smallest is at least `v`, since leaving entries out never lowers the k-th smallest.
+- They hold `k` entries that are at most `v`, so their k-th smallest is at most `v`. Either the `k` smallest
+  entries of the matrix all lie in them, or one of those, `matrix[r][c] <= v` with `r >= k`, lies below them; then
+  the `k` entries `matrix[0][0], ..., matrix[k-1][0]` are each at most `matrix[r][0] <= matrix[r][c]`, because
+  columns and rows are non-decreasing.
+
+**Cost.** So the heap starts with `min(m, k)` entries, which `heapify` arranges in `O(min(m, k))` time, and it never
+grows, since each pop is followed by at most one push. The `k - 1` pops and pushes cost `O(log min(m, k))` each,
+which gives `O(min(m, k) + k log min(m, k))` time and `O(min(m, k))` memory.
 
 ```python
 import heapq
@@ -119,17 +134,38 @@ def kth_smallest(matrix: list[list[int]], k: int) -> int:
 
 With `k` up to `10**10`, merging is out of the question; the search runs over values instead.
 
-**Searching.** Let `count(x)` be the number of entries at most `x`. It never decreases as `x` grows, and the answer
-is the smallest integer `x` with `count(x) >= k`: for that `x`, `count(x - 1) < k <= count(x)`, so some entry equals
-`x`, fewer than `k` entries are smaller, and at least `k` are at most `x`. The answer lies between the smallest entry
-`entry(0, 0)` and the largest `entry(rows - 1, cols - 1)`, so a *binary search* over these `V` integers calls
-`count` at most `ceil(log2 V)` times, at most 61 times for entries in `[-10**18, 10**18]`.
+**Searching.** Let `count(x)`, `count_at_most` in the code, be the number of entries at most `x`. It never decreases
+as `x` grows, and the answer is the smallest integer `x` with `count(x) >= k`: for that `x`,
+`count(x - 1) < k <= count(x)`, so some entry equals `x`, fewer than `k` entries are smaller, and at least `k` are
+at most `x`. The answer lies between the smallest entry `entry(0, 0)` and the largest `entry(rows - 1, cols - 1)`,
+so a *binary search* over these `V` integers calls `count` at most `ceil(log2 V)` times, at most 61 times for
+entries in `[-10**18, 10**18]`.
+
+**The loop.** `lo` and `hi` start at `entry(0, 0)` and `entry(rows - 1, cols - 1)`, and the answer stays in
+`[lo, hi]`: if `count_at_most(mid) >= k`, the answer is at most `mid` and `hi = mid`; otherwise it is above `mid`
+and `lo = mid + 1`. `mid = (lo + hi) // 2` rounds down, for negative values too, so `mid < hi` and every round
+shrinks the range until `lo == hi`.
 
 **Counting.** In column `c` the entries at most `x` form a top part, of `t(c)` entries, and `t(c)` never grows with
 `c`, since each row is non-decreasing. A *staircase walk* traces the boundary: start at the bottom-left corner; if
 `entry(r, c) <= x`, the whole column down to row `r` counts, so add `r + 1` and move right; otherwise row `r` has
 nothing more to give from column `c` on, so move up. Every step moves up or right, so a count reads at most
 `rows + cols - 1` entries and keeps two indices.
+
+The example with `k = 7`, and the walk of `count_at_most(4)`:
+
+```text
+lo  hi  mid  count_at_most(mid)
+ 1  12    6  9 >= 7, so hi = 6
+ 1   6    3  5 <  7, so lo = 4
+ 4   6    5  7 >= 7, so hi = 5
+ 4   5    4  7 >= 7, so hi = 4
+ 4   4       lo == hi: the answer is 4
+
+count_at_most(4):  (2, 0) holds 3 <= 4: add 3, right    (2, 1) holds 6 > 4: up
+                   (1, 1) holds 4 <= 4: add 2, right    (1, 2) holds 6 > 4: up
+                   (0, 2) holds 3 <= 4: add 1, right    (0, 3) holds 4 <= 4: add 1, right    ->  7
+```
 
 **Heap or search.** The heap costs `O(min(m, k) + k log min(m, k))` time and reads about `k` entries, so it wins
 for small `k`, and it needs nothing but comparisons. The search costs `O((m + n) log V)` time whatever `k` is, keeps

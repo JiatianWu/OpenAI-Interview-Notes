@@ -170,17 +170,39 @@ Between two snapshots only the changed values differ, so most of each copy repea
 the changes instead of the states.
 
 1. The *version* of a change is the number of snapshots taken before it. Snapshot `s` is taken by the `s`-th
-   call, so it sees exactly the changes of version less than `s`, and `snapshot()` only increments a counter.
+   call, so it sees exactly the changes of version less than `s`, and `snapshot()` only increments the counter
+   `_n_snapshots`, which is also the version of a change made now.
 2. A change *flips* its value: `add` makes an absent value present, `discard` makes a present value absent.
    Every value starts absent, so it is present after an odd number of flips. Hence `x` is in snapshot `s`
    exactly when the number of its flips of version less than `s` is odd.
-3. For each value we keep the list of the versions of its flips. Versions only grow, so the list is sorted,
-   and `bisect_left(flips, s)` counts the entries less than `s`: `contains` in O(log m).
+3. `_flips[x]` lists the versions of the flips of `x`. Versions only grow, so the list is sorted, and
+   `bisect_left(flips, s)` counts the entries less than `s`: `contains` in O(log m).
 4. Two flips of `x` with the same version, with no snapshot between them, are seen together by every later
-   snapshot or by none, so they cancel: the second one removes the first. Each list then holds at most one
-   entry per version, and a value whose list becomes empty is dropped.
-5. `members(s)` tests the at most `U` values that have a list, in ascending order: O(U log m). The live set is
-   the parity of the whole list, and `len` is a counter.
+   snapshot or by none, so they cancel: `_flip` removes the last entry instead of appending a second one with
+   the same version. Each list then holds at most one entry per version, and a value whose list becomes empty
+   is dropped.
+5. `members(s)` sorts the at most `U` values that have a list, in O(U log U), and tests each of them in
+   O(log m). Each of the `U` values was added by a change, so `U` is at most `m`, and the total is O(U log m).
+   The live set is the parity of the whole list, and `len` is the counter `_n_items`.
+
+The example, with `_flips` after each call:
+
+```text
+call          _flips afterwards              _n_snapshots
+add(10)       {10: [0]}                      0
+add(-4)       {-4: [0], 10: [0]}             0
+snapshot()    {-4: [0], 10: [0]}             1
+add(7)        {-4: [0], 7: [1], 10: [0]}     1
+discard(7)    {-4: [0], 10: [0]}             1    the second flip of version 1 cancels the first
+discard(10)   {-4: [0], 10: [0, 1]}          1
+snapshot()    {-4: [0], 10: [0, 1]}          2
+add(10)       {-4: [0], 10: [0, 1, 2]}       2
+snapshot()    {-4: [0], 10: [0, 1, 2]}       3
+```
+
+`contains(10, s)` counts the flips of `10` of version less than `s`: 1, 2 and 3 for `s` = 1, 2, 3, so `10` is in
+snapshots 1 and 3 but not in 2. `members(2)` finds one such flip for `-4` and two for `10`, and returns `[-4]`;
+`7` has no list left, so no snapshot holds it.
 
 ```python
 import bisect

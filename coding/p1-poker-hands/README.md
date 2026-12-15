@@ -164,15 +164,39 @@ tens; `7C` is never dealt.
 <details>
 <summary>Show the reference solution</summary>
 
-Confirm with the interviewer that suit never breaks a tie once ranks match — the rules above already say
-so, but some card games do rank suits, and it is cheap to ask before writing any comparison code. Then
-map every hand to a single comparable tuple `(type_priority, tie_break)`, where `tie_break` has the same
-shape for every hand of a given type: a 1-tuple for Three of a Kind, a 2-tuple `(pair_rank, kicker)` for
-Pair, a 3-tuple of sorted ranks for High Card (and, from Part 2 on, for Flush). Once every hand reduces to
-one such tuple, `compare_hands` and `rank_players` are one line each, and Part 2's flush and Part 3's
-showdown reuse that same tuple with no new comparison logic.
+Worth confirming before coding: that suit never breaks a tie once the ranks match. The rules above say
+so, but some card games do rank suits, and it is cheap to ask before writing any comparison code.
 
 ### Part 1
+
+**The idea.** Map every hand to a key `(type priority, tie-break)`, a tuple chosen so that comparing two
+keys compares the two hands by the rules. Then `compare_hands` and `rank_players` only compare keys, and
+neither Part 2, which adds a type to the key, nor the showdown of Part 3 needs new comparison code.
+
+**Why tuples compare like hands.** Python compares tuples position by position, and the first position
+that differs decides. The first position is the type priority, the index into `TYPE_NAMES` (0 High Card,
+1 Pair, 2 Three of a Kind), so a stronger type wins whatever follows. Two keys reach the tie-break only
+when the types are equal, and for each type the tie-break lists the comparison points of the rules in
+order: `(rank,)` for Three of a Kind, `(pair rank, kicker)` for Pair, and the three ranks high to low
+for High Card. Equal keys mean a tie, since every comparison point is equal; suits never enter the key.
+
+**`_hand_key`** sorts the three rank values high to low (`_rank_value` is the index in `RANKS`, so 2 is 0,
+7 is 5 and A is 12). After the sort, equal ranks are next to each other, so a pair is either
+`ranks[0] == ranks[1]`, with the kicker `ranks[2]`, or `ranks[1] == ranks[2]`, with the kicker `ranks[0]`;
+it is never split over positions 0 and 2. All three equal is Three of a Kind, tested first, and no two
+equal is High Card. The example:
+
+```text
+player 0  7H 7D 4C  ranks [5, 5, 2]    ranks[0] == ranks[1]  ->  (1, (5, 2))       Pair
+player 1  7S 7C 4D  ranks [5, 5, 2]    ranks[0] == ranks[1]  ->  (1, (5, 2))       Pair
+player 2  KD QS JC  ranks [11, 10, 9]  no two equal          ->  (0, (11, 10, 9))  High Card
+```
+
+**The three functions.** `hand_type` looks the priority up in `TYPE_NAMES`, and `compare_hands` compares
+the two keys. `rank_players` computes each key once, takes the largest, `best`, and returns every index
+whose key equals it, in increasing order, since `enumerate` walks the players in order. Above, `best` is
+`(1, (5, 2))`, which players 0 and 1 share, so the result is `[0, 1]`. A hand costs O(1), so
+`rank_players` takes O(N) time.
 
 ```py
 RANKS = "23456789TJQKA"  # the index of a rank is its value
@@ -220,15 +244,23 @@ def rank_players(hands: list[list[str]]) -> list[int]:
     return [i for i, key in enumerate(keys) if key == best]
 ```
 
-Calling `rank_players` on the Part 1 example reproduces `[0, 1]`.
-
 ### Part 2
 
-Flush slots between Three of a Kind and Pair, so Three of a Kind moves from priority 2 to 3 and Flush
-takes priority 2 with the same 3-tuple of descending ranks used for High Card. We evolve `TYPE_NAMES` and
-`_hand_key` in place — checking Three of a Kind before Flush so a same-suited Three of a Kind is never
-called a Flush — while `hand_type`, `compare_hands`, and `rank_players` stay unchanged. Below is the
-complete, runnable Part 2 implementation.
+**The new priorities.** Flush slots in between Three of a Kind and Pair, so Three of a Kind moves from
+priority 2 to 3 and Flush takes priority 2. Its tie-break is the 3-tuple of ranks high to low, as for High
+Card, since two flushes compare like High Card. Only `TYPE_NAMES` and `_hand_key` change; `hand_type`,
+`compare_hands` and `rank_players` work on keys and stay as they are. The block below repeats the whole
+of Part 1 with these changes, so it runs on its own.
+
+**The order of the tests.** `_hand_key` tests the types from the strongest down (Three of a Kind, Flush,
+Pair, High Card), so a hand gets the strongest type it qualifies for: a same-suited Three of a Kind is
+never called a Flush, and a same-suited pair is a Flush. With distinct cards neither can happen, since
+cards of the same rank have different suits; the position of the Flush test matters only for hands with
+repeated cards, to which the rules still give a type.
+
+In the example the keys are `(2, (7, 5, 1))` for the flush `9C 7C 3C`, `(1, (9, 6))` for the pair of
+jacks and `(0, (12, 10, 4))` for `AS QD 6H`. They differ in the first position, so the flush wins although
+its top card is lower, and `rank_players` returns `[0]`.
 
 ```python
 RANKS = "23456789TJQKA"  # the index of a rank is its value
@@ -279,15 +311,49 @@ def rank_players(hands: list[list[str]]) -> list[int]:
     return [i for i, key in enumerate(keys) if key == best]
 ```
 
-Calling `rank_players` on the Part 2 example now returns `[0]`.
-
 ### Part 3
 
-`PokerRound` keeps one running counter, `calls_made`, and reads off both the pass number and the player
-to visit from it with `divmod`, instead of tracking two separate loop variables. A single `next_card`
-pointer into `deck` is advanced only when a card is actually dealt, which is exactly what makes a fold
-"free" — the next player to draw always gets the next *undrawn* card, whether or not the player before
-them folded.
+**The idea.** The round advances one step per call of `deal_card`, so `PokerRound` keeps its position
+between calls in two counters: `calls_made`, the number of steps taken, and `next_card`, the index of the
+next undrawn card in `deck`. A fold advances the first but not the second, and that is all it takes for a
+fold to consume no card.
+
+**`deal_card`** takes one step:
+
+1. `divmod(calls_made, num_players)` gives the pass and the player: step `k` is in pass `k // N` and
+   visits player `k % N`. Passes are numbered from 0, so the statement's pass 3 is `pass_no == 2`.
+2. When `pass_no == 2`, the fold rule `strategies[player]` decides first. No one folds in the first two
+   passes, so `hands[player]` then holds exactly the player's first two cards, in the order dealt, which
+   is what the rule is given.
+3. A fold marks the player in `folded` and leaves `next_card` alone; otherwise the player gets
+   `deck[next_card]` and `next_card` moves on.
+
+The round is over (`is_over`) after `3 * num_players` steps. In the example, `next_card` stays at 6 when
+player 0 folds, so player 1 gets `deck[6]`:
+
+```text
+calls_made  pass_no, player  step                                       next_card
+0           0, 0             deal 3S                                    0 -> 1
+1           0, 1             deal TD                                    1 -> 2
+2           0, 2             deal 8H                                    2 -> 3
+3           1, 0             deal QC                                    3 -> 4
+4           1, 1             deal TS                                    4 -> 5
+5           1, 2             deal 4H                                    5 -> 6
+6           2, 0             fold_unless_pair(3S, QC): fold             6 -> 6
+7           2, 1             never_fold: deal 2D                        6 -> 7
+8           2, 2             fold_unless_flush_draw(8H, 4H): deal 6H    7 -> 8
+```
+
+**`check_result`** looks at the players who never folded, `active`:
+
+- none: there is no winner;
+- one: that player wins outright, without comparing hands;
+- more: each active hand gets the key of Part 2, and the players whose key equals the largest win; more
+  than one of them is a tie, listed in increasing order.
+
+Here `active` is players 1 and 2, with the keys `(1, (8, 0))` for `TD TS 2D` and `(2, (6, 4, 2))` for the
+flush `8H 4H 6H`, so player 2 wins. `play_round` drives a whole round: it calls `deal_card` until
+`is_over()` and then appends `check_result()`, which gives the ten lines of the example.
 
 ```python
 def never_fold(first_two: list[str]) -> bool:
@@ -358,8 +424,6 @@ def play_round(num_players: int, deck: list[str], strategies: list) -> list[str]
     log.append(game.check_result())
     return log
 ```
-
-Calling `play_round(3, ["3S", "TD", "8H", "QC", "TS", "4H", "2D", "6H", "7C"], [fold_unless_pair, never_fold, fold_unless_flush_draw])` reproduces the Part 3 example.
 
 ### Follow-ups
 

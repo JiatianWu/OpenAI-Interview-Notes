@@ -122,17 +122,36 @@ while no result depends on them).
 
 ### Part 1
 
-One search serves all three operations. On each level it moves right while the next key is smaller than `key`, and
-records the node where it stops, `update[i]`: the last node on level `i` with a smaller key. Going down keeps the
-place, so the next level continues from there. On level 0 the node after `update[0]` is the first one whose key is
-at least `key`, and it holds `key` exactly when `key` is present. `get` reads it; `put` either replaces its value
-or links a new node in after `update[i]` on each level of the new node; `remove` links `update[i]` past the node on
-each of its levels and drops the levels that became empty.
+**The search.** One search, `_predecessors(key)`, serves all three operations. It starts at the head on the top
+level in use, `n_levels - 1`. On each level it moves right while the next key is smaller than `key`, records the
+node where it stops as `update[i]`, the last node on level `i` with a smaller key, and goes down one level from that
+node, so the next level continues from there. On level 0 the node after `update[0]` is the first one whose key is at
+least `key`, and it holds `key` exactly when `key` is present.
 
-The cost comes from reading the search path backward, from where it ends on level 0. At each node the path came
-from above if the node also stands one level higher, which happens with probability 1/2, and from the left
-otherwise, so it climbs one level per two steps on average: about $2 \log_2 n$ steps up to level $\log_2 n$. The
-levels above hold a constant number of nodes in expectation and add $O(1)$ steps.
+**`get`** reads that node. **`put`** replaces its value if it holds `key`; otherwise it draws a height with
+`random_height` and links a new node in after `update[i]` on each of the new node's levels. `update` starts as the
+head on every level, so on a level above `n_levels`, which is empty and which the search never visited, the new node
+is linked in right after the head; `n_levels` then grows to the new height. **`remove`** links `update[i]` past the
+node on each of the node's levels, then lowers `n_levels` while the top level is empty, so that searches do not keep
+walking empty levels.
+
+On the example of the statement, with the heights of its figure:
+
+```text
+level 2:  head ------------------------------> 30
+level 1:  head ----------------> 17 ---------> 30
+level 0:  head --> 5 --> 12 --> 17 --> 23 --> 30
+
+_predecessors(23)    update = [17, 17, head]; update[0].forward[0] holds 23, so 23 is present
+put(20), height 2    update = [17, 17, head]: 20 is linked in after 17 on levels 0 and 1
+then remove(30)      update = [23, 20, head]: each links past 30; level 2 is left empty, n_levels drops to 2
+```
+
+**Cost.** Read the search path backward, from where it ends on level 0. At each node the path came from above if
+the node also stands one level higher, which happens with probability 1/2, and from the left otherwise, so the path
+climbs one level per two steps on average. Level `i` holds about $n/2^i$ nodes, so about one node reaches level
+$\log_2 n$, and climbing there takes about $2 \log_2 n$ steps. The levels above hold a constant number of nodes in
+expectation and add $O(1)$ steps.
 
 ```python
 import random
@@ -224,22 +243,40 @@ class SkipList:
 
 ### Part 2
 
-Number the head 0 and the nodes 1 to `n` in key order, and let a link to `None` end at `n + 1`. Every link stores
-its *span*, the position it reaches minus the position it starts from. Then:
+**Positions and spans.** Number the head 0 and the nodes 1 to `n` in key order, and let a link to `None` end at
+`n + 1`. Every link stores its *span*, the position it reaches minus the position it starts from, in `span[i]` next
+to `forward[i]`. Then:
 
-- The spans of the links a search follows add up to the position where it stops. A search for `key` stops at the
-  last node with a smaller key, whose position is the number of smaller keys: `rank(key)`.
+- The spans of the links a search follows add up to the position where it stops, which `_predecessors` now returns
+  for each level as `pos[i]`. A search for `key` stops at the last node with a smaller key, whose position is the
+  number of smaller keys: `rank(key)` is `pos[0]`.
 - `at(index)` looks for position `index + 1`. On each level it follows a link only if the link does not pass that
-  position, so on level 0 it stops exactly there.
-- `put` gives the new node the position `p = pos[0] + 1` and moves every later node up by one. On a level of the new
-  node, the link from `update[i]`, at position `pos[i]`, used to cover `span` positions and now covers one more,
-  split at the new node into `p - pos[i]` before it and `span - (p - 1 - pos[i])` after it. On a level above the new
-  node, the link from `update[i]` jumps over one more node: `span + 1`. A level that comes into use starts with the
-  head linked to the end, span `n + 1`.
+  position; the links of level 0 have span 1, so on level 0 it stops exactly there.
+- `put` gives the new node the position `p = pos[0] + 1`, and every node from `p` on moves up by one. On a level of
+  the new node, the old link from `update[i]`, at position `pos[i]`, reached `pos[i] + span`, which is now one
+  further; the new node splits it into `p - pos[i]` before the new node and `span - (p - 1 - pos[i])` after it,
+  which add up to `span + 1`. On a level above the new node, the link from `update[i]` jumps over one more node:
+  `span + 1`. A level that comes into use starts with the head linked to the end, span `n + 1`, and is then split
+  like the others.
 - `remove` undoes this: on a level of the node, `update[i]` takes over the node's link with the two spans added
   minus one, and above the node the span shrinks by one.
 
 Each of these touches one link per level, so the expected costs stay $O(\log n)$.
+
+In the example of the statement, the heights come from `random.Random(2)`. The last put, `put(30)`, draws height 1
+and finds `pos[0] = 2`, so `p = 3`: on level 0 the link `20 -(1)-> 40` becomes `20 -(1)-> 30 -(1)-> 40`, and on
+levels 1 and 2, above the new node, `head -(3)-> 40` becomes `head -(4)-> 40`. The links after the five puts, and
+three of the calls:
+
+```text
+level 2:  head -(4)-> 40 -(2)-> end
+level 1:  head -(4)-> 40 -(2)-> end
+level 0:  head -(1)-> 10 -(1)-> 20 -(1)-> 30 -(1)-> 40 -(1)-> 50 -(1)-> end
+
+rank(35)     levels 2 and 1: 40 is not smaller, stay at head; level 0: 10, 20, 30, 1 + 1 + 1   ->  3
+at(4)        position 5: level 2 takes head -(4)-> 40; level 0 takes 40 -(1)-> 50              ->  (50, "50")
+remove(20)   levels 1 and 2: head -> 40 no longer jumps over 20, span 4 -> 3
+```
 
 ```python
 class SpanNode:

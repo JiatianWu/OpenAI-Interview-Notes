@@ -212,11 +212,16 @@ recorded, so a client that keeps retrying cannot exhaust its own quota.
 
 ### Part 1
 
-The daily limit is a sliding window per user. Keep each user's send times in a deque, oldest first. Timestamps
-never decrease, so the notifications that have left the day sit at the left end: each call pops them before it
-counts, and each notification is popped at most once, so a call costs amortised $O(1)$. What is left in the deque
-is exactly the history, which `get` copies. The promotion limit has no window, so a count per (user, promotion)
-pair is all it needs.
+**Daily limit.** It is a sliding window per user: `_history` keeps each user's `(send time, notification_id)` pairs
+in a deque, oldest first. Timestamps never decrease, so the notifications that have left the day sit at the left
+end. `_history_at` first raises `ValueError` for a timestamp below the previous call's (`_last_time` starts at 0,
+so a negative one raises too), then pops them, those sent more than `DAY` seconds before `timestamp`, so a
+notification exactly `DAY` old stays. Each notification is popped at most once, so a call costs amortised $O(1)$.
+What is left in the deque is exactly the history, which `get` copies.
+
+**Promotion limit.** It has no window, so `_n_sent` keeps a count per (user, promotion) pair. `send` checks both
+limits before it records anything and returns `False` if either is full, so a refused notification is recorded
+nowhere.
 
 ```python
 from collections import deque
@@ -265,12 +270,32 @@ class NotificationLimiter:
 
 ### Part 2
 
-Every limit has the same shape: a key (the user, or the user and the promotion), a cap, and a window or none. A
-limit with a window keeps the send times of each key in a deque and evicts from the left as in Part 1; a limit
-without one keeps a count per key. The history keeps its own deque, because its window is one day whatever the
-limits are. `send` has two phases, and their order matters: every limit must have room before the notification is
-recorded in any of them, or a send refused by the third limit would already sit in the first two and take room it
-was never given. A send costs amortised $O(L)$ for $L$ limits.
+**The idea.** Every limit has the same shape: a key (the user, or the user and the promotion), a cap, and a window
+or none. So one loop over the limits handles them all, and only the storage depends on the window.
+
+**State.** `_counted[i]` belongs to limit `i` and maps each key, as `_key` builds it, to what that limit needs: for
+a limit with a window, a deque of the send times that may still count, oldest first; for a limit without one, a
+plain count. The history keeps its own deque per user in `_history`, because its window is one day whatever the
+limits are.
+
+**`_n_counting(i, key, timestamp)`** is the number of notifications that count towards limit `i` for `key`. For a
+limit without a window it is the count. For a limit with one, it pops from the left of the deque the send times
+more than `window` seconds before `timestamp`, as in Part 1, and returns the length. The pops change the stored
+deque, but they only remove times that can never count again, since timestamps never decrease.
+
+**`send`** works in two phases, and their order matters:
+
+1. `_tick` raises `ValueError` for a timestamp below the previous one, before anything changes.
+2. Every limit decides: if `_n_counting` has reached `max_count` for any of them, `send` returns `False`.
+3. Only then is the notification recorded in every limit, its send time appended to the deque or the count raised
+   by one, and in the history.
+
+If each limit recorded the notification as soon as it said yes, a send refused by the third limit would already sit
+in the first two and take room it was never given. With no limits at all, step 2 has nothing to check, so every
+send is accepted.
+
+**Cost.** For each limit a send builds one key, pops amortised $O(1)$ times (every send time is appended once and
+popped at most once) and records once, so a send costs amortised $O(L)$ for $L$ limits.
 
 ```python
 from collections import deque
@@ -456,12 +481,30 @@ class RetryAfterLimiter:
 
 ### Part 4
 
-A withdrawal removes a notification from the middle of a window, which costs $O(n)$ in a deque. An `OrderedDict`
-keyed by notification id keeps the send order, drops its oldest entry in $O(1)$ with `popitem(last=False)`, and
-deletes any entry by key in $O(1)$, so every window and the history become `OrderedDict`s. The history also
-remembers the promotion of each notification, which `withdraw` needs to find the keys of the per-promotion limits.
-A notification can leave a short window before it leaves the history, so a withdrawal removes it only from the
-windows that still hold it; a limit without a window keeps no entries, and the withdrawal takes one off its count.
+**Why deques no longer work.** A withdrawal removes a notification from the middle of a window, which costs $O(n)$
+in a deque.
+
+**`OrderedDict` windows.** An `OrderedDict` keyed by notification id keeps the send order, drops its oldest entry
+in $O(1)$ with `popitem(last=False)`, and deletes any entry by key in $O(1)$. So every window `_counted[i][key]`
+becomes an `OrderedDict` from notification id to send time, and every history `_history[user_id]` one from
+notification id to `(send time, promotion_id)`. The oldest entry is the first one, which `next(iter(...))` reads in
+$O(1)$, so the evictions and `next_send_time` work as before. The history remembers the promotion because
+`withdraw` needs it to find the keys of the per-promotion limits.
+
+**`withdraw(user_id, notification_id, timestamp)`.**
+
+1. After `_tick`, `_history_at` brings the user's history up to `timestamp`. If `notification_id` is not in it,
+   `withdraw` returns `False`. This one test covers every case where the statement asks for `False` (never sent to
+   this user, refused, withdrawn already, more than a day old), since in none of them is the notification in the
+   history.
+2. Pop the notification from the history, which gives its promotion.
+3. For every limit, build the key from the user and that promotion. A limit without a window takes one off its
+   count, so it gives the room back too. A limit with a window removes the entry if it still holds it: a
+   notification can leave a window shorter than a day before it leaves the history, and then its entry may be gone
+   already.
+
+Each step is $O(1)$ per limit and the eviction of the history is amortised $O(1)$, so `withdraw` takes amortised
+$O(L)$.
 
 ```python
 from collections import OrderedDict

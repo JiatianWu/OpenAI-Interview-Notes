@@ -273,7 +273,11 @@ operator plus one version.
 
 ### Part 1
 
-排序之后，`is_supported` 就成了关于下标的单调谓词，所以可以用二分查找代替线性扫描，找到最左边的 `True`。Part 3 在每一层都会复用这个二分查找。
+**思路**：排序之后，`is_supported` 就成了关于下标的单调谓词，所以可以用二分查找代替线性扫描，找到最左边的 `True`。Part 3 在每一层都会复用这个二分查找。
+
+**排序**：`sorted(versions, key=parse_version)` 把版本当作整数元组 `(major, minor, patch)` 排序，所以前导零不影响结果，`"1.10.0"` 排在 `"1.9.0"` 之后，尽管按普通字符串比较时它排在前面。
+
+**`first_true_index(n, predicate)`** 维护仍可能包含第一个 `True` 的区间 `[left, right]`，并把目前找到的最好下标存在 `ans` 中。如果 `predicate(mid)` 为 `True`，第一个 `True` 就在 `mid` 或它的左边，于是令 `ans = mid`，继续在左边找。如果为 `False`，由单调性，`mid` 之前的每个下标也都是 `False`，于是继续在右边找。每次探测都让区间减半，所以只需 $`O(\log n)`$ 次探测，排序本身不做任何探测。例子里排好序的列表是 `1.9.0, 1.9.1, 1.10.0, 2.0.0`；搜索先探测 `1.9.1`（`True`），再探测 `1.9.0`（`False`），返回 `"1.9.1"`。
 
 ```python
 def parse_version(version: str) -> tuple[int, int, int]:
@@ -309,8 +313,19 @@ def find_earliest_supported_monotone(versions: list[str], is_supported) -> str |
 <details>
 <summary>English Original</summary>
 
-Sorting turns `is_supported` into a monotone predicate over indices, so the leftmost `True` is found by
-binary search instead of a linear scan -- the same routine Part 3 reuses at every level.
+**The idea.** Sorting turns `is_supported` into a monotone predicate over indices, so the leftmost `True` is found
+by binary search instead of a linear scan; Part 3 reuses the same routine at every level.
+
+**Sorting.** `sorted(versions, key=parse_version)` orders the versions as `(major, minor, patch)` tuples of
+integers, so leading zeros do not matter, and `"1.10.0"` comes after `"1.9.0"` although it sorts before it as a
+plain string.
+
+**`first_true_index(n, predicate)`** keeps the range `[left, right]` that can still hold the first `True`, and the
+best index found so far in `ans`. If `predicate(mid)` is `True`, the first `True` is at `mid` or to its left, so
+`ans = mid` and the search goes on to the left. If it is `False`, then by monotonicity so is every index before
+`mid`, and the search goes on to the right. Each probe halves the range, so the search makes $O(\log n)$ probes,
+after a sort that probes nothing. In the example the sorted list is `1.9.0, 1.9.1, 1.10.0, 2.0.0`; the search
+probes `1.9.1` (`True`), then `1.9.0` (`False`), and returns `"1.9.1"`.
 
 </details>
 
@@ -339,13 +354,24 @@ left-to-right scan that returns on the first hit, since nothing later can be sma
 
 ### Part 3
 
-一个分组的代表版本（该组内数值最大的版本）即可判断这个分组里是否存在受支持的版本：
+**关键事实**：一个分组的代表版本能说明这个分组里是否存在受支持的版本，所以代表版本为 `False` 意味着整个分组都不受支持：
 
-- **`(major, minor)` 分组**：由 A1，只要组内有一个 patch 受支持，最新的 patch（即代表版本）也必然受支持。
-- **major 分组**：元组先比较 minor 再比较 patch，所以 major 的代表版本也是其最新 minor 分组的代表版本。如果该 major 中存在某个受支持的版本，由 A1 可知该版本所在 minor 分组的代表版本为 `True`；再由 A2，之后每个 minor 分组的代表版本都为 `True`，其中包括 major 自身的代表版本。
-- **三层二分查找**：因此，代表版本为 `False` 的分组整组都不受支持。由 A3，代表版本为 `True` 的 major 构成一个后缀；二分找到其中第一个记为 $G$（比它早的 major 都完全不受支持，所以答案必在 $G$ 内）。借助 A2 做同样论证，可在 $G$ 中找到第一个代表版本为 `True` 的 minor 分组；最后由 A1 在这个分组的 patch 上再做一次二分即可。
+- 在 `(major, minor)` 分组内，这就是 A1：只要有一个 patch 受支持，最新的那个也受支持；
+- 对一个 major，它的代表版本也是其最新 minor 分组的代表版本，因为元组先比较 minor 再比较 patch。如果这个 major 中有某个版本受支持，由 A1，该版本所在 minor 分组的代表版本为 `True`；再由 A2，之后每个 minor 分组的代表版本都为 `True`，其中包括 major 自己的代表版本。
 
-在小的版本集合（最多 12 个版本）上枚举所有满足 A1-A3 的支持模式，结果都和全量扫描一致。如果违反 A1（同一组内出现 `True, False, True`），patch 这一层的二分会返回后面那个 `True`。
+**三次二分**：由 A3，代表版本为 `True` 的 major 构成一个后缀；二分找到其中第一个，记为 $`G`$。比它早的 major 都完全不受支持，比它晚的 major 都排在 $`G`$ 之后，而 $`G`$ 中有受支持的版本，所以答案在 $`G`$ 中。借助 A2 做同样的论证，可以找到 $`G`$ 中第一个代表版本为 `True` 的 minor 分组；由 A1，它的 patch 是单调的，最后在这些 patch 上再做一次二分就得到答案。
+
+**在代码中**：版本只排序一次，然后分组存进 `tree`：先按 major，再按 minor，最后是 patch 的列表；字典保持插入顺序，所以每一层都按数值有序。一个 major 的代表版本是 `major_groups[i][-1][-1]`，即它最后一个 minor 分组的最后一个 patch。同一个版本可能在两层中作为代表版本被探测，又作为 patch 被探测，所以 `probe` 缓存每个结果，`is_supported` 对同一个版本绝不会调用两次。在例子上：
+
+```text
+major    0, 1                 探测 0.9.0：False，1.3.3：True      →  major 1
+minor    1.0, 1.1, 1.2, 1.3   探测 1.1.0：False，1.2.1：True      →  minor 分组 1.2
+patch    1.2.0, 1.2.1         探测 1.2.0：False，1.2.1 已缓存     →  "1.2.1"
+```
+
+9 个版本只调用了 5 次，符合 $`O(\log M + \log N_{\text{minor}} + \log P)`$。
+
+**检验论证**：在小的版本集合（最多 12 个版本）上枚举所有满足 A1-A3 的支持模式，结果都和全量扫描一致。如果违反 A1（同一组内出现 `True, False, True`），patch 这一层的二分会返回后面那个 `True`。
 
 ```python
 def find_earliest_supported_hierarchical(versions: list[str], is_supported) -> str | None:
@@ -381,36 +407,75 @@ def find_earliest_supported_hierarchical(versions: list[str], is_supported) -> s
     return patches[first_true_index(len(patches), lambda i: probe(patches[i]))]
 ```
 
-在上面的例子上，这段代码先探测 `"0.9.0", "1.3.3"`，再探测 `"1.1.0", "1.2.1"`，最后探测 `"1.2.0"`（`"1.2.1"` 已经缓存）：9 个版本只调用了 5 次，符合 $O(\log M + \log N_{\text{minor}} + \log P)$。
-
 <details>
 <summary>English Original</summary>
 
-A group's representative tells whether the group contains any supported version. Inside a `(major, minor)`
-group this is A1: if any patch is supported, so is the latest one. For a major, its representative is also
-the representative of its latest minor group, because tuples compare minor before patch; if some version of
-the major is supported, A1 makes the representative of its minor group `True`, and A2 then makes every later
-minor representative `True`, the major's own included. So a `False` representative means the whole group is
-unsupported. By A3 the majors with a `True` representative form a suffix; bisect for the first of them, $G$.
-Every earlier major is entirely unsupported, so the answer lies in $G$. The same argument with A2 finds the
-first minor group of $G$ whose representative is `True`, and A1 allows a final bisection over its patches.
+**The key fact.** A group's representative tells whether the group contains any supported version, so a `False`
+representative means that the whole group is unsupported:
 
-Enumerating every support pattern that satisfies A1-A3 on small version sets (up to 12 versions), the result
-always equals that of the full scan. If A1 is violated (`True, False, True` inside one group), the patch
-bisection returns the later `True`.
+- inside a `(major, minor)` group this is A1: if any patch is supported, so is the latest one;
+- for a major, its representative is also the representative of its latest minor group, because tuples compare
+  minor before patch. If some version of the major is supported, A1 makes the representative of its minor group
+  `True`, and A2 then makes every later minor representative `True`, the major's own included.
 
-This probes `"0.9.0", "1.3.3"`, then `"1.1.0", "1.2.1"`, then `"1.2.0"` (`"1.2.1"` cached) on the example
-above: 5 calls for 9 versions, matching $O(\log M + \log N_{\text{minor}} + \log P)$.
+**Three bisections.** By A3 the majors with a `True` representative form a suffix; bisect for the first of them,
+$G$. Every earlier major is entirely unsupported, every later one comes after $G$, and $G$ holds a supported
+version, so the answer lies in $G$. The same argument with A2 finds the first minor group of $G$ whose
+representative is `True`, and A1 makes its patches monotone, so a final bisection over them finds the answer.
+
+**In the code.** The versions are sorted once and grouped into `tree`, major, then minor, then the list of patches;
+dicts keep insertion order, so every level stays numerically sorted. A major's representative is
+`major_groups[i][-1][-1]`, the last patch of its last minor group. One version can be probed as a representative at
+two levels and again as a patch, so `probe` caches every answer, and `is_supported` is never called twice for one
+version. On the example:
+
+```text
+majors   0, 1                 probe 0.9.0: False, 1.3.3: True    ->  major 1
+minors   1.0, 1.1, 1.2, 1.3   probe 1.1.0: False, 1.2.1: True    ->  minor group 1.2
+patches  1.2.0, 1.2.1         probe 1.2.0: False, 1.2.1 cached   ->  "1.2.1"
+```
+
+That is 5 calls for 9 versions, matching $O(\log M + \log N_{\text{minor}} + \log P)$.
+
+**Checking the argument.** Enumerating every support pattern that satisfies A1-A3 on small version sets (up to 12
+versions), the result always equals that of the full scan. If A1 is violated (`True, False, True` inside one
+group), the patch bisection returns the later `True`.
 
 </details>
 
 ### Part 4
 
-选版本是一个约束满足（constraint satisfaction）搜索过程：
+**思路**：选版本是一个约束满足（constraint satisfaction）搜索：一次确定一个包，某个选择导致矛盾时就撤销它，改试这个包的下一个版本。
 
-- **状态与回溯**：`pending` 保存已选版本声明过、但尚未落实的 `(包名, 约束)` 对。取出第一对：如果该包已选定版本，这条约束只需用来校验；否则从新到旧依次尝试满足该约束的每个版本，并带着剩余列表加上新选版本的依赖继续搜索。
-- **穷尽性保证**：每次尝试都携带完整的剩余约束列表，因此后续任意位置失败都会回溯到最近一次选择，改试下一个候选版本；搜索是穷尽的，只有在不存在合法选择时才返回 `None`。
-- **拓扑排序与判环**：`pending` 为空时所有约束均已成立，接着用 Kahn 算法生成安装顺序——反复输出一个“所有依赖均已输出”的包。始终未能输出的包位于依赖环上，这组选择作废并继续回溯。在 2000 个随机注册表上，结果均与枚举所有版本组合的暴力解法一致。
+**搜索**：`search(chosen, pending)` 保存目前选定的版本，并在 `pending` 中保存已选版本声明过、但尚未落实的 `(name, constraint)` 对。搜索从 `[(root, ">=0.0.0")]` 开始，`root` 的每个版本都满足这条约束。每次调用取出第一对：
+
+1. 如果 `name` 已经选定版本，这条约束只需校验：成立就带着剩余列表继续搜索，不成立这个分支就返回 `None`；
+2. 否则从新到旧依次尝试 `name` 满足约束的每个版本，每次都带着剩余列表加上刚选版本的依赖继续搜索；
+3. `pending` 为空时，所有声明过的约束都已成立，由 `install_order` 把这组选择变成答案。
+
+**为什么搜索是穷尽的**：每次尝试都拿到自己的一份 `chosen` 和剩余列表的副本，所以失败的尝试不会留下任何痕迹，而之后任意位置的失败都会回到最近一次选择，改试它的下一个版本。一个合法选择给每个包的版本都满足这个包上的所有约束，所以搜索每次走到这个包时都会尝试这个版本；只有在不存在合法选择时，它才返回 `None`。在例子里，最新的版本接连失败，搜索回退了好几次才成功：
+
+```text
+toolkit 1.0.0    待处理：netlib>=2.0.0，parser>=1.0.0
+netlib 2.1.0     待处理：parser>=1.0.0，coreutil>=1.2.0
+parser 1.5.0     待处理：coreutil>=1.2.0，coreutil<1.0.0
+coreutil 1.3.0   coreutil<1.0.0 不成立
+coreutil 1.2.0   coreutil<1.0.0 不成立；没有别的 coreutil 满足 >=1.2.0，回到 parser
+parser 1.0.0     待处理：coreutil>=1.2.0，coreutil<1.2.0
+coreutil 1.3.0   coreutil<1.2.0 不成立
+coreutil 1.2.0   coreutil<1.2.0 不成立；coreutil 和 parser 都已试完，回到 netlib
+netlib 2.0.0     待处理：parser>=1.0.0，coreutil==1.0.0
+parser 1.5.0     待处理：coreutil==1.0.0，coreutil<1.0.0
+coreutil 1.0.0   coreutil<1.0.0 不成立；回到 parser
+parser 1.0.0     待处理：coreutil==1.0.0，coreutil<1.2.0
+coreutil 1.0.0   coreutil<1.2.0 成立；没有待处理的约束了
+```
+
+**安装顺序**：`install_order` 在选定的版本上运行 Kahn 算法：`indegree[name]` 统计 `name` 尚未输出的依赖个数，降到 0 时输出这个包。如果有包始终没有输出，它们每一个都在等另一个同样剩下的包，所以它们的依赖中有环；函数返回 `None`，这组选择作废，搜索继续。在例子里，它先输出 `coreutil`，然后是 `netlib` 和 `parser`，最后是 `toolkit`。
+
+**约束**：`satisfies` 按 `OPS` 中的顺序尝试运算符，其中 `>=` 和 `<=` 排在 `>` 和 `<` 之前；如果顺序反过来，`">=2.0.0"` 会先匹配 `>`，剩下的 `"=2.0.0"` 不是一个版本号。
+
+在 2000 个随机注册表上，结果均与枚举所有版本组合的暴力解法一致。
 
 ```python
 import operator
@@ -482,16 +547,51 @@ def resolve(registry: Registry, root: str) -> list[str] | None:
 <details>
 <summary>English Original</summary>
 
-Choosing the versions is a constraint-satisfaction search. `pending` holds the `(name, constraint)` pairs
-declared by the versions chosen so far and not yet enforced. Take the first pair: if its package already has
-a version, the constraint can only be checked; otherwise try every version that satisfies it, newest first,
-and continue with the rest of the list plus the requirements of the version just chosen. Each trial carries
-the whole remaining list, so a failure anywhere later returns to the most recent choice and tries its next
-version. The search is therefore exhaustive and returns `None` only when no valid choice exists. When nothing
-is pending, every constraint holds, and Kahn's algorithm builds the install order by repeatedly emitting a
-package whose dependencies have all been emitted. Packages that are never emitted lie on a cycle; that choice
-is rejected and the search goes on. On 2000 random registries the result agrees with a brute force over all
-combinations of versions.
+**The idea.** Choosing the versions is a constraint-satisfaction search: fix one package at a time, and when a
+choice leads to a contradiction, undo it and try that package's next version.
+
+**The search.** `search(chosen, pending)` holds the versions chosen so far and, in `pending`, the
+`(name, constraint)` pairs that the chosen versions declare and that have not been enforced yet. It starts from
+`[(root, ">=0.0.0")]`, a constraint that every version of `root` meets. Each call takes the first pending pair:
+
+1. if `name` already has a version, the constraint can only be checked: if it holds, the search goes on with the
+   rest of the list, and if not, this branch returns `None`;
+2. otherwise it tries every version of `name` that satisfies the constraint, newest first, each time going on with
+   the rest of the list plus the requirements of the version just chosen;
+3. when nothing is pending, every declared constraint holds, and `install_order` turns the choice into the answer.
+
+**Why the search is exhaustive.** Each trial gets its own copy of `chosen` and of the remaining list, so a failed
+trial leaves nothing behind, and a failure anywhere later returns to the most recent choice, which tries its next
+version. A valid choice gives every package a version that satisfies all the constraints on it, so the search
+tries that version whenever it reaches the package; it returns `None` only when no valid choice exists. In the
+example the newest versions keep failing, and the search backs up several times before it succeeds:
+
+```text
+toolkit 1.0.0    pending: netlib>=2.0.0, parser>=1.0.0
+netlib 2.1.0     pending: parser>=1.0.0, coreutil>=1.2.0
+parser 1.5.0     pending: coreutil>=1.2.0, coreutil<1.0.0
+coreutil 1.3.0   coreutil<1.0.0 fails
+coreutil 1.2.0   coreutil<1.0.0 fails; no other coreutil meets >=1.2.0, back to parser
+parser 1.0.0     pending: coreutil>=1.2.0, coreutil<1.2.0
+coreutil 1.3.0   coreutil<1.2.0 fails
+coreutil 1.2.0   coreutil<1.2.0 fails; no coreutil or parser left, back to netlib
+netlib 2.0.0     pending: parser>=1.0.0, coreutil==1.0.0
+parser 1.5.0     pending: coreutil==1.0.0, coreutil<1.0.0
+coreutil 1.0.0   coreutil<1.0.0 fails; back to parser
+parser 1.0.0     pending: coreutil==1.0.0, coreutil<1.2.0
+coreutil 1.0.0   coreutil<1.2.0 holds; nothing pending
+```
+
+**Install order.** `install_order` runs Kahn's algorithm over the chosen versions: `indegree[name]` counts the
+dependencies of `name` not yet emitted, and a package is emitted once that count drops to 0. If some packages are
+never emitted, each of them waits for another one left over, so their dependencies contain a cycle; the function
+returns `None`, that choice is rejected, and the search goes on. In the example it emits `coreutil`, then `netlib`
+and `parser`, then `toolkit`.
+
+**Constraints.** `satisfies` tries the operators in the order of `OPS`, where `>=` and `<=` come before `>` and
+`<`; the other way round, `">=2.0.0"` would match `>` first and leave `"=2.0.0"`, which is not a version.
+
+On 2000 random registries the result agrees with a brute force over all combinations of versions.
 
 </details>
 

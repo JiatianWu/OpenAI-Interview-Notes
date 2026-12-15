@@ -250,6 +250,11 @@ come back as text or bytes and what ends a line (assumed: UTF-8 text, `"\n"` onl
 
 The base class carries no logic, only the contract; the type check is shared by all the iterators.
 
+**`_check_int_tuple`** raises the contract's `TypeError` unless the state is a tuple or a list of the right length
+whose elements are all `int`s. `bool` has to be excluded explicitly, because it is a subclass of `int`
+(`isinstance(True, int)` is `True`); a list is accepted and turned into a tuple, because a state that went through
+JSON comes back as a list.
+
 ```python
 from abc import ABC, abstractmethod
 
@@ -282,14 +287,23 @@ def _check_int_tuple(state, length: int) -> tuple:
 
 ### Part 2
 
-What the contract promises is checkable without knowing what a state is: a state saved after $k$ items
-have been consumed must bring any iterator over the same data back to position $k$, so what remains is
-`expected[k:]`. The helper therefore keeps a model that is only a position. It saves a state at every
-position first and restores them only after the saving iterator has run to the end, which catches a
-state that aliases mutable data of the iterator, a `get_state` that moves the iterator, and an
-off-by-one at the exhausted position. Restoring on the exhausted iterator itself catches a leftover
-"done" flag; the random walk adds forward jumps, one state restored twice, and states saved after a
-restore.
+**The idea.** What the contract promises is checkable without knowing what a state is: a state saved after $k$
+items have been consumed must bring any iterator over the same data back to position $k$, so what remains is
+`expected[k:]`. The helper therefore models any iterator by a position alone, and `check_rest(it, k)` checks that
+the items left are `expected[k:]` and that `StopIteration` keeps being raised after them.
+
+**Four phases**, each aimed at a different way of breaking the contract:
+
+1. Save a state at every position: before the first item and after each one. Every `next` is checked against
+   `expected`, so a `get_state` that moves the iterator is caught here: the item after it comes out wrong.
+2. Restore each state on a fresh iterator, only after the saving iterator has run to the end. A state that shares
+   mutable data with the iterator, such as a list that `get_state` hands out and the iterator keeps updating, has
+   changed by then and no longer leads back to position $k$. The state saved after the last item checks the
+   exhausted position, where an off-by-one would produce the last item again.
+3. Restore each state on the saving iterator itself, which is exhausted by then. This catches a "done" flag that
+   `set_state` forgets to clear, and a `set_state` that refuses to move backward.
+4. Run a random walk of `next`, `get_state` and `set_state` calls, checked against the position alone. It adds
+   forward jumps, a state restored more than once, and states saved right after a restore.
 
 ```python
 import random
@@ -380,11 +394,27 @@ class ResumableListIterator(ResumableIterator):
 
 ### Part 4
 
-The position of a file iterator is already a number: the byte offset of the next line, which
-`readline` advances and `tell` reports, so `get_state` is a single call and the exhausted state `(size,)`
-needs no special case. The file handle stays out of the state. `set_state` accepts an offset only at a
-line start, found with one one-byte read before it, so it costs $O(1)$ however large the file is;
-`__next__` costs $O(\text{length of the line})$.
+**The state is a byte offset.** The position of a file iterator is already a number: the byte offset of the next
+line, which `readline` advances and `tell` reports, so `get_state` is a single call, and at the end of the file it
+reports `(size,)`, the exhausted state, with no special case. The file handle stays out of the state. The example
+of the statement:
+
+```text
+at (0,)    next -> "ab\n"       now (3,)
+at (3,)    next -> "\n"         now (4,)
+at (4,)    next -> "héllo\n"    now (11,)    é takes two bytes
+at (11,)   next -> "end"        now (14,)    the size of the file: exhausted
+```
+
+**Binary mode.** The file is opened with `"rb"`, so that `tell` and `seek` count bytes: in text mode `tell` returns
+an opaque cookie rather than a byte count, and after `next(f)` it raises `OSError`. Each line is decoded on its own,
+which is safe for UTF-8: the bytes of a multi-byte character are never the byte `"\n"`, so a character never spans
+two lines.
+
+**`set_state`.** An offset is canonical if it is `0` or `size`, or lies strictly between them right after a newline
+byte. For an offset strictly inside the file, `set_state` seeks to the byte before it, reads that one byte and seeks
+back, so that a rejected state leaves the position untouched; this costs $O(1)$ however large the file is. In the
+example, `set_state((5,))` is rejected because byte 4 is `h`. `__next__` costs $O(\text{length of the line})$.
 
 ```python
 import os
@@ -473,10 +503,39 @@ class Resumable2DIterator(ResumableIterator):
 
 ### Part 6
 
-Part 5 generalizes to a stack of `(container, index)` frames, one per level; an empty stack means
-exhausted. `_advance` decides whether to descend by *counting* levels (`len(self._stack) < self.depth`),
-not by testing `isinstance(x, list)`: at `depth=1`, `[[], [], []]` holds three items that happen to be
-empty lists, and an `isinstance` test would skip all three as empty branches.
+**The idea.** Part 5 generalizes to a stack of `(container, index)` frames, one per level: frame $k$ holds the list
+$L_k$ and the index $i_k$ in it, so the indices on the stack are the state. Between calls the stack either has
+`depth` frames, and its top points at the next item, or is empty, which means exhausted.
+
+**`_advance`** restores that form after construction and after every `__next__`. It loops on the top frame:
+
+- if its index is past the end of its list, that list is done: pop it and move the parent's index on by one;
+- otherwise, if the stack has fewer than `depth` frames, push the list the index points at, with index 0;
+- otherwise the top frame points at an item, and `_advance` stops.
+
+It decides whether to descend by *counting* levels (`len(self._stack) < self.depth`), not by testing
+`isinstance(x, list)`: at `depth=1`, `[[], [], []]` holds three items that happen to be empty lists, and an
+`isinstance` test would skip all three as empty branches. In the example of the statement, producing the 3 leaves
+the top frame past the end of `[5, 3]`, and `_advance` then skips the empty lists `items[0][1]`, `items[1]` and
+`items[2][0]` (the indices on the stack after each step):
+
+```text
+pop [5, 3], move on in items[0]       (0, 1)
+push items[0][1] = []                 (0, 1, 0)
+pop [], move on in items[0]           (0, 2)
+pop items[0], move on in items        (1,)
+push items[1] = []                    (1, 0)
+pop [], move on in items              (2,)
+push items[2]                         (2, 0)
+push items[2][0] = []                 (2, 0, 0)
+pop [], move on in items[2]           (2, 1)
+push items[2][1] = [9, 1]             (2, 1, 0)    three frames: the top points at the 9
+```
+
+**`get_state` and `set_state`.** `get_state` reads the indices off the stack, and returns the exhausted tuple for an
+empty stack, which on its own would give `()`. `set_state` builds the new stack aside, checking
+`0 <= idx < len(container)` at every level, and only then replaces the old one, so a rejected state leaves the
+iterator where it was. A canonical tuple points at an item, so the new stack needs no `_advance`.
 
 ```python
 class ResumableNestedIterator(ResumableIterator):
@@ -539,12 +598,12 @@ class ResumableNestedIterator(ResumableIterator):
         self._stack = stack
 ```
 
-A full pass does $O(N + M)$ work in total for $N$ items and $M$ lists at all levels, because `_advance`
-pushes and pops each list once; a single `__next__` can still cost $O(M)$ when it has to skip a long run
-of empty lists. `get_state` and `set_state` cost $O(\text{depth})$, and the iterator keeps
-$O(\text{depth})$ extra state however many items there are. Flattening into one list and reusing Part 3
-is simpler, but costs $O(N)$ memory, and its state, a single flat position, is not the index tuple the
-contract asks for.
+**Cost.** A full pass does $O(N + M)$ work in total for $N$ items and $M$ lists entered on the way (every list
+reached by fewer than `depth` indexing steps), because `_advance` pushes and pops each of them once; a single
+`__next__` can still cost $O(M)$ when it has to skip a long run of empty lists. `get_state` and `set_state` cost
+$O(\text{depth})$, and the iterator keeps $O(\text{depth})$ extra state however many items there are. Flattening
+into one list and reusing Part 3 is simpler, but costs $O(N)$ memory, and its state, a single flat position, is not
+the index tuple the contract asks for.
 
 ### Follow-ups
 

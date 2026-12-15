@@ -257,11 +257,26 @@ debugging the score first.
 
 ### Part 1
 
-设 $dp[i][j][k]$ 表示从 $(i, j)$ 出发、到达第 $N - 1$ 行结束且最多还能使用 $k$ 次特殊移动的路径最大基础分数。到达最后一行时路径直接结束，因此边界条件为：对所有 $j, k$，$`dp[N-1][j][k] = board[N-1][j]`$。对于 $i < N - 1$，枚举路径的第一步即可确定后续最优子问题：
+**思路**：路径接下来能往哪走，只取决于它现在在哪、还能用几次特殊移动，与它怎么走到这里无关。所以我们对每个这样的状态算出最好的后续走法，从最后一行往上算。
+
+**状态表**：设 $`dp[i][j][k]`$ 表示从 $`(i, j)`$ 出发、到达第 $`N - 1`$ 行结束、最多还能使用 $`k`$ 次特殊移动的路径的最大基础分数。到了最后一行就没有事可做了：对所有 $`j, k`$，$`dp[N-1][j][k] = board[N-1][j]`$。否则，路径的第一步走到某个后继状态，剩下的部分是从那个状态出发的路径，分数最多是那个状态的 $`dp`$ 值；所以最优路径选最好的后继状态：
 
 $`\displaystyle dp[i][j][k] = board[i][j] + \max\Bigl(\{\, dp[i{+}1][j{+}\delta][k] : \delta \in \{-1,0,1\},\ 0 \le j{+}\delta < M \,\} \ \cup\ \{\, dp[i{+}2][j][k{-}1] : k \ge 1,\ i{+}2 \le N{-}1 \,\}\Bigr).`$
 
-最终答案为 $dp[0][p][K]$。共有 $N \cdot M \cdot (K+1)$ 个状态，每个状态的转移耗时 $O(1)$，因此时间与空间复杂度均为 $O(N M K)$。
+**后继状态**：按 `_next_states` 列出的顺序，先是列号仍在网格内的普通移动，然后在 $`k \ge 1`$ 时是到 $`(i+2, j)`$ 的特殊移动，剩余的特殊移动次数减一。特殊移动要求 $`i + 2 \le N - 1`$，所以从第 $`N - 2`$ 行永远不能走特殊移动。正下方的一步 $`(i+1, j)`$ 总是合法的，所以取最大值时候选集合永远不会为空。
+
+**计算顺序与代价**：表的第 $`i`$ 行只读第 $`i + 1`$ 行和第 $`i + 2`$ 行，所以 `_best_scores` 从最后一行往上填。答案是 $`dp[0][p][K]`$。共有 $`N \cdot M \cdot (K+1)`$ 个状态，每个状态最多四个后继，所以时间和空间都是 $`O(N M K)`$。例子的表，从最后一行往上：
+
+```text
+i     board[i][j]    dp[i][j][0]    dp[i][j][1]
+4     5   5   3      5   5   3      5   5   3
+3     1   0  -1      6   5   4      6   5   4
+2    -3  -2  -3      3   4   2      3   4   2
+1    -1   4   4      3   8   8      5   9   8
+0    -3   1   4      5   9  12      6  10  13
+```
+
+$`p = 0`$、$`K = 1`$ 时，答案是 $`dp[0][0][1] = 6`$。
 
 ```python
 directions = [(1, -1), (1, 0), (1, 1)]  # the three steps, by increasing column
@@ -303,25 +318,56 @@ def max_score(board: list[list[int]], p: int, K: int) -> int:
 <details>
 <summary>English Original</summary>
 
-Let $dp[i][j][k]$ be the largest base score of a path that starts at $(i, j)$ and ends at row $N - 1$,
-using at most $k$ further special moves. At the last row there is nothing left to do:
-$dp[N-1][j][k] = board[N-1][j]$ for every $j, k$. Otherwise the path's first move fixes the rest:
+**The idea.** Where a path can go next depends only on where it is and how many special moves it may still use,
+not on how it got there. So we compute the best continuation from every such state, from the last row up.
+
+**The table.** Let $dp[i][j][k]$ be the largest base score of a path that starts at $(i, j)$ and ends at row
+$N - 1$, using at most $k$ further special moves. At the last row there is nothing left to do:
+$dp[N-1][j][k] = board[N-1][j]$ for every $j, k$. Otherwise the path's first move goes to a next state, and the rest
+of the path is a path from that state, worth at most its $dp$ value; so the best path takes the best next state:
 
 $$dp[i][j][k] = board[i][j] + \max\Bigl(\\{\\, dp[i{+}1][j{+}\delta][k] : \delta \in \\{-1,0,1\\},\ 0 \le j{+}\delta \< M \\,\\} \ \cup\ \\{\\, dp[i{+}2][j][k{-}1] : k \ge 1,\ i{+}2 \le N{-}1 \\,\\}\Bigr).$$
 
-The answer is $dp[0][p][K]$. There are $N \cdot M \cdot (K+1)$ states and each does $O(1)$ work, so this
-is $O(N M K)$ time and space.
+**The next states**, as `_next_states` lists them: the steps whose column stays inside the grid, then, if $k \ge 1$,
+the special move to $(i+2, j)$ with one special move fewer. The special move needs $i + 2 \le N - 1$, so it is never
+taken from row $N - 2$. The straight step to $(i+1, j)$ is always legal, so the maximum is never over an empty set.
+
+**Order and cost.** Row $i$ of the table reads only rows $i + 1$ and $i + 2$, so `_best_scores` fills the rows from
+the bottom up. The answer is $dp[0][p][K]$. There are $N \cdot M \cdot (K+1)$ states, each with at most four next
+states, so this is $O(N M K)$ time and space. The table for the example, from the last row up:
+
+```text
+i     board[i][j]    dp[i][j][0]    dp[i][j][1]
+4     5   5   3      5   5   3      5   5   3
+3     1   0  -1      6   5   4      6   5   4
+2    -3  -2  -3      3   4   2      3   4   2
+1    -1   4   4      3   8   8      5   9   8
+0    -3   1   4      5   9  12      6  10  13
+```
+
+With $p = 0$ and $K = 1$, the answer is $dp[0][0][1] = 6$.
 
 </details>
 
 ### Part 2
 
-从 `(0, p, K)` 出发正向重建路径。在状态 `(i, j, k)` 上，按 `(row, column)` 升序列出所有合法后继状态：先是三个普通移动（按列号递增），最后是特殊移动（行号总是更大）。选取第一个满足最优性方程 `board[i][j] + dp[next] == dp[i][j][k]` 的后继状态即可——由于 `dp[i][j][k]` 正是在这些候选上取最大值得到的，满足条件的后继必然存在。
+**思路**：Part 1 的表告诉我们，在每个状态上，哪些后继状态仍然能达到最优分数。从 `(0, p, K)` 出发正向走，每一步都选这样的后继中最小的格子，走出来的就是字典序最小的最优路径。
 
-**正确性证明**：每一步都贪心选取字典序最小的合法最优后继，必然得到字典序最小的最优路径。任取另一条最优路径，考察两条路径首次分歧的位置：
-- 两条路径不可能互为真前缀，因为每条路径都在首次到达第 $N - 1$ 行时结束。
-- 公共前缀唯一确定了当前格子及已消耗的特殊移动次数，因此两条路径在分歧点处于完全相同的状态 `(i, j, k)`。
-- 另一条最优路径的剩余部分从该状态出发也必然最优，故其下一步同样满足最优性方程；而贪心策略选出的正是所有满足条件者中坐标最小的格子，因此贪心路径在字典序上严格更小。
+**正向走**：在状态 `(i, j, k)` 上，直到第 $`N - 1`$ 行：
+
+1. 按 `(row, column)` 升序列出后继状态，也就是 `_next_states` 返回的顺序：先是三个普通移动（按列号递增），然后是特殊移动，它的行号总是更大。
+2. 选第一个保持最优分数的后继，即满足 `board[i][j] + dp[next] == dp[i][j][k]` 的那个。这样的后继一定存在，因为 `dp[i][j][k]` 本来就是在这些候选上取的最大值。
+
+正向走最多走 $`N - 1`$ 步，每步最多四个候选，所以代价主要在建表上。在例子上，这一走先用了特殊移动，最后又打破了一次平局：
+
+```text
+状态       dp  按顺序的候选，及 board[i][j] + dp[next]                 选中
+(0, 0, 1)  6   (1, 0, 1): 2  (1, 1, 1): 6  (2, 0, 0): 0                (1, 1, 1)
+(1, 1, 1)  9   (2, 0, 1): 7  (2, 1, 1): 8  (2, 2, 1): 6  (3, 1, 0): 9  (3, 1, 0)，特殊移动
+(3, 1, 0)  5   (4, 0, 0): 5  (4, 1, 0): 5  (4, 2, 0): 3                (4, 0, 0)，两个中的第一个
+```
+
+**为什么贪心路径最小**：任取另一条最优路径，看两条路径第一次不同的位置；两条路径都不可能是对方的真前缀，因为每条路径都在第一次到达第 $`N - 1`$ 行时结束。公共前缀确定了当前格子和已经用掉的特殊移动次数（只有特殊移动会跳过一行），所以两条路径在那里处于同一个状态。最优路径的剩余部分从这个状态出发也是最优的，所以另一条路径的下一个格子同样满足条件；而贪心规则选的是满足条件的格子中最小的那个，所以贪心路径是两者中较小的。
 
 ```python
 def optimal_path(board: list[list[int]], p: int, K: int) -> list[tuple[int, int]]:
@@ -346,25 +392,46 @@ def optimal_path(board: list[list[int]], p: int, K: int) -> list[tuple[int, int]
 <details>
 <summary>English Original</summary>
 
-Rebuild the path forward from `(0, p, K)`. At a state `(i, j, k)`, list its possible next states in
-ascending `(row, column)` order — the three steps by increasing column, then the special move, which
-always has the larger row — and take the first one whose `dp` value shows it still reaches the overall
-optimum, i.e. `board[i][j] + dp[next] == dp[i][j][k]`. Some next state always qualifies, since `dp[i][j][k]`
-was itself defined as a maximum over exactly these candidates. Choosing the smallest qualifying next cell
-at every step gives the lexicographically smallest optimal path. Take any other optimal path and the first
-position where the two differ — neither can be a proper prefix of the other, since every path stops the
-first time it reaches row $N - 1$. The shared prefix fixes the current cell and how many special moves
-have been used, so both paths are at the same state there; the other path's next cell qualifies too,
-because the rest of an optimal path is optimal from that state; and the greedy rule took the smallest
-qualifying cell, so the greedy path is the smaller of the two.
+**The idea.** Part 1's table tells, at every state, which next states still lead to the best score. Walking forward
+from `(0, p, K)` and always taking the smallest such next cell builds the smallest optimal path.
+
+**The walk.** At a state `(i, j, k)`, until row $N - 1$:
+
+1. List the next states in ascending `(row, column)` order, as `_next_states` returns them: the three steps by
+   increasing column, then the special move, which always has the larger row.
+2. Take the first one that keeps the score optimal, i.e. with `board[i][j] + dp[next] == dp[i][j][k]`. Some next
+   state always qualifies, since `dp[i][j][k]` was itself defined as a maximum over exactly these candidates.
+
+The walk makes at most $N - 1$ moves with at most four candidates each, so building the table dominates the cost. On
+the example, the walk takes the special move and then breaks a tie:
+
+```text
+state      dp  candidates in order, with board[i][j] + dp[next]        taken
+(0, 0, 1)  6   (1, 0, 1): 2  (1, 1, 1): 6  (2, 0, 0): 0                (1, 1, 1)
+(1, 1, 1)  9   (2, 0, 1): 7  (2, 1, 1): 8  (2, 2, 1): 6  (3, 1, 0): 9  (3, 1, 0), the special move
+(3, 1, 0)  5   (4, 0, 0): 5  (4, 1, 0): 5  (4, 2, 0): 3                (4, 0, 0), the first of two
+```
+
+**Why the greedy path is the smallest.** Take any other optimal path and the first position where the two differ;
+neither can be a proper prefix of the other, since every path stops the first time it reaches row $N - 1$. The
+shared prefix fixes the current cell and how many special moves have been used (a special move is the only move
+that skips a row), so both paths are at the same state there. The rest of an optimal path is optimal from that
+state, so the other path's next cell qualifies too; and the greedy rule took the smallest qualifying cell, so the
+greedy path is the smaller of the two.
 
 </details>
 
 ### Part 3
 
-在 Part 1 的递推基础上并行维护一张计数表 $cnt[i][j][k]$，表示从状态 $(i, j, k)$ 出发的最优路径条数（对 $10^9+7$ 取模）。边界条件为 $cnt[N-1][j][k] = 1$；当 $i < N - 1$ 时，在所有候选后继状态中令 $S$ 为实际达到 $dp[i][j][k]$ 的集合，则 $cnt[i][j][k] = \sum_{s \in S} cnt[s] \bmod (10^9+7)$。
+**思路**：把 Part 1 的递推再跑一遍，在每个最优分数旁边记下达到它的路径条数。
 
-**注意**：判断候选是否属于 $S$ 时，必须比较 Part 1 算出的精确分数（可能为负），绝不能对分数取模。如果先对分数取模再比较，原本严格更小的分数取模后可能与最大值相等甚至更大；只有累计的路径计数才对 $10^9+7$ 取模。
+**计数表**：设 $`cnt[i][j][k]`$ 为从 $`(i, j)`$ 到第 $`N - 1`$ 行、最多再用 $`k`$ 次特殊移动、基础分数等于 $`dp[i][j][k]`$ 的路径条数，对 $`10^9+7`$ 取模。在最后一行，路径就是这个格子本身：$`cnt[N-1][j][k] = 1`$。当 $`i < N - 1`$ 时，在与 Part 1 相同的候选后继状态中，令 $`S`$ 为实际达到 $`dp[i][j][k]`$ 的那些，则 $`cnt[i][j][k] = \sum_{s \in S} cnt[s] \bmod (10^9+7)`$。
+
+**为什么求和不会重复计数**：从 $`(i, j, k)`$ 出发的最优路径，恰好就是“第一步走到 $`S`$ 中的某个状态，再接上从那个状态出发的一条最优路径”。各个候选落在不同的格子上（普通移动落在第 $`i + 1`$ 行的不同列，特殊移动落在第 $`i + 2`$ 行），所以经过不同候选的路径，格子列表一定不同，求和时不会把任何一条算两次。
+
+**一遍扫完所有候选**：代码记录目前见到的最好分数 `ans` 和它的条数 `n_paths`：遇到严格更好的分数就重新计数，遇到相等的分数就累加。在 Part 3 的例子里，从 $`(0, 0)`$ 出发、还有一次特殊移动时，走到 $`(1, 0)`$ 的一步最好能得 3 分，有一条路径；走到 $`(1, 1)`$ 的一步只有 -6 分；走到 $`(2, 0)`$ 的特殊移动得 3 分，有一条路径。打平的两个候选给出 $`cnt[0][0][1] = 2`$。
+
+**绝不对分数取模**：判断候选是否属于 $`S`$ 时，比较的是 Part 1 算出的精确分数（可能为负）。如果先对分数取模再比较，原本严格更小的分数可能显得与最大值相等，甚至更大；所以只有累计的路径条数才对 $`10^9+7`$ 取模，分数从不取模。
 
 ```python
 MOD = 10 ** 9 + 7
@@ -403,29 +470,52 @@ def count_optimal_paths(board: list[list[int]], p: int, K: int) -> int:
 <details>
 <summary>English Original</summary>
 
-Extend the same recurrence with a parallel table $cnt[i][j][k]$: the number of optimal-from-here paths,
-modulo $10^9+7$. The base case is $cnt[N-1][j][k] = 1$. For $i < N - 1$, among the same candidate next
-states as in Part 1, let $S$ be the ones that actually attain $dp[i][j][k]$; then
-$cnt[i][j][k] = \sum_{s \in S} cnt[s] \bmod (10^9+7)$. The membership test for $S$ compares the exact
-(possibly negative) scores computed in Part 1 — reducing a score modulo $10^9+7$ before comparing it could
-make a strictly smaller score look equal to the best one, or even larger, so only the running counts,
-never the scores, are ever taken modulo $10^9+7$.
+**The idea.** Run Part 1's recurrence again, and next to every best score keep the number of paths that attain it.
+
+**The count table.** Let $cnt[i][j][k]$ be the number of paths from $(i, j)$ to row $N - 1$, using at most $k$
+further special moves, whose base score is $dp[i][j][k]$, modulo $10^9+7$. At the last row the path is the cell
+itself: $cnt[N-1][j][k] = 1$. For $i < N - 1$, among the same candidate next states as in Part 1, let $S$ be the
+ones that actually attain $dp[i][j][k]$; then $cnt[i][j][k] = \sum_{s \in S} cnt[s] \bmod (10^9+7)$.
+
+**Why the sum counts each path once.** The optimal paths from $(i, j, k)$ are exactly a first move to a state of $S$
+followed by an optimal path from that state. The candidates land on different cells (the steps on different columns
+of row $i + 1$, the special move on row $i + 2$), so paths through different candidates have different cell lists,
+and the sum counts none of them twice.
+
+**One pass over the candidates.** The code keeps the best score `ans` seen so far and its count `n_paths`: a
+strictly better score restarts the count, an equal one adds to it. On the example of Part 3, from $(0, 0)$ with one
+special move, the step to $(1, 0)$ has best score 3 with one path, the step to $(1, 1)$ only -6, and the special
+move to $(2, 0)$ scores 3 with one path; the two that tie give $cnt[0][0][1] = 2$.
+
+**Never reduce the scores.** The membership test for $S$ compares the exact (possibly negative) scores computed
+in Part 1. Reducing a score modulo $10^9+7$ before comparing it could make a strictly smaller score look equal to
+the best one, or even larger, so only the running counts, never the scores, are ever taken modulo $10^9+7$.
 
 </details>
 
 ### Part 4
 
-考虑路径的第 $t$ 步，即从 $(i, j)$ 出发的移动：$`v_{t-1} = board[i][j]`$，$`v_t = w`$ 为落点格子的值。
-- **相等奖励**（`X`）：只取决于这两个已知格子值；
-- **递增奖励**（`Y`）：虽然涉及上一个格子值 $v_{t-2}$，但只用到一次布尔比较 $v_{t-2} < board[i][j]$，另一半比较 $board[i][j] < w$ 仅依赖当前格子与下一格子的值。
+**思路**：一次移动的递增奖励要往回看两个格子，比 Part 1 的状态知道的多一个格子，所以那些状态算不出它。但它只需要过去的一次比较结果，所以每个状态多记一位就够了。
 
-因此状态无需记录历史路径、前驱坐标或前驱数值，只需增加 1 位布尔标志 $`u \in \{0, 1\}`$：若紧邻 $(i, j)$ 之前访问的格子值严格小于 $board[i][j]$，则 $u = 1$，否则 $u = 0$（起点之前没有格子，亦取 $u = 0$）。任何以相同 $(k, u)$ 到达 $(i, j)$ 的部分路径，后续可获得的奖励完全一致，可以无损合并。
+**一次移动需要什么**：考虑路径的第 $`t`$ 步，即从 $`(i, j)`$ 出发的移动，于是 $`v_{t-1} = board[i][j]`$，$`v_t = w`$ 是落点格子的值。它的相等奖励只取决于这两个值，都能直接从棋盘上读出。它的递增奖励还涉及 $`v_{t-2}`$，即紧挨在 $`(i, j)`$ 之前访问的格子的值，但只通过一次比较 $`v_{t-2} < board[i][j]`$；另一半 $`board[i][j] < w`$ 用到的值都已经在手上。
 
-设 $g[i][j][k][u]$ 为从 $(i, j)$ 出发、到达第 $N - 1$ 行结束且最多还能使用 $k$ 次特殊移动时的最大总分（基础分数加奖励），边界为 $g[N-1][j][k][u] = board[N-1][j]$。向 Part 1 的候选状态 $(i', j', k')$ 转移时，令 $w = board[i'][j']$、$`u' = [board[i][j] < w]`$（方括号条件成立取 1，否则取 0），转移方程为：
+**多出的一位**：所以状态只需多记一位，不需要记到目前为止的路径，不需要前一个格子的位置，甚至不需要它的值：如果紧挨在 $`(i, j)`$ 之前访问的格子的值小于 $`board[i][j]`$，则 $`u = 1`$，否则 $`u = 0`$；起点之前没有格子，也取 $`u = 0`$。任何两条以相同的 $`k`$ 和 $`u`$ 到达 $`(i, j)`$ 的部分路径，之后能拿到的奖励完全相同，所以把它们合并不会丢失任何东西。
+
+**递推**：设 $`g[i][j][k][u]`$ 为从 $`(i, j)`$ 到第 $`N - 1`$ 行、最多再用 $`k`$ 次特殊移动的路径的最大总分（基础分数加奖励），边界为 $`g[N-1][j][k][u] = board[N-1][j]`$。对走到 Part 1 中候选 $`(i', j', k')`$ 的移动，记 $`w = board[i'][j']`$，$`u' = [board[i][j] < w]`$（方括号里的条件成立取 1，否则取 0）。移动之后，紧挨在 $`(i', j')`$ 之前访问的格子是 $`(i, j)`$，所以 $`u'`$ 就是那个状态的初始位；这次移动在 $`board[i][j] = w`$ 时得到 $`X`$，在 $`u = u' = 1`$ 时得到 $`Y`$：
 
 $`\displaystyle g[i][j][k][u] = board[i][j] + \max_{(i',j',k')} \Bigl( X \cdot [board[i][j] = w] + Y \cdot u \cdot u' + g[i'][j'][k'][u'] \Bigr).`$
 
-最终答案为 $g[0][p][K][0]$。状态表大小仅为 Part 1 的两倍，时间与空间复杂度仍为 $O(NMK)$。若在状态中直接记录前一个格子的值而非 $u$，逻辑同样正确（因为值决定了 $u$），但会不必要地把行为等价的状态拆分膨胀。
+例子中唯一的最优路径是 $`(0,0) \to (1,1) \to (3,1) \to (4,1)`$，值依次为 3、5、6、6，从最后一行往上算分：
+
+```text
+格子    k  u  最优移动                 这次移动的奖励       g
+(4, 1)  0  0  无，已是最后一行                              6
+(3, 1)  0  1  走到 (4, 1)，u' = 0      X，因为 6 = 6        6 + 6 + 3 = 15
+(1, 1)  1  1  跳到 (3, 1)，u' = 1      Y，因为 3 < 5 < 6    5 + 15 + 6 = 26
+(0, 0)  1  0  走到 (1, 1)，u' = 1      无，因为 u = 0       3 + 26 = 29
+```
+
+**答案与代价**：答案是 $`g[0][p][K][0]`$。表的大小是 Part 1 的两倍，所以时间和空间仍是 $`O(NMK)`$。在状态里直接记前一个格子的值而不是 $`u`$ 也是正确的，因为值决定了 $`u`$；它只是把行为完全相同的状态拆开了。
 
 ```python
 def max_score_with_bonuses(board: list[list[int]], p: int, K: int, X: int, Y: int) -> int:
@@ -461,23 +551,41 @@ def max_score_with_bonuses(board: list[list[int]], p: int, K: int, X: int, Y: in
 <details>
 <summary>English Original</summary>
 
-Consider step $t$ of a path, the move out of $(i, j)$, so $v_{t-1} = board[i][j]$ and $v_t = w$ is the
-value of the cell it lands on. Its pair bonus depends only on these two values, both read directly off the
-board. Its triple bonus also involves $v_{t-2}$, the value visited just before $(i, j)$, but only through
+**The idea.** The triple bonus of a move looks two cells back, one cell further than a state of Part 1 knows, so
+those states cannot score it. But it needs only one comparison from the past, so one extra bit per state is enough.
+
+**What a move needs.** Consider step $t$ of a path, the move out of $(i, j)$, so $v_{t-1} = board[i][j]$ and
+$v_t = w$ is the value of the cell it lands on. Its pair bonus depends only on these two values, both read directly
+off the board. Its triple bonus also involves $v_{t-2}$, the value visited just before $(i, j)$, but only through
 the one comparison $v_{t-2} < board[i][j]$; the other half, $board[i][j] < w$, uses values already on hand.
-So the state needs one extra bit — not the path so far, not the previous cell's position, not even its value: $u = 1$ if the cell visited right before $(i, j)$ has a smaller value than $board[i][j]$,
-and $u = 0$ otherwise, including at the start, where there is no earlier cell. Any two partial paths that
-reach $(i, j)$ with the same $k$ and $u$ collect exactly the same bonuses from then on, so merging them
-loses nothing. Let $g[i][j][k][u]$ be the largest score (base plus bonuses) of a path from $(i, j)$ to row
-$N - 1$ using at most $k$ more special moves, with $g[N-1][j][k][u] = board[N-1][j]$. For a move to a
-candidate $(i', j', k')$ of Part 1, write $w = board[i'][j']$ and $u' = [board[i][j] < w]$, the bit that
-state starts with (a bracketed condition is 1 when it holds and 0 otherwise):
+
+**The extra bit.** So the state needs one extra bit, not the path so far, nor the previous cell's position, nor even
+its value: $u = 1$ if the cell visited right before $(i, j)$ has a smaller value than $board[i][j]$, and $u = 0$
+otherwise, including at the start, where there is no earlier cell. Any two partial paths that reach $(i, j)$ with
+the same $k$ and $u$ collect exactly the same bonuses from then on, so merging them loses nothing.
+
+**The recurrence.** Let $g[i][j][k][u]$ be the largest score (base plus bonuses) of a path from $(i, j)$ to row
+$N - 1$ using at most $k$ more special moves, with $g[N-1][j][k][u] = board[N-1][j]$. For a move to a candidate
+$(i', j', k')$ of Part 1, write $w = board[i'][j']$ and $u' = [board[i][j] < w]$ (a bracketed condition is 1 when
+it holds and 0 otherwise). After the move, the cell visited just before $(i', j')$ is $(i, j)$, so $u'$ is the bit
+that state starts with, and the move earns $X$ if $board[i][j] = w$ and $Y$ if $u = u' = 1$:
 
 $$g[i][j][k][u] = board[i][j] + \max\_{(i',j',k')} \Bigl( X \cdot [board[i][j] = w] + Y \cdot u \cdot u' + g[i'][j'][k'][u'] \Bigr).$$
 
-The answer is $g[0][p][K][0]$. The table is twice the size of Part 1's, so this is still $O(NMK)$ time and
-space. Keeping the previous value itself in the state instead of $u$ is also correct, since the value
-determines $u$; it only splits states that behave identically.
+The example's only best path, $(0,0) \to (1,1) \to (3,1) \to (4,1)$ with values 3, 5, 6, 6, scored from the last
+row up:
+
+```text
+cell    k  u  best move                bonus on the move    g
+(4, 1)  0  0  none, the last row                            6
+(3, 1)  0  1  step to (4, 1), u' = 0   X, since 6 = 6       6 + 6 + 3 = 15
+(1, 1)  1  1  jump to (3, 1), u' = 1   Y, since 3 < 5 < 6   5 + 15 + 6 = 26
+(0, 0)  1  0  step to (1, 1), u' = 1   none, since u = 0    3 + 26 = 29
+```
+
+**Answer and cost.** The answer is $g[0][p][K][0]$. The table is twice the size of Part 1's, so this is still
+$O(NMK)$ time and space. Keeping the previous value itself in the state instead of $u$ is also correct, since the
+value determines $u$; it only splits states that behave identically.
 
 </details>
 

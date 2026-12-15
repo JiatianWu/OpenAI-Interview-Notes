@@ -179,36 +179,55 @@ if __name__ == "__main__":
 <summary>Show the reference solution</summary>
 
 Worth confirming with the interviewer: which axis of $W$ is split first, whether $X$ starts out
-replicated or already sharded (the derivation below is symmetric either way, only the transposes move to
-the other side) and, for Part 3, which collective operations exist (only `all_gather` here, so a sum
-over devices has to be built from it). Writing `all_gather` and `all_reduce` as separate functions, so
-that every exchange of data goes through one of them and nowhere else, keeps the traffic visible when
-tracing shapes in Part 3.
+replicated or already sharded (the two schemes mirror each other: column-parallel needs the full $X$ on every
+device and an all-reduce in the backward pass, row-parallel a sharded $X$ and an all-reduce in the forward pass)
+and, for Part 3, which collective operations exist (only `all_gather` here, so a sum over devices has to be built
+from it). Writing `all_gather` and `all_reduce` as separate functions, so that every exchange of data goes through
+one of them and nowhere else, keeps the traffic visible when tracing shapes in Part 3.
 
 ### Part 1
 
 Write $\bar A = \partial L / \partial A$ for any array $A$.
 
-**Column-parallel.** Device $k$ holds $W_k$, the $k$-th block of columns of $W$, shape
-`(d_in, d_out_k)`, and a full copy of $X$.
+**The rule for one product.** All the gradients below come from one rule. For $Y = AB$, the entry
+$Y_{ab} = \sum_c A_{ac} B_{cb}$ changes by $B_{cb}$ per unit change of $A_{ac}$, for every $b$, so the chain rule
+gives $\bar A_{ac} = \sum_b \bar Y_{ab} B_{cb}$, and in the same way $\bar B_{cb} = \sum_a A_{ac} \bar Y_{ab}$:
+
+$$\bar A = \bar Y B^\top, \qquad \bar B = A^\top \bar Y .$$
+
+When an array feeds several products, the chain rule adds the gradients that come back from each of them.
+
+**Column-parallel.** Device $k$ holds $W_k$, the $k$-th block of columns of $W$, shape `(d_in, d_out_k)`, and a
+full copy of $X$. Column $j$ of $XW$ is $X$ times column $j$ of $W$, so a block of columns of $W$ gives the same
+block of columns of $Y$:
 
 $$Y_k = X W_k \quad (B \times d\_{out,k}), \qquad Y = \mathrm{all\\\_gather}\_{\mathrm{axis}=1}(Y_0, \dots, Y\_{n-1}).$$
 
 No communication is needed to produce $Y_k$ itself; the gather is only needed where the full $Y$ must
-live on every device. Slice the given $\bar Y$ locally into $\bar Y_k$ (device $k$'s columns) and apply
-the product rule to $Y_k = X W_k$:
+live on every device.
+
+**Column-parallel backward.** $Y_k$ is a block of columns of $Y$, so its gradient $\bar Y_k$ is the same block of
+columns of the given $\bar Y$, sliced locally. The rule with $A = X$ and $B = W_k$ gives
 
 $$\bar W_k = X^\top \bar Y_k \quad \text{(local)}, \qquad \bar X = \sum_k \bar Y_k W_k^\top = \mathrm{all\\\_reduce}\bigl(\bar Y_k W_k^\top\bigr).$$
 
-$X$ feeds every device's local product, so its gradient is a sum over devices — an all-reduce.
+$W_k$ feeds only device $k$'s product, so $\bar W_k$ needs nothing from the other devices. $X$ feeds every device's
+product, so its gradient is the sum of the $n$ terms $\bar Y_k W_k^\top$, one per device, each of the full shape
+`(B, d_in)`: an all-reduce. The sum is the unsharded $\bar X = \bar Y W^\top$, split over the blocks of columns of
+$\bar Y$.
 
-**Row-parallel.** Device $k$ holds $W_k$, the $k$-th block of rows of $W$, shape `(d_in_k, d_out)`, and
-$X_k$, the matching block of columns of $X$, shape `(B, d_in_k)`.
+**Row-parallel.** Device $k$ holds $W_k$, the $k$-th block of rows of $W$, shape `(d_in_k, d_out)`, and $X_k$, the
+matching block of columns of $X$, shape `(B, d_in_k)`. The sum in $Y_{ab} = \sum_c X_{ac} W_{cb}$ runs over the
+input axis $c$, which is the axis being split, so cutting the sum into the $n$ blocks splits $Y$ into $n$ terms:
 
 $$Y_k = X_k W_k \quad \text{(a partial sum, shape } B \times d\_{out}\text{)}, \qquad Y = \sum_k Y_k = \mathrm{all\\\_reduce}(Y_0, \dots, Y\_{n-1}).$$
 
 Here $Y_k$ already has the right shape but is only part of the answer, so the forward pass itself needs
-an all-reduce. Given the full $\bar Y$, identical on every device once that reduction has run:
+an all-reduce.
+
+**Row-parallel backward.** $Y$ is the plain sum of the $Y_k$, so a change in $Y_k$ changes $Y$ by the same amount,
+and every term receives the whole upstream gradient, $\bar Y_k = \bar Y$, identical on every device once the
+forward reduction has run. The rule with $A = X_k$ and $B = W_k$ gives
 
 $$\bar W_k = X_k^\top \bar Y \quad \text{(local)}, \qquad \bar X_k = \bar Y W_k^\top \quad \text{(local; device } k\text{'s own shard of } \bar X\text{)}.$$
 
@@ -280,20 +299,47 @@ def row_parallel_backward(X_shards: list, W_shards: list, dY) -> tuple:
     return dW_shards, dX_shards
 ```
 
-Sharding uses `np.array_split(A, n, axis=...)`, which spreads a non-divisible size as evenly as
-possible (widths $3, 2, 2$ for `d_out = 7`, $n = 3$); calling it on $X$'s feature axis with the same $n$
-for row-parallel guarantees $X_k$ and $W_k$ agree on `d_in_k`. The checks at the end confirm both
-schemes against an unsharded reference and against `torch.autograd`, in `float64`, for even and uneven
-splits alike.
+**Sharding.** Sharding uses `np.array_split(A, n, axis=...)`, which spreads a non-divisible size as evenly as
+possible (widths $3, 2, 2$ for `d_out = 7`, $n = 3$). The widths depend only on the length of the axis and on $n$,
+so for row-parallel, calling it with the same $n$ on $X$'s feature axis and on $W$'s input axis, both of length
+`d_in`, guarantees that $X_k$ and $W_k$ agree on `d_in_k`. The checks at the end confirm both schemes against an
+unsharded reference and against `torch.autograd`, in `float64`, for even and uneven splits alike.
+
+**Shapes in an uneven case.** Each function is the formula of Part 1 for its scheme, one list entry per device,
+and the only steps that combine devices are the calls to `all_gather` and `all_reduce`. With `B = 5`,
+`d_in = 4`, `d_out = 7` and $n = 3$, one of the uneven cases of the checks:
+
+```text
+column-parallel   W_shards    (4, 3)  (4, 2)  (4, 2)
+                  Y_shards    (5, 3)  (5, 2)  (5, 2)   all_gather(axis=1) -> Y (5, 7)
+                  dY_shards   (5, 3)  (5, 2)  (5, 2)   the columns of dY (5, 7)
+                  dW_shards   (4, 3)  (4, 2)  (4, 2)   local
+                  dX_partial  (5, 4)  (5, 4)  (5, 4)   all_reduce -> dX (5, 4)
+row-parallel      X_shards    (5, 2)  (5, 1)  (5, 1)
+                  W_shards    (2, 7)  (1, 7)  (1, 7)
+                  Y_partial   (5, 7)  (5, 7)  (5, 7)   all_reduce -> Y (5, 7)
+                  dW_shards   (2, 7)  (1, 7)  (1, 7)   local
+                  dX_shards   (5, 2)  (5, 1)  (5, 1)   local
+```
+
+What gets summed, `dX_partial` and `Y_partial`, has the full shape on every device; what stays local has the
+width of its shard.
 
 ### Part 3
 
-This is Part 1's column-parallel sharding for a vector input: device $k$ computes $y_k = W_k v$, and
-`all_gather` assembles $y$. In the backward pass $\bar W_k = \bar y_k v^\top$ stays local, and
-$\bar v = \sum_k W_k^\top \bar y_k$ is a sum over devices, which Part 1 did with an `all_reduce`. With only
-`all_gather`, the partial vectors $W_k^\top \bar y_k$, each of length $d$, are gathered device after device
-into one vector of length $n d$, and `.reshape(n, d).sum(axis=0)` adds them. Layer 2 needs this sum for
-$\bar h$, layer 1 for $\bar x$; the forward pass needs one gather per layer.
+**The scheme.** This is Part 1's column-parallel sharding for a vector input: device $k$ computes $y_k = W_k v$,
+and `all_gather` assembles $y$. The forward pass needs one gather per layer, because the next step needs the full
+vector: every device's block of layer 2 multiplies all of $h = \max(z_1, 0)$, and the loss compares all of $y$
+with $t$.
+
+**The gradients.** Since $y_a = \sum_b W_{ab} v_b$, the chain rule gives $\bar W_{ab} = \bar y_a v_b$, so
+$\bar W_k = \bar y_k v^\top$: an outer product with the shape of $W_k$, computed from local data. $v$ feeds every
+$y_k$, so $\bar v = \sum_k W_k^\top \bar y_k$ is a sum over devices, which Part 1 did with an `all_reduce`. Layer 2
+needs this sum for $\bar h$, layer 1 for $\bar x$.
+
+**A sum from `all_gather`.** The partial vectors $W_k^\top \bar y_k$, each of length $d$, are gathered device
+after device into one vector of length $n d$. `.reshape(n, d)` fills its rows in order, so row $k$ is the partial
+vector of device $k$, and `.sum(axis=0)` adds them.
 
 The rows follow the order in which the bugs surface: each output is what `check_gradients()` prints once
 the bugs of the rows above it are fixed.
@@ -330,7 +376,15 @@ zero, but equals $z_1$ where the derivative is one, so it scales the gradient in
 **The device axis is not first.** The gathered partials lie device after device, `[partial_0, partial_1]`,
 so the right view is `(N, D_IN)` and the sum runs over axis 0. `reshape(D_IN, N)` has the same number of
 elements, so nothing raises, but it pairs neighbouring entries of the flat vector, and summing axis 1 adds
-those. Layer 2 uses the correct view, which is what makes the copy in layer 1 easy to miss. Nothing
+those. With the partials `[1, 2, 3, 4, 5]` and `[10, 20, 30, 40, 50]`:
+
+```text
+gathered                       [1, 2, 3, 4, 5, 10, 20, 30, 40, 50]
+reshape(N, D_IN).sum(axis=0)   [11, 22, 33, 44, 55]   rows [1, 2, 3, 4, 5] and [10, 20, 30, 40, 50]
+reshape(D_IN, N).sum(axis=1)   [3, 7, 15, 50, 90]     pairs (1, 2), (3, 4), (5, 10), (20, 30), (40, 50)
+```
+
+Layer 2 uses the correct view, which is what makes the copy in layer 1 easy to miss. Nothing
 reads `dx`, so it is the only wrong output.
 
 ```python

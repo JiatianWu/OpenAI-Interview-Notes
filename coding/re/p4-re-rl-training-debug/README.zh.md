@@ -244,29 +244,53 @@ Start by running the script and reading its four printed columns as four instrum
 
 这四个 bug 分别位于训练循环的四个环节：数据怎么采集（`rollout`），采到的每一步怎么打分（`compute_returns`），分数怎么变成梯度（`surrogate` 里的符号），梯度又沿哪些路径流回参数（`surrogate` 里的 `detach`）。每个环节都可以单独检查，不需要训练任何东西。
 
-**Bug 1：`rollout` 里的 `action = logits.argmax(dim=-1)`。** 策略梯度是 $`\nabla_\theta J = \mathbb{E}_{a \sim \pi}[\nabla_\theta \log \pi(a \mid s) \, A(s, a)]`$，这里用的单样本形式只有在动作确实是从 $\pi$ 抽样得到时，才是对它的估计。`argmax` 让行为变成确定性的：64 份副本的起点格子相同，转移规则也相同，所以走的是同一条轨迹，一次 rollout 的 1280 步只带有一条轨迹的信息量。这 120 轮里 reward 只出现过两个值：119 轮是 -0.400，只有一轮是 +1.640。要么那条唯一的路径碰巧经过目标，要么没有一份副本能到达目标。没有任何一步会去尝试别的动作，而 $\nabla \log \pi(\arg\max)$ 只会让网络已有的偏好变得更尖锐。评估策略时用贪心选择是对的，这样一行代码通常也正是从评估代码里来的；但为策略梯度提供数据的 rollout 必须随机抽样动作。
+**Bug 1：`rollout` 里的 `action = logits.argmax(dim=-1)`。** 策略梯度是 $`\nabla_\theta J = \mathbb{E}_{a \sim \pi}[\nabla_\theta \log \pi(a \mid s) \, A(s, a)]`$，是对从 $\pi$ 抽样的动作求的期望；这里用的单样本形式只有在动作确实是从 $\pi$ 抽样得到时，才是对它的估计，因为样本均值估计的是它所抽样的那个分布下的期望。`argmax` 让行为变成确定性的：64 份副本的起点格子相同，转移规则也相同，所以走的是同一条轨迹，一次 rollout 的 1280 步只带有一条轨迹的信息量。这 120 轮里 reward 只出现过两个值：119 轮是 -0.400，只有一轮是 +1.640。要么那条唯一的路径碰巧经过目标，要么没有一份副本能到达目标。没有一份副本会尝试贪心动作以外的动作，所以梯度只见过网络本来就偏好的动作，对其他动作一无所知。评估策略时用贪心选择是对的，这样一行代码通常也正是从评估代码里来的；但为策略梯度提供数据的 rollout 必须随机抽样动作。
 
 ```py
 action = Categorical(logits=logits).sample()        # was logits.argmax(dim=-1)
 ```
 
-**Bug 2：`surrogate` 里的 `advantages = values - returns`。** 优势是回报减去基线。两者写反之后，`policy_loss` 变成 $+\overline{\log \pi \cdot (G - V)}$，对它做梯度下降，就是在让期望回报下降：比预测做得好的每一步，概率反而*变小*。测试 2 把同一步数据复制八份，在上面走一步 SGD。这一步的回报是 5.0，远高于未训练的基线能给出的任何预测，而所采取动作的对数概率从 -1.671 掉到了 -15.674。训练时，智能体学会了躲开 24 号格子：reward 从没超过第一轮的 -0.272，并降到 -0.400，最后 50 轮里大多数轮次都停在这个值上。这是这个环境的下限：20 步每步 -0.02，目标奖励一次也没拿到。`value_loss` 是同一个差的平方，所以从它身上看不出任何问题。
+**Bug 2：`surrogate` 里的 `advantages = values - returns`。** 优势是回报减去基线。两者写反之后，`policy_loss` 变成 $+\overline{\log \pi \cdot (G - V)}$，正好是正确的策略损失取反，所以对它做梯度下降，就是在让期望回报下降：比预测做得好的每一步，概率反而*变小*。测试 2 把同一步数据复制八份，在上面走一步 SGD。这一步的回报是 5.0，远高于未训练的基线能给出的任何预测，而所采取动作的对数概率从 -1.671 掉到了 -15.674。训练时，智能体学会了躲开 24 号格子：reward 从没超过第一轮的 -0.272，并降到 -0.400，最后 50 轮里大多数轮次都停在这个值上。这是这个环境的下限：20 步每步 -0.02，目标奖励一次也没拿到。`value_loss` 是同一个差的平方，所以从它身上看不出任何问题。
 
 ```py
 advantages = returns - values                       # was values - returns
 ```
 
-**Bug 3：`compute_returns` 里的 `for t in range(rewards.shape[0])`。** 在一个回合内，剩余回报满足 $G_t = r_t + \gamma G_{t+1}$，所以这个递推必须从最后一步开始倒着展开；`dones` 那个因子负责让递推不跨过回合的结尾。如果正着跑，它算出的是 $G_t = r_t + \gamma r_{t-1} + \gamma^2 r_{t-2} + \cdots$，也就是第 $t$ 步*之前*拿到的奖励的折扣和。测试 3 那段四步数据的奖励是 $(-0.02, -0.02, 1, -0.02)$，第三步是终止步。正确答案是 `[0.9015, 0.95, 1.0, -0.02]`，而这个循环给出 `[-0.02, -0.0394, 1.0, 0.95]`：目标奖励记到了到达目标*之后*的那一步上，通向目标的那几步反而一分没得。一步不可能导致它之前发生的事，所以除了这一步自己的奖励，这样的分数不包含任何关于动作的信号：只有走进目标的那一步会被强化，reward 在全部 120 轮里始终没有起色，一直在 -0.400 到 -0.2 左右之间。
+**Bug 3：`compute_returns` 里的 `for t in range(rewards.shape[0])`。** 在一个回合内，剩余回报满足 $G_t = r_t + \gamma G_{t+1}$：一步的回报要用到它下一步的回报，所以这个递推必须从最后一步开始倒着展开，处理第 $t$ 步时，`running` 里存的是 $G_{t+1}$。因子 `(~dones[t]).float()` 在到达目标的那一步为 0，所以那一步只保留自己的奖励，任何回报都不会跨过回合的结尾、伸进下一个回合。如果正着跑，`running` 里存的是第 $t$ 步*之前*的东西，循环算出的是 $G_t = r_t + \gamma r_{t-1} + \gamma^2 r_{t-2} + \cdots$，也就是第 $t$ 步之前拿到的奖励的折扣和。测试 3 有四步，奖励是 $(-0.02, -0.02, 1, -0.02)$，第三步到达目标（`dones[2]` 为真）：
+
+```text
+倒着算（修复后），running 从 0 开始
+t = 3   running = -0.02 + 0.97 * 0      = -0.02
+t = 2   running =  1.0                              dones[2]：下一个回合的 -0.02 被截掉
+t = 1   running = -0.02 + 0.97 * 1.0    =  0.95
+t = 0   running = -0.02 + 0.97 * 0.95   =  0.9015   returns [0.9015, 0.95, 1.0, -0.02]
+
+正着算（bug 3），running 从 0 开始
+t = 0   running = -0.02 + 0.97 * 0      = -0.02
+t = 1   running = -0.02 + 0.97 * -0.02  = -0.0394
+t = 2   running =  1.0                              dones[2]：之前几步的 -0.0394 被截掉
+t = 3   running = -0.02 + 0.97 * 1.0    =  0.95     returns [-0.02, -0.0394, 1.0, 0.95]
+```
+
+正着算时，目标奖励记到了到达目标*之后*的那一步上，而那一步已经属于下一个回合；通向目标的那几步反而一分没得。一步不可能导致它之前发生的事，所以除了这一步自己的奖励，这样的分数不包含任何关于动作的信号：只有走进目标的那一步会被强化，reward 在全部 120 轮里始终没有起色，一直在 -0.400 到 -0.2 左右之间。
 
 ```py
 for t in reversed(range(rewards.shape[0])):         # was range(rewards.shape[0])
 ```
 
-**Bug 4：`policy_loss` 里的 `advantages` 没有 `detach()`。** 在策略梯度 $\nabla \log \pi \cdot A$ 中，优势 $A$ 只是一个标量权重（决定对当前动作强化或抑制的幅度），反向传播时梯度不应穿过它回传到价值网络。如果不做 `detach()`，`policy_loss` 就会打开一条流向 `value` 参数的额外梯度路径，最终两项梯度会在相互抵消的位置达到平衡。对每一步来说，忽略两个均值共同引入的因子 $1/N$，损失对 $V$ 的导数是 $\log \pi(a \mid s) + 2 \cdot 0.5 \cdot (V - G)$，它在下式成立时为零：
+**Bug 4：`policy_loss` 里的 `advantages` 没有 `detach()`。** 在 $\nabla \log \pi \cdot A$ 中，优势只是一个系数，表示对这个动作推多大的力度，而不是要对它求导的量。不做 `detach()` 的话，`policy_loss` 就多出一条通往价值头（value head）的路径，基线于是同时被两项训练，而不是一项。
+
+**基线停在哪里。** 对每一步来说，忽略两个均值带来的因子 $1/N$，损失里含 $V$ 的有两项：`policy_loss` 里的 $-\log \pi(a \mid s) \cdot (G - V)$，以及 `VALUE_COEF * value_loss` 里的 $0.5 \cdot (G - V)^2$。它们对 $V$ 的导数是 $\log \pi(a \mid s) - (G - V)$，在下式成立时为零：
 
 $$G - V = \log \pi(a \mid s)$$
 
-因此基线最终停在比真实回报高出一个*意外度*（surprisal）的位置。对一次 rollout 取平均，优势均值等于熵的相反数：第 119 轮打印的 `mean adv` 在 -0.6 到 -0.4 之间，和旁边 `entropy` 的相反数相差不到 0.1；`value loss` 在 0.3 到 0.6 之间，而修好后的循环最后低于 0.1。训练本身照样能收敛到最优的 +1.640，因为 $-H(s)$ 只依赖状态而不依赖动作，将基线平移一个只与状态有关的函数并不会引入策略梯度偏差，只会增大方差。真正被破坏的是价值函数估计本身，而自举目标（bootstrapped target）或 KL 惩罚都要建立在准确的价值估计之上。有一个无需训练就能直接下结论的检查：`torch.autograd.grad(policy_loss, model.value.weight, allow_unused=True)[0]` 必须是 `None`，否则就说明策略项正在错误地训练基线。务必注意 `.detach()` 的位置：只能在 `policy_loss` 中写 `advantages.detach()`，让 `value_loss = advantages.pow(2).mean()` 继续保留对 `values` 的梯度；如果错写成 `advantages = returns - values.detach()`，会连带切断 `value_loss` 的梯度，静默将价值头（`model.value`）的全部梯度清零。
+$V(s)$ 对从同一个格子 $s$ 出发的所有步都是同一个数，不可能每一步都满足这个等式：它停在这些步的导数相互抵消的地方，也就是 $G - V$ 的平均值等于从 $s$ 出发时所采取动作的 $\log \pi(a \mid s)$ 的平均值。这些动作是从 $\pi$ 抽样得到的，所以这个平均值估计的是 $`\mathbb{E}_{a \sim \pi}[\log \pi(a \mid s)] = -H(s)`$，基线于是比它本该预测的平均回报高出约 $H(s)$。因此对一次 rollout 取平均，优势均值接近熵的相反数：第 119 轮打印的 `mean adv` 在 -0.6 到 -0.4 之间，和旁边 `entropy` 的相反数相差不到 0.1；`value loss` 在 0.3 到 0.6 之间，而修好后的循环最后低于 0.1。
+
+**训练为什么照样有效。** 基线大约偏离了 $H(s)$，它只依赖状态而不依赖动作；减去一个只与状态有关的函数，不会改变策略梯度的期望，因为 $`\mathbb{E}_{a \sim \pi}[\nabla \log \pi(a \mid s)] = \sum_a \nabla \pi(a \mid s) = \nabla 1 = 0`$（用到了 $\pi \nabla \log \pi = \nabla \pi$）。这次运行确实达到了最优的 +1.640。真正被破坏的是价值估计本身，而自举目标（bootstrapped target），比如最后一条追问里的 $\gamma V(s)$，正是要建立在它之上的。
+
+**不需要训练的检查。** `torch.autograd.grad(policy_loss, model.value.weight, allow_unused=True)[0]` 必须是 `None`；否则就说明策略项正在训练基线。
+
+**`detach()` 放在哪里。** 在 `policy_loss` 里写 `advantages.detach()`，`value_loss = advantages.pow(2).mean()` 仍然和 `values` 连着。如果改写成 `advantages = returns - values.detach()`，`value_loss` 也会被一起切断，价值头（`model.value`）再也收不到任何梯度，而且不会报任何错。
 
 ```py
 policy_loss = -(dist.log_prob(actions) * advantages.detach()).mean()    # was advantages
@@ -283,19 +307,91 @@ policy_loss = -(dist.log_prob(actions) * advantages.detach()).mean()    # was ad
 | 1, 2, 3 | `reward` climbs to +1.640 while `mean adv` settles close to minus the `entropy`; `test 4` fails with the baseline off by about -0.4 to -0.5 on average | bug 4, the missing `detach()` |
 | all | `reward` +1.640, `value loss` below 0.1, `mean adv` within 0.02 of 0; `all tests passed` | |
 
-The four bugs sit at four joints of the loop: how the data is collected (`rollout`), how each step in it is scored (`compute_returns`), how a score turns into a gradient (the sign in `surrogate`), and which paths that gradient takes back into the parameters (the `detach` in `surrogate`). Each joint can be checked on its own, without training anything.
+The four bugs sit at four joints of the loop: how the data is collected (`rollout`), how each step in it
+is scored (`compute_returns`), how a score turns into a gradient (the sign in `surrogate`), and which
+paths that gradient takes back into the parameters (the `detach` in `surrogate`). Each joint can be
+checked on its own, without training anything.
 
-**Bug 1: `action = logits.argmax(dim=-1)` in `rollout`.** The policy gradient is $`\nabla_\theta J = \mathbb{E}_{a \sim \pi}[\nabla_\theta \log \pi(a \mid s) \, A(s, a)]`$, and the one-sample form used here estimates it only when the action really was drawn from $\pi$. `argmax` makes the behaviour deterministic, so all 64 copies — same start square, same transition rule — run the very same trajectory, and the 1280 steps of a rollout carry one trajectory's worth of information. Over the 120 iterations the reward takes exactly two values, -0.400 on 119 of them and +1.640 once: either that single path happens to cross the goal or no copy reaches it at all. Nothing ever tries a different move, and $\nabla \log \pi(\arg\max)$ only sharpens the preference the network already has. Greedy selection is the right thing when the policy is being evaluated, which is where such a line usually comes from; the rollout that feeds the gradient has to sample.
+**Bug 1: `action = logits.argmax(dim=-1)` in `rollout`.** The policy gradient is
+$`\nabla_\theta J = \mathbb{E}_{a \sim \pi}[\nabla_\theta \log \pi(a \mid s) \, A(s, a)]`$, an expectation over
+actions drawn from $\pi$, and the one-sample form used here estimates it only when the action really was drawn
+from $\pi$: a sample mean estimates the expectation of the distribution it was sampled from. `argmax` makes the
+behaviour deterministic, so all 64 copies, with the same start square and the same transition rule, run the very
+same trajectory, and the 1280 steps of a rollout carry one trajectory's worth of information. Over the 120
+iterations the reward takes exactly two values, -0.400 on 119 of them and +1.640 once: either that single path
+happens to cross the goal or no copy reaches it at all. No copy ever tries a move other than the greedy one, so
+the gradient only sees the actions the network already prefers and learns nothing about the others. Greedy
+selection is the right thing when the policy is being evaluated, which is where such a line usually comes from;
+the rollout that feeds the gradient has to sample.
 
-**Bug 2: `advantages = values - returns` in `surrogate`.** The advantage is the return minus the baseline. Swapped, `policy_loss` becomes $+\overline{\log \pi \cdot (G - V)}$, and descending it descends the expected return: every step that did better than predicted is made *less* likely. Test 2 takes one SGD step on eight copies of a step whose return, 5.0, is far above anything the untrained baseline predicts, and the log-probability of the action taken drops from -1.671 to -15.674. In training the agent learns to stay away from square 24: the reward never gets above the -0.272 of the first iteration and sinks to -0.400, the floor of this environment, 20 steps at -0.02 with the reward never collected, where it sits on most of the last 50 iterations. `value_loss` squares the same difference, so it never complains.
+**Bug 2: `advantages = values - returns` in `surrogate`.** The advantage is the return minus the baseline.
+Swapped, `policy_loss` becomes $+\overline{\log \pi \cdot (G - V)}$, the correct policy loss with its sign flipped,
+so descending it descends the expected return: every step that did better than predicted is made *less* likely.
+Test 2 takes one SGD step on eight copies of a step whose return, 5.0, is far above anything the untrained
+baseline predicts, and the log-probability of the action taken drops from -1.671 to -15.674. In training the
+agent learns to stay away from square 24: the reward never gets above the -0.272 of the first iteration and sinks
+to -0.400, the floor of this environment, 20 steps at -0.02 with the reward never collected, where it sits on
+most of the last 50 iterations. `value_loss` squares the same difference, so it never complains.
 
-**Bug 3: `for t in range(rewards.shape[0])` in `compute_returns`.** Reward-to-go obeys $G_t = r_t + \gamma G_{t+1}$ inside an episode, so the recursion has to be unrolled from the last step backwards; the `dones` factor is what stops it from reaching across the end of an episode. Run forwards it computes $G_t = r_t + \gamma r_{t-1} + \gamma^2 r_{t-2} + \cdots$ instead, a discounted sum of the rewards collected *before* step $t$. On the four-step stretch of test 3, rewards $(-0.02, -0.02, 1, -0.02)$ with the third step terminal, the correct answer is `[0.9015, 0.95, 1.0, -0.02]` and the loop gives `[-0.02, -0.0394, 1.0, 0.95]`: the goal reward goes to the step *after* the goal and withheld from the steps that led to it. A step cannot have caused what happened before it, so apart from the step's own reward these scores carry no signal about the action: only the move onto the goal is ever credited, and the reward stays flat between -0.400 and about -0.2 for all 120 iterations.
+**Bug 3: `for t in range(rewards.shape[0])` in `compute_returns`.** Reward-to-go obeys
+$G_t = r_t + \gamma G_{t+1}$ inside an episode: the return of a step needs the return of the step after it, so the
+recursion has to be unrolled from the last step backwards, with `running` holding $G_{t+1}$ when step $t$ is
+processed. The factor `(~dones[t]).float()` is 0 at a step that reaches the goal, so that step keeps only its own
+reward and no return reaches across the end of an episode into the next one. Run forwards, `running` holds what
+came *before* step $t$, and the loop computes $G_t = r_t + \gamma r_{t-1} + \gamma^2 r_{t-2} + \cdots$ instead,
+a discounted sum of the rewards collected before step $t$. Test 3 has four steps with the rewards
+$(-0.02, -0.02, 1, -0.02)$, and the third one reaches the goal (`dones[2]` is true):
 
-**Bug 4: `advantages` is not detached inside `policy_loss`.** In $\nabla \log \pi \cdot A$ the advantage is a coefficient — a number saying how hard to push — not something to differentiate through. Left attached it opens a second path from `policy_loss` into `value`, and the two terms settle where they cancel. Per step, up to the $1/N$ that both means contribute, the derivative of the loss with respect to $V$ is $\log \pi(a \mid s) + 2 \cdot 0.5 \cdot (V - G)$, which vanishes at
+```text
+backwards (fixed), running starts at 0
+t = 3   running = -0.02 + 0.97 * 0      = -0.02
+t = 2   running =  1.0                              dones[2]: the -0.02 of the next episode is cut off
+t = 1   running = -0.02 + 0.97 * 1.0    =  0.95
+t = 0   running = -0.02 + 0.97 * 0.95   =  0.9015   returns [0.9015, 0.95, 1.0, -0.02]
 
-$$G - V = \log \pi(a \mid s),$$
+forwards (bug 3), running starts at 0
+t = 0   running = -0.02 + 0.97 * 0      = -0.02
+t = 1   running = -0.02 + 0.97 * -0.02  = -0.0394
+t = 2   running =  1.0                              dones[2]: the -0.0394 of the steps before is cut off
+t = 3   running = -0.02 + 0.97 * 1.0    =  0.95     returns [-0.02, -0.0394, 1.0, 0.95]
+```
 
-so the baseline comes to rest one surprisal above the return it is meant to predict, and averaged over a rollout the advantage equals minus the entropy: at iteration 119 `mean adv` is between -0.6 and -0.4, less than 0.1 away from minus the `entropy` printed beside it, and `value loss` is between 0.3 and 0.6 where the fixed loop ends below 0.1. Training still works, because $-H(s)$ depends on the state and not on the action, and shifting a baseline by a function of the state leaves the policy gradient unbiased — it only adds variance, and this run does reach the optimal +1.640. What it destroys is the value estimate itself, which is the thing a bootstrapped target or a KL penalty would be built on. The check that settles it needs no training: `torch.autograd.grad(policy_loss, model.value.weight, allow_unused=True)[0]` has to be `None`, and anything else means the policy term is training the baseline. Be careful *where* `.detach()` goes: detaching inside `policy_loss` (`advantages.detach()`) leaves `value_loss = advantages.pow(2).mean()` attached to `values`; writing `advantages = returns - values.detach()` instead would also detach `value_loss`, silently zeroing all gradients to the value head (`model.value`).
+Forwards, the goal reward goes to the step *after* the goal, which already belongs to the next episode, and is
+withheld from the steps that led to it. A step cannot have caused what happened before it, so apart from the
+step's own reward these scores carry no signal about the action: only the move onto the goal is ever credited, and
+the reward stays flat between -0.400 and about -0.2 for all 120 iterations.
+
+**Bug 4: `advantages` is not detached inside `policy_loss`.** In $\nabla \log \pi \cdot A$ the advantage is a
+coefficient, a number saying how hard to push, not something to differentiate through. Left attached, it opens a
+second path from `policy_loss` into the value head, and the baseline is trained by two terms instead of one.
+
+**Where the baseline settles.** Per step, and up to the $1/N$ of the means, $V$ appears in two terms of the loss:
+$-\log \pi(a \mid s) \cdot (G - V)$ from `policy_loss` and $0.5 \cdot (G - V)^2$ from `VALUE_COEF * value_loss`.
+Their derivative with respect to $V$ is $\log \pi(a \mid s) - (G - V)$, which vanishes at
+
+$$G - V = \log \pi(a \mid s).$$
+
+$V(s)$ is one number for all the steps taken from a square $s$, so it cannot meet this on every step: it comes to
+rest where the derivatives cancel over those steps, that is where $G - V$ averages to the mean of
+$\log \pi(a \mid s)$ over the actions taken from $s$. These actions were drawn from $\pi$, so that mean estimates
+$`\mathbb{E}_{a \sim \pi}[\log \pi(a \mid s)] = -H(s)`$, and the baseline sits about $H(s)$ above the mean return it
+is meant to predict. Averaged over a rollout, the advantage therefore comes out close to minus the entropy: at
+iteration 119 `mean adv` is between -0.6 and -0.4, less than 0.1 away from minus the `entropy` printed beside it,
+and `value loss` is between 0.3 and 0.6 where the fixed loop ends below 0.1.
+
+**Why training still works.** The baseline is off by about $H(s)$, which depends on the state and not on the
+action, and subtracting a function of the state alone leaves the expected policy gradient unchanged, since
+$`\mathbb{E}_{a \sim \pi}[\nabla \log \pi(a \mid s)] = \sum_a \nabla \pi(a \mid s) = \nabla 1 = 0`$ (as
+$\pi \nabla \log \pi = \nabla \pi$); this run does reach the optimal +1.640. What the bug destroys is the value
+estimate itself, which a bootstrapped target, such as the $\gamma V(s)$ of the last follow-up, would be built on.
+
+**A check that needs no training.** `torch.autograd.grad(policy_loss, model.value.weight, allow_unused=True)[0]`
+has to be `None`; anything else means the policy term is training the baseline.
+
+**Where the `detach()` goes.** Detaching inside `policy_loss` (`advantages.detach()`) leaves
+`value_loss = advantages.pow(2).mean()` attached to `values`. Writing `advantages = returns - values.detach()`
+instead would detach `value_loss` as well, and the value head (`model.value`) would silently stop receiving any
+gradient.
 
 </details>
 

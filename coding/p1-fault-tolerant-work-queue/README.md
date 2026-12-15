@@ -294,24 +294,34 @@ t=7  q.fail('a', rA2.token)                # attempt count 1 < 2 -> ready, not d
 <details>
 <summary>Show the reference solution</summary>
 
-Three things to settle with the interviewer before coding, each a small change to the code below. Where a task
-that comes back to `ready` after a failure or a timeout goes: back to its original place, which the statement
-fixes, or behind everything queued so far (then `_release` pushes a fresh counter instead of `task.seq`, and only
-the cooldown return of Part 5 keeps the original place). Whether the dependants of a dead task die with it,
-which the statement fixes, or stay blocked (then the DFS in `_release` and the dead-dependency checks in
-`submit` and `requeue_dead` go away). And whether the retry cap counts reservations or retries after the first:
-`max_attempts = 3` allows three reservations where "3 retries" would allow four, the usual off-by-one.
+Three things to settle with the interviewer before coding, each a small change to the code below:
+
+1. **Where a task that comes back to `ready` goes**, after a failure or a timeout: back to its original place,
+   which the statement fixes, or behind everything queued so far. In the second case `_release` pushes a fresh
+   counter instead of `task.seq`, and only the cooldown return of Part 5 keeps the original place.
+2. **Whether the dependants of a dead task die with it**, which the statement fixes, or stay blocked. In the second
+   case the DFS in `_release` and the dead-dependency checks in `submit` and `requeue_dead` go away.
+3. **Whether the retry cap counts reservations or retries after the first**: `max_attempts = 3` allows three
+   reservations where "3 retries" would allow four, the usual off-by-one.
 
 ### Part 1
 
-A dict keyed by `task_id` holds each task's authoritative state, including its submission number `seq`;
-a min-heap of `(seq, task_id)` holds the tasks currently `ready`: `reserve` pops the smallest, and `submit`
-and every return to `ready` push. A returned task is pushed under its own old `seq`, so it comes out ahead
-of every task submitted after it; a FIFO `deque` with an append at the back would get this wrong.
-`complete` and `fail` share one check, `_lookup_reserved`: an unknown `task_id` raises `UnknownTaskError`;
-anything else — a wrong token, a token from a reservation that already ended, a task that is not
-`reserved` at all (an already-`completed` one included) — raises `InvalidReservationError`, because in
-each case the caller's token is not the task's current reservation.
+**State.** A dict `_tasks` keyed by `task_id` holds each task's authoritative state, including its submission
+number `seq` (counted from 0 here, which changes no order), and a min-heap `_ready` of `(seq, task_id)` holds the
+tasks currently `ready`. `reserve` pops the smallest entry, and `submit` and every return to `ready` push one.
+
+**Order.** A returned task is pushed under its own old `seq`, so it comes out ahead of every task submitted after
+it; a FIFO `deque` with an append at the back would put it behind them. In the example, after `fail('t2', ...)` the
+heap holds `(1, 't2')` and `(2, 't3')`, so `reserve` hands out `t2` again.
+
+**Tokens.** Every `reserve` takes a fresh number from the counter `_next_token`, so no token is ever issued twice,
+and the task keeps only the token of its current reservation, which goes back to `None` when the reservation ends.
+An old token therefore never matches again, even in the hands of a worker that still believes it owns the task.
+
+**`_lookup_reserved`** is the one check that `complete` and `fail` share. An unknown `task_id` raises
+`UnknownTaskError`; anything else (a wrong token, a token from a reservation that already ended, a task that is not
+`reserved` at all, an already-`completed` one included) raises `InvalidReservationError`, because in each case the
+caller's token is not the task's current reservation.
 
 ```python
 import heapq
@@ -385,8 +395,8 @@ class WorkQueue:
         heapq.heappush(self._ready, (task.seq, task_id))
 ```
 
-Each `submit`, `reserve` and return to `ready` is one heap operation, $O(\log n)$ for $n$ tasks; `complete`
-is $O(1)$. The Part 1 example, run on this class:
+**Cost.** Each `submit`, `reserve` and return to `ready` is one heap operation, $O(\log n)$ for $n$ tasks;
+`complete` is $O(1)$. The Part 1 example, run on this class:
 
 ```python
 q = WorkQueue()
@@ -408,16 +418,29 @@ assert q.reserve('w4').task_id == 't3'
 
 ### Part 2
 
-A min-heap of `(deadline, task_id, token)` pops leases in exactly the order a reclaiming pass must
-follow. Entries are never removed directly (lazy deletion): when `_reclaim_expired` pops one, a `token`
-equal to the task's *current* token means the task is still on that reservation and it really has
-expired; any other token means the task was completed, failed or re-reserved since the push, and the
-stale entry is simply dropped. We extend `_Task` and `WorkQueue` in place: add `deadline` to `_Task`,
-add `_clock`, `_lease_duration` and `_leases` to `WorkQueue`, call `_reclaim_expired()` at the entry of
-`submit`, `reserve` and `_lookup_reserved`, and extract `_release` so `fail` and `_reclaim_expired`
-share the return-to-`ready` path. Let $n$ be the number of method calls so far; the heap never holds more
-than $n$ entries. Each reservation is pushed once and popped at most once, so the heap work over $n$
-calls totals $O(n \log n)$: amortized $O(\log n)$ per call.
+**The lease heap.** A min-heap `_leases` of `(deadline, task_id, token)` gets one entry per reservation and pops
+them in exactly the order a reclaiming pass must follow: by deadline, then by `task_id`.
+
+**Lazy deletion.** Entries are never removed directly. When `_reclaim_expired` pops one, a `token` equal to the
+task's *current* token means the task is still on that reservation and it really has expired; any other token means
+the task was completed, failed or re-reserved since the push, and the stale entry is simply dropped. The pass pops
+only while `deadline < now`: strictly, since a lease is still valid at its deadline itself.
+
+**Where the pass runs.** We extend `_Task` and `WorkQueue` in place: add `deadline` to `_Task`, add `_clock`,
+`_lease_duration` and `_leases` to `WorkQueue`, and extract `_release` so that `fail` and `_reclaim_expired` share
+the return-to-`ready` path. `_reclaim_expired()` is called at the entry of `submit`, `reserve` and
+`_lookup_reserved`, before anything else: `submit` puts the expired tasks back in `ready` before it adds the new
+one, and `complete` and `fail` reclaim a lease that has just expired before they check its token, which then fails.
+
+**The example.** At `t=0`, `reserve('A')` pushes `(5, 't1', 1)`. At `t=7`, `reserve('B')` first pops that entry:
+`5 < 7` and token 1 is still the current token of `t1`, so `t1` returns to `ready`; then `reserve` hands `t1` to B
+with token 2 and pushes `(12, 't1', 2)`. Token 1 no longer matches, so `complete('t1', rA.token)` raises. After
+`complete('t1', rB.token)` the entry `(12, 't1', 2)` stays in the heap until the first call after time 12, which
+pops it, sees that `t1` is no longer `reserved` and drops it.
+
+**Cost.** Let $n$ be the number of method calls so far. Each reservation pushes one entry and each entry is popped
+at most once, so the heap never holds more than $n$ entries, and the heap work over $n$ calls totals $O(n \log n)$:
+amortized $O(\log n)$ per call.
 
 ```py
 class _Task:
@@ -516,6 +539,8 @@ except InvalidReservationError:
 Add `DEAD`, an `attempts` counter on `_Task` (incremented at `reserve` time), and `_max_attempts` /
 `_dead` on `WorkQueue`. Because both `fail` and `_reclaim_expired` already send a task leaving `reserved`
 through `_release`, updating that one method handles explicit failures and lease timeouts identically.
+The two new methods take time linear in the number of dead tasks, since `dead_letters` copies the list `_dead` and
+`requeue_dead` removes the task from it with a scan.
 
 ```py
 DEAD = "dead"
@@ -590,22 +615,47 @@ single `fail` (or a single expiry) sends the task straight to `dead`.
 
 ### Part 4
 
-Each task stores its distinct dependency ids and `pending`, the number of them not yet `completed`.
-Next to the tasks, a reverse-edge map sends each task to the dict of its dependants. Then:
+**The idea.** Each task counts its unfinished dependencies, and each task knows its dependants: a completion then
+counts down only the tasks that wait for it, and a death reaches only the tasks that depend on it.
 
-- The ready heap now holds only tasks that are `ready` and have `pending == 0`, so `reserve` is unchanged:
-  the top of the heap is the earliest-submitted unblocked task. A task is pushed when it is submitted or
-  requeued with `pending == 0`, when it returns to `ready` after a reservation (it was unblocked then), and
-  when `complete` brings its `pending` to 0.
-- `complete` walks the reverse edges of the finished task once and drops them.
-- A task becoming `dead` runs a DFS over the reverse edges, kills each not-yet-dead dependant once, and
-  appends them sorted by `seq` after the task itself. No dependant of a dying task has `pending == 0`, so
-  none of them is on the heap and nothing needs removing from it.
-- `requeue_dead` rebuilds `pending` and the edges of the one task; both are idempotent.
+**State.** Each task stores `deps`, its distinct dependency ids, and `pending`, the number of them not yet
+`completed`. Next to the tasks, `_dependents` sends each task to the dict of its dependants (the reverse edges); a
+dict, so that linking a task twice is harmless. `submit` drops repeated ids with `dict.fromkeys`, and it must: an
+id listed twice would count twice in `pending` but appear once in `_dependents`, so `pending` would never reach 0.
 
-Let $n$ be the number of calls. Every edge is added by a `submit` or `requeue_dead` call (at most 10 each)
-and removed at most once. Every death, direct or by cascade, ends a stay in a live state that one such call
-started. Hence the total is $O(n \log n)$, and a single `reserve` is still $O(\log n)$.
+- **The ready heap** now holds only tasks that are `ready` and have `pending == 0`, so `reserve` is unchanged: the
+  top of the heap is the earliest-submitted unblocked task. A task is pushed when it is submitted or requeued with
+  `pending == 0` (in `_link`), when it returns to `ready` after a reservation (it was unblocked then), and when
+  `complete` brings its `pending` to 0.
+- **`submit`** checks everything before it changes anything, so a rejected `submit` changes nothing; then `_link`
+  counts the dependencies that are not yet `completed` and adds a reverse edge from each of them.
+- **`complete`** pops the reverse edges of the finished task, which are never needed again, and decrements
+  `pending` of every dependant that is still `ready`. A dead dependant is skipped: if it is ever requeued, `_link`
+  counts its `pending` again from scratch.
+- **A death** in `_release` runs a DFS over the reverse edges and kills each not-yet-dead dependant once: it is
+  marked `dead` as soon as it is found, so a task reachable by two paths is collected once. The DFS order is
+  arbitrary, so the doomed tasks are sorted by `seq` and appended after the task itself. None of them is on the
+  ready heap: each was reached over an edge from a task that has not completed, so its `pending` is at least 1.
+- **`requeue_dead`** also refuses a task with a dead dependency, which could never complete; otherwise it resets
+  the task and calls `_link`, which rebuilds `pending` and the edges of that one task.
+
+In the example the reverse edges are `a: c, e`, `b: d`, `c: d` and `d: f`, and the calls go:
+
+```text
+submit a, b, c, d, e, f   heap: a, b    pending: c 1, d 2, e 1, f 1
+reserve a, b              heap empty    reserve('w3') returns None
+complete a                heap: c, e    c and e reach pending 0
+reserve c, fail b         heap: b, e    attempt 1 of 2: b returns to ready
+reserve b, complete c     heap: e       d goes from pending 2 to 1: it still waits for b
+reserve e                 heap empty    reserve('w3') returns None
+fail b                    heap empty    attempt 2 of 2: b dies, the DFS kills d, then f: dead b, d, f
+```
+
+**Cost.** Let $n$ be the number of calls. Each `submit` or `requeue_dead` adds at most 10 edges, and each edge is
+removed at most once, by a `complete` or by a death, so the edge work over all calls is $O(n)$. Each death, direct
+or by cascade, ends a stay in a live state that a `submit` or a `requeue_dead` started, so there are at most $n$
+deaths, each costing $O(1)$ plus its part of the sort. With $O(\log n)$ per heap operation, the dependency
+bookkeeping totals $O(n \log n)$ over $n$ calls, and `reserve` is still amortized $O(\log n)$.
 
 ```py
 class _Task:

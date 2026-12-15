@@ -423,10 +423,11 @@ number of ticks is at most `t_last + 3(n_floors - 1) + 2m`, where `t_last` is th
 
 ### Part 2
 
-前方有没有需求，取决于哪些楼层有人要去或有人在等，所以电梯还要维护 `n_demand[f]`：目的地是 `f` 的梯内乘客数，加上在 `f` 层等候的乘客数。`has_work(d)` 先看本层方向为 `d` 的等候乘客，再扫描电梯前方的 `n_demand`。规则有两个推论，决定了代码的写法：
+**`n_demand` 与 `has_work`**：题目定义的三种需求里，有两种与电梯前方的某一层有关：目的地是那一层的梯内乘客，或者在那一层等候的乘客（不论他要去哪个方向）。两者问的都只是有没有人需要那一层，所以电梯为每层维护一个计数 `n_demand[f]`：目的地是 `f` 的梯内乘客数，加上在 `f` 层等候的乘客数。`has_work(d)` 检查第三种需求，即本层方向为 `d` 的等候乘客，并扫描电梯前方的 `n_demand`。规则有三个推论：
 
-- 定方向在停靠之前。所以在最后一位上行的梯内乘客下梯的楼层，电梯可以在同一个 tick 里调头，并让要下行的乘客上梯（示例的 tick 3）。
-- 梯内乘客的目的地总在前方或本层：乘客只按电梯的方向上梯，而前方有需求时电梯不会调头。移动要求电梯前方有需求，所以电梯永远不会移出楼外。
+- 定方向在停靠之前。所以在最后一位上行的梯内乘客下梯的楼层，电梯可以在同一个 tick 里调头，并让要下行的乘客上梯（示例的 tick 3）。正在下梯的这位乘客不算上方的需求：他的目的地就是电梯所在的楼层，而不在它前方。
+- 梯内乘客会被一路送到目的地：乘客只按电梯的方向上梯，所以目的地在前方，在那里算作需求；而前方有需求时电梯不会调头。
+- 电梯永远不会移出楼外，所以代码不需要边界检查。只有前方有需求时电梯才移动，而前方的需求要么是电梯前方某层的 `n_demand`，要么是本层一位目的地在电梯前方的等候乘客；无论哪种，下一层都存在。
 
 扫描每个 tick 花 $`O(n_{floors})`$，`T` 个 tick 总共花 $`O(m \log m + T \cdot n_{floors})`$。
 
@@ -479,14 +480,20 @@ def simulate_look(n_floors: int, requests: list[Request]) -> list[int]:
 <details>
 <summary>English Original</summary>
 
-Work ahead depends on which floors somebody needs, so the car also keeps `n_demand[f]`: the riders bound for `f` plus
-the passengers waiting on `f`. `has_work(d)` looks at the passengers waiting here with direction `d` and scans
-`n_demand` beyond the car. Two consequences of the rules shape the code:
+**`n_demand` and `has_work`.** Of the three kinds of work in the statement, two concern a floor beyond the car: a
+rider bound for it, or a passenger waiting on it, whichever way they go. Both only ask whether somebody needs that
+floor, so the car keeps one count per floor, `n_demand[f]`: the riders bound for `f` plus the passengers waiting on
+`f`. `has_work(d)` checks the third kind, the passengers waiting here with direction `d`, and scans `n_demand`
+beyond the car. Three consequences of the rules:
 
 - The direction step comes before the stop, so on the floor where its last rider going up gets off, the car can turn
-  and board passengers going down in the same tick (tick 3 of the example).
-- A rider's destination always lies ahead or on the car's floor: riders board in the car's direction, and the car does
-  not turn while work lies ahead. So a move, which needs work beyond the car, never leaves the building.
+  and board passengers going down in the same tick (tick 3 of the example). The rider getting off is not work above
+  the car: their destination is the car's floor, not beyond it.
+- A rider is carried straight to their destination: riders board in the car's direction, so their destination lies
+  ahead, where it counts as work, and the car does not turn while work lies ahead.
+- A move never leaves the building, so the code needs no bounds check. The car moves only when work lies ahead, and
+  work ahead is either demand on a floor beyond the car or a passenger here whose destination lies beyond the car;
+  either way the next floor exists.
 
 The scan costs $`O(n_{floors})`$ per tick, $`O(m \log m + T \cdot n_{floors})`$ for `T` ticks in all.
 

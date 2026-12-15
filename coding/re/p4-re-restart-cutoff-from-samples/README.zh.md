@@ -181,13 +181,32 @@ the end: in the logs of a system that already kills runs, the longest times are 
 
 $$E(\tau) = M + (1 - F)\\,E(\tau) \quad\Longrightarrow\quad E(\tau) = \frac{E[\min(T, \tau)]}{P(T \le \tau)} .$$
 
-$`F > 0`$ 时 $`E(\tau)`$ 有限，所以可以这样解出它：运行次数服从均值为 $`1/F`$ 的几何分布，而每次运行最多持续 $`\tau`$。如果 $`F = 0`$，没有运行能结束，$`E(\tau) = \infty`$。在样本上，记 $`k(\tau)`$ 为不超过 $`\tau`$ 的样本个数，$`W(\tau) = \sum_i \min(x_i, \tau)`$ 为 $`n`$ 次样本运行在 $`\tau`$ 处截断后的总时间。于是 $`M = W(\tau)/n`$，$`F = k(\tau)/n`$，所以
+$`F > 0`$ 时 $`E(\tau)`$ 有限，所以可以这样解出它：运行次数服从均值为 $`1/F`$ 的几何分布，而每次运行最多持续 $`\tau`$。如果 $`F = 0`$，没有运行能结束，$`E(\tau) = \infty`$。
+
+**在样本上**：记 $`k(\tau)`$ 为不超过 $`\tau`$ 的样本个数，$`W(\tau) = \sum_i \min(x_i, \tau)`$ 为 $`n`$ 次样本运行在 $`\tau`$ 处截断后的总时间。于是 $`M = W(\tau)/n`$，$`F = k(\tau)/n`$，$`n`$ 约掉，得到
 
 $$E(\tau) = \frac{W(\tau)}{k(\tau)} .$$
 
-**只需考虑样本值**：设 $`a < b`$ 是相邻的两个不同样本值。对 $`a \le \tau < b`$，个数 $`k(\tau) = k(a)`$ 不变，而 $`W(\tau) = W(a) + (n - k(a))(\tau - a)`$ 严格增大，因为有 $`n - k(a) \ge 1`$ 个样本大于 $`a`$。所以在这个区间上，$`E`$ 在 $`\tau = a`$ 处最小，在其余各处都严格更大。截断阈值小于最小样本时 $`E = \infty`$；从最大样本起，$`E`$ 等于均值。因此最优的截断阈值是某个样本值，并列规则也只需在样本值之间选择。
+`expected_time` 计算的正是这个式子：`n_done` 就是 $`k(\tau)`$，`min(x, cutoff)` 之和就是 $`W(\tau)`$；`n_done` 为 0 即 $`F = 0`$ 时，返回 `math.inf`。
 
-**一遍扫描**：把样本排序为 $`x_{(1)} \le \dots \le x_{(n)}`$，并维护最小的 $`j`$ 个样本的前缀和 $`P_j`$。在值 $`x = x_{(j)}`$ 的最后一个副本 $`j`$ 处，$`k = j`$，$`W = P_j + (n - j)\,x`$：最短的 $`j`$ 次运行结束，其余 $`n - j`$ 次在 $`x`$ 处被截断。在示例中，截断阈值 4 是排序后的第 6 个样本，$`P_6 = 17`$，所以 $`W = 17 + 2 \cdot 4 = 25`$，$`E(4) = 25/6`$。排序需要 $`O(n \log n)`$ 时间，扫描需要 $`O(n)`$。$`E`$ 不一定是单峰的：对 `[3, 3, 6, 8, 30]`，四个候选给出 7.5、8、7 和 10，所以扫描不能在第一次上升时停下。
+**只需考虑样本值**：设 $`a < b`$ 是相邻的两个不同样本值。对 $`a \le \tau < b`$，个数 $`k(\tau) = k(a)`$ 不变。不超过 $`a`$ 的样本不被截断，其余 $`n - k(a)`$ 个样本都不小于 $`b > \tau`$，都在 $`\tau`$ 处被截断，所以 $`W(\tau) = W(a) + (n - k(a))(\tau - a)`$；因为 $`n - k(a) \ge 1`$，它严格增大。所以在这个区间上，$`E`$ 在 $`\tau = a`$ 处最小，在其余各处都严格更大。截断阈值小于最小样本时 $`E = \infty`$；从最大样本起，$`E`$ 等于均值。因此最优的截断阈值是某个样本值，并列规则也只需在样本值之间选择。
+
+**一遍扫描**：`best_cutoff` 把样本排序成 `xs`，让 `j` 从 1 走到 `n`，并在 `prefix` 中维护最小的 `j` 个样本之和。一个值 `x` 只在它的最后一个副本处计算，那里的 `j` 正是 $`k(x)`$；在前面的副本处，`j` 还没有数到所有等于 `x` 的样本，所以代码跳过它们。在最后一个副本处，`work = prefix + (n - j) * x` 就是 $`W(x)`$：最短的 `j` 次运行结束，其余 `n - j` 次在 `x` 处被截断。于是 $`E(x)`$ 就是 `work / j`，`ans` 保存目前最好的截断阈值。在示例上：
+
+```text
+排序后的 runtimes：2 2 3 3 3 4 25 40   （n = 8）
+
+x    j   prefix   work = prefix + (n - j) * x   E(x) = work / j   ans
+2    2    4        4 + 6 * 2  = 16              8.0               2
+3    5   13       13 + 3 * 3  = 22              4.4               3
+4    6   17       17 + 2 * 4  = 25              4.1666...         4
+25   7   42       42 + 1 * 25 = 67              9.5714...         4
+40   8   82       82 + 0 * 40 = 82              10.25             4
+```
+
+排序需要 $`O(n \log n)`$ 时间，扫描需要 $`O(n)`$。$`E`$ 不一定是单峰的：对 `[3, 3, 6, 8, 30]`，四个候选给出 7.5、8、7 和 10，所以扫描不能在第一次上升时停下。
+
+**精确处理并列**：浮点数有舍入误差，而一点舍入误差就能决定并列的胜负：对 `[12, 2, 3, 7, 11]`，截断阈值 3 和 12 给出的都恰好是 7，但用浮点数计算 $`M / F`$ 时，截断阈值 3 得到 6.999999999999999，它就会胜出。所以代码不直接比较 `work / j` 和目前最好的 `best_work / best_done`，而是比较整数交叉乘积 `work * best_done <= best_work * j`；因为 `j` 和 `best_done` 都是正数，两者等价。用 `<=` 时，打成平手的候选会替换目前最好的那个；扫描从小到大进行，所以并列时较大的截断阈值胜出。对 `[1, 3]`，截断阈值 1 的 `work` 是 2、`j` 是 1，截断阈值 3 的 `work` 是 4、`j` 是 2，`4 * 1 <= 2 * 2` 成立，答案是 3。
 
 ```python
 import math
@@ -247,24 +266,50 @@ independent, the time still needed from then on is again $E(\tau)$ on average:
 $$E(\tau) = M + (1 - F)\\,E(\tau) \quad\Longrightarrow\quad E(\tau) = \frac{E[\min(T, \tau)]}{P(T \le \tau)} .$$
 
 Solving for $E(\tau)$ is allowed because it is finite when $F > 0$: the number of runs is geometric with mean
-$1/F$, and each run lasts at most $\tau$. If $F = 0$, no run ever finishes and $E(\tau) = \infty$. On the
-samples, let $k(\tau)$ be the number of samples at most $\tau$ and $W(\tau) = \sum_i \min(x_i, \tau)$ the time
-of the $n$ sample runs cut at $\tau$. Then $M = W(\tau)/n$ and $F = k(\tau)/n$, so
+$1/F$, and each run lasts at most $\tau$. If $F = 0$, no run ever finishes and $E(\tau) = \infty$.
+
+**On the samples.** Let $k(\tau)$ be the number of samples at most $\tau$ and $W(\tau) = \sum_i \min(x_i, \tau)$
+the time of the $n$ sample runs cut at $\tau$. Then $M = W(\tau)/n$ and $F = k(\tau)/n$, and the $n$ cancels:
 
 $$E(\tau) = \frac{W(\tau)}{k(\tau)} .$$
 
-**Only sample values.** Let $a < b$ be consecutive distinct sample values. For $a \le \tau < b$ the count
-$k(\tau) = k(a)$ stays the same, while $W(\tau) = W(a) + (n - k(a))(\tau - a)$ grows strictly, because
-$n - k(a) \ge 1$ samples exceed $a$. So on that interval $E$ is smallest at $\tau = a$ and strictly larger
-everywhere else. Below the smallest sample $E = \infty$, and from the largest sample on $E$ is the mean. A best
-cutoff is therefore a sample value, and the tie rule only has to choose among sample values.
+`expected_time` computes exactly this: `n_done` is $k(\tau)$, the sum of `min(x, cutoff)` is $W(\tau)$, and when
+`n_done` is 0, that is when $F = 0$, it returns `math.inf`.
 
-**One pass.** Sort the samples, $x_{(1)} \le \dots \le x_{(n)}$, and keep the prefix sum $P_j$ of the $j$
-smallest. At the last copy $j$ of a value $x = x_{(j)}$, $k = j$ and $`W = P_j + (n - j)\,x`$: the $j$ shortest
-runs finish and the other $n - j$ are cut at $x$. On the example the cutoff 4 is the 6th sample in sorted
-order, $P_6 = 17$, so $W = 17 + 2 \cdot 4 = 25$ and $E(4) = 25/6$. The sort takes $O(n \log n)$ time and the
-scan $O(n)$. $E$ need not be unimodal: for `[3, 3, 6, 8, 30]` the candidates give 7.5, 8, 7 and 10, so the scan
-must not stop at the first increase.
+**Only sample values.** Let $a < b$ be consecutive distinct sample values. For $a \le \tau < b$ the count
+$k(\tau) = k(a)$ stays the same. The samples at most $a$ are not cut, and each of the other $n - k(a)$ is at least
+$b > \tau$ and is cut at $\tau$, so $W(\tau) = W(a) + (n - k(a))(\tau - a)$, which grows strictly because
+$n - k(a) \ge 1$. So on that interval $E$ is smallest at $\tau = a$ and strictly larger everywhere else. Below the
+smallest sample $E = \infty$, and from the largest sample on $E$ is the mean. A best cutoff is therefore a sample
+value, and the tie rule only has to choose among sample values.
+
+**One pass.** `best_cutoff` sorts the samples into `xs` and walks through them with `j` = 1, ..., `n`, keeping in
+`prefix` the sum of the `j` smallest. A value `x` is evaluated only at its last copy, where `j` is $k(x)$; at the
+earlier copies `j` has not yet counted every sample equal to `x`, so the code skips them. At the last copy
+`work = prefix + (n - j) * x` is $W(x)$: the `j` shortest runs finish and the other `n - j` are cut at `x`. Then
+$E(x)$ is `work / j`, and `ans` holds the best cutoff so far. On the example:
+
+```text
+sorted runtimes: 2 2 3 3 3 4 25 40   (n = 8)
+
+x    j   prefix   work = prefix + (n - j) * x   E(x) = work / j   ans
+2    2    4        4 + 6 * 2  = 16              8.0               2
+3    5   13       13 + 3 * 3  = 22              4.4               3
+4    6   17       17 + 2 * 4  = 25              4.1666...         4
+25   7   42       42 + 1 * 25 = 67              9.5714...         4
+40   8   82       82 + 0 * 40 = 82              10.25             4
+```
+
+The sort takes $O(n \log n)$ time and the scan $O(n)$. $E$ need not be unimodal: for `[3, 3, 6, 8, 30]` the
+candidates give 7.5, 8, 7 and 10, so the scan must not stop at the first increase.
+
+**Exact ties.** Floats are rounded, and a rounding error can decide a tie: for `[12, 2, 3, 7, 11]` the cutoffs 3
+and 12 both give exactly 7, but $M / F$ computed in floats gives 6.999999999999999 for the cutoff 3, which would
+then win. So instead of comparing `work / j` with the best so far, `best_work / best_done`, the code compares the
+integer cross products `work * best_done <= best_work * j`, which is equivalent because `j` and `best_done` are
+positive. With `<=` a candidate that ties replaces the best so far, and as the scan goes up, the larger cutoff wins
+the tie: for `[1, 3]` the cutoff 1 has `work` 2 and `j` 1, the cutoff 3 has `work` 4 and `j` 2, and
+`4 * 1 <= 2 * 2` makes 3 the answer.
 
 </details>
 
@@ -274,19 +319,39 @@ must not stop at the first increase.
 
 $$E_c(\tau) = \frac{E[\min(T, \tau)] + c\\,P(T > \tau)}{P(T \le \tau)} = \frac{W(\tau) + c\\,(n - k(\tau))}{k(\tau)} .$$
 
-在 $`[a, b)`$ 上，分母仍然不变而分子增大，所以候选仍然是样本值。扫描方式与 Part 1 相同，只是被杀掉的 $`n - j`$ 次运行每次多花 $`c`$ 秒。
+在 $`[a, b)`$ 上，分母仍然不变而分子增大，所以候选仍然是样本值。
 
-**截断阈值什么时候划算**：设 $`S = P(T > \tau) > 0`$，并记 $`m(\tau) = E[T - \tau \mid T > \tau]`$ 为*平均剩余寿命*（mean residual life），即一次已经运行了 $`\tau`$ 秒的运行平均还需要的时间。把 $`T`$ 拆成 $`T = \min(T, \tau) + \max(T - \tau, 0)`$，得到 $`E[T] = M + S\,m(\tau)`$；再代入 $`F = 1 - S`$：
+**共用的扫描**：两个函数都需要知道，对每个不同的样本值 `x`，它两侧的样本各有多少个、和是多少。生成器 `_sample_cuts` 在排好序的样本上扫描一遍，像 Part 1 那样在 `x` 的最后一个副本处给出这些量：不超过 `x` 的样本，个数为 `n_done`，即 $`k(x)`$，和为 `done_sum`；大于 `x` 的样本，个数为 `n_longer`，即 $`n - k(x)`$，和为 `longer_sum`。在 `best_cutoff_with_cost` 中，被杀掉的 `n_longer` 次运行每次先花 `x` 秒，再花 `restart_cost` 秒，所以分子是 `total = done_sum + n_longer * (x + restart_cost)`，比较时与 Part 1 一样用交叉乘积，并列规则也相同。
+
+**截断阈值什么时候划算**：设 $`S = P(T > \tau) > 0`$，并记 $`m(\tau) = E[T - \tau \mid T > \tau]`$ 为*平均剩余寿命*（mean residual life），即一次已经运行了 $`\tau`$ 秒的运行平均还需要的时间。把 $`T`$ 拆成 $`T = \min(T, \tau) + \max(T - \tau, 0)`$：第二项在 $`T > \tau`$ 时等于 $`T - \tau`$，否则为 0，所以它的均值是 $`S\,m(\tau)`$，从而 $`E[T] = M + S\,m(\tau)`$。再代入 $`F = 1 - S`$，并在第二步代入 $`M = E[T] - S\,m(\tau)`$：
 
 $$E_c(\tau) \< E[T] \iff M + cS \< (1 - S)\\,E[T] \iff S\\,(E[T] + c) \< S\\,m(\tau) \iff m(\tau) > E[T] + c .$$
 
-也就是说，在 $`\tau`$ 处杀掉运行划算，当且仅当一次已经运行了 $`\tau`$ 秒的运行，平均还需要的时间比一次新的启动加上重启开销更长。对开销 $`c`$，重启划算当且仅当 $`c`$ 小于所有满足 $`S > 0`$ 的截断阈值上 $`m(\tau) - E[T]`$ 的最大值。在 $`[a, b)`$ 上，$`m(\tau)`$ 等于大于 $`a`$ 的样本的均值减去 $`\tau`$，是递减的；截断阈值小于最小样本时，$`m(\tau) = E[T] - \tau < E[T]`$。所以最大值在某个小于最大样本的样本值 $`x`$ 处取到。记 $`\bar{x}_{>x}`$ 为大于 $`x`$ 的样本的均值，则
+也就是说，在 $`\tau`$ 处杀掉运行划算，当且仅当一次已经运行了 $`\tau`$ 秒的运行，平均还需要的时间比一次新的启动加上重启开销更长。
+
+**盈亏平衡开销**：因此，对开销 $`c`$，重启划算当且仅当 $`c`$ 小于所有满足 $`S > 0`$ 的截断阈值上 $`m(\tau) - E[T]`$ 的最大值。这个最大值在某个样本值处取到：
+
+- 在 $`[a, b)`$ 上，仍在进行的是大于 $`a`$ 的那些运行，所以 $`m(\tau)`$ 等于大于 $`a`$ 的样本的均值减去 $`\tau`$，随 $`\tau`$ 增大而减小；
+- 截断阈值小于最小样本时，所有运行都还在进行，$`m(\tau) = E[T] - \tau < E[T]`$，任何开销都不划算。
+
+记 $`\bar{x}_{>x}`$ 为大于 $`x`$ 的样本的均值，于是最大值只需在小于最大样本的样本值 $`x`$ 上取：
 
 $$c^\ast = \max\Bigl(0,\ \max\_{x \< \max_i x_i} \bigl(\bar{x}\_{>x} - x\bigr) - E[T]\Bigr) .$$
 
-在示例中，$`m(2) = 11`$，$`m(3) = 20`$，$`m(4) = 32.5 - 4 = 28.5`$，$`m(25) = 15`$，所以 $`c^\ast = 28.5 - 10.25 = 18.25`$。
+`break_even_cost` 在除最大样本外的每个样本值处计算 `Fraction(longer_sum, n_longer) - x - mean`，即 $`\bar{x}_{>x} - x - E[T]`$；最大样本处 `n_longer` 为 0：那里没有运行被杀掉，也就没有剩余寿命。`ans` 从 `Fraction(0)` 开始，这就是外层的 $`\max(0, \cdot)`$，因为开销不可能是负数。在示例上：
 
-**哪些分布**：指数分布具有无记忆性，对每个 $`\tau`$ 都有 $`m(\tau) = E[T]`$，所以每个截断阈值的期望总时间都是 $`E[T]`$，重启从不划算。这对应[只知道均值时的重启策略（Las Vegas）](../../math/p2-re-restart-strategy-math/README.zh.md)的 Part 5。*风险率*（hazard rate）递增的分布（例如均匀分布的运行时间）的 $`m`$ 递减，重启同样从不划算。$`m`$ 递增时重启才划算，例如快慢两类运行的混合，或者重尾分布。对 Pareto 尾部，$`m(\tau)`$ 与 $`\tau`$ 成正比地增长，所以只要截断阈值足够大，无论开销多大，重启都划算。
+```text
+x    n_longer  longer_sum  大于 x 的均值  m(x) = 该均值 - x   m(x) - E[T]
+2    6         78          13             11                  0.75
+3    3         69          23             20                  9.75
+4    2         65          32.5           28.5                18.25
+25   1         40          40             15                  4.75
+40   0         0           （最大样本：跳过）
+```
+
+所以 $`c^\ast = 28.5 - 10.25 = 18.25`$：开销为 18 时，截断阈值 4 仍然胜过从不重启；开销为 19 时，没有任何截断阈值胜过它，与 `best_cutoff_with_cost` 的示例一致。
+
+**哪些分布**：指数分布具有无记忆性，对每个 $`\tau`$ 都有 $`m(\tau) = E[T]`$，所以每个截断阈值的期望总时间都是 $`E[T]`$，重启从不划算。这对应[只知道均值时的重启策略（Las Vegas）](../../math/p2-re-restart-strategy-math/README.zh.md)的 Part 5。*风险率*（hazard rate）是一次已经运行了 $`\tau`$ 秒的运行结束的速率。风险率递增时（例如均匀分布的运行时间），$`m`$ 递减，于是 $`m(\tau) \le m(0) = E[T]`$，重启同样从不划算。$`m`$ 递增时重启才划算，例如快慢两类运行的混合，或者重尾分布。对 Pareto 尾部，$`m(\tau)`$ 与 $`\tau`$ 成正比地增长，所以只要截断阈值足够大，无论开销多大，重启都划算。
 
 ```python
 from fractions import Fraction
@@ -349,31 +414,63 @@ $E_c(\tau) = M + (1 - F)(c + E_c(\tau))$ and
 $$E_c(\tau) = \frac{E[\min(T, \tau)] + c\\,P(T > \tau)}{P(T \le \tau)} = \frac{W(\tau) + c\\,(n - k(\tau))}{k(\tau)} .$$
 
 On $[a, b)$ the denominator is again fixed and the numerator grows, so the candidates are still the sample
-values, scanned as in Part 1 with $c$ more seconds for each of the $n - j$ killed runs.
+values.
+
+**The shared scan.** Both functions need, for every distinct sample value `x`, the count and the sum of the
+samples on each side of `x`. The generator `_sample_cuts` yields them in one pass over the sorted samples, at the
+last copy of `x` as in Part 1: for the samples at most `x`, their number `n_done`, which is $k(x)$, and their sum
+`done_sum`; for the samples above `x`, their number `n_longer`, which is $n - k(x)$, and their sum `longer_sum`.
+In `best_cutoff_with_cost` each of the `n_longer` killed runs costs `x` seconds and then `restart_cost`, so the
+numerator is `total = done_sum + n_longer * (x + restart_cost)`, compared by cross products with the tie rule of
+Part 1.
 
 **When a cutoff pays.** Let $S = P(T > \tau) > 0$, and let $m(\tau) = E[T - \tau \mid T > \tau]$ be the *mean
-residual life*, the expected remaining time of a run that has lasted $\tau$ seconds. Splitting
-$T = \min(T, \tau) + \max(T - \tau, 0)$ gives $`E[T] = M + S\,m(\tau)`$, and with $F = 1 - S$:
+residual life*, the expected remaining time of a run that has lasted $\tau$ seconds. Split
+$T = \min(T, \tau) + \max(T - \tau, 0)$: the second term is $T - \tau$ when $T > \tau$ and 0 otherwise, so its
+mean is $`S\,m(\tau)`$ and $`E[T] = M + S\,m(\tau)`$. With $F = 1 - S$, and with $`M = E[T] - S\,m(\tau)`$
+substituted in the second step:
 
 $$E_c(\tau) \< E[T] \iff M + cS \< (1 - S)\\,E[T] \iff S\\,(E[T] + c) \< S\\,m(\tau) \iff m(\tau) > E[T] + c .$$
 
 Killing at $\tau$ pays exactly when a run that has lasted $\tau$ seconds still needs more time, on average, than
-a fresh start plus the restart. Restarting pays for the cost $c$ if and only if $c$ is below the largest
-$m(\tau) - E[T]$ over the cutoffs with $S > 0$. On $[a, b)$, $m(\tau)$ is the mean of the samples above $a$
-minus $\tau$, which falls, and below the smallest sample $m(\tau) = E[T] - \tau < E[T]$. So the largest value
-is reached at a sample value $x$ below the maximum, and with $`\bar{x}_{>x}`$ the mean of the samples above $x$,
+a fresh start plus the restart.
+
+**The break-even cost.** So restarting pays for the cost $c$ if and only if $c$ is below the largest
+$m(\tau) - E[T]$ over the cutoffs with $S > 0$. That largest value is reached at a sample value:
+
+- on $[a, b)$ the runs still going are those above $a$, so $m(\tau)$ is the mean of the samples above $a$ minus
+  $\tau$, which falls as $\tau$ grows;
+- below the smallest sample every run is still going and $m(\tau) = E[T] - \tau < E[T]$, so no cost pays there.
+
+With $`\bar{x}_{>x}`$ the mean of the samples above $x$, the maximum is therefore taken over the sample values $x$
+below the largest:
 
 $$c^\ast = \max\Bigl(0,\ \max\_{x \< \max_i x_i} \bigl(\bar{x}\_{>x} - x\bigr) - E[T]\Bigr) .$$
 
-On the example $m(2) = 11$, $m(3) = 20$, $m(4) = 32.5 - 4 = 28.5$ and $m(25) = 15$, so
-$c^\ast = 28.5 - 10.25 = 18.25$.
+`break_even_cost` evaluates `Fraction(longer_sum, n_longer) - x - mean`, that is $`\bar{x}_{>x} - x - E[T]`$, at
+every sample value except the largest, where `n_longer` is 0: no run is killed there, and there is no residual
+life. `ans` starts at `Fraction(0)`, which is the outer $\max(0, \cdot)$, since a cost is never negative. On the
+example:
+
+```text
+x    n_longer  longer_sum  mean above x  m(x) = mean above x - x  m(x) - E[T]
+2    6         78          13            11                       0.75
+3    3         69          23            20                       9.75
+4    2         65          32.5          28.5                     18.25
+25   1         40          40            15                       4.75
+40   0         0           (the largest sample: skipped)
+```
+
+So $c^\ast = 28.5 - 10.25 = 18.25$: with the cost 18 the cutoff 4 still beats never restarting, and with the cost
+19 no cutoff does, as in the examples of `best_cutoff_with_cost`.
 
 **Which distributions.** For the exponential distribution $m(\tau) = E[T]$ for every $\tau$ (it is
 memoryless), so every cutoff has the expected total time $E[T]$ and restarting never pays: the counterpart of
-Part 5 of [Restart Strategies under a Known Mean](../../math/p2-re-restart-strategy-math/README.md). A
-distribution whose hazard rate grows, such as a uniform runtime, has a falling $m$, and restarting never pays
-either. It pays when $m$ rises: a mixture of fast and very slow runs, or a heavy tail. For a Pareto tail
-$m(\tau)$ grows in proportion to $\tau$, so restarting pays for any cost, with a large enough cutoff.
+Part 5 of [Restart Strategies under a Known Mean](../../math/p2-re-restart-strategy-math/README.md). The
+*hazard rate* is the rate at which a run that has lasted $\tau$ seconds finishes. When it grows, as for a uniform
+runtime, $m$ falls, so $m(\tau) \le m(0) = E[T]$ and restarting never pays either. It pays when $m$ rises: a
+mixture of fast and very slow runs, or a heavy tail. For a Pareto tail $m(\tau)$ grows in proportion to $\tau$,
+so restarting pays for any cost, with a large enough cutoff.
 
 </details>
 

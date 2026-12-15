@@ -138,18 +138,34 @@ def prefix_products_inplace(W: torch.Tensor) -> torch.Tensor:
     return P
 ```
 
-The backward pass of a product `A @ B` needs the values of `A` and `B`, so autograd keeps references
-to them, called *saved tensors*. They are references, not copies. `P[i - 1]` is a *view*: a tensor that
-shares its memory with `P`. Every tensor has a *version counter* that is incremented by each in-place
-write, and a view shares the counter of the tensor it views. When `backward()` reads a saved tensor, it
-compares the current counter with the value at the time of saving. The assignment `P[i] = ...` has
-incremented the counter of `P` after `P[i - 1]` was saved, so the comparison fails and autograd raises
-the error.
+**Saved tensors.** The backward pass of a product `A @ B` needs the values of `A` and `B` (by the rule of Part 3,
+the gradient of `A` is computed from `B` and that of `B` from `A`), so autograd keeps references to them, called
+*saved tensors*. They are references, not copies, so autograd has to make sure that their values are still the
+same when `backward()` reads them.
 
-The check works per tensor, not per entry. In this loop the rows that were saved are never overwritten,
-so the gradient would in fact have been correct, but autograd cannot know that and refuses rather than
-risk returning a wrong gradient silently. If the loop overwrote `W[i]` itself, the old $W_i$ that the
-backward pass needs would really be lost.
+**Views and the version counter.** `P[i - 1]` is a *view*: a tensor that shares its memory with `P`. Every tensor
+has a *version counter* that is incremented by each in-place write, and a view shares the counter of the tensor it
+views. When `backward()` reads a saved tensor, it compares the current counter with the value at the time of
+saving.
+
+**Why the error.** The assignment `P[i] = ...` has incremented the counter of `P` after `P[i - 1]` was saved, so
+the comparison fails and autograd raises the error. With the `W` of shape `(4, 3, 3)` from the statement:
+
+```text
+P[0] = W[0]                                                   P is at version 1
+i = 1   P[0] @ W[1] saves P[0] at version 1; P[1] = ...   ->  P is at version 2
+i = 2   P[1] @ W[2] saves P[1] at version 2; P[2] = ...   ->  P is at version 3
+i = 3   P[2] @ W[3] saves P[2] at version 3; P[3] = ...   ->  P is at version 4
+backward(): the saved P[2] expects version 3 and finds 4  ->  RuntimeError
+```
+
+The message says exactly this, `is at version 4; expected version 3 instead`, and the rows saved earlier are stale
+as well.
+
+**The check is per tensor, not per entry.** In this loop the rows that were saved are never overwritten, so the
+gradient would in fact have been correct, but autograd cannot know that and refuses rather than risk returning a
+wrong gradient silently. If the loop overwrote `W[i]` itself, the old $W_i$ that the backward pass needs would
+really be lost.
 
 ### Part 2
 
@@ -162,26 +178,55 @@ def prefix_products(W: torch.Tensor) -> torch.Tensor:
     return torch.stack(products)  # N x (D, D) => (N, D, D), stack allocates a new tensor and is differentiable
 ```
 
+**No write after a save.** Every product is a new tensor, appended to a Python list, and `torch.stack` copies the
+list into a new output tensor at the end. Nothing that autograd has saved is written to afterwards, so every
+version check passes. `torch.stack` is recorded like any other operation, and its backward pass sends the gradient
+of `P[i]` to `products[i]`.
+
 ### Part 3
 
-Write $\bar{X} = \partial L / \partial X$ for any matrix $X$. For a single product $Y = AB$ we have
-$Y_{ab} = \sum_c A_{ac} B_{cb}$, so the chain rule gives
+**The rule for one product.** Write $\bar{X} = \partial L / \partial X$ for any matrix $X$. For a single product
+$Y = AB$ we have $Y_{ab} = \sum_c A_{ac} B_{cb}$, so the chain rule gives
 $`\bar{A}_{ac} = \sum_b \bar{Y}_{ab} B_{cb}`$ and $`\bar{B}_{cb} = \sum_a A_{ac} \bar{Y}_{ab}`$, that is
 
 $$\bar{A} = \bar{Y} B^\top, \qquad \bar{B} = A^\top \bar{Y}.$$
 
-In the forward pass $P_i$ is used twice: by the loss, which contributes $G_i$, and as the left factor of
-$P_{i+1} = P_i W_{i+1}$. The total gradient $A_i$ arriving at $P_i$ is the sum of both contributions:
+**Gradients of the prefix products.** In the forward pass $P_i$ is used twice: by the loss, which contributes
+$G_i$, and as the left factor of $P_{i+1} = P_i W_{i+1}$, which contributes $A_{i+1} W_{i+1}^\top$ by the rule with
+$A = P_i$, $B = W_{i+1}$ and $\bar{Y} = A_{i+1}$. The chain rule adds the contributions of all the places where a
+matrix is used, so the total gradient $A_i$ arriving at $P_i$ is their sum; $P_{N-1}$ feeds only the loss:
 
 $$A\_{N-1} = G\_{N-1}, \qquad A_i = G_i + A\_{i+1} W\_{i+1}^\top .$$
 
-$W_i$ is used once, as the right factor of $P_i = P_{i-1} W_i$, hence
+**Gradients of the matrices.** $W_i$ is used once, as the right factor of $P_i = P_{i-1} W_i$, so the rule with
+$A = P_{i-1}$, $B = W_i$ and $\bar{Y} = A_i$ gives its gradient; $W_0$ is $P_0$ itself:
 
 $$\frac{\partial L}{\partial W_i} = P\_{i-1}^\top A_i \quad (i \ge 1), \qquad \frac{\partial L}{\partial W_0} = A_0 .$$
 
-One loop from $i = N - 1$ down to $1$ (followed by `dW[0] = grad_P`) computes everything in $O(N D^3)$,
-the cost of the forward pass. Each $A_i$ is needed only to form $A_{i-1}$ and $\partial L / \partial W_i$,
-so a single $D \times D$ matrix `grad_P` (always holding $A_i$) is kept besides the output, which meets
+**The loop.** $A_i$ needs $A_{i+1}$, so the loop runs $i$ downwards, and one $D \times D$ matrix `grad_P` holds the
+current $A_i$:
+
+1. Start with `grad_P = G[-1]`, which is $A_{N-1}$.
+2. For $i = N - 1$ down to $1$, `dW[i] = P[i - 1].T @ grad_P` uses $A_i$, then
+   `grad_P = G[i - 1] + grad_P @ W[i].T` replaces it by $A_{i-1}$; $A_i$ is not needed again.
+3. After the loop `grad_P` holds $A_0$, and `dW[0] = grad_P`. For $N = 1$ the loop does not run and
+   `dW[0] = G[0]`.
+
+For the example of the statement with `loss = P.sum()`, so that every $G_i$ is the all-ones matrix:
+
+```text
+start  grad_P = G[2]                    = A_2   [[1, 1], [1, 1]]
+i = 2  dW[2] = P[1].T @ grad_P                  [[2, 2], [2, 2]]
+       grad_P = G[1] + grad_P @ W[2].T  = A_1   [[2, 5], [2, 5]]
+i = 1  dW[1] = P[0].T @ grad_P                  [[2, 5], [4, 10]]
+       grad_P = G[0] + grad_P @ W[1].T  = A_0   [[5, 6], [5, 6]]
+end    dW[0] = grad_P                           [[5, 6], [5, 6]]
+```
+
+These are the gradients that autograd computes for the same loss.
+
+**Cost.** Each step of the loop does two $D \times D$ products, so the loop takes $O(N D^3)$ time, the cost of the
+forward pass. Besides the output it keeps `grad_P` and a constant number of $D \times D$ temporaries, which meets
 the memory limit.
 
 ```python
@@ -213,10 +258,19 @@ def prefix_products_backward(W: torch.Tensor, P: torch.Tensor, G: torch.Tensor) 
 
 ### Part 4
 
-Forward. By induction, after the round with stride $s$, entry $i$ holds the product of the last
-$\min(i + 1, 2s)$ matrices ending at index $i$: $x_{i-s}$ holds the block ending at $i - s$, $x_i$ holds
-the adjacent block of $s$ matrices ending at $i$, and their product joins the two. After the last round
-$2s \ge N$, so entry $i$ holds $P_i$.
+**Forward: what each entry holds.** After the round with stride $s$, entry $i$ holds the product of the last
+$\min(i + 1, 2s)$ matrices ending at index $i$. By induction: before the round, entry $i$ holds the last
+$\min(i + 1, s)$ of them (at the start $s = 1$ and $x_i = W_i$), and
+
+- for $i \ge s$, $x_i$ holds the $s$ matrices $W_{i-s+1} \cdots W_i$, and $x_{i-s}$ holds the block of
+  $\min(i - s + 1, s)$ matrices that ends at $i - s$, right before them; the product $x_{i-s} x_i$ joins the two
+  blocks into the last $s + \min(i - s + 1, s) = \min(i + 1, 2s)$ matrices;
+- for $i < s$, $x_i$ already holds all $i + 1 = \min(i + 1, 2s)$ matrices $W_0 \cdots W_i$ and stays unchanged.
+
+The loop stops at the first stride $\ge N$, so the last round has a stride $s$ with $2s \ge N > i$, and entry $i$
+holds all $i + 1$ matrices, which is $P_i$ (for $N = 1$ there is no round, and $x_0 = W_0 = P_0$). In the table of
+the statement, entry 3 holds the last $\min(4, 2) = 2$ matrices $W_2 W_3$ after $s = 1$, and all $\min(4, 4) = 4$
+after $s = 2$.
 
 ```python
 def scan_forward(W: torch.Tensor) -> tuple[torch.Tensor, list]:
@@ -276,11 +330,36 @@ give the same result. The loop runs one product at a time in Python, while the b
 round to the backend, where the products of one round can run in parallel. That is why each round has to be a
 single batched matmul.
 
-Backward. Undo the rounds from last to first. One round maps $X$ to $Y$ with $Y_j = X_j$ for $j < s$ and
-$Y_j = X_{j-s} X_j$ for $j \ge s$. Given $H = \partial L / \partial Y$, entry $X_j$ receives one term for
-each place where it is used, by the rule for a single product:
+**Backward: undo the rounds.** The scan is a chain of rounds, each mapping its input $X$ to its output $Y$, which
+is the input of the next round. The chain rule therefore runs through the rounds from last to first: starting
+from $H = G$, each round turns $H = \partial L / \partial Y$ into $\partial L / \partial X$, which is the $H$ of
+the round before. The input of the first round is `W`, so the final $H$ is $\partial L / \partial W$; for $N = 1$
+there is no round and the answer is $G$. The tape keeps the input $X$ of every round because the products below
+need it.
+
+**One round.** The round has $Y_j = X_j$ for $j < s$ and $Y_j = X_{j-s} X_j$ for $j \ge s$. Given
+$H = \partial L / \partial Y$, entry $X_j$ receives one term for each place where it is used, by the rule for a
+single product:
 
 $$\bar{X}\_j = \underbrace{H_j}\_{j \< s} + \underbrace{X\_{j-s}^\top H_j}\_{j \ge s} + \underbrace{H\_{j+s} X\_{j+s}^\top}\_{j + s \< N} .$$
+
+- $H_j$ for $j < s$, where $Y_j = X_j$ is a copy;
+- $X_{j-s}^\top H_j$ for $j \ge s$, where $X_j$ is the right factor of $Y_j = X_{j-s} X_j$;
+- $H_{j+s} X_{j+s}^\top$ for $j + s < N$, where $X_j$ is the left factor of $Y_{j+s} = X_j X_{j+s}$.
+
+As in the forward pass, each term covers a contiguous run of entries and is one batched product: `dX[:stride]`
+receives `H[:stride]`, `dX[stride:]` receives `X[:-stride]` transposed times `H[stride:]`, and `dX[:-stride]`
+receives `H[stride:]` times `X[stride:]` transposed. Every entry gets one term from the first or the second line,
+and the entries $j < N - s$ get a second one from the third, which is why the lines accumulate with `+=` into a
+tensor of zeros; an assignment in the third line would overwrite the first term. For $N = 6$ and $s = 2$:
+
+```text
+dX[:2]  += H[:2]               entries 0, 1         Y0 = X0 and Y1 = X1 are copies
+dX[2:]  += X[:-2]^T @ H[2:]    entries 2, 3, 4, 5   X_j is the right factor of Y_j
+dX[:-2] += H[2:] @ X[2:]^T     entries 0, 1, 2, 3   X_j is the left factor of Y_{j+2}
+```
+
+so entries 0 to 3 receive two terms and entries 4 and 5 one.
 
 ```python
 def scan_backward(tape: list, G: torch.Tensor) -> torch.Tensor:
@@ -304,9 +383,11 @@ def scan_backward(tape: list, G: torch.Tensor) -> torch.Tensor:
     return H
 ```
 
-The scan does $O(N \log N \cdot D^3)$ work instead of $O(N D^3)$, in $\lceil \log_2 N \rceil$ dependent
-steps instead of $N$, and its tape stores $\lceil \log_2 N \rceil$ arrays of the size of `W`. It is
-faster only when the products of a round really run in parallel.
+**Cost.** Round $k$ does $N - 2^k$ products in the forward pass and twice as many in the backward pass, fewer than
+$N$ and $2N$, over $\lceil \log_2 N \rceil$ rounds: $O(N \log N \cdot D^3)$ work instead of the loop's $O(N D^3)$,
+but in $\lceil \log_2 N \rceil$ dependent steps instead of $N - 1$. The tape stores one array of the size of `W`
+per round, $\lceil \log_2 N \rceil$ of them. The scan is faster only when the products of a round really run in
+parallel.
 
 ### Follow-ups
 

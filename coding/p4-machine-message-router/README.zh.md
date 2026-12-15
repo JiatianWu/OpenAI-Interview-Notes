@@ -218,6 +218,8 @@ and what happens when one recipient cannot be served: here nothing is delivered 
 
 用一个字典把每个 id 映射到它的收件箱，收件箱是按发送顺序排列的 Python 列表。`send` 往列表末尾追加；`read` 把整个列表交给调用方，再放一个新的空列表在原处。这样调用方拿到的列表不再是收件箱，也不需要复制。`unregister` 删除字典项，未读消息随之丢弃；之后再 `register`，会建一个新的空列表。
 
+**代价与一个陷阱**：每个操作只做常数次字典操作，所以平均是 $`O(1)`$；`read` 也是 $`O(1)`$，因为它交换列表，而不是复制消息。`send` 必须检查 `inbox is None`，而不是 `not inbox`：空收件箱是假值（falsy），一台已注册但没有未读消息的机器会被当成未注册。
+
 ```python
 class MessageRouter:
     """Part 1: a dict from machine id to its inbox, a list in send order."""
@@ -268,13 +270,36 @@ A dict maps each id to its inbox, a Python list in send order. `send` appends to
 caller and puts a new empty list in its place, so the caller's list is no longer the inbox and nothing is copied.
 `unregister` drops the entry, which discards the unread messages, and a later `register` creates a new empty list.
 
+**Costs and one pitfall.** Every operation does a constant number of dict operations, so it takes $O(1)$ time on
+average; `read` is $O(1)$ too, since it swaps lists instead of copying messages. `send` must test `inbox is None`
+rather than `not inbox`: an empty inbox is falsy, so a registered machine with no unread messages would be taken for
+an unregistered one.
+
 </details>
 
 ### Part 2
 
-模板对每台收件机器都一样，所以只解析一次，切成若干片段，每段是一段字面文本或一个字段名。每台机器的消息，就是用它自己的值把这些片段拼接起来。从左到右扫描时，每个花括号都能当场判定：成对的花括号是字面字符；单个 `{` 后面必须是一个名字和 `}`；其他花括号都是错误。Python 的 `str.format_map` 不能直接拿来用：`{a[0]}`、`{a!r}`、`{a:>5}` 它会照常渲染、不报错；`{0}` 它只是作为位置字段拒绝，`{a.b}` 只在值没有属性 `b` 时才报错。这五种写法在本题都是格式错误。
+**思路**：模板对每台收件机器都一样，所以只解析一次，切成若干片段（piece），每段是一段字面文本或一个字段名。每台机器的消息，就是用它自己的值把这些片段拼接起来。
 
-投递要么全部完成，要么一条都不做。所以 `send_template` 先解析模板，再为每台收件机器渲染消息，最后才追加到收件箱；前两步中任何一步抛出异常，所有收件箱都保持原样。解析长度为 `L` 的模板花 $`O(L)`$，渲染的时间与所有结果的总长度成正比。
+**`parse_template`**：从左到右扫描模板，每个花括号都当场判定：
+
+- `{{` 或 `}}` 往当前文本里加一个字面花括号，两个字符一起用掉；
+- 单个 `{` 后面必须是一个字段名，再跟着 `}`：目前积累的文本成为一个 `("text", ...)` 片段，字段名成为一个 `("field", name)` 片段，扫描从 `}` 之后继续。如果后面没有 `}`，或者中间的内容不是名字，模板就是格式错误的；
+- 单个 `}` 是格式错误；
+- 其他字符都是字面文本。
+
+成对的花括号总是先于单个花括号被处理，所以 `{{pool}} = {pool}` 得到的片段是 `("text", "{pool} = ")` 和 `("field", "pool")`。Python 的 `str.format_map` 不能直接拿来用：`{a[0]}`、`{a!r}`、`{a:>5}` 它会照常渲染、不报错；`{0}` 它只是作为位置字段拒绝，`{a.b}` 只在值没有属性 `b` 时才报错。这五种写法在本题都是格式错误。
+
+**`send_template`**：投递要么全部完成，要么一条都不做：
+
+1. 先解析模板，这样即使没有收件机器，格式错误的模板也会抛出 `ValueError`。
+2. 确定收件机器：`dict.fromkeys(machine_ids)` 让每个 id 只保留一次，位置取第一次出现处，未注册的 id 被去掉。
+3. 为每台收件机器渲染消息，用的值是它的字段再加上映射到它 id 的 `"id"`，所以 `{id}` 不需要特殊处理（没有字段叫 `id`，不会覆盖任何字段）。缺少字段时在这一步抛出 `KeyError`，这时还没有投递任何消息。
+4. 最后才把消息追加到收件箱。
+
+所以第 1 步或第 3 步抛出异常时，所有收件箱都保持原样。例子里，第一次 `send_template` 调用选出 `gpu-2` 和 `gpu-1`，它们分别收到 `"gpu-2 in eu-west: drain serve"` 和 `"gpu-1 in us-east: drain train"`。第二次调用时，先渲染出 `gpu-1` 的消息，接着 `cpu-9` 抛出 `KeyError`，于是 `gpu-1` 也什么都没收到。
+
+**代价**：解析长度为 `L` 的模板花 $`O(L)`$，因为每个字符只被扫描常数次。之后每个 id 的去重和查找平均花 $`O(1)`$，每条消息的构造时间与它的长度成正比。
 
 ```python
 import re
@@ -367,16 +392,39 @@ class TemplateRouter:
 <details>
 <summary>English Original</summary>
 
-The template is the same for every recipient, so it is parsed once into pieces, each a literal text or a field name,
-and every recipient's message is the join of the pieces with its own values. Scanning from left to right settles each
-brace on the spot: a doubled brace is a literal, a single `{` must be followed by a name and `}`, and any other brace is
-an error. Python's `str.format_map` is not a shortcut: it renders `{a[0]}`, `{a!r}` and `{a:>5}` without an error, and
-it rejects `{0}` only as a positional field and `{a.b}` only when the value has no attribute `b`; all five are malformed
-here.
+**The idea.** The template is the same for every recipient, so it is parsed once into pieces, each a literal text or
+a field name, and every recipient's message is the join of the pieces with its own values.
 
-Delivery is all or nothing, so `send_template` parses, then renders the message of every recipient, and only then
-appends; an exception in either of the first two phases leaves every inbox as it was. A template of length `L` costs
-$O(L)$ to parse, plus the length of every rendered message.
+**`parse_template`** scans the template from left to right and settles each brace on the spot:
+
+- `{{` or `}}` adds one literal brace to the current text and uses up both characters;
+- a single `{` must be followed by a field name and then `}`: the text so far becomes a `("text", ...)` piece, the
+  name a `("field", name)` piece, and the scan goes on after the `}`. If there is no `}`, or what lies between is not a
+  name, the template is malformed;
+- a single `}` is malformed;
+- any other character is literal text.
+
+Since a doubled brace is consumed before a single one is looked at, `{{pool}} = {pool}` gives the pieces
+`("text", "{pool} = ")` and `("field", "pool")`. Python's `str.format_map` is not a shortcut: it renders `{a[0]}`,
+`{a!r}` and `{a:>5}` without an error, and it rejects `{0}` only as a positional field and `{a.b}` only when the value
+has no attribute `b`; all five are malformed here.
+
+**`send_template`** delivers all or nothing:
+
+1. Parse the template first, so that a malformed one raises `ValueError` even with no recipient.
+2. Pick the recipients: `dict.fromkeys(machine_ids)` keeps each id once, at its first occurrence, and the ids that
+   are not registered are dropped.
+3. Render the message of every recipient, from its fields plus `"id"` mapped to its id, so `{id}` needs no special
+   case (no field is named `id`, so none is overwritten). A missing field raises `KeyError` here, before anything is
+   delivered.
+4. Only then append the messages to the inboxes.
+
+An exception in step 1 or 3 therefore leaves every inbox as it was. In the example, the first `send_template` call
+picks `gpu-2` and `gpu-1`, which receive `"gpu-2 in eu-west: drain serve"` and `"gpu-1 in us-east: drain train"`.
+In the second, the message of `gpu-1` is rendered, then `cpu-9` raises `KeyError`, and `gpu-1` receives nothing.
+
+**Cost.** A template of length `L` costs $O(L)$ to parse, since each character is scanned a constant number of times.
+Then each id costs $O(1)$ on average to deduplicate and look up, and each message costs its length to build.
 
 </details>
 

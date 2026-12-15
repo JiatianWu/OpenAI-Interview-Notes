@@ -293,9 +293,30 @@ chunks plus the ended ids that are not yet current.
 
 ### Part 2
 
-现在有三种完结方式，所以每个请求都有一个状态：open、ended、failed 或 cancelled。所有 id 的状态都要保留，比当前 id 小的也一样，因为已取消请求迟到的块要忽略，而结束之后再来的块是错误。
+**每个请求一个状态**：现在有三种完结方式，所以每个请求都有一个状态：open、ended、failed 或 cancelled。所有 id 的状态都要保留，比当前 id 小的也一样，因为已取消请求迟到的块要忽略，而结束之后再来的块是错误。`_is_open` 把状态变成这些检查：请求是 open 时返回 `True`，已取消时返回 `False`；已经结束或失败时抛出 `ValueError`，id 从未发出时抛出 `KeyError`。
 
-标记块和普通块一样，作为所属请求的内容传递。`fail` 把 `[failed]` 放在已收到的块后面：请求是当前请求就立即显示，否则暂存。这样标记块不需要额外代码就会出现在正确的位置。`cancel` 清空所属请求的暂存列表，再用同样的方式放入 `[cancelled]`。于是四种事件共用两个辅助方法：`_put` 立即显示当前请求的内容，或者暂存之后请求的内容；`_pass_turn` 把当前 id 移过所有已完结的请求，并显示为其中每个请求暂存的内容。代价与 Part 1 相同，另外每个发出的请求占一个状态。
+**标记块和普通块一样，作为所属请求的内容传递**：`_put` 立即显示当前请求的内容，或者暂存之后请求的内容，所以标记块不需要额外代码就会出现在正确的位置，也就是排在它之前收到的块后面。`_pass_turn` 把当前 id 移过所有已完结的请求，并显示为其中每个请求暂存的内容。四种事件都由这两个辅助方法搭成：
+
+- `chunk` 在请求是 open 时放入它的文本。
+- `end` 和 `fail` 共用 `_close`：它先放入标记块（`end` 没有标记块），然后才把请求标为完结、把轮次往后传。如果顺序反过来，当前请求会先失去轮次，它的 `[failed]` 就会暂存在一个再也不会成为当前请求的 id 下面。
+- `cancel` 在请求已经取消、或者已经轮过时返回 `[]`。否则它丢掉该请求暂存的内容，即使它的响应已经结束或失败也一样，所以暂存的 `[failed]` 也会被丢掉；然后把请求标为已取消，放入 `[cancelled]`，再把轮次往后传。
+
+题目的例子，每次调用之后的当前 id 和暂存内容：
+
+```text
+调用               当前      调用之后暂存的内容                   显示
+chunk(2, "sun")    0         2: sun
+chunk(0, "rain")   0         2: sun                               (0, 'rain')
+cancel(2)          0         2: [cancelled]
+chunk(1, "snow")   0         1: snow; 2: [cancelled]
+fail(1)            0         1: snow, [failed]; 2: [cancelled]
+chunk(2, "ny")     0         1: snow, [failed]; 2: [cancelled]    无：2 已取消
+end(0)             3         -                                    (1, 'snow'), (1, '[failed]'), (2, '[cancelled]')
+chunk(3, "fog")    3         -                                    (3, 'fog')
+cancel(3)          4         -                                    (3, '[cancelled]')
+```
+
+**代价**：和 Part 1 一样，每个块或标记块最多暂存一次，然后被显示或丢弃一次，而当前 id 只向前移动，所以 `m` 次调用总共只需要 $`O(m)`$ 时间。内存是暂存的内容，加上每个发出的请求占的一个状态。
 
 ```python
 OPEN, ENDED, FAILED, CANCELLED = "open", "ended", "failed", "cancelled"
@@ -381,16 +402,43 @@ class AbortableDisplay:
 <details>
 <summary>English Original</summary>
 
-There are three ways to finish now, so each request gets a state: open, ended, failed or cancelled. The state is
-kept for every id, also below the current one, because a late chunk of a cancelled request is ignored while a
-chunk after an end is an error.
+**A state per request.** There are three ways to finish now, so each request gets a state: open, ended, failed or
+cancelled. The state is kept for every id, also below the current one, because a late chunk of a cancelled
+request is ignored while a chunk after an end is an error. `_is_open` turns the state into these checks: it
+returns `True` for an open request and `False` for a cancelled one, and raises `ValueError` for an ended or
+failed one and `KeyError` for an id never sent.
 
-The markers travel as ordinary pieces of their request. `fail` puts `[failed]` behind the chunks received so far:
-displayed now if the request is current, held otherwise, so it comes out in the right place with no extra code.
-`cancel` empties the held list of its request and puts `[cancelled]` into it in the same way. All four events
-then share two helpers: `_put` displays a piece of the current request or holds a piece of a later one, and
-`_pass_turn` moves the current id past every finished request, displaying what was held for each. The costs are
-those of Part 1, plus one state per request sent.
+**Markers travel as ordinary pieces of their request.** `_put` displays a piece of the current request and holds a
+piece of a later one, so a marker comes out in the right place, behind the chunks received before it, with no
+extra code. `_pass_turn` moves the current id past every finished request, displaying what was held for each. The
+four events are built from these two helpers:
+
+- `chunk` puts its text if the request is open.
+- `end` and `fail` share `_close`, which puts the marker (`end` has none) and only then marks the request finished
+  and passes the turn. In the other order a current request would lose its turn first, and its `[failed]` would be
+  held for an id that never becomes current again.
+- `cancel` returns `[]` if the request is already cancelled or its turn is over. Otherwise it drops the held pieces
+  of the request, even if its response has ended or failed, so a held `[failed]` goes too; then it marks the
+  request cancelled, puts `[cancelled]` and passes the turn.
+
+The statement's example, with the current id and the held pieces after each call:
+
+```text
+call               current   held after the call                  displayed
+chunk(2, "sun")    0         2: sun
+chunk(0, "rain")   0         2: sun                               (0, 'rain')
+cancel(2)          0         2: [cancelled]
+chunk(1, "snow")   0         1: snow; 2: [cancelled]
+fail(1)            0         1: snow, [failed]; 2: [cancelled]
+chunk(2, "ny")     0         1: snow, [failed]; 2: [cancelled]    nothing: 2 is cancelled
+end(0)             3         -                                    (1, 'snow'), (1, '[failed]'), (2, '[cancelled]')
+chunk(3, "fog")    3         -                                    (3, 'fog')
+cancel(3)          4         -                                    (3, '[cancelled]')
+```
+
+**Cost.** As in Part 1, every piece is held at most once and then displayed or dropped once, and the current id
+only moves forward, so `m` calls take $O(m)$ time in total. Memory is the held pieces plus one state per request
+sent.
 
 </details>
 

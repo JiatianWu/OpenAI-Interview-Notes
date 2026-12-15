@@ -175,10 +175,18 @@ happen and change nothing.
 
 ### Part 1
 
-A circle is a connected component of the graph whose vertices are the people and whose edges are the friendships.
-A search started at a person, depth-first or breadth-first, reaches exactly the people of that person's circle. So
-we start a search from every person that no earlier search has reached, and the number of searches is the number
-of circles. Each row of the matrix is read once, when its person leaves the stack, so the time is `O(n^2)`. No
+**The idea.** A circle is a connected component of the graph whose vertices are the people and whose edges are the
+friendships. A search started at a person, depth-first or breadth-first, reaches exactly the people of that person's
+circle. So we start a search from every person that no earlier search has reached (`seen[start]` is still false),
+and the number of searches is the number of circles. In the example, the search from 0 pops 0, 3 and 4, the one
+from 1 pops 1 and 5, and the one from 2 pops only 2: three searches, three circles.
+
+**Two details of the search.** A person is marked in `seen` when pushed, not when popped, and only unmarked people
+are pushed, so everyone enters the stack once; marking on pop would let every friend popped earlier push them again.
+The stack is an explicit list because a recursive search on a chain of 2000 people would nest 2000 calls, beyond
+Python's default recursion limit of 1000.
+
+**Cost.** Everyone is popped once, and a pop reads that person's row of `n` entries, so the time is `O(n^2)`. No
 algorithm can do better on a matrix: an entry left unread could be the one friendship that joins two circles.
 
 ```python
@@ -208,17 +216,41 @@ def count_circles(friends: list[list[int]]) -> int:
 
 ### Part 2
 
-Searching again after every friendship costs `O(n + m)` per call. But circles only ever merge here, and merging is
-what a *disjoint-set forest* (union-find) does: every circle is a tree of parent links, named by its root.
-`befriend(a, b)` finds the two roots and, if they differ, hangs one tree below the other root; `same_circle`
-compares roots; the number of circles drops by one at every merge. Two rules keep the trees flat:
+**The idea.** Searching again after every friendship costs `O(n + m)` per call. But circles here only ever merge,
+and merging is what a *disjoint-set forest* (union-find) does cheaply.
 
-1. *Union by size*: the root of the smaller tree goes below the root of the larger one. A person gets deeper only
-   when their tree is the smaller side of a merge, and then the size of their tree at least doubles. So no person
-   is deeper than `log2 n`, and a lookup costs `O(log n)`.
-2. *Path compression*: after a lookup, every person on the walked path points straight at the root. With both
-   rules, `m` calls take `O((n + m) α(n))` time, where `α` is the inverse Ackermann function, below 5 for any `n`
-   that fits in a computer.
+**Parent links.** Every person `p` stores one link, `_parent[p]`, to a person of the same circle, possibly
+themselves. Following the links from anyone leads to the one member of the circle who links to themselves, the
+*root*: every circle is a tree hanging from its root, and the root names the circle. `_root(a)` follows the links
+up from `a`. At the start everyone is their own root, `n` circles of one.
+
+**`befriend(a, b)`** finds the roots `ra` and `rb`. If they are equal, `a` and `b` already share a circle (which
+covers a repeated friendship and `a == b`) and nothing changes. Otherwise `_parent[rb] = ra` hangs one tree below
+the other root, which merges the two circles, and `_n_circles` drops by one. **`same_circle(a, b)`** compares the
+two roots. `_root` checks the index itself, since Python would quietly read `_parent[-1]` from the end instead of
+raising, and both methods look up both roots before changing anything, so a bad index raises `IndexError` before
+any merge. The example:
+
+```text
+call            returns  _parent             note
+befriend(0, 3)  5        [0, 1, 2, 0, 4, 5]  equal sizes: root 3 goes below root 0
+befriend(4, 3)  4        [0, 1, 2, 0, 0, 5]  3's root is 0; root 4 (size 1) goes below root 0 (size 2)
+befriend(1, 5)  3        [0, 1, 2, 0, 0, 1]  root 5 goes below root 1
+befriend(0, 4)  3        [0, 1, 2, 0, 0, 1]  both roots are 0: nothing changes
+befriend(5, 3)  2        [0, 0, 2, 0, 0, 1]  root 1 (size 2) goes below root 0 (size 3); 5 is now two links from 0
+```
+
+**Union by size.** `_size[r]` is the number of people in the tree of root `r` (it is read at roots only), and the
+root of the smaller tree goes below the root of the larger one. A person gets one link deeper only when their root
+goes below another root, that is, when their tree is not the larger one; the merged tree then has at least twice as
+many people as their tree had. A tree never has more than `n` people, so this happens to a person at most `log2 n`
+times: no one is deeper than `log2 n`, and `_root` takes `O(log n)` time. A call makes two lookups and `O(1)` other
+work, so this rule alone meets the required `O((n + m) log n)`.
+
+**Path compression.** Once `_root(a)` has found the root, it walks the path from `a` again and points everyone on it
+straight at the root; this only shortens paths, so the bound above still holds. In the example, a later `_root(5)`
+walks 5 → 1 → 0 and sets `_parent[5] = 0`. With both rules, `m` calls take `O((n + m) α(n))` time, where `α` is the
+inverse Ackermann function, below 5 for any `n` that fits in a computer.
 
 ```python
 class FriendCircles:
@@ -265,18 +297,33 @@ class FriendCircles:
 
 ### Part 3
 
-`largest()` is a running maximum: circles only merge, so the largest size never shrinks, and it can change only at
-a merge, to the size of the merged circle.
+**`largest()`** is a running maximum, `_largest`: circles only merge, so the largest size never shrinks, and it can
+change only at a merge, to the size of the merged circle, `_size[ra]`.
 
-`members(a)` must not look at people outside `a`'s circle. Give every person a link `ring_next` such that, in every
-circle, following the links from any member visits all members once and comes back: the members form a *ring*. At
-the start every person is a ring of one, `ring_next[p] = p`. To merge the rings of `a` and `b` from two different
-circles, swap `ring_next[a]` and `ring_next[b]`: the rings `a → a1 → ... → a` and `b → b1 → ... → b` become
-`a → b1 → ... → b → a1 → ... → a`, one ring with everyone. The same swap inside one ring would cut it in two, so it
-happens only when the roots differ. `members(a)` walks the ring in `O(s)` time and sorts it.
+**Rings.** `members(a)` must not look at people outside `a`'s circle, and the parent links point upwards only, so
+from a root we cannot list its circle without scanning all `n` people. So every person also gets a link `ring_next`
+such that, in every circle, following the links from any member visits all members once and comes back: the members
+form a *ring*. At the start every person is a ring of one, `ring_next[p] = p`.
 
-`circles()` groups all people by root in one pass over `0, 1, ..., n-1`. Every group is filled in increasing order,
-and a group is created when its smallest member comes up, so the groups come out sorted and in the required order.
+**Merging two rings.** When `befriend` merges two circles, it swaps `ring_next[a]` and `ring_next[b]`: the rings
+`a → a1 → ... → a` and `b → b1 → ... → b` become `a → b1 → ... → b → a1 → ... → a`, one ring with everyone. The
+swap is done only when the roots differ: if `b` were on `a`'s ring, `a → a1 → ... → b → b1 → ... → a`, the swap
+would give `a → b1 → ... → a` and `b → a1 → ... → b`, two rings. In the example:
+
+```text
+befriend(6, 2)  swap ring_next[6] and ring_next[2]  ->  ring 6 -> 2 -> 6
+befriend(0, 4)  swap ring_next[0] and ring_next[4]  ->  ring 0 -> 4 -> 0
+befriend(4, 2)  swap ring_next[4] and ring_next[2]  ->  ring 4 -> 6 -> 2 -> 0 -> 4
+```
+
+**`members(a)`** calls `_root(a)` only for its index check, walks the ring from `a` until it is back at `a`, and
+sorts what it collected: `O(s)` for the walk and `O(s log s)` for the sort. `members(6)` walks 6, 2, 0, 4 and
+returns `[0, 2, 4, 6]`.
+
+**`circles()`** looks up the root of every person in one pass over `0, 1, ..., n-1` and appends the person to the
+group of that root in the dict `by_root`. Each group is filled in increasing order, so it comes out sorted. A group
+is created when its smallest member comes up, and a dict keeps its keys in insertion order, so the groups come out
+ordered by their smallest members. The pass makes `n` lookups of `O(log n)` each, `O(n log n)` in all.
 
 ```python
 class CircleRoster:
@@ -347,16 +394,44 @@ class CircleRoster:
 
 ### Part 4
 
-A union-find tree cannot be split: it records that two circles were merged, not which friendship merged them. So we
-keep the friendships themselves, as a set of friends per person, and give every person a circle *label*;
-`same_circle` compares labels in `O(1)` time.
+**The idea.** A union-find tree cannot be split: it records that two circles were merged, not which friendship
+merged them. So we keep the friendships themselves, a set of friends per person in `_friends`, and give every person
+a circle *label* in `_label`; `same_circle` compares two labels in `O(1)` time. The dict `_members` maps every label
+in use to the set of people who carry it, so the number of circles is `len(_members)`.
 
-- `befriend(a, b)` adds the friendship. If the labels differ, the smaller of the two circles takes the label of the
-  larger one; every label keeps its set of members, so this costs the size of the smaller circle.
-- `unfriend(a, b)` removes the friendship and searches from `a`. If the search reaches `b`, the circle is still
-  whole, and the search stops there. Otherwise the people reached are exactly `a`'s side of the cut: they get a new
-  label, and `b`'s side keeps the old one. The search stays inside the old circle, so its cost is linear in that
-  circle's people and friendships.
+**`befriend(a, b)`.** If `a == b` or the two are already friends, nothing changes, so a pair is friends at most
+once, and one `unfriend` ends a friendship however many times it was made. Otherwise the friendship goes into both
+sets. If the labels differ, the circles merge: every person of the smaller circle, read from `_members`, takes the
+label of the larger one, and the smaller label leaves `_members`. This costs the size of the smaller circle.
+
+**`unfriend(a, b)`.** If `a` and `b` are not friends (`a == b` included), nothing changes. Otherwise the friendship
+is removed from both sets, and we search from `a` over the friendships that remain:
+
+- if the search meets `b`, the circle is still whole, and `unfriend` returns at once without relabelling anyone;
+- otherwise the circle has split, and the people reached, `reached`, are exactly `a`'s side: they get a label never
+  used before, `_next_label`, and `b`'s side keeps the old one.
+
+The example:
+
+```text
+call               returns  _label           note
+befriend(0, 1)     4        [0, 0, 2, 3, 4]  equal sizes: 1 takes label 0
+befriend(1, 2)     3        [0, 0, 0, 3, 4]  {2} is the smaller circle: 2 takes label 0
+befriend(2, 0)     3        [0, 0, 0, 3, 4]  same label: only the friendship is added
+unfriend(0, 1)     3        [0, 0, 0, 3, 4]  the search goes from 0 to 2 and meets 1 among the friends of 2
+unfriend(1, 2)     4        [0, 5, 0, 3, 4]  1 has no friend left: {1} gets the new label 5, {0, 2} keeps 0
+same_circle(0, 1)  False                     labels 0 and 5 differ
+unfriend(3, 4)     4        [0, 5, 0, 3, 4]  3 and 4 are not friends: nothing changes
+```
+
+**Why the people reached are exactly `a`'s side.** Removing one friendship cannot cut anyone off from both `a` and
+`b`. Take a chain from a person to `a` in the old circle: if it does not use the removed friendship, it still
+works; if it does, its part before that friendship ends at `a` or at `b`. So when `b` is not reached, the old circle
+falls into exactly two circles, `reached` and the rest. The new label has to be fresh because the obvious candidates
+can still be in use: the number `a`, for instance, may be the old label itself, which `b`'s side keeps.
+
+**Cost.** The search stays inside the old circle, so `unfriend` takes time linear in that circle's people and
+friendships, and so does the relabelling of `reached`.
 
 ```python
 class DynamicCircles:

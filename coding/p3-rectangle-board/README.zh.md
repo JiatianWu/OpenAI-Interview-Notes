@@ -367,7 +367,32 @@ $O(1)$.
 
 ### Part 3
 
-随着 `undo` 到来，这正是面试中把写操作重构为可逆 `Change` 记录的最佳时机。画板上的任何操作本质上都是删去若干 `(id, rect)` 对并插入若干 `(id, rect)` 对：应用一个 `Change` 即删除 `removed` 并插入 `added`，而 `.inverse()` 只需互换两个元组。我们在 `Board` 中新增 `self._history`，将所有状态修改收口到 `_apply(change)`、将所有需记录的操作收口到 `_commit(change)`，并把 `add` 与 `remove` 改为提交 `Change`。`undo` 弹出栈顶变更后经由 `_apply`（而非 `_commit`）应用其逆，确保回退操作自身不被记入历史。本题没有重做（redo），因此无需维护其他栈。`undo` 的耗时与所回退变更的大小成正比。
+**思路**：每个操作都是从画板上拿掉一些 `(id, rect)` 对、再放上另一些，所以我们把它记成一个 `Change`：元组 `added` 是它插入的对，元组 `removed` 是它删除的对。`inverse()` 互换这两个元组，撤销一个操作就是应用它的变更的逆。随着 `undo` 到来，这正是面试中围绕 `Change` 重构 `add` 和 `remove` 的最佳时机。
+
+**两个辅助函数**：`_apply(change)` 删除 `removed` 里的对、插入 `added` 里的对，它是唯一修改画板的地方。`_commit(change)` 应用一个变更，并把它压入 `_history`。`add` 和 `remove` 先校验参数，校验通过后才提交，所以抛出异常的调用既不改变画板，也不留下记录：它不算操作。
+
+**`undo`** 弹出最新的变更，经由 `_apply`（而不是 `_commit`）应用它的逆，所以回退本身不被记入历史；本题没有重做（redo），所以也不用压入别的栈。`undo` 总是回退最近一次尚未回退的操作，所以这时的画板正是那次操作刚做完的样子；删掉它的 `added`、插回它的 `removed`，就得到操作之前的画板，id 也不变。z 序就是 id 顺序，所以 z 序也随之恢复。
+
+**id 计数器**：`_next_id` 只增不减，`undo` 也不碰它，所以被撤销的 `add` 不会交还它的 id，下一次 `add` 拿到的是新 id，这正是题目的要求。
+
+**例子**：题目里的例子，记下每次调用之后的历史栈；`+k` 表示加入 id 为 `k` 的对的变更，`-k` 表示删除它的变更：
+
+```text
+调用               返回     历史（最新的在最后）    ids()
+add(0, 0, 4, 3)    1        +1                      [1]
+add(2, 1, 6, 5)    2        +1 +2                   [1, 2]
+add(1, 1, 3, 2)    3        +1 +2 +3                [1, 2, 3]
+remove(2)          None     +1 +2 +3 -2             [1, 3]
+add(5, 0, 8, 2)    4        +1 +2 +3 -2 +4          [1, 3, 4]
+undo()             True     +1 +2 +3 -2             [1, 3]
+undo()             True     +1 +2 +3                [1, 2, 3]
+add(0, 4, 2, 6)    5        +1 +2 +3 +5             [1, 2, 3, 5]
+undo()             True     +1 +2 +3                [1, 2, 3]
+```
+
+第二次撤销之后，字典里键的顺序是 1、3、2，因为 2 是最后插回去的；`ids()` 排序之后才得到 z 序 `[1, 2, 3]`。
+
+**代价**：`undo` 的耗时与所回退变更的大小成正比。历史栈中每次操作只保存一个小元组，不复制整块画板，因此内存只随操作次数线性增长，而非随“画板大小 × 操作数”增长。
 
 ```py
 from typing import NamedTuple
@@ -429,27 +454,56 @@ class Board:
         return True
 ```
 
-历史栈中每次操作只保存一个小元组，不复制整块画板，因此内存只随操作次数线性增长，而非随“画板大小 × 操作数”增长。
-
 <details>
 <summary>English Original</summary>
 
-Now that `undo` arrives, this is the right moment in an interview to refactor mutations into reversible
-`Change` records. Every board operation removes some `(id, rectangle)` pairs and inserts some others:
-applying a `Change` deletes `removed` and inserts `added`, and its `.inverse()` swaps the two tuples.
-We add `self._history`, funnel all state changes through `_apply(change)` and all recorded operations
-through `_commit(change)`, and update `add` and `remove` to commit a `Change`. `undo` pops the top change
-and applies its inverse through `_apply` — not `_commit`, so reverting is not itself recorded. There is
-no redo, so nothing is pushed anywhere else. `undo` costs time proportional to the size of the change.
+**The idea.** Every operation takes some `(id, rectangle)` pairs off the board and puts some others on, so we
+record it as a `Change`: a tuple `added` of the pairs it inserts and a tuple `removed` of the pairs it deletes. Its
+`inverse()` swaps the two tuples, and undoing an operation means applying the inverse of its change. Now that
+`undo` arrives, this is the right moment in an interview to refactor `add` and `remove` around `Change`.
 
-The history holds one small tuple per operation and no copy of the board, so memory grows with the
-number of operations, not with the board size times the number of operations.
+**Two helpers.** `_apply(change)` deletes the `removed` pairs and inserts the `added` ones; it is the only place
+that mutates the board. `_commit(change)` applies a change and pushes it onto `_history`. `add` and `remove`
+validate their arguments before they commit, so a call that raises changes nothing and records nothing: it is not
+an operation.
+
+**`undo`** pops the newest change and applies its inverse through `_apply`, not `_commit`, so reverting is not
+itself recorded; there is no redo, so nothing is pushed anywhere else. Since `undo` always reverts the latest
+operation not yet reverted, the board is exactly as that operation left it, and deleting its `added` pairs and
+reinserting its `removed` pairs gives back the board from before it, with the same ids. Z-order is id order, so
+the z-order comes back too.
+
+**The id counter.** `_next_id` only ever goes up and `undo` does not touch it, so an undone `add` does not give its
+id back, and the next `add` takes a new one, as the statement requires.
+
+**The example** of the statement, with the history after each call; `+k` is the change that adds the pair of id
+`k`, `-k` the one that removes it:
+
+```text
+call               returns  history (newest last)   ids()
+add(0, 0, 4, 3)    1        +1                      [1]
+add(2, 1, 6, 5)    2        +1 +2                   [1, 2]
+add(1, 1, 3, 2)    3        +1 +2 +3                [1, 2, 3]
+remove(2)          None     +1 +2 +3 -2             [1, 3]
+add(5, 0, 8, 2)    4        +1 +2 +3 -2 +4          [1, 3, 4]
+undo()             True     +1 +2 +3 -2             [1, 3]
+undo()             True     +1 +2 +3                [1, 2, 3]
+add(0, 4, 2, 6)    5        +1 +2 +3 +5             [1, 2, 3, 5]
+undo()             True     +1 +2 +3                [1, 2, 3]
+```
+
+After the second undo the dict holds its keys in the order 1, 3, 2, since 2 was inserted last; `ids()` sorts them
+back into the z-order `[1, 2, 3]`.
+
+**Cost.** `undo` costs time proportional to the size of the change it reverts. The history holds one small tuple
+per operation and no copy of the board, so memory grows with the number of operations, not with the board size
+times the number of operations.
 
 </details>
 
 ### Part 4
 
-扫描所有矩形，在覆盖目标格子的矩形中取最大 id，再委托给 `remove` 执行删除；单次调用时间复杂度为 $`O(n)`$。`ValueError` 越界检查放在最前面，确保画板外的坐标抛出异常，而不是被误判为“无矩形覆盖”。
+扫描所有矩形，在覆盖目标格子的矩形中取最大 id，再委托给 `remove` 执行删除，这样成功的调用恰好记为一次操作，没有矩形覆盖的格子则不留下任何记录。最大的 id 就是最上层的矩形，因为 z 序就是 id 顺序；不能依赖字典遍历键的顺序，因为撤销一次删除会把那个 id 重新插到最后。单次调用时间复杂度为 $`O(n)`$。`ValueError` 越界检查放在最前面，确保画板外的坐标抛出异常，而不是被误判为“无矩形覆盖”。
 
 ```py
 class Board:
@@ -481,9 +535,11 @@ class Board:
 <details>
 <summary>English Original</summary>
 
-Scan every rectangle, keep the largest id among those covering the cell, and delegate to `remove`.
-$O(n)$ per call. The `ValueError` check comes first, so an out-of-board cell is an error and not just
-an uncovered cell.
+Scan every rectangle, keep the largest id among those covering the cell, and delegate to `remove`, so a successful
+call is recorded as exactly one operation and an uncovered cell records nothing. The largest id is the topmost
+rectangle because z-order is id order; the order in which the dict yields its keys would not do, since an undone
+removal reinserts its id at the end. $O(n)$ per call. The `ValueError` check comes first, so an out-of-board cell
+is an error and not just an uncovered cell.
 
 For many rectangles the scan is the bottleneck. A *uniform grid index* fixes it: pick a bucket size
 $s$ and keep, for each bucket (an $s \times s$ block of cells), the set of ids of rectangles that
@@ -497,7 +553,7 @@ mutation already goes through `_apply`, the index is maintained in that one func
 
 ### Part 5
 
-实现 `remove_many` 时先完整校验整个列表，再提交一次在 `removed` 中包含全部 `(id, rect)` 对的变更：校验结束前不修改任何状态，保证调用的原子性；变更只记录一次，保证 `undo` 一步回退整批删除。删除 $`k`$ 个 id 的时间复杂度为 $`O(k)`$。
+实现 `remove_many` 时先完整校验整个列表，再提交一次在 `removed` 中包含全部 `(id, rect)` 对的变更：校验结束前不修改任何状态，保证调用的原子性；变更只记录一次，保证 `undo` 一步回退整批删除。空列表能通过校验，但会在 `_commit` 之前返回：历史里的空变更会白白用掉一次 `undo`，而这次 `undo` 什么也不会回退。删除 $`k`$ 个 id 的时间复杂度为 $`O(k)`$。
 
 “批量删除”的另一种理解（`remove_all_at`）是：删除覆盖某个格子的所有矩形，而不是删除一组 id。这还是同一种变更，只是找 id 的方式不同：自下而上收集覆盖这个格子的 id，交给 `remove_many`，这样整个删除是一次操作，一次 `undo` 就能回退。下面是合并了 Parts 1–5 的完整可运行 `Change` 与 `Board` 实现。
 
@@ -621,7 +677,8 @@ class Board:
 
 For `remove_many`, validate the whole list first, then commit a single change whose `removed` holds every
 pair. Nothing is modified before validation ends, which makes the call atomic; the change is recorded once,
-which makes `undo` revert it as one step. $O(k)$ for $k$ ids.
+which makes `undo` revert it as one step. An empty list passes the validation but returns before `_commit`: an
+empty change on the history would use up an `undo` that reverts nothing. $O(k)$ for $k$ ids.
 
 The other reading of "batch removal" (`remove_all_at`) removes every rectangle that covers a given cell
 instead of a list of ids. It is the same change with another way of finding the ids: collect the covering

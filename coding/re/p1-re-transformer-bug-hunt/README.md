@@ -246,15 +246,16 @@ a valid start and trains normally. Every parameter needs an explicit initialisat
 self.pos_emb = nn.Parameter(torch.randn(1, max_len, d_model) * 0.02)    # was torch.empty(1, max_len, d_model)
 ```
 
-**Bug 2: the targets are not shifted in `train`.** The comment states the contract, `logits[:, t]`
-predicts `seq[:, t + 1]`, but the model is fed the whole sequence, so `logits[:, -6:]` belongs to
-positions 7 to 12 and is scored against `seq[:, -6:]`, the tokens at those same positions. Each position
-is asked for its own input token, which it always sees, even under a correct causal mask: copying it is
-trivial and the loss drops to 0.0004 sooner than the real task could. Test 1 passes, and so does test 2,
-since only the loss is checked. `generate`, though, needs each position to predict the next token, which no
-position was trained to do: here the separator position emits a 7 and every later position copies its own
-input, so the answers read `7 7 7 7 7 7` and not one is right. A loss far below what the task allows is the symptom. Feeding all tokens but
-the last one makes logits position `t` and target position `t + 1` line up.
+**Bug 2: the targets are not shifted in `train`.** The comment states the contract, `logits[:, t]` predicts
+`seq[:, t + 1]`, but the model is fed the whole sequence, so `logits[:, -6:]` belongs to positions 7 to 12 and is
+scored against `seq[:, -6:]`, the tokens at those same positions. Each position is asked for its own input token,
+which it always sees, even under a correct causal mask: copying it is trivial and the loss drops to 0.0004 sooner
+than the real task could. Test 1 passes, because bug 3, still in place, keeps every position from reading any
+other, and test 2 passes too, since only the loss is checked. `generate`, though, needs each position to predict
+the next token, which no position was trained to do. It appends each prediction to the sequence and feeds it back,
+so a model that copies its input repeats the first token it emits: here the separator position emits a 7, and the
+answers read `7 7 7 7 7 7`, not one of them right. A loss far below what the task allows is the symptom. Feeding
+all tokens but the last one makes logits position `t` and target position `t + 1` line up.
 
 ```py
 # logits[:, t] must predict seq[:, t + 1]: we feed positions 0..11, so logits[:, -6:] covers positions 6..11
@@ -262,12 +263,13 @@ the last one makes logits position `t` and target position `t + 1` line up.
 logits = model(seq[:, :-1])                 # (B, 12, VOCAB); was model(seq), which scores every position against itself
 ```
 
-**Bug 3: `v` instead of `y` in the last line of `SelfAttention.forward`.** One letter: the line projects
-the values `v` of shape `(B, n_head, T, d_head)` instead of the attention output `y`, which has the same
-shape, so nothing fails. The attention weights are computed and thrown away, and the output at position
-$t$ is a function of the token at $t$ alone: no information moves between positions. The model can then
-only learn how often each digit occurs, uniformly, which is a loss of $\ln 10 \approx 2.30$, and it stays
-there. Test 1 passes for the wrong reason: no position reads any other, earlier or later.
+**Bug 3: `v` instead of `y` in the last line of `SelfAttention.forward`.** One letter: the line projects the values
+`v` of shape `(B, n_head, T, d_head)` instead of the attention output `y`, which has the same shape, so nothing
+fails. The attention weights are computed and thrown away, and the output at position $t$ is a function of the
+token at $t$ alone: no information moves between positions. The digits are drawn independently, so the token at
+$t$ says nothing about the token at $t + 1$ that it must predict, and the best such a model can do is to give the
+ten digits equal probability, a loss of $\ln 10 \approx 2.30$; it stays there. Test 1 passes for the wrong reason:
+no position reads any other, earlier or later.
 
 ```py
 return self.w_o(y.transpose(1, 2).flatten(-2))    # was v.transpose(1, 2): the values, not the attention output
@@ -291,11 +293,17 @@ scores = scores.masked_fill(~self.visible[:T, :T], float("-inf"))      # was -1e
 
 ### Part 2
 
-Three edits. The head has two outputs instead of `VOCAB`. The hidden states are averaged over the time
-dimension before the head. The loss compares one row of logits per sequence with one label per
-sequence, so the reshaping and the slicing of answer positions disappear. The wrapper below leaves
-`TinyGPT` untouched: it replaces the vocabulary head with `nn.Identity()`, so that the body returns the
-hidden states.
+**Three edits.** The classifier keeps the body of `TinyGPT` and changes what comes after it:
+
+1. The head has two outputs, one per class, instead of `VOCAB`.
+2. The hidden states, of shape `(B, T, d_model)`, are averaged over the time dimension (`dim=1`) before the head,
+   which leaves one vector, and so one row of logits, per sequence.
+3. The loss compares that row with one label per sequence, so the reshaping and the slicing of answer positions
+   disappear. The label is `digits[:, -1] % 2`: a number is $10q + d$ with $d$ its last digit, and $10q$ is even,
+   so the number is odd exactly when $d$ is.
+
+The wrapper below leaves `TinyGPT` untouched: it replaces the vocabulary head with `nn.Identity()`, so that the body
+returns the hidden states.
 
 ```python
 import torch
@@ -328,19 +336,52 @@ loss = F.cross_entropy(clf(digits), labels)         # logits (B, 2) against labe
 pred = clf(digits).argmax(dim=-1)                   # 0 = even, 1 = odd
 ```
 
-After 200 steps with the optimiser settings of Part 1 the classifier labels 1000 new numbers without an
-error. The head is affine, so pooling before it equals averaging the per-position logits. Under the
-causal mask only the last position sees the whole number, which is why causal models are usually read
-out at `hidden[:, -1]`; mean pooling works here as well.
+After 200 steps with the optimiser settings of Part 1 the classifier labels 1000 new numbers without an error.
+
+**Pooling before the head.** The head is affine, $h \mapsto h W^\top + b$, and the weights $1/T$ of a mean sum to 1,
+so the head applied to the mean of the hidden states gives the mean of the logits it gives at each position:
+pooling before the head equals averaging the per-position logits.
+
+**Why mean pooling works.** Under the causal mask only the last position sees the whole number, which is why causal
+models are usually read out at `hidden[:, -1]`. Mean pooling works here as well, because the parity depends only on
+the last digit, which is the last position's own input token. In the trained classifier the last position's two
+logits differ by more than 20 in favour of the right class on each of the 1000 test numbers, while the five earlier
+positions, which cannot see the last digit, are right only about half of the time and their logits differ by less
+than 6, so the average follows the last position.
 
 ### Part 3
 
-A call with a cache receives only the $T$ new tokens, while `past` positions are already stored. Queries
-are needed for the new positions only, keys and values for all `past + T` positions, so the scores have
-shape `(T, past + T)`. Three things change. Attention appends its new keys and values to the cache and
-works with the full ones. The mask and the positional embedding are indexed by the absolute positions
-`past .. past + T - 1` instead of `0 .. T - 1`. And `cache`, together with the layer index, is passed
-from `TinyGPT` through `Block` down to `SelfAttention`.
+**The idea.** Under the causal mask the keys and values of a position depend only on the tokens up to it, so once
+computed they never change. A call with a cache therefore receives only the $T$ new tokens, while the keys and
+values of the `past` earlier positions are already stored. Queries are needed for the new positions only, since the
+logits of the earlier positions were returned by earlier calls; keys and values are needed for all `past + T`
+positions, since every new query attends to all the positions up to its own. So the scores have shape
+`(T, past + T)`.
+
+**What changes.**
+
+1. `KVCache.update` appends the new keys and values of its layer along the time axis (`dim=2`) and returns the full
+   ones, which the attention then uses.
+2. The positional embedding and the mask are indexed by the absolute positions `past .. past + T - 1` of the new
+   tokens instead of `0 .. T - 1`: the new query `i` sits at position `past + i`, so the call adds
+   `pos_emb[:, past:past + T]` and takes the rows `past .. past + T - 1` of `visible`.
+3. `cache`, together with the layer index, is passed from `TinyGPT` through `Block` down to `SelfAttention`.
+
+**Where `past` comes from.** It is the number of positions stored before this call, and the code reads it in two
+places. `TinyGPT.forward` reads `past = cache.length` before the blocks run, since layer 0 updates the cache as soon
+as it runs. `SelfAttention.forward` takes `past = k.shape[2] - T` from its own layer's keys after the update, and
+must not read `cache.length`, which looks at layer 0: by the time layer 1 runs, layer 0 has already added the `T`
+new positions, so `cache.length` is `past + T` there, and a one-layer model would hide the mistake. The chunks of
+the statement on a two-layer model:
+
+```text
+chunk      T   past   new positions   scores    mask                  cache.length when layer 0 runs, layer 1 runs
+(0, 3)     3     0    0 .. 2          (3, 3)    visible[0:3, :3]      0, 3
+(3, 4)     1     3    3               (1, 4)    visible[3:4, :4]      3, 4
+(4, 9)     5     4    4 .. 8          (5, 9)    visible[4:9, :9]      4, 9
+(9, 11)    2     9    9 .. 10         (2, 11)   visible[9:11, :11]    9, 11
+(11, 13)   2    11    11 .. 12        (2, 13)   visible[11:13, :13]   11, 13
+```
 
 ```py
 class KVCache:
@@ -396,12 +437,17 @@ def generate(model, prompt, n_new, use_cache=False):
     return seq
 ```
 
-The check of the statement passes on a two-layer model, and `generate` returns the same tokens with and
-without the cache. Attention in one decoding step costs $O(T)$ instead of $O(T^2)$, and the cache holds
-`2 * n_layer * B * T * d_model` numbers. The check also catches a cache that stores the wrong tensor in its
-value slot, such as the keys or the attention output `y`: the first chunk can still be right, because the
-call attends to its own `v`, but from the second chunk on the cached values are wrong and the logits differ.
-This is why every chunk is compared, one-token chunks included.
+**Checks.** The check of the statement passes on a two-layer model, and `generate`, which feeds the whole prompt in
+its first call and only the newest token in every later one, returns the same tokens with and without the cache.
+The check also catches a cache that stores the wrong tensor in its value slot, such as the keys or the attention
+output `y`: the first chunk can still be right, because the call attends to its own `v`, but from the second chunk
+on the cached values are wrong and the logits differ. This is why every chunk is compared, one-token chunks
+included.
+
+**Cost.** In one decoding step the attention compares one new query with the `past + 1` keys, $O(T)$ dot products
+for a sequence of length $T$, instead of all $T$ queries with all $T$ keys, $O(T^2)$; the projections and the MLP
+also run on one position instead of $T$. The cache holds a key and a value of `n_head * d_head = d_model` numbers
+for every layer, sequence and position, `2 * n_layer * B * T * d_model` numbers in all.
 
 ### Follow-ups
 

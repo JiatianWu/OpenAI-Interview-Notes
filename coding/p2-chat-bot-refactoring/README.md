@@ -337,17 +337,54 @@ anything beyond that comes after.
    data layout and on its output format, not on an interface. The refactoring gives AwayBot two
    methods, `status_line` and `set_away`, and MeetBot calls only those.
 5. `/givetaco @Kofi ٣`, with the Arabic-Indic digit three: `"٣".isdecimal()` is true and `int("٣")`
-   is 3, so line 25 accepts it and line 29 adds 3 tacos. The refactored log must equal the legacy log
-   line for line, so Parts 2-4 keep `isdecimal`; accepting only ASCII digits would change the log and
+   is 3, so line 25 accepts it, line 29 reads the count 3 and line 33 adds it. The refactored log must equal the
+   legacy log line for line, so Parts 2-4 keep `isdecimal`; accepting only ASCII digits would change the log and
    is a separate decision (see the follow-ups).
 
 ### Part 2
 
-Each module-level variable becomes a constructor argument and each `if` block becomes a class. AwayBot
-owns the away reasons and the format of its line, and MeetBot receives the AwayBot of its room in its
-constructor and calls `status_line` and `set_away`; it neither reads the dict nor writes a line signed
-by AwayBot. A message matches at most one command, so the registration order of the three bots does not
-change the log here.
+**The idea.** Each module-level variable becomes a constructor argument, and each `if` block becomes a class: the
+block's test becomes the bot's `can_handle`, and its body becomes `handle`, which returns the lines instead of
+appending them. AwayBot owns the away reasons and the format of its line; MeetBot receives the AwayBot of its room
+in its constructor and calls `status_line` and `set_away`, so it neither reads the dict nor writes a line signed by
+AwayBot.
+
+**`ChatRoom.send`** appends `"{sender}: {text}"`, then asks every registered bot in registration order and appends
+the lines of each bot whose `can_handle` is true. Registration order does not change the log here: none of
+`/away `, `/givetaco ` and `/meet ` is a prefix of another, so a text starts with at most one of them, and at most
+one bot answers a message.
+
+**Parsing.** `after(prefix, text)` returns the rest of the text, stripped, when the text starts with the prefix,
+and `None` otherwise; `startswith` is the legacy test `msg[:6] == "/away "` without the hand-counted length. Each
+bot keeps its legacy validity rule:
+
+- AwayBot's `can_handle` is `bool(after("/away ", text))`, false both for another command (`None`) and for an
+  empty reason (`""`), like the legacy `if reason != ""`.
+- TacoBot's `_gift(text)` returns `(recipient, count)`, or `None` when the text is not a valid gift, with the
+  legacy checks in the legacy order; `can_handle` and `handle` both call it, so the parsing lives in one place.
+  `split()` without an argument splits at any whitespace, like the legacy code, and `isdecimal` stays, for the
+  reason in Part 1, question 5.
+- MeetBot's `_target` returns the name when it is alphanumeric and not the sender, and `None` otherwise.
+
+**`MeetBot.handle`** asks `status_line(target)` before it calls `set_away`. The other way round, the line would
+announce the target as already in this meeting, even a target who was not away before. The room number is the
+length of `meetings` once the meeting is appended, as in the legacy code.
+
+The message `("Noah", "/meet Theo")` of `SCRIPT`, sent while Theo is away at the dentist:
+
+```text
+room.send("Noah", "/meet Theo")
+  log gets "Noah: /meet Theo"
+  AwayBot.can_handle -> False      the text does not start with "/away "
+  TacoBot.can_handle -> False      nor with "/givetaco "
+  MeetBot.can_handle -> True       _target gives "Theo"
+  MeetBot.handle     -> ["AwayBot: Theo is away (dentist until noon)",
+                         "MeetBot: Noah and Theo are meeting in room 1."]
+  afterwards: Theo is away "in a meeting with Noah", Noah "in a meeting with Theo"
+```
+
+Running `SCRIPT` through a fresh room with the three bots gives `EXPECTED_LOG` line for line, and the checks below
+also compare the room with `handle_message` on 30 random sequences of 400 messages each.
 
 ```python
 from abc import ABC, abstractmethod
@@ -460,11 +497,25 @@ class MeetBot(ChatBot):
 
 ### Part 3
 
-`MentionAwayBot` subclasses Part 2's `AwayBot` and adds code around `super()`, so no other class
-changes. Its `can_handle` is also true when an away user is mentioned, and `handle` lists the replies
-before it records this message's own `/away`. For the replies to come before every other bot's line it
-must be the first bot registered; that is now a rule of the room, so the factory of Part 4 fixes it in
-one place. A `/meet` still gets its target's line from `status_line`, on MeetBot's turn.
+**The idea.** The new replies are AwayBot lines about AwayBot's own state, so `MentionAwayBot` subclasses Part 2's
+`AwayBot` and adds code around `super()`; no other class changes.
+
+**`mentions(text)`** finds each `@` with `text.find`, takes the letters and digits after it as far as they go
+(`isalnum`), skips a bare `@` with no letter or digit after it, and keeps each name once, in the order of first
+mention: `"hi @@Leo, @ @Theo and @Theo"` gives `["Leo", "Theo"]`.
+
+**`can_handle`** is also true when the text mentions a user who is away (`_mentioned_away`). **`handle`** lists the
+replies first and only then lets `super().handle` record the message's own `/away`, if it has one, so the replies
+use the reasons from before the message.
+
+**AwayBot first.** For the replies to come right after the message's own line, before every other bot's line,
+`MentionAwayBot` must be the first bot registered; that is now a rule of the room, so the factory of Part 4 fixes
+it in one place. A `/meet` still gets its target's line from `status_line`, on MeetBot's turn: a valid `/meet`
+carries no `@`, so it never triggers a mention reply.
+
+On `SCRIPT`, `("Theo", "/meet @Priya")` is ignored by MeetBot, since `@Priya` is not a name, but it mentions
+Priya, who has been away since her meeting with Maya, so `MentionAwayBot` answers with
+`AwayBot: Priya is away (in a meeting with Maya)`.
 
 ```python
 def mentions(text: str) -> list[str]:

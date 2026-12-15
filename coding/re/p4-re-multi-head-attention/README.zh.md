@@ -168,7 +168,19 @@ biases or the layer applies dropout (neither here; a bias adds `+ b` after each 
 
 **数值稳定的 softmax。** 设某一行 $s$ 的最大值为 $m$。分子和分母同时乘以 $e^{-m}$，比值不变：$`e^{s_j} / \sum_k e^{s_k} = e^{s_j-m} / \sum_k e^{s_k-m}`$。每个指数 $s_j-m$ 都不超过 0，所以不会溢出；最大的一项是 $e^0 = 1$，所以分母至少为 1。如果不做平移，分数为 `1e4` 时 `np.exp` 返回 `inf`，这一行就变成 `inf / inf = nan`。
 
-**因果 mask。** 在 softmax 之前把某个分数设为 $-\infty$，它的权重就是 $e^{-\infty} = 0$。每一行都保留对角线上的那一项，所以每行的最大值都是有限的：平移时算的是 $-\infty-m = -\infty$，不会出现 $-\infty-(-\infty)$。
+**因果 mask。** 在 softmax 之前把某个分数设为 $-\infty$，它的权重就是 $e^{-\infty} = 0$。每一行都保留对角线上的那一项，所以每行的最大值都是有限的：平移时算的是 $-\infty-m = -\infty$，不会出现 $-\infty-(-\infty)$。代码先构造 `visible = np.tril(...)`，它在 $j \le i$ 处为真，再用 `np.where` 把其余位置填成 $-\infty$。例子的第 1 行：
+
+```text
+例子的第 1 行，causal=True
+scores   [ 0.    , 0.7071, -inf ]    第 2 个键被屏蔽
+shifted  [-0.7071, 0.    , -inf ]    减去这一行的最大值 0.7071；-inf - 0.7071 = -inf
+exp      [ 0.4931, 1.    ,  0.  ]    它们的和是 1.4931
+weights  [ 0.3302, 0.6698,  0.  ]    exp / 和：第 2 个键的权重恰好是 0
+```
+
+第 0 行只保留对角线上的那一项，平移后是 `[0, -inf, -inf]`，权重是 `[1, 0, 0]`，所以输出恰好是 `v[0]`。
+
+**前导轴。** `@` 把除最后两个轴以外的所有轴都当作批量轴，所以一次乘法就算出所有前导下标的分数。`np.swapaxes(k, -1, -2)` 只交换最后两个轴；`k.T` 会把所有轴的顺序倒过来，把形状为 `(B, n_head, T, d)` 的数组变成 `(d, T, n_head, B)`。`softmax` 里的最大值和求和都沿最后一个轴进行，并且带 `keepdims=True`，这样那个轴以长度 1 保留下来，每一行减去、除以的都是它自己的最大值和总和。如果没有 `keepdims`，方阵 `(T, T)` 的最大值形状是 `(T,)`，会沿最后一个轴广播：元素 `(i, j)` 减去的是第 `j` 行的最大值，同一行里每个元素减去的常数各不相同，权重因此改变，却不会报任何错。
 
 ```python
 import numpy as np
@@ -225,13 +237,50 @@ score of `1e4` makes `np.exp` return `inf`, and the row becomes `inf / inf = nan
 
 **Causal mask.** A score set to $-\infty$ before the softmax gets the weight $e^{-\infty} = 0$. Every
 row keeps its diagonal entry, so its maximum is finite: the shift computes $-\infty - m = -\infty$ and
-never $-\infty - (-\infty)$.
+never $-\infty - (-\infty)$. The code builds `visible = np.tril(...)`, true for $j \le i$, and `np.where` puts
+$-\infty$ everywhere else. Row 1 of the example:
+
+```text
+row 1 of the example, causal=True
+scores   [ 0.    , 0.7071, -inf ]    key 2 is hidden
+shifted  [-0.7071, 0.    , -inf ]    minus the row max 0.7071; -inf - 0.7071 = -inf
+exp      [ 0.4931, 1.    ,  0.  ]    their sum is 1.4931
+weights  [ 0.3302, 0.6698,  0.  ]    exp / sum: key 2 gets exactly 0
+```
+
+Row 0 keeps only its diagonal entry, so it shifts to `[0, -inf, -inf]`, gets the weights `[1, 0, 0]` and returns
+exactly `v[0]`.
+
+**Leading axes.** `@` treats every axis but the last two as a batch axis, so one product computes the scores for all
+the leading indices at once. `np.swapaxes(k, -1, -2)` transposes only the last two axes; `k.T` would reverse all of
+them and turn a `(B, n_head, T, d)` array into `(d, T, n_head, B)`. In `softmax`, the max and the sum run over the
+last axis with `keepdims=True`, so they keep that axis with length 1, and every row is shifted and divided by its
+own max and sum. Without `keepdims`, the max of a square `(T, T)` array has shape `(T,)` and broadcasts along the
+last axis: entry `(i, j)` would be shifted by the max of row `j`, a different constant for each entry of a row,
+which changes the weights without raising anything.
 
 </details>
 
 ### Part 2
 
-`x @ w_q` 把第 `h` 个头放在从第 `h * d_head` 列开始的连续 `d_head` 列。把 `(B, T, d_model)` reshape 成 `(B, T, n_head, d_head)`，就把每一行切成 `n_head` 个连续的块，元素 `[b, t, h, c]` 正是第 `h * d_head + c` 列。再把头轴移到时间轴前面，得到 `(B, n_head, T, d_head)`；Part 1 以 `(B, n_head)` 作为前导轴，一次算完所有 `(b, h)` 对。合并是逆过程：先换回 `(B, T, n_head, d_head)`，再 reshape 成 `(B, T, d_model)`，第 `h` 个头的输出就回到它自己的那几列，最后由 `w_o` 把各个头混合起来。投影的时间是 $O(B T d_{model}^2)$，注意力的时间是 $O(B T^2 d_{model})$；权重占 $O(B \cdot n_{head} \cdot T^2)$ 的内存。
+**思路。** 一个头就是在它自己的 `d_head` 列上运行 Part 1。我们不逐个头循环，而是把投影重新排列，让头成为又一个前导轴，在所有 `(b, h)` 对上一次运行 Part 1，最后再把排列还原。
+
+**拆分各个头。** `x @ w_q` 把第 `h` 个头放在第 `h * d_head` 列到第 `(h + 1) * d_head - 1` 列。NumPy 按行优先（row-major）的顺序读数组，最后一个轴变化最快，所以把 `(B, T, d_model)` reshape 成 `(B, T, n_head, d_head)`，就是把每一行的 `d_model` 个数切成 `n_head` 个连续的块，每块 `d_head` 个：元素 `[b, t, h, c]` 正是第 `h * d_head + c` 列。再用 `transpose(0, 2, 1, 3)` 把头轴移到时间轴前面，得到 `(B, n_head, T, d_head)`，其中 `[b, h]` 就是序列 `b` 里第 `h` 个头的 `(T, d_head)` 矩阵；Part 1 以 `(B, n_head)` 作为前导轴，一次算完所有 `(b, h)` 对。
+
+**为什么不能直接 reshape 成 `(B, n_head, T, d_head)`。** 这样 reshape 形状是对的，但它按内存顺序一行接一行地读一个序列的数，再切成 `n_head` 块，每块 `T * d_head` 个数。这些块是顺着行切的，每一块装的是某几个位置的片段，而不是每个位置的同一个列块：位置就混进了头里。用题目的例子（权重都是单位矩阵，所以 `x @ w_q` 就是 `x`）：
+
+```text
+x[0]                                 [[1, 0, 2, 0], [0, 1, 0, 2]]   token 0、token 1
+reshape(1, 2, 2, 2)，[0, t]          token 0: [[1, 0], [2, 0]]      token 1: [[0, 1], [0, 2]]
+transpose(0, 2, 1, 3)，[0, h]        头 0：[[1, 0], [0, 1]]         头 1：[[2, 0], [0, 2]]
+错误的 reshape(1, 2, 2, 2)，[0, h]   头 0：[[1, 0], [2, 0]]         头 1：[[0, 1], [0, 2]]
+```
+
+正确的拆分让头 0 拿到两个 token 的第 0、1 列，正如题目要求；错误的拆分让头 0 拿到 token 0 的前后两半，把它们当成了两个位置。
+
+**合并。** `y` 的形状和拆分后一样，是 `(B, n_head, T, d_head)`。合并是拆分的逆过程：先用 `transpose(0, 2, 1, 3)` 换回 `(B, T, n_head, d_head)`，再 reshape 成 `(B, T, d_model)`，元素 `[b, t, h, c]` 就回到第 `h * d_head + c` 列，第 `h` 个头的输出落在它自己的那几列上。最后由 `w_o` 把各个头混合起来。
+
+**代价。** 四个投影都是把 `B * T` 行、每行 `d_model` 个数，乘以一个 `(d_model, d_model)` 矩阵，时间是 $O(B T d_{model}^2)$。`B * n_head` 个 `(b, h)` 对中，每一对都要用 `d_head` 列算出 `(T, T)` 的分数矩阵，再把权重乘以它的 `v`，时间是 $O(T^2 d_{head})$，所以注意力的时间是 $O(B \cdot n_{head} \cdot T^2 d_{head}) = O(B T^2 d_{model})$；权重占 $O(B \cdot n_{head} \cdot T^2)$ 的内存。
 
 ```python
 def multi_head_attention(x: np.ndarray, w_q: np.ndarray, w_k: np.ndarray, w_v: np.ndarray,
@@ -259,24 +308,54 @@ def multi_head_attention(x: np.ndarray, w_q: np.ndarray, w_k: np.ndarray, w_v: n
     return merged @ w_o  # (B, T, d_model) @ (d_model, d_model) => (B, T, d_model)
 ```
 
-在随机输入上，这个实现和 `torch.nn.MultiheadAttention(d_model, n_head, bias=False, batch_first=True)` 的结果一致。对拍时，把 `w_q.T`、`w_k.T`、`w_v.T` 按行堆叠后放进它的 `in_proj_weight`，把 `w_o.T` 放进 `out_proj.weight`，因果 mask 通过 `attn_mask` 传入。这个实现也和按定义逐个序列、逐个头、逐个位置计算的循环版本一致（见验证代码）。
+在随机输入上，这个实现和 `torch.nn.MultiheadAttention(d_model, n_head, bias=False, batch_first=True)` 的结果一致。对拍时，把 `w_q.T`、`w_k.T`、`w_v.T` 按行堆叠后放进它的 `in_proj_weight`，把 `w_o.T` 放进 `out_proj.weight`，因果 mask 通过 `attn_mask` 传入，其中 `True` 表示屏蔽这个键，和 `visible` 正好相反。这个实现也和按定义逐个序列、逐个头、逐个位置计算的循环版本一致（见验证代码）。
 
 <details>
 <summary>English Original</summary>
 
-`x @ w_q` puts head `h` in the columns `h * d_head` to `(h + 1) * d_head - 1`. Reshaping
-`(B, T, d_model)` to `(B, T, n_head, d_head)` cuts every row into `n_head` consecutive blocks, so the
-entry `[b, t, h, c]` is column `h * d_head + c`. Moving the head axis in front of the time axis gives
-`(B, n_head, T, d_head)`, and Part 1 runs on every `(b, h)` pair at once, with `(B, n_head)` as its
-leading axes. Merging is the inverse: back to `(B, T, n_head, d_head)`, then one reshape to
-`(B, T, d_model)` puts the output of head `h` into its own columns, and `w_o` mixes the heads. The
-projections cost $O(B T d_{model}^2)$ time and the attention $O(B T^2 d_{model})$; the weights take
-$O(B \cdot n_{head} \cdot T^2)$ memory.
+**The idea.** A head is Part 1 run on its own block of `d_head` columns. Instead of looping over the heads, we
+rearrange the projections so that the heads become one more leading axis, run Part 1 once for all the `(b, h)`
+pairs, and undo the rearrangement.
+
+**Splitting the heads.** `x @ w_q` puts head `h` in the columns `h * d_head` to `(h + 1) * d_head - 1`. NumPy reads
+an array in row-major order, last axis fastest, so reshaping `(B, T, d_model)` to `(B, T, n_head, d_head)` cuts
+every row of `d_model` numbers into `n_head` consecutive blocks of `d_head`: the entry `[b, t, h, c]` is column
+`h * d_head + c`. Moving the head axis in front of the time axis with `transpose(0, 2, 1, 3)` gives
+`(B, n_head, T, d_head)`, where `[b, h]` is the `(T, d_head)` matrix of head `h` in sequence `b`, and Part 1 runs
+on every `(b, h)` pair at once, with `(B, n_head)` as its leading axes.
+
+**Why not reshape straight to `(B, n_head, T, d_head)`.** That reshape has the right shape, but it reads the numbers
+of a sequence in memory order, one row after another, and cuts them into `n_head` blocks of `T * d_head` numbers.
+These blocks run along the rows, so each holds parts of a few positions instead of one column block of every
+position: positions are mixed into heads. In the example of the statement, whose weights are the identity, so that
+`x @ w_q` is `x`:
+
+```text
+x[0]                                [[1, 0, 2, 0], [0, 1, 0, 2]]   token 0, token 1
+reshape(1, 2, 2, 2), [0, t]         token 0: [[1, 0], [2, 0]]      token 1: [[0, 1], [0, 2]]
+transpose(0, 2, 1, 3), [0, h]       head 0: [[1, 0], [0, 1]]       head 1: [[2, 0], [0, 2]]
+wrong reshape(1, 2, 2, 2), [0, h]   head 0: [[1, 0], [2, 0]]       head 1: [[0, 1], [0, 2]]
+```
+
+The right split gives head 0 the columns 0 and 1 of both tokens, as the statement asks; the wrong one gives head 0
+the two halves of token 0, as if they were two positions.
+
+**Merging.** `y` has the shape `(B, n_head, T, d_head)` of the split. Merging inverts the split:
+`transpose(0, 2, 1, 3)` goes back to `(B, T, n_head, d_head)`, and one reshape to `(B, T, d_model)` puts the entry
+`[b, t, h, c]` into column `h * d_head + c`, so the output of head `h` lands in its own columns. `w_o` then mixes
+the heads.
+
+**Cost.** Each of the four projections multiplies `B * T` rows of `d_model` numbers by a `(d_model, d_model)` matrix,
+$O(B T d_{model}^2)$ time. Each of the `B * n_head` pairs computes a `(T, T)` score matrix from `d_head` columns
+and multiplies its weights by its `v`, $O(T^2 d_{head})$ time, so the attention takes
+$O(B \cdot n_{head} \cdot T^2 d_{head}) = O(B T^2 d_{model})$ time; the weights take $O(B \cdot n_{head} \cdot T^2)$
+memory.
 
 On random inputs this matches `torch.nn.MultiheadAttention(d_model, n_head, bias=False,
 batch_first=True)` once its `in_proj_weight` holds `w_q.T`, `w_k.T`, `w_v.T` stacked and its
-`out_proj.weight` holds `w_o.T`, with the causal mask passed as `attn_mask`. It also matches a loop over
-sequences, heads and positions written from the definitions (see the checks).
+`out_proj.weight` holds `w_o.T`, with the causal mask passed as `attn_mask`, where `True` marks a hidden key, the
+opposite of `visible`. It also matches a loop over sequences, heads and positions written from the definitions
+(see the checks).
 
 </details>
 

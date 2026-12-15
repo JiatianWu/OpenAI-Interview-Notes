@@ -469,21 +469,27 @@ t=7  q.fail('a', rA2.token)                # attempt count 1 < 2 -> ready, not d
 <details>
 <summary>English Original</summary>
 
-Three things to settle with the interviewer before coding, each a small change to the code below. Where a task
-that comes back to `ready` after a failure or a timeout goes: back to its original place, which the statement
-fixes, or behind everything queued so far (then `_release` pushes a fresh counter instead of `task.seq`, and only
-the cooldown return of Part 5 keeps the original place). Whether the dependants of a dead task die with it,
-which the statement fixes, or stay blocked (then the DFS in `_release` and the dead-dependency checks in
-`submit` and `requeue_dead` go away). And whether the retry cap counts reservations or retries after the first:
-`max_attempts = 3` allows three reservations where "3 retries" would allow four, the usual off-by-one.
+Three things to settle with the interviewer before coding, each a small change to the code below:
+
+1. **Where a task that comes back to `ready` goes**, after a failure or a timeout: back to its original place,
+   which the statement fixes, or behind everything queued so far. In the second case `_release` pushes a fresh
+   counter instead of `task.seq`, and only the cooldown return of Part 5 keeps the original place.
+2. **Whether the dependants of a dead task die with it**, which the statement fixes, or stay blocked. In the second
+   case the DFS in `_release` and the dead-dependency checks in `submit` and `requeue_dead` go away.
+3. **Whether the retry cap counts reservations or retries after the first**: `max_attempts = 3` allows three
+   reservations where "3 retries" would allow four, the usual off-by-one.
 
 </details>
 
 ### Part 1
 
-用按 `task_id` 索引的字典维护每个任务的权威状态（含提交序号 `seq`），并用一个元素为 `(seq, task_id)` 的*最小堆*（min-heap）维护当前所有 `ready` 任务：`reserve` 弹出最小元素，`submit` 以及每次任务回到 `ready` 时都执行入堆。放回的任务以自身原有的 `seq` 入堆，自然排在所有晚于它提交的任务前面；若改用普通 FIFO `deque` 往队尾追加，就会破坏这一顺序。
+**状态**：按 `task_id` 索引的字典 `_tasks` 保存每个任务的权威状态，其中包括提交序号 `seq`（这里从 0 开始计数，不影响任何顺序）；一个元素为 `(seq, task_id)` 的*最小堆*（min-heap）`_ready` 保存当前所有 `ready` 任务。`reserve` 弹出最小的元素，`submit` 和每次回到 `ready` 都压入一个元素。
 
-`complete` 与 `fail` 共用 `_lookup_reserved` 校验逻辑：未知 `task_id` 抛出 `UnknownTaskError`；其余一切不合法情形——token 错误、token 对应已结束的领取，或任务当前不处于 `reserved`（含已 `completed` 的任务）——均统一抛出 `InvalidReservationError`，因为本质上调用方持有的都不是该任务当前有效的领取凭证。
+**顺序**：放回的任务以自己原来的 `seq` 入堆，所以排在所有比它晚提交的任务前面；如果改用 FIFO `deque` 往队尾追加，它就会排到它们后面。在例子里，`fail('t2', ...)` 之后堆中是 `(1, 't2')` 和 `(2, 't3')`，所以 `reserve` 再次交出 `t2`。
+
+**token**：每次 `reserve` 都从计数器 `_next_token` 取一个新的数，所以同一个 token 不会发出两次；任务只保存当前这次领取的 token，领取结束时它变回 `None`。所以旧 token 再也不会匹配，即使持有它的 worker 仍以为自己拥有这个任务。
+
+**`_lookup_reserved`** 是 `complete` 和 `fail` 共用的唯一校验。未知的 `task_id` 抛出 `UnknownTaskError`；其余情况（token 错误、token 属于已经结束的领取、任务根本不处于 `reserved`，包括已经 `completed` 的任务）都抛出 `InvalidReservationError`，因为在每种情况下，调用方的 token 都不是任务当前的领取。
 
 ```python
 import heapq
@@ -557,7 +563,7 @@ class WorkQueue:
         heapq.heappush(self._ready, (task.seq, task_id))
 ```
 
-每次 `submit`、`reserve` 和回到 `ready` 都是一次堆操作，有 $n$ 个任务时是 $O(\log n)$；`complete` 是 $O(1)$。在这个类上运行 Part 1 的例子：
+**代价**：每次 `submit`、`reserve` 和回到 `ready` 都是一次堆操作，有 $n$ 个任务时是 $O(\log n)$；`complete` 是 $O(1)$。在这个类上运行 Part 1 的例子：
 
 ```python
 q = WorkQueue()
@@ -580,25 +586,39 @@ assert q.reserve('w4').task_id == 't3'
 <details>
 <summary>English Original</summary>
 
-A dict keyed by `task_id` holds each task's authoritative state, including its submission number `seq`;
-a min-heap of `(seq, task_id)` holds the tasks currently `ready`: `reserve` pops the smallest, and `submit`
-and every return to `ready` push. A returned task is pushed under its own old `seq`, so it comes out ahead
-of every task submitted after it; a FIFO `deque` with an append at the back would get this wrong.
-`complete` and `fail` share one check, `_lookup_reserved`: an unknown `task_id` raises `UnknownTaskError`;
-anything else — a wrong token, a token from a reservation that already ended, a task that is not
-`reserved` at all (an already-`completed` one included) — raises `InvalidReservationError`, because in
-each case the caller's token is not the task's current reservation.
+**State.** A dict `_tasks` keyed by `task_id` holds each task's authoritative state, including its submission
+number `seq` (counted from 0 here, which changes no order), and a min-heap `_ready` of `(seq, task_id)` holds the
+tasks currently `ready`. `reserve` pops the smallest entry, and `submit` and every return to `ready` push one.
 
-Each `submit`, `reserve` and return to `ready` is one heap operation, $O(\log n)$ for $n$ tasks; `complete`
-is $O(1)$.
+**Order.** A returned task is pushed under its own old `seq`, so it comes out ahead of every task submitted after
+it; a FIFO `deque` with an append at the back would put it behind them. In the example, after `fail('t2', ...)` the
+heap holds `(1, 't2')` and `(2, 't3')`, so `reserve` hands out `t2` again.
+
+**Tokens.** Every `reserve` takes a fresh number from the counter `_next_token`, so no token is ever issued twice,
+and the task keeps only the token of its current reservation, which goes back to `None` when the reservation ends.
+An old token therefore never matches again, even in the hands of a worker that still believes it owns the task.
+
+**`_lookup_reserved`** is the one check that `complete` and `fail` share. An unknown `task_id` raises
+`UnknownTaskError`; anything else (a wrong token, a token from a reservation that already ended, a task that is not
+`reserved` at all, an already-`completed` one included) raises `InvalidReservationError`, because in each case the
+caller's token is not the task's current reservation.
+
+**Cost.** Each `submit`, `reserve` and return to `ready` is one heap operation, $O(\log n)$ for $n$ tasks;
+`complete` is $O(1)$. The Part 1 example, run on this class:
 
 </details>
 
 ### Part 2
 
-用一个元素为 `(deadline, task_id, token)` 的最小堆维护租约，其出堆顺序恰好满足回收过程要求的“按截止时刻升序、同截止时刻按 `task_id` 升序”。堆中条目采用*惰性删除*（lazy deletion），从不直接从中移除：`_reclaim_expired` 弹出堆顶时，若其 `token` 等于任务*当前*的 token 且任务仍处于 `reserved`，说明该领取确实过期；否则说明该任务入堆后已完成、失败或被重新领取，直接丢弃该过期条目即可。我们在原位扩展 `_Task` 和 `WorkQueue`：为 `_Task` 增加 `deadline`，为 `WorkQueue` 增加 `_clock`、`_lease_duration` 和 `_leases`，在 `submit`、`reserve` 和 `_lookup_reserved` 入口处调用 `_reclaim_expired()`，并抽出 `_release` 让 `fail` 与 `_reclaim_expired` 共用返回 `ready` 的路径。
+**租约堆**：元素为 `(deadline, task_id, token)` 的最小堆 `_leases` 每次领取压入一个元素，出堆顺序恰好是回收过程要求的顺序：先按截止时刻，再按 `task_id`。
 
-设到目前为止累计方法调用次数为 $n$，租约堆大小始终不超过 $n$；每次领取入堆一次、至多出堆一次，因此 $n$ 次调用的堆操作总开销为 $O(n \log n)$，均摊每次调用 $O(\log n)$。
+**惰性删除**（lazy deletion）：堆中的元素从不直接删除。`_reclaim_expired` 弹出一个元素时，如果其中的 `token` 等于任务*当前*的 token，说明任务仍处于这次领取，而且确实已经过期；如果是其他 token，说明任务在入堆之后已经完成、失败或被重新领取，这个过时的元素直接丢弃即可。回收过程只在 `deadline < now` 时弹出：严格小于，因为租约在截止时刻本身仍然有效。
+
+**回收在哪里运行**：我们在原位扩展 `_Task` 和 `WorkQueue`：为 `_Task` 增加 `deadline`，为 `WorkQueue` 增加 `_clock`、`_lease_duration` 和 `_leases`，并抽出 `_release`，让 `fail` 和 `_reclaim_expired` 共用回到 `ready` 的路径。`submit`、`reserve` 和 `_lookup_reserved` 一进入就调用 `_reclaim_expired()`，先于其他所有操作：`submit` 先把过期的任务放回 `ready`，再加入新任务；`complete` 和 `fail` 先回收刚刚过期的租约，再校验它的 token，于是校验失败。
+
+**例子**：`t=0` 时，`reserve('A')` 压入 `(5, 't1', 1)`。`t=7` 时，`reserve('B')` 先弹出这个元素：`5 < 7`，而且 token 1 仍是 `t1` 当前的 token，所以 `t1` 回到 `ready`；然后 `reserve` 把 `t1` 交给 B，token 为 2，并压入 `(12, 't1', 2)`。token 1 已经不再匹配，所以 `complete('t1', rA.token)` 抛出异常。`complete('t1', rB.token)` 之后，元素 `(12, 't1', 2)` 留在堆中，直到时刻 12 之后的第一次调用把它弹出，发现 `t1` 已不处于 `reserved`，于是丢弃。
+
+**代价**：设到目前为止的方法调用次数为 $n$。每次领取压入一个元素，每个元素至多弹出一次，所以堆中的元素始终不超过 $n$ 个，而 $n$ 次调用的堆操作总共是 $O(n \log n)$，均摊每次调用 $O(\log n)$。
 
 ```py
 class _Task:
@@ -695,22 +715,37 @@ except InvalidReservationError:
 <details>
 <summary>English Original</summary>
 
-A min-heap of `(deadline, task_id, token)` pops leases in exactly the order a reclaiming pass must
-follow. Entries are never removed directly (lazy deletion): when `_reclaim_expired` pops one, a `token`
-equal to the task's *current* token means the task is still on that reservation and it really has
-expired; any other token means the task was completed, failed or re-reserved since the push, and the
-stale entry is simply dropped. We extend `_Task` and `WorkQueue` in place: add `deadline` to `_Task`,
-add `_clock`, `_lease_duration` and `_leases` to `WorkQueue`, call `_reclaim_expired()` at the entry of
-`submit`, `reserve` and `_lookup_reserved`, and extract `_release` so `fail` and `_reclaim_expired`
-share the return-to-`ready` path. Let $n$ be the number of method calls so far; the heap never holds more
-than $n$ entries. Each reservation is pushed once and popped at most once, so the heap work over $n$
-calls totals $O(n \log n)$: amortized $O(\log n)$ per call.
+**The lease heap.** A min-heap `_leases` of `(deadline, task_id, token)` gets one entry per reservation and pops
+them in exactly the order a reclaiming pass must follow: by deadline, then by `task_id`.
+
+**Lazy deletion.** Entries are never removed directly. When `_reclaim_expired` pops one, a `token` equal to the
+task's *current* token means the task is still on that reservation and it really has expired; any other token means
+the task was completed, failed or re-reserved since the push, and the stale entry is simply dropped. The pass pops
+only while `deadline < now`: strictly, since a lease is still valid at its deadline itself.
+
+**Where the pass runs.** We extend `_Task` and `WorkQueue` in place: add `deadline` to `_Task`, add `_clock`,
+`_lease_duration` and `_leases` to `WorkQueue`, and extract `_release` so that `fail` and `_reclaim_expired` share
+the return-to-`ready` path. `_reclaim_expired()` is called at the entry of `submit`, `reserve` and
+`_lookup_reserved`, before anything else: `submit` puts the expired tasks back in `ready` before it adds the new
+one, and `complete` and `fail` reclaim a lease that has just expired before they check its token, which then fails.
+
+**The example.** At `t=0`, `reserve('A')` pushes `(5, 't1', 1)`. At `t=7`, `reserve('B')` first pops that entry:
+`5 < 7` and token 1 is still the current token of `t1`, so `t1` returns to `ready`; then `reserve` hands `t1` to B
+with token 2 and pushes `(12, 't1', 2)`. Token 1 no longer matches, so `complete('t1', rA.token)` raises. After
+`complete('t1', rB.token)` the entry `(12, 't1', 2)` stays in the heap until the first call after time 12, which
+pops it, sees that `t1` is no longer `reserved` and drops it.
+
+**Cost.** Let $n$ be the number of method calls so far. Each reservation pushes one entry and each entry is popped
+at most once, so the heap never holds more than $n$ entries, and the heap work over $n$ calls totals $O(n \log n)$:
+amortized $O(\log n)$ per call.
+
+The Part 2 example:
 
 </details>
 
 ### Part 3
 
-新增 `DEAD` 状态、`_Task` 上的尝试计数 `attempts`（在 `reserve` 时递增），以及 `WorkQueue` 上的 `_max_attempts` 与 `_dead`。由于 `fail` 和 `_reclaim_expired` 已经统一通过 `_release` 处理离开 `reserved` 状态的任务，只需更新 `_release` 这一个方法，就能让租约超时与显式失败享有完全一致的重试预算与死信逻辑。
+新增 `DEAD` 状态、`_Task` 上的尝试计数 `attempts`（在 `reserve` 时递增），以及 `WorkQueue` 上的 `_max_attempts` 与 `_dead`。由于 `fail` 和 `_reclaim_expired` 已经统一通过 `_release` 处理离开 `reserved` 状态的任务，只需更新 `_release` 这一个方法，就能让租约超时与显式失败享有完全一致的重试预算与死信逻辑。两个新方法的耗时与死亡任务数成线性：`dead_letters` 要复制列表 `_dead`，`requeue_dead` 要扫描这个列表才能删掉该任务。
 
 ```py
 DEAD = "dead"
@@ -788,6 +823,8 @@ class WorkQueue:
 Add `DEAD`, an `attempts` counter on `_Task` (incremented at `reserve` time), and `_max_attempts` /
 `_dead` on `WorkQueue`. Because both `fail` and `_reclaim_expired` already send a task leaving `reserved`
 through `_release`, updating that one method handles explicit failures and lease timeouts identically.
+The two new methods take time linear in the number of dead tasks, since `dead_letters` copies the list `_dead` and
+`requeue_dead` removes the task from it with a scan.
 
 `max_attempts = 1` needs no special case: the first reservation already brings `attempts` to `1`, so a
 single `fail` (or a single expiry) sends the task straight to `dead`.
@@ -796,14 +833,29 @@ single `fail` (or a single expiry) sends the task straight to `dead`.
 
 ### Part 4
 
-每个任务保存去重后的依赖列表 `deps` 及尚未完成的依赖计数 `pending`；同时维护一张*反向边映射*（reverse-edge map）`_dependents`，将每个任务映射到所有尚未死亡的下游依赖任务字典。由此得到清晰的维护规则：
+**思路**：每个任务记录自己未完成的依赖数，并且知道哪些任务依赖它：完成一个任务时，只需给等待它的任务减计数；一个任务死亡时，也只会波及依赖它的任务。
 
-- **就绪最小堆不变量**：`_ready` 仅存放处于 `ready` 且 `pending == 0` 的任务，因此 `reserve` 完全无需修改，堆顶永远是最早提交的未阻塞任务。任务仅在三种时机入堆：提交或 `requeue_dead` 时 `pending == 0`；领取未完成回到 `ready`（说明先前已解除阻塞）；`complete` 将其 `pending` 减为 0。
-- **完成解锁**：`complete` 弹出并遍历已完成任务的反向边一次，更新下游 `pending` 计数，随后移除这些不再需要的边。
-- **级联死亡**：任务进入 `dead` 时沿反向边执行深度优先搜索（DFS），将每个尚未死亡的下游任务标记为 `dead` 一次，再按 `seq` 升序追加到 `_dead`。由于死亡任务的任何下游依赖者此时必有 `pending > 0`，它们均不在 `_ready` 堆中，无需执行堆删除。
-- **单点复活**：`requeue_dead` 仅针对被复活的这一个任务重新计算 `pending` 并重建反向边，两步均具幂等性（idempotent）。
+**状态**：每个任务保存 `deps`（去重后的依赖 id）和 `pending`（其中尚未 `completed` 的个数）。在任务之外，`_dependents` 把每个任务映射到它的下游任务构成的字典，也就是*反向边*（reverse edge）；用字典是为了让同一个任务重复连接也无害。`submit` 用 `dict.fromkeys` 去掉重复的 id，而且必须去掉：列出两次的 id 会在 `pending` 中计两次，却只在 `_dependents` 中出现一次，于是 `pending` 永远减不到 0。
 
-设调用总数为 $n$：每条依赖边仅由 `submit` 或 `requeue_dead` 插入（单次最多 10 条），且至多被移除一次；每次死亡（直接或级联）都对应结束一段由上述调用开启的存活期。因此总时间复杂度仍为 $O(n \log n)$，单次 `reserve` 保持 $O(\log n)$。
+- **就绪堆**：现在只存放处于 `ready` 且 `pending == 0` 的任务，所以 `reserve` 不用改，堆顶就是最早提交的未阻塞任务。任务在三种时机入堆：提交或 `requeue_dead` 时 `pending == 0`（在 `_link` 中）；领取之后回到 `ready`（它当时已经解除阻塞）；`complete` 把它的 `pending` 减到 0。
+- **`submit`**：先检查所有条件，再做任何修改，所以被拒绝的 `submit` 不改变任何状态；然后 `_link` 统计尚未 `completed` 的依赖，并从每个这样的依赖连一条反向边。
+- **`complete`**：弹出已完成任务的反向边（以后再也用不到），并给每个仍处于 `ready` 的下游任务的 `pending` 减一。已死亡的下游任务被跳过：如果它以后被重新入队，`_link` 会从头重新计算它的 `pending`。
+- **死亡**：`_release` 中的死亡沿反向边做 DFS，把每个尚未死亡的下游任务杀死一次：一找到就标记为 `dead`，所以能经两条路径到达的任务只收集一次。DFS 的顺序是任意的，所以被波及的任务按 `seq` 排序后追加在该任务之后。它们都不在就绪堆中：每个都是经由一条来自未完成任务的边到达的，所以它的 `pending` 至少为 1。
+- **`requeue_dead`**：还会拒绝有死亡依赖的任务，因为那个依赖永远不会完成；否则重置任务并调用 `_link`，只为这一个任务重建 `pending` 和反向边。
+
+例子里的反向边是 `a: c, e`、`b: d`、`c: d` 和 `d: f`，调用过程如下：
+
+```text
+submit a, b, c, d, e, f   堆：a、b     pending：c 1、d 2、e 1、f 1
+reserve a, b              堆为空       reserve('w3') 返回 None
+complete a                堆：c、e     c 和 e 的 pending 变为 0
+reserve c, fail b         堆：b、e     第 1 次尝试（共 2 次）：b 回到 ready
+reserve b, complete c     堆：e        d 的 pending 从 2 变为 1：它还在等 b
+reserve e                 堆为空       reserve('w3') 返回 None
+fail b                    堆为空       第 2 次尝试（共 2 次）：b 死亡，DFS 杀死 d，再杀死 f：死亡 b、d、f
+```
+
+**代价**：设调用次数为 $n$。每次 `submit` 或 `requeue_dead` 最多加 10 条边，每条边最多被 `complete` 或死亡移除一次，所以所有调用的边操作合计 $O(n)$。每次死亡（直接死亡或级联死亡）都结束一段由某次 `submit` 或 `requeue_dead` 开始的存活期，所以死亡最多 $n$ 次，每次花 $O(1)$ 加上排序中分摊到它的部分。每次堆操作 $O(\log n)$，所以 $n$ 次调用的依赖维护合计 $O(n \log n)$，`reserve` 仍然是均摊 $O(\log n)$。
 
 ```py
 class _Task:
@@ -944,22 +996,49 @@ except ValueError:
 <details>
 <summary>English Original</summary>
 
-Each task stores its distinct dependency ids and `pending`, the number of them not yet `completed`.
-Next to the tasks, a reverse-edge map sends each task to the dict of its dependants. Then:
+**The idea.** Each task counts its unfinished dependencies, and each task knows its dependants: a completion then
+counts down only the tasks that wait for it, and a death reaches only the tasks that depend on it.
 
-- The ready heap now holds only tasks that are `ready` and have `pending == 0`, so `reserve` is unchanged:
-  the top of the heap is the earliest-submitted unblocked task. A task is pushed when it is submitted or
-  requeued with `pending == 0`, when it returns to `ready` after a reservation (it was unblocked then), and
-  when `complete` brings its `pending` to 0.
-- `complete` walks the reverse edges of the finished task once and drops them.
-- A task becoming `dead` runs a DFS over the reverse edges, kills each not-yet-dead dependant once, and
-  appends them sorted by `seq` after the task itself. No dependant of a dying task has `pending == 0`, so
-  none of them is on the heap and nothing needs removing from it.
-- `requeue_dead` rebuilds `pending` and the edges of the one task; both are idempotent.
+**State.** Each task stores `deps`, its distinct dependency ids, and `pending`, the number of them not yet
+`completed`. Next to the tasks, `_dependents` sends each task to the dict of its dependants (the reverse edges); a
+dict, so that linking a task twice is harmless. `submit` drops repeated ids with `dict.fromkeys`, and it must: an
+id listed twice would count twice in `pending` but appear once in `_dependents`, so `pending` would never reach 0.
 
-Let $n$ be the number of calls. Every edge is added by a `submit` or `requeue_dead` call (at most 10 each)
-and removed at most once. Every death, direct or by cascade, ends a stay in a live state that one such call
-started. Hence the total is $O(n \log n)$, and a single `reserve` is still $O(\log n)$.
+- **The ready heap** now holds only tasks that are `ready` and have `pending == 0`, so `reserve` is unchanged: the
+  top of the heap is the earliest-submitted unblocked task. A task is pushed when it is submitted or requeued with
+  `pending == 0` (in `_link`), when it returns to `ready` after a reservation (it was unblocked then), and when
+  `complete` brings its `pending` to 0.
+- **`submit`** checks everything before it changes anything, so a rejected `submit` changes nothing; then `_link`
+  counts the dependencies that are not yet `completed` and adds a reverse edge from each of them.
+- **`complete`** pops the reverse edges of the finished task, which are never needed again, and decrements
+  `pending` of every dependant that is still `ready`. A dead dependant is skipped: if it is ever requeued, `_link`
+  counts its `pending` again from scratch.
+- **A death** in `_release` runs a DFS over the reverse edges and kills each not-yet-dead dependant once: it is
+  marked `dead` as soon as it is found, so a task reachable by two paths is collected once. The DFS order is
+  arbitrary, so the doomed tasks are sorted by `seq` and appended after the task itself. None of them is on the
+  ready heap: each was reached over an edge from a task that has not completed, so its `pending` is at least 1.
+- **`requeue_dead`** also refuses a task with a dead dependency, which could never complete; otherwise it resets
+  the task and calls `_link`, which rebuilds `pending` and the edges of that one task.
+
+In the example the reverse edges are `a: c, e`, `b: d`, `c: d` and `d: f`, and the calls go:
+
+```text
+submit a, b, c, d, e, f   heap: a, b    pending: c 1, d 2, e 1, f 1
+reserve a, b              heap empty    reserve('w3') returns None
+complete a                heap: c, e    c and e reach pending 0
+reserve c, fail b         heap: b, e    attempt 1 of 2: b returns to ready
+reserve b, complete c     heap: e       d goes from pending 2 to 1: it still waits for b
+reserve e                 heap empty    reserve('w3') returns None
+fail b                    heap empty    attempt 2 of 2: b dies, the DFS kills d, then f: dead b, d, f
+```
+
+**Cost.** Let $n$ be the number of calls. Each `submit` or `requeue_dead` adds at most 10 edges, and each edge is
+removed at most once, by a `complete` or by a death, so the edge work over all calls is $O(n)$. Each death, direct
+or by cascade, ends a stay in a live state that a `submit` or a `requeue_dead` started, so there are at most $n$
+deaths, each costing $O(1)$ plus its part of the sort. With $O(\log n)$ per heap operation, the dependency
+bookkeeping totals $O(n \log n)$ over $n$ calls, and `reserve` is still amortized $O(\log n)$.
+
+The Part 4 example:
 
 </details>
 
@@ -1190,6 +1269,8 @@ The reclaiming pass gets its second step. A due entry moves to the ready heap un
 the same key as every other return to `ready`, so it is ordered by its submission number, as the statement asks;
 with a FIFO `deque` we would have to search for the insertion point. A preemption costs one push and one pop,
 $O(\log n)$. Below is the complete, runnable implementation combining Parts 1–5.
+
+The Part 5 example, run on this class:
 
 </details>
 

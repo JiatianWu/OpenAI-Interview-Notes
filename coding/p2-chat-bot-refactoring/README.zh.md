@@ -459,11 +459,11 @@ anything beyond that comes after.
 
 ### Part 1
 
-1. 第 12 行先追加 `"Noah: /meet Theo"`。第 15 行和第 22 行的前缀检查不匹配，第 40 行匹配成功；第 42 行验证 `"Theo"` 仅含字母数字且不是发送者本人。由于 Theo 此前发过 `/away` 而处于离开状态，第 44 行追加 `AwayBot: Theo is away (dentist until noon)`——这一行虽然署名 `AwayBot`，却是由 MeetBot 代码块写入的，硬编码复制了第 19 行的输出格式。随后第 45–46 行宣布 1 号房间，第 47–48 行把 Theo 的离开原因覆盖为 `in a meeting with Noah`。
+1. 第 12 行先追加 `"Noah: /meet Theo"`。第 15 行和第 22 行的前缀检查不匹配，第 40 行匹配成功；第 42 行验证 `"Theo"` 仅含字母数字且不是发送者本人。由于 Theo 此前发过 `/away` 而处于离开状态，第 44 行追加 `AwayBot: Theo is away (dentist until noon)`：这一行虽然署名 `AwayBot`，却是由 MeetBot 代码块写入的，硬编码复制了第 19 行的输出格式。随后第 45–46 行宣布 1 号房间，第 47–48 行把 Theo 的离开原因覆盖为 `in a meeting with Noah`。
 2. `taco_counts`（第 2 行）的生命周期与整个进程相同，而第 31–33 行只会不断往里累加。如果某个测试调用 `handle_message("A", "/givetaco @X")` 并断言输出行以 `(1 taco in total).` 结尾，该测试单独运行时能通过，但只要前面任意测试给过 `X` taco，就会失败。`meetings`（第 3 行，长度直接决定房间号）与 `messages`（第 4 行）存在同样的问题。
 3. 新增 `PingBot` 至少必须在第 12–48 行之间插入一个新的 `if msg[:6] == "/ping ":` 分支，且插入位置决定了其输出在日志中的顺序；若它需要维护状态，还得在第 1–4 行附近新增模块级全局变量。目前没有任何机制阻止前缀冲突：第 15、22、40 行的命令前缀都是散落在各自 `if` 分支里的字符串字面量，没有统一的注册表；如果新分支同样检测 `"/meet "`，它会与 MeetBot 的分支静默并发执行而不报任何错误。
-4. 第 43–44 行直接读取 `away_reason` 并手工拼接 AwayBot 状态行，第 47–48 行直接写入 `away_reason`。这些代码属于 MeetBot，却必须随 AwayBot 存储结构的改动而全部修改——说明 MeetBot 紧耦合于 AwayBot 的内部数据结构和输出格式，而非抽象接口。重构后 AwayBot 提供 `status_line` 和 `set_away` 两个方法，MeetBot 只能调用它们。
-5. 例如 `/givetaco @Kofi ٣`（使用阿拉伯-印度数字 3）。`"٣".isdecimal()` 返回 `True` 且 `int("٣") == 3`，因此第 25 行放行、第 29 行累加 3 个 taco。因为重构要求与遗留代码逐行一致，Part 2–4 必须保留 `isdecimal`；若改为仅接受 ASCII 数字，会改变既有日志行为，属于需另行决策的规格变更（见追问）。
+4. 第 43–44 行直接读取 `away_reason` 并手工拼接 AwayBot 状态行，第 47–48 行直接写入 `away_reason`。这些代码属于 MeetBot，却必须随 AwayBot 存储结构的改动而全部修改，说明 MeetBot 紧耦合于 AwayBot 的内部数据结构和输出格式，而非抽象接口。重构后 AwayBot 提供 `status_line` 和 `set_away` 两个方法，MeetBot 只能调用它们。
+5. 例如 `/givetaco @Kofi ٣`（使用阿拉伯-印度数字 3）。`"٣".isdecimal()` 返回 `True` 且 `int("٣") == 3`，因此第 25 行放行，第 29 行得到数量 3，第 33 行把它累加上去。因为重构要求与遗留代码逐行一致，Part 2–4 必须保留 `isdecimal`；若改为仅接受 ASCII 数字，会改变既有日志行为，属于需另行决策的规格变更（见追问）。
 
 <details>
 <summary>English Original</summary>
@@ -487,15 +487,40 @@ anything beyond that comes after.
    data layout and on its output format, not on an interface. The refactoring gives AwayBot two
    methods, `status_line` and `set_away`, and MeetBot calls only those.
 5. `/givetaco @Kofi ٣`, with the Arabic-Indic digit three: `"٣".isdecimal()` is true and `int("٣")`
-   is 3, so line 25 accepts it and line 29 adds 3 tacos. The refactored log must equal the legacy log
-   line for line, so Parts 2-4 keep `isdecimal`; accepting only ASCII digits would change the log and
+   is 3, so line 25 accepts it, line 29 reads the count 3 and line 33 adds it. The refactored log must equal the
+   legacy log line for line, so Parts 2-4 keep `isdecimal`; accepting only ASCII digits would change the log and
    is a separate decision (see the follow-ups).
 
 </details>
 
 ### Part 2
 
-每个模块级变量变为构造函数参数，每个 `if` 代码块拆分为独立的机器人类。AwayBot 独占离开原因状态及其输出行格式；MeetBot 通过构造函数注入所属房间的 AwayBot，仅调用其 `status_line` 和 `set_away` 方法，既不直接读取字典，也不自行拼写署名 `AwayBot` 的行。在 Part 2 中，单条消息至多匹配一个命令，因此三个机器人的注册顺序不影响最终日志。
+**思路**：每个模块级变量变成构造函数参数，每个 `if` 代码块变成一个类：代码块的判断条件变成机器人的 `can_handle`，代码块的主体变成 `handle`，后者返回要追加的行，而不是自己追加。AwayBot 独占离开原因及其输出行的格式；MeetBot 通过构造函数拿到所在房间的 AwayBot，只调用 `status_line` 和 `set_away`，既不读取字典，也不自己拼写署名 AwayBot 的行。
+
+**`ChatRoom.send`**：先追加 `"{sender}: {text}"`，再按注册顺序询问每个机器人，把 `can_handle` 为真的机器人返回的行依次追加。在这里注册顺序不影响日志：`/away `、`/givetaco `、`/meet ` 互不为前缀，一条消息至多以其中一个开头，所以至多一个机器人响应。
+
+**解析**：`after(prefix, text)` 在文本以 `prefix` 开头时返回去掉首尾空白的剩余部分，否则返回 `None`；`startswith` 就是遗留代码的 `msg[:6] == "/away "`，只是不用手数长度。每个机器人都保留遗留代码的合法性规则：
+
+- AwayBot 的 `can_handle` 是 `bool(after("/away ", text))`：不是这条命令（`None`）和原因为空（`""`）时都为假，对应遗留代码的 `if reason != ""`。
+- TacoBot 的 `_gift(text)` 返回 `(recipient, count)`，不是合法赠送时返回 `None`，检查项和顺序都与遗留代码相同；`can_handle` 和 `handle` 都调用它，解析逻辑只在一处。不带参数的 `split()` 按任意空白切分，与遗留代码一致；`isdecimal` 也保留下来，原因见 Part 1 第 5 题。
+- MeetBot 的 `_target` 在名字仅含字母数字且不是发送者时返回该名字，否则返回 `None`。
+
+**`MeetBot.handle`**：先调用 `status_line(target)`，再调用 `set_away`。顺序反过来的话，这一行会把目标用户说成已经在这场会议中，连之前并未离开的目标用户也会如此。房间号是追加这场会议之后 `meetings` 的长度，与遗留代码相同。
+
+`SCRIPT` 中的消息 `("Noah", "/meet Theo")`，发送时 Theo 正因看牙医而离开：
+
+```text
+room.send("Noah", "/meet Theo")
+  日志追加 "Noah: /meet Theo"
+  AwayBot.can_handle -> False      文本不以 "/away " 开头
+  TacoBot.can_handle -> False      也不以 "/givetaco " 开头
+  MeetBot.can_handle -> True       _target 得到 "Theo"
+  MeetBot.handle     -> ["AwayBot: Theo is away (dentist until noon)",
+                         "MeetBot: Noah and Theo are meeting in room 1."]
+  之后：Theo 的离开原因是 "in a meeting with Noah"，Noah 的是 "in a meeting with Theo"
+```
+
+把 `SCRIPT` 送进一个注册了三个机器人的新房间，得到的日志与 `EXPECTED_LOG` 逐行相同；下面的验证代码还在 30 组、每组 400 条的随机消息上把房间与 `handle_message` 逐行比较。
 
 ```python
 from abc import ABC, abstractmethod
@@ -609,17 +634,62 @@ class MeetBot(ChatBot):
 <details>
 <summary>English Original</summary>
 
-Each module-level variable becomes a constructor argument and each `if` block becomes a class. AwayBot
-owns the away reasons and the format of its line, and MeetBot receives the AwayBot of its room in its
-constructor and calls `status_line` and `set_away`; it neither reads the dict nor writes a line signed
-by AwayBot. A message matches at most one command, so the registration order of the three bots does not
-change the log here.
+**The idea.** Each module-level variable becomes a constructor argument, and each `if` block becomes a class: the
+block's test becomes the bot's `can_handle`, and its body becomes `handle`, which returns the lines instead of
+appending them. AwayBot owns the away reasons and the format of its line; MeetBot receives the AwayBot of its room
+in its constructor and calls `status_line` and `set_away`, so it neither reads the dict nor writes a line signed by
+AwayBot.
+
+**`ChatRoom.send`** appends `"{sender}: {text}"`, then asks every registered bot in registration order and appends
+the lines of each bot whose `can_handle` is true. Registration order does not change the log here: none of
+`/away `, `/givetaco ` and `/meet ` is a prefix of another, so a text starts with at most one of them, and at most
+one bot answers a message.
+
+**Parsing.** `after(prefix, text)` returns the rest of the text, stripped, when the text starts with the prefix,
+and `None` otherwise; `startswith` is the legacy test `msg[:6] == "/away "` without the hand-counted length. Each
+bot keeps its legacy validity rule:
+
+- AwayBot's `can_handle` is `bool(after("/away ", text))`, false both for another command (`None`) and for an
+  empty reason (`""`), like the legacy `if reason != ""`.
+- TacoBot's `_gift(text)` returns `(recipient, count)`, or `None` when the text is not a valid gift, with the
+  legacy checks in the legacy order; `can_handle` and `handle` both call it, so the parsing lives in one place.
+  `split()` without an argument splits at any whitespace, like the legacy code, and `isdecimal` stays, for the
+  reason in Part 1, question 5.
+- MeetBot's `_target` returns the name when it is alphanumeric and not the sender, and `None` otherwise.
+
+**`MeetBot.handle`** asks `status_line(target)` before it calls `set_away`. The other way round, the line would
+announce the target as already in this meeting, even a target who was not away before. The room number is the
+length of `meetings` once the meeting is appended, as in the legacy code.
+
+The message `("Noah", "/meet Theo")` of `SCRIPT`, sent while Theo is away at the dentist:
+
+```text
+room.send("Noah", "/meet Theo")
+  log gets "Noah: /meet Theo"
+  AwayBot.can_handle -> False      the text does not start with "/away "
+  TacoBot.can_handle -> False      nor with "/givetaco "
+  MeetBot.can_handle -> True       _target gives "Theo"
+  MeetBot.handle     -> ["AwayBot: Theo is away (dentist until noon)",
+                         "MeetBot: Noah and Theo are meeting in room 1."]
+  afterwards: Theo is away "in a meeting with Noah", Noah "in a meeting with Theo"
+```
+
+Running `SCRIPT` through a fresh room with the three bots gives `EXPECTED_LOG` line for line, and the checks below
+also compare the room with `handle_message` on 30 random sequences of 400 messages each.
 
 </details>
 
 ### Part 3
 
-`MentionAwayBot` 继承自 Part 2 的 `AwayBot`，通过在 `super()` 调用前后扩展逻辑实现提及回复，其余类无需任何修改。当正文提及已离开的用户时，`can_handle` 同样返回 `True`；`handle` 先收集所有提及回复，再处理本条消息自身的 `/away` 命令。为了保证提及回复始终排在其他机器人的输出之前，`MentionAwayBot` 必须最先注册——这成为房间的装配约定，并在 Part 4 的工厂函数中统一固化。`/meet` 则仍在轮到 MeetBot 时通过 `status_line` 输出目标用户的状态行。
+**思路**：新的回复是关于 AwayBot 自身状态的 AwayBot 行，所以 `MentionAwayBot` 继承 Part 2 的 `AwayBot`，在 `super()` 调用前后添加代码，其余类都不用改。
+
+**`mentions(text)`**：用 `text.find` 找到每个 `@`，取它后面尽可能长的一串字母和数字（`isalnum`），跳过后面没有字母数字的单独 `@`，每个名字只保留一次，按首次提及的顺序排列：`"hi @@Leo, @ @Theo and @Theo"` 得到 `["Leo", "Theo"]`。
+
+**`can_handle`** 在文本提及了处于离开状态的用户时（`_mentioned_away`）也为真。**`handle`** 先列出这些回复，然后才让 `super().handle` 记录本条消息自己的 `/away`（如果有），所以回复用的是本条消息之前的离开原因。
+
+**AwayBot 最先注册**：要让回复紧跟在消息自身那一行之后、排在其他机器人的输出之前，`MentionAwayBot` 必须最先注册；这成了房间的规则，所以由 Part 4 的工厂函数在一处固定下来。`/meet` 仍在轮到 MeetBot 时通过 `status_line` 得到目标用户那一行：合法的 `/meet` 不含 `@`，所以不会触发提及回复。
+
+在 `SCRIPT` 中，`("Theo", "/meet @Priya")` 被 MeetBot 忽略，因为 `@Priya` 不是合法的名字；但它提及了 Priya，而 Priya 自从和 Maya 开会起就处于离开状态，所以 `MentionAwayBot` 回复 `AwayBot: Priya is away (in a meeting with Maya)`。
 
 ```python
 def mentions(text: str) -> list[str]:
@@ -655,11 +725,25 @@ class MentionAwayBot(AwayBot):
 <details>
 <summary>English Original</summary>
 
-`MentionAwayBot` subclasses Part 2's `AwayBot` and adds code around `super()`, so no other class
-changes. Its `can_handle` is also true when an away user is mentioned, and `handle` lists the replies
-before it records this message's own `/away`. For the replies to come before every other bot's line it
-must be the first bot registered; that is now a rule of the room, so the factory of Part 4 fixes it in
-one place. A `/meet` still gets its target's line from `status_line`, on MeetBot's turn.
+**The idea.** The new replies are AwayBot lines about AwayBot's own state, so `MentionAwayBot` subclasses Part 2's
+`AwayBot` and adds code around `super()`; no other class changes.
+
+**`mentions(text)`** finds each `@` with `text.find`, takes the letters and digits after it as far as they go
+(`isalnum`), skips a bare `@` with no letter or digit after it, and keeps each name once, in the order of first
+mention: `"hi @@Leo, @ @Theo and @Theo"` gives `["Leo", "Theo"]`.
+
+**`can_handle`** is also true when the text mentions a user who is away (`_mentioned_away`). **`handle`** lists the
+replies first and only then lets `super().handle` record the message's own `/away`, if it has one, so the replies
+use the reasons from before the message.
+
+**AwayBot first.** For the replies to come right after the message's own line, before every other bot's line,
+`MentionAwayBot` must be the first bot registered; that is now a rule of the room, so the factory of Part 4 fixes
+it in one place. A `/meet` still gets its target's line from `status_line`, on MeetBot's turn: a valid `/meet`
+carries no `@`, so it never triggers a mention reply.
+
+On `SCRIPT`, `("Theo", "/meet @Priya")` is ignored by MeetBot, since `@Priya` is not a name, but it mentions
+Priya, who has been away since her meeting with Maya, so `MentionAwayBot` answers with
+`AwayBot: Priya is away (in a meeting with Maya)`.
 
 </details>
 

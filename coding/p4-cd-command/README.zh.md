@@ -209,7 +209,27 @@ it.
 
 ### Part 1
 
-当前目录和目标路径本质上都是一串路径分量，用栈逐个分量处理即可完成规范化。
+**思路**：当前目录和目标路径本质上都是一串路径分量（component），整个问题就是用一个栈把它们走一遍。栈里存的是从 `/` 往下、一直到当前位置的各级目录。
+
+**逐个处理**：`cd_relative` 先把 `cwd` 的各分量放进栈（`_split` 会丢掉斜杠两侧的空串），然后把 `destination.split("/")` 得到的每个分量交给 `_apply`：
+
+- 名字入栈：往下走进这个目录；
+- `..` 出栈：往上走一层。栈为空时就在 `/`，`..` 什么也不做，这就是在根目录处截住（clamp）：从 `/srv/www` 出发，`../../../static` 先弹出 `www` 和 `srv`，第三个 `..` 被忽略，结果是 `/static`；
+- `.` 和空分量直接忽略。连续的斜杠和末尾的斜杠都会切出空分量，所以 `//` 和末尾的 `/` 不起作用。
+
+最后把开头的 `/` 补回去：栈为空时 `"/" + "/".join(stack)` 正好是 `/`，因为 `"/".join([])` 是 `""`。题目的最后一个例子：
+
+```text
+起点    [srv, www, docs]
+..      [srv, www]
+..      [srv]
+logs    [srv, logs]
+.       [srv, logs]
+today   [srv, logs, today]
+""      [srv, logs, today]      末尾的 "//" 切出两个空分量
+""      [srv, logs, today]
+结果    /srv/logs/today
+```
 
 ```python
 def _split(path: str) -> list[str]:
@@ -238,14 +258,44 @@ def cd_relative(cwd: str, destination: str) -> str:
 <details>
 <summary>English Original</summary>
 
-The current directory and the destination are both just sequences of components; the whole problem is
-walking them with a stack.
+**The idea.** The current directory and the destination are both just sequences of components; the whole problem is
+walking them with a stack that holds the directories from `/` down to where the walk has got to.
+
+**One token at a time.** `cd_relative` starts with the components of `cwd` on the stack (`_split` drops the empty
+strings around the slashes) and hands each token of `destination.split("/")` to `_apply`:
+
+- a name is pushed: the walk goes down into it;
+- `..` pops: the walk goes up one level. On an empty stack the walk is at `/`, and `..` does nothing, which is the
+  clamp at the root: from `/srv/www`, `../../../static` pops `www` and `srv`, ignores the third `..` and gives
+  `/static`;
+- `.` and the empty token are ignored. The split yields an empty token for each repeated slash and for a trailing
+  slash, so `//` and a final `/` change nothing.
+
+At the end the leading `/` is put back: `"/" + "/".join(stack)` is `/` itself for an empty stack, since
+`"/".join([])` is `""`. The last example of the statement:
+
+```text
+start   [srv, www, docs]
+..      [srv, www]
+..      [srv]
+logs    [srv, logs]
+.       [srv, logs]
+today   [srv, logs, today]
+""      [srv, logs, today]      the trailing "//" gives two empty tokens
+""      [srv, logs, today]
+result  /srv/logs/today
+```
 
 </details>
 
 ### Part 2
 
-先将 `destination` 分类拆解为起始目录（`base`）和剩余相对路径（`rest`），后续流程与 Part 1 完全相同。
+**`_start`**：先把 `destination` 拆成起始目录（`base`）和剩余的相对路径（`rest`），之后就是 Part 1 的遍历 `cd_relative(base, rest)`。几个判断按下面的顺序进行，这样 `~` 和 `~/...` 会先于其他以 `~` 开头的字符串被处理：
+
+- `~` 或 `~/...`：`base` 是 `home`，`rest` 是 `destination[2:]`；单独一个 `~` 时它是 `""`，遍历正好停在 `home`；
+- 其他以 `~` 开头的字符串，如 `~bob`，抛出 `ValueError`；
+- 绝对路径：`base` 是 `/`，`rest` 是整个 `destination`；它开头的 `/` 会切出一个空分量，`_apply` 会忽略它；
+- 其余都是相对路径，包括 `a/~b`，因为只有开头的 `~` 才特殊：`base` 是 `cwd`。
 
 ```python
 def _start(cwd: str, destination: str, home: str) -> tuple[str, str]:
@@ -266,22 +316,45 @@ def cd_absolute(cwd: str, destination: str, home: str) -> str:
 <details>
 <summary>English Original</summary>
 
-`destination` first gets classified into a starting point (`base`) and a remaining relative tail
-(`rest`); from there it is exactly the walk of Part 1.
+**`_start`** classifies `destination` into a starting point (`base`) and a remaining relative tail (`rest`); from
+there it is exactly the walk of Part 1, `cd_relative(base, rest)`. The tests run in this order, so that `~` and
+`~/...` are taken before the other strings that start with `~`:
+
+- `~` or `~/...`: `base` is `home` and `rest` is `destination[2:]`, which is `""` for a bare `~`, so the walk stays
+  exactly at `home`;
+- any other string that starts with `~`, such as `~bob`, raises `ValueError`;
+- an absolute path: `base` is `/` and `rest` is all of `destination`; its leading `/` becomes an empty token, which
+  `_apply` ignores;
+- anything else is relative, `a/~b` included, since only a leading `~` is special: `base` is `cwd`.
 
 </details>
 
 ### Part 3
 
-核心在于：**每压入一个路径分量，必须*立刻*检查它是否为符号链接**，绝不能让后续的 `..` 先按词法将其抵消。例如，当 `symlinks = {"/srv/www/current": "/srv/archive/2025-09"}` 且 `destination = "current/../snapshot"` 时：
+**思路**：关键在于*每走过一个分量就立刻*检查它是不是符号链接，不能让后面的 `..` 先按词法把它抵消。例如 `symlinks = {"/srv/www/current": "/srv/archive/2025-09"}` 且 `destination = "current/../snapshot"` 时，走到 `current` 立刻命中链接，栈换成目标路径；随后的 `..` 弹出 `2025-09`，得到 `"/srv/archive/snapshot"`。如果先把 `current/..` 当作普通字符串抵消，根本不会查表，返回的是 `"/srv/www/snapshot"`，悄无声息地进了另一个目录。
 
-- **正确做法（物理路径）**：压入 `current` 后立即命中链接，将栈替换为目标路径；随后的 `..` 弹出 `2025-09`，最终得到 `"/srv/archive/snapshot"`。
-- **错误做法（先词法化简）**：若先把 `current/..` 当作普通字符串抵消，则根本不会查表，最终静默返回错误的目录 `"/srv/www/snapshot"`。
+**遍历**：`cd` 把还要走的分量放在队列 `pending` 里，每次从队首取一个：
 
-具体实现用一个待处理队列（`deque`）保存剩余分量：
+1. `""`、`.` 和 `..` 照 Part 1 交给 `_apply`。栈里是物理路径，已经越过了之前进入的链接，所以 `..` 去的是物理目录的父目录。
+2. 遇到名字时，到 `symlinks` 里查它将要形成的路径 `"/" + "/".join(stack + [token])`。不是链接就把名字压栈。
+3. 是链接就在 `n_hops` 里记一次展开，名字本身不压栈。目标是绝对路径时先清空栈；是相对路径时栈保持不变，里面正好是链接所在的目录，也就是相对目标的基准。然后把目标的各分量插到 `pending` 的最前面。
 
-- 普通目录名直接压入栈。
-- 命中符号链接时：若目标为绝对路径则先清空栈（若为相对路径，栈中正好是链接所在目录），再将目标路径的各分量插到队列最前端。这样它们会经历完全相同的“压栈并检查”步骤，自然支持链式链接与中间包含其他链接的目标。
+这样目标的分量和 `destination` 的分量走的是同样的步骤，所以目标里含有 `..`，或者目标落在另一个链接上、中途经过另一个链接，都能继续解析下去。题目的例子，从 `/srv/www` 出发：
+
+```text
+分量       之后的栈                            之后的 pending
+（起点）   [srv, www]                          current gallery .. notes
+current    []  （链接，目标是绝对路径）        "" srv archive 2025-09 gallery .. notes
+""         []                                  srv archive 2025-09 gallery .. notes
+srv        [srv]                               archive 2025-09 gallery .. notes
+archive    [srv, archive]                      2025-09 gallery .. notes
+2025-09    [srv, archive, 2025-09]             gallery .. notes
+gallery    [srv, archive, 2025-09, gallery]    .. notes
+..         [srv, archive, 2025-09]             notes
+notes      [srv, archive, 2025-09, notes]
+```
+
+结果是 `"/srv/archive/2025-09/notes"`。
 
 ```python
 from collections import deque
@@ -322,37 +395,55 @@ def cd(cwd: str, destination: str, home: str, symlinks: dict[str, str]) -> str:
     return "/" + "/".join(stack)
 ```
 
-在 `a → b → a` 这类环中，每次展开都会把另一个链接插回队列头部，导致循环永不终止；展开次数计数器将其转化为 `SymlinkLoopError`。
-
-需要注意，这里刻意**不采用**“同一链接出现第二次即报错”的策略：
-
-- 指向自身所在目录的链接是合法的，并可在 `destination` 中连续出现多次——例如在 `{"/srv/shared/self": "."}` 下，`self/self/self/x` 仅需 3 次展开即可解析为 `"/srv/shared/x"`，远低于上限；若用 `visited` 集合判重则会误拒合法输入。
-- Linux 也采用计数上限而非集合判重：执行 `ln -s . loop` 后，内核与 glibc 的 `realpath()` 均可正常解析包含 40 个 `loop/` 的路径，直到第 41 次才以 `ELOOP`（“Too many levels of symbolic links”）失败。
+**环**：在 `a → b → a` 这样的环里，每次展开都会把另一个链接放回队首，遍历永远不会结束；`n_hops` 在第 21 次展开时，也就是比 `MAX_SYMLINK_HOPS` 多一次时，把它变成 `SymlinkLoopError`。这里刻意没有采用“同一个链接第二次出现就报错”的做法：指向自身所在目录的链接是合法的，可以在 `destination` 里连续出现多次（在 `{"/srv/shared/self": "."}` 下，`self/self/self/x` 三次展开就解析为 `"/srv/shared/x"`，远低于上限），用“见过就拒绝”的集合会误拒合法输入。Linux 也是这样限制次数的：执行 `ln -s . loop` 之后，内核和 glibc 的 `realpath()` 都能解析由 40 个 `loop/` 组成的路径，到第 41 个才以 `ELOOP`（“Too many levels of symbolic links”）失败。
 
 <details>
 <summary>English Original</summary>
 
-The key is to check for a symbolic link *immediately after each component is pushed*, before any later
-`..` has a chance to remove it lexically. With `symlinks = {"/srv/www/current": "/srv/archive/2025-09"}`
-and `destination = "current/../snapshot"`, pushing `current` matches the link right away and swaps the
-stack for the target; the `..` that follows then pops `2025-09`, giving `"/srv/archive/snapshot"`. A
-version that first cancels `current/..` as plain strings never even looks the link up and returns
-`"/srv/www/snapshot"` instead — a different directory, silently.
+**The idea.** The key is to check for a symbolic link *as soon as each component is followed*, before any later `..`
+has a chance to remove it lexically. With `symlinks = {"/srv/www/current": "/srv/archive/2025-09"}` and
+`destination = "current/../snapshot"`, following `current` matches the link right away and swaps the stack for the
+target; the `..` that follows then pops `2025-09`, giving `"/srv/archive/snapshot"`. A version that first cancels
+`current/..` as plain strings never even looks the link up and returns `"/srv/www/snapshot"` instead — a different
+directory, silently.
 
-Concretely, the walk keeps a queue of components still to be followed. A name that is not a link is pushed
-onto the stack. On a match, an absolute target first empties the stack (for a relative target the stack
-already holds the link's own directory), and the target's components go to the front of the queue — so
-they go through the very same push-then-check step, which is what makes a target that lands on, or passes
-through, another link keep resolving.
+**The walk.** `cd` keeps the components still to be followed in a queue, `pending`, and takes them from the front:
 
-In a cycle such as `a → b → a`, every expansion puts another link at the front of the queue, so the walk
-would never end; the hop counter turns that into a `SymlinkLoopError`. This is deliberately not "raise the
-first time a link is seen twice": a link that points at its own containing directory is legitimate and can
-appear in `destination` several times in a row (`self/self/self/x` behind `{"/srv/shared/self": "."}`
-resolves to `"/srv/shared/x"` in three hops, well under the cap), so a seen-before set would reject valid
-input. Linux bounds the count the same way: after `ln -s . loop`, both the kernel and glibc's `realpath()`
-resolve a path made of 40 `loop/` components and fail with `ELOOP` ("Too many levels of symbolic links")
-only at the 41st.
+1. `""`, `.` and `..` go to `_apply` as in Part 1. The stack holds the physical path, already past any link entered
+   earlier, so `..` goes to the parent of the physical directory.
+2. For a name, look up the path it would create, `"/" + "/".join(stack + [token])`, in `symlinks`. If it is not a
+   link, push the name.
+3. If it is a link, count one expansion in `n_hops` and do not push the name. An absolute target empties the stack;
+   for a relative target the stack stays as it is, holding the directory that contains the link, which is what a
+   relative target is resolved against. Then the components of the target go to the front of `pending`.
+
+The components of a target thus go through the same steps as those of `destination`, which is what makes a target
+that contains `..`, or lands on or passes through another link, keep resolving. The example of the statement, from
+`/srv/www`:
+
+```text
+token      stack after it                      pending after it
+(start)    [srv, www]                          current gallery .. notes
+current    []  (link to an absolute target)    "" srv archive 2025-09 gallery .. notes
+""         []                                  srv archive 2025-09 gallery .. notes
+srv        [srv]                               archive 2025-09 gallery .. notes
+archive    [srv, archive]                      2025-09 gallery .. notes
+2025-09    [srv, archive, 2025-09]             gallery .. notes
+gallery    [srv, archive, 2025-09, gallery]    .. notes
+..         [srv, archive, 2025-09]             notes
+notes      [srv, archive, 2025-09, notes]
+```
+
+The result is `"/srv/archive/2025-09/notes"`.
+
+**Cycles.** In a cycle such as `a → b → a`, every expansion puts another link at the front of the queue, so the walk
+would never end; `n_hops` turns that into a `SymlinkLoopError` at the 21st expansion, one more than
+`MAX_SYMLINK_HOPS`. This is deliberately not "raise the first time a link is seen twice": a link that points at its
+own containing directory is legitimate and can appear in `destination` several times in a row
+(`self/self/self/x` behind `{"/srv/shared/self": "."}` resolves to `"/srv/shared/x"` in three hops, well under the
+cap), so a seen-before set would reject valid input. Linux bounds the count the same way: after `ln -s . loop`, both
+the kernel and glibc's `realpath()` resolve a path made of 40 `loop/` components and fail with `ELOOP` ("Too many
+levels of symbolic links") only at the 41st.
 
 </details>
 
@@ -374,24 +465,25 @@ only at the 41st.
 <details>
 <summary>English Original</summary>
 
-A process's current working directory is state that belongs to that process — the kernel keeps one for
-each process. `fork()` gives a child a copy of it, but afterwards the two are independent: a child that
-calls `chdir()` only moves itself, and once it exits, the parent's own working directory is exactly as it
-was. So if `cd` ran the way an ordinary command does — the shell
-forking a child process that execs `cd` and calls `chdir()` — only that short-lived child would move, and
-the interactive shell itself would never leave its old directory. The only way `cd` can move the shell
-itself is to run inside the shell's own process, with no fork or exec, which is what "shell built-in"
-means: when the shell looks up the command name (after expanding the command line), it finds `cd` among its
-built-ins and runs it directly instead of searching `$PATH` for a program to run.
+**Why `cd` must be a built-in.** A process's current working directory is state that belongs to that process — the
+kernel keeps one for each process. `fork()` gives a child a copy of it, but afterwards the two are independent: a
+child that calls `chdir()` only moves itself, and once it exits, the parent's own working directory is exactly as it
+was. So if `cd` ran the way an ordinary command does — the shell forking a child process that execs `cd` and calls
+`chdir()` — only that short-lived child would move, and the interactive shell itself would never leave its old
+directory. The only way `cd` can move the shell itself is to run inside the shell's own process, with no fork or
+exec, which is what "shell built-in" means: when the shell looks up the command name (after expanding the command
+line), it finds `cd` among its built-ins and runs it directly instead of searching `$PATH` for a program to run.
 
-The built-in itself does roughly this. The shell has already expanded `~`, variables and quotes in the
-argument; `cd` itself treats an argument of `-` as `$OLDPWD`. It computes the new directory, lexically for
-a plain `cd` (text manipulation of the shell's own `$PWD`, the same rules as Parts 1–2; this computed path
-is what it passes to `chdir()`) or physically for `cd -P` (following symbolic links and applying `..` to
-the real directory tree, as in Part 3). It then calls the `chdir()` system call and, if that succeeds,
-updates `$PWD` and `$OLDPWD`. If it fails — the directory does not exist, or a component along the way is
-not a directory or is not searchable — `chdir()` returns an error and the shell reports it without changing
-its working directory.
+**How the shell runs `cd`, roughly.**
+
+1. The shell has already expanded `~`, variables and quotes in the argument; `cd` itself treats an argument of `-`
+   as `$OLDPWD`.
+2. It computes the new directory: lexically for a plain `cd`, by text manipulation of the shell's own `$PWD` with
+   the same rules as Parts 1–2, and this computed path is what it passes to `chdir()`; physically for `cd -P`,
+   following symbolic links and applying `..` to the real directory tree, as in Part 3.
+3. It calls the `chdir()` system call and, if that succeeds, updates `$PWD` and `$OLDPWD`. If it fails (the
+   directory does not exist, or a component along the way is not a directory or is not searchable), `chdir()`
+   returns an error and the shell reports it without changing its working directory.
 
 </details>
 

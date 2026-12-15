@@ -301,13 +301,19 @@ names no square), and what a pawn promotes to (here always a queen, so that two 
 
 ### Part 1
 
-棋盘是由 8 个列表组成的列表 `board[r][c]`，其中 `r` 是行号减 1，`c` 是列的下标。格子上有棋子时存棋子的字母，为空时存 `.`。函数 `piece_targets` 列出一枚棋子可以走到的格子。王、马和三种滑行棋子只在步长和步子能否重复上有区别，所以用一张表把每个字母映射到它的步长和一个标志。这个函数分三种情况：
+**棋盘**是由 8 个列表组成的列表 `board[r][c]`，其中 `r` 是行号减 1，`c` 是列的下标，所以 `e2` 是 `(1, 4)`。格子上有棋子时存棋子的字母，为空时存 `.`（`EMPTY`）。`to_cell` 把格子名转换成坐标，字符串不是格子名时返回 `None`。`fen_placement` 从第 8 行到第 1 行依次写出各行，把每段连续的 `.` 换成它的长度。
+
+**`piece_targets(board, r, c)`** 列出 `(r, c)` 上的棋子可以走到的格子。目标格要么为空，要么能被 `capturable` 接受，也就是放着王以外的对方棋子。每种棋子都要经过这个检查，所以王永远不会被吃掉。王、马和三种滑行棋子只在步长和步子能否重复上有区别，所以用表 `piece_steps` 把每个字母映射到它的步长和标志 `slides`。这个函数分三种情况：
 
 - 王和马的每种步长只走一次。
-- 滑行棋子重复它的步长，直到离开棋盘或碰到有棋子的格子。碰到的如果是王以外的对方棋子，就可以吃掉。
-- 兵有自己的规则：向前一步到空格子；在起始行、前面两格都为空时向前走两步；只有斜前方是对方棋子时才斜着走。
+- 滑行棋子重复它的步长，直到离开棋盘或碰到有棋子的格子。如果 `capturable` 接受这个格子，就吃掉上面的棋子；无论能否吃子都停在这里，所以它不会越过任何棋子。
+- 兵有自己的规则：向前一步到空格子；在起始行、前面两格都为空时向前走两步；只有斜前方的格子能被 `capturable` 接受时才斜着走。向前一步不需要检查是否越界：兵永远不会停在底线上，因为它一到底线，`place` 就把它换成后。
 
-`move` 只在终点格属于行棋方某枚棋子的目标格时才执行，所以 `move` 和 `legal_moves` 不会互相矛盾。生成一次走子列表要看 64 个格子，每枚棋子最多有 27 个目标格。
+**`place`** 把棋子移到终点格，覆盖终点格原来的内容，也就吃掉了站在那里的棋子；走到第 1 行或第 8 行的兵换成同一方的后。
+
+**`move` 和 `legal_moves`** 都取行棋方棋子（`_own`）的目标格。`legal_moves` 把它们全部列出；`move` 只在终点格属于起点棋子的目标格时才执行这次尝试，所以两者不会互相矛盾。每一种拒绝（格子名不合法、起点为空或是对方棋子、终点不是目标格）都在 `place` 执行和换边之前返回 `False`，所以被拒绝的尝试什么都不改。示例中，`c1-g5` 被拒绝，是因为 c1 的象的两条斜线上第一个格子都是白兵（b2 和 d2），象没有目标格；`f7-e8` 被拒绝，是因为 `capturable` 不接受 e8 上的王。
+
+**代价**：生成一次走子列表要看 64 个格子，每枚棋子最多 27 个目标格：空棋盘中央四格之一上的后能到达 27 个格子，没有棋子能到达更多。
 
 ```python
 import re
@@ -424,25 +430,54 @@ class BasicChess:
 <details>
 <summary>English Original</summary>
 
-The board is a list of eight lists, `board[r][c]` with `r` the rank minus 1 and `c` the file index; a cell holds a
-piece letter, or `.` when it is empty. One function, `piece_targets`, lists the cells a piece may move to. The king,
-the knight and the three sliding pieces differ only in their steps and in whether a step repeats, so a table maps
-each letter to its steps and a flag. The function has three cases:
+**The board** is a list of eight lists, `board[r][c]` with `r` the rank minus 1 and `c` the file index, so `e2` is
+`(1, 4)`; a cell holds a piece letter, or `.` (`EMPTY`) when it is empty. `to_cell` turns a square name into a cell
+and returns `None` for any string that is not a square name. `fen_placement` writes the ranks from 8 down to 1 and
+replaces each run of `.` by its length.
+
+**`piece_targets(board, r, c)`** lists the cells the piece on `(r, c)` may move to. A target is an empty cell or one
+that `capturable` accepts: a cell holding an enemy piece other than a king. Every kind of piece goes through this
+test, which is why a king is never captured. The king, the knight and the three sliding pieces differ only in their
+steps and in whether a step repeats, so the table `piece_steps` maps each letter to its steps and a flag `slides`.
+The function has three cases:
 
 - The king and the knight take each of their steps once.
-- A sliding piece repeats its step until it leaves the board or reaches an occupied cell, which it takes if that
-  cell holds an enemy piece other than a king.
-- The pawn has rules of its own: a step forward onto an empty cell, a double step from its starting rank over two
-  empty cells, and diagonal steps only onto enemy pieces.
+- A sliding piece repeats its step until it leaves the board or reaches an occupied cell. It takes that cell if
+  `capturable` accepts it, and stops there either way, so it never passes over a piece.
+- The pawn has rules of its own: a step forward onto an empty cell, a double step from its starting rank when both
+  cells in front of it are empty, and diagonal steps only onto cells that `capturable` accepts. The forward step
+  needs no bounds check: a pawn never stands on the last rank, because `place` turns it into a queen there.
 
-`move` plays an attempt exactly when the destination is among the targets of a piece of the side to move, so `move`
-and `legal_moves` cannot disagree. A move list looks at the 64 cells and at most 27 targets per piece.
+**`place`** moves the piece onto the destination, overwriting, and so capturing, whatever stood there, and turns a
+pawn that reaches rank 1 or 8 into a queen of its side.
+
+**`move` and `legal_moves`** both take the targets of the pieces of the side to move (`_own`). `legal_moves` lists
+all of them, and `move` plays an attempt exactly when its destination is among the targets of its start, so the two
+cannot disagree. Every refusal (a bad square name, a start that is empty or holds an enemy piece, a destination that
+is not a target) returns `False` before `place` runs and before the turn changes, so a refused attempt changes
+nothing. In the example, `c1-g5` is refused because both diagonals of the bishop on c1 begin with a white pawn, on
+b2 and d2, so the bishop has no targets; `f7-e8` is refused because `capturable` rejects the king on e8.
+
+**Cost.** A move list looks at the 64 cells and at most 27 targets per piece: no piece reaches more cells than a
+queen on one of the four centre cells of an empty board, which reaches 27.
 
 </details>
 
 ### Part 2
 
-一步棋合法，当且仅当它在 Part 1 中合法，并且走完后走棋一方的王没有被将军。所以我们在棋盘的副本上走这一步，再检查王。这个检查不需要生成每枚对方棋子的走法，因为攻击关系是对称的：马在格子 `x` 上攻击格子 `y`，当且仅当马在 `y` 上会攻击 `x`；王也是这样；车、象和后沿一条畅通的线也是这样。只有兵不对称：白兵向上攻击，所以攻击 `(r, c)` 的白兵站在行下标为 `r - 1` 的行上。因此 `attacked` 从这个格子向外看一遍就够了：两个兵的位置、八个马的位置，以及八条线上各自遇到的第一枚棋子。之后 `status` 只需要对王做这个检查，再看是否存在合法走子。现在生成一次走子列表，要对几十个候选走子各复制一次棋盘，并沿八条线各看一遍。
+**思路**：一步棋合法，当且仅当它在 Part 1 中合法，并且走完后走棋一方的王没有被将军。所以 `_safe` 在棋盘的副本（`[row[:] for row in self.board]`）上用 `place` 走这一步，再用 `in_check` 检查走棋一方。`in_check` 扫描棋盘找到王（王一定在棋盘上，因为它永远不会被吃掉），再问 `attacked` 王所在的格子是否被对方棋子攻击。主要的工作就是快速回答这个问题。
+
+**从格子向外看**：要知道黑方是否攻击格子 `y`，可以生成每枚黑方棋子的走法，但没有必要，因为攻击关系是对称的：每组步长（`knight_jumps`、王的步长、`rook_directions`、`bishop_directions`）都包含其中每个步长的反向 `(-dr, -dc)`，所以马在 `x` 上攻击 `y`，当且仅当马在 `y` 上会攻击 `x`。王也是这样；车、象和后沿一条线也是这样，因为从两头看，`x` 和 `y` 之间的格子是同一批。只有兵不对称，因为它只向前攻击：攻击 `(r, c)` 的白兵站在低一行的 `(r - 1, c - 1)` 或 `(r - 1, c + 1)` 上，黑兵则站在高一行。所以 `attacked(board, r, c, by_white)` 从 `(r, c)` 向外看一遍就够了：
+
+1. 看两个格子：进攻一方的兵站在那里就会攻击 `(r, c)`；
+2. 看马跳一步能到的八个格子；
+3. 沿八条线（行、列和斜线）看。对方的王如果站在某条线的第一个格子上，就构成攻击。否则跳过空格子，由遇到的第一枚棋子决定：行线或列线上的车或后、斜线上的象或后构成攻击，其他棋子则挡住这条线。
+
+**示例**：走完 `e2-e4 e7-e5 g1-f3 d7-d6 f1-b5` 之后，`attacked` 从 e8 沿通向 a4 的斜线看：d7 和 c6 都是空的（兵已经走到 d6），遇到的第一枚棋子是 b5 的象，所以黑方被将军。按 Part 1 的规则，黑方有 31 步棋，`_safe` 留下题目中的 6 步：其中 5 步把一枚棋子放到 c6 或 d7，挡在象和王之间，`e8-e7` 则让王离开这条斜线。等马站到 c6 之后，`c6-d4` 被拒绝，因为在副本上这条斜线又通了。
+
+**`status`** 把 `in_check` 的结果和 `_moves()` 是否为空组合起来，对应题目中的四种情况。第二个示例中，h4 的后越过 g3 和 f2 攻击 e1，白方按 Part 1 的规则有 19 步棋，没有一步能通过 `_safe`，所以是将死。棋局结束后不需要任何特殊处理：`move` 接受的恰好是 `_moves` 列出的走子，也就是通过 `_safe` 的 Part 1 走子，没有这样的走子时，每次尝试都会被拒绝。
+
+**代价**：生成走子列表时，每一步 Part 1 的走子都要在副本上试走一次。每次试走复制 64 个格子，最多扫描 64 个格子找王，`attacked` 读 2 + 8 个格子，再加上八条线上最多 27 个格子，因为从一个格子出发的八条线最多有 27 个格子（即 Part 1 中后的最大值）。所以每个候选走子的代价是常数，而一个局面有几十个候选走子。
 
 ```python
 def attacked(board: list[list[str]], r: int, c: int, by_white: bool) -> bool:
@@ -524,20 +559,81 @@ class LegalChess:
 <details>
 <summary>English Original</summary>
 
-A move is legal when it is legal in Part 1 and leaves the mover's king out of check, so we play it on a copy of the
-board and test the king. That test does not need the moves of every enemy piece, because attacks are symmetric: a
-knight on cell `x` attacks cell `y` exactly when a knight on `y` would attack `x`, and the same holds for the king,
-and for the rook, the bishop and the queen along a free line. Only the pawn breaks the symmetry: a white pawn
-attacks upward, so a white pawn that attacks `(r, c)` stands on rank index `r - 1`. So `attacked` looks outward from
-the cell once: two pawn cells, eight knight cells, and on each of the eight lines the first piece it meets. `status`
-then needs this test on the king and whether any legal move exists. A move list now costs, for each of a few dozen
-candidate moves, one copy of the board and one look along eight lines.
+**The idea.** A move is legal when it is legal in Part 1 and the mover's king is not in check after it. So `_safe`
+plays the move on a copy of the board (`[row[:] for row in self.board]`) with `place` and asks `in_check` about the
+mover. `in_check` finds the king by scanning the board, where it always is, since a king is never captured, and asks
+`attacked` whether an enemy piece attacks its cell. Most of the work is in answering that question quickly.
+
+**Looking outward from the cell.** To learn whether Black attacks a cell `y`, we could generate the moves of every
+black piece. We do not need to, because attacks are symmetric: every step set (`knight_jumps`, the king's steps,
+`rook_directions`, `bishop_directions`) contains the reverse `(-dr, -dc)` of each of its steps, so a knight on `x`
+attacks `y` exactly when a knight on `y` would attack `x`. The same holds for the king, and for the rook, the bishop
+and the queen along a line, since the cells between `x` and `y` are the same seen from either end. Only the pawn
+breaks the symmetry, because it attacks forward only: a white pawn that attacks `(r, c)` stands one rank lower, on
+`(r - 1, c - 1)` or `(r - 1, c + 1)`, and a black pawn one rank higher. So `attacked(board, r, c, by_white)` looks
+outward from `(r, c)` once:
+
+1. at the two cells from which a pawn of the attacking side would attack `(r, c)`;
+2. at the eight cells a knight's jump away;
+3. along the eight lines (ranks, files and diagonals). The enemy king attacks if it stands on the first cell of a
+   line. Otherwise the empty cells are skipped and the first piece decides: a rook or a queen on a rank or a file,
+   or a bishop or a queen on a diagonal, attacks; any other piece blocks the line.
+
+**The example.** After `e2-e4 e7-e5 g1-f3 d7-d6 f1-b5`, `attacked` looks from e8 along the diagonal toward a4: d7
+and c6 are empty, since the pawn went to d6, and the first piece is the bishop on b5, so Black is in check. Of
+Black's 31 moves by the rules of Part 1, `_safe` keeps the six of the statement: five put a piece on c6 or d7,
+between the bishop and the king, and `e8-e7` steps off the diagonal. Once the knight stands on c6, `c6-d4` is
+refused, because on the copy the diagonal is open again.
+
+**`status`** combines `in_check` with whether `_moves()` is empty, as in the four cases of the statement. In the
+second example the queen on h4 attacks e1 across g3 and f2, and none of White's 19 moves by the rules of Part 1
+passes `_safe`, so it is checkmate. Nothing special is needed once the game is over: `move` accepts exactly the
+moves that `_moves` lists, the targets of Part 1 that pass `_safe`, so when there are none, every attempt is
+refused.
+
+**Cost.** A move list tries every move of Part 1 on a copy. Each try copies 64 cells, scans at most 64 to find the
+king, and reads 2 + 8 cells in `attacked` plus at most 27 on the lines, since the eight lines from a cell hold at
+most 27 cells (the queen's maximum of Part 1). That is a constant per candidate move, and a position has a few dozen
+of them.
 
 </details>
 
 ### Part 3
 
-棋盘之外多了两项状态。*易位权利*（castling rights）`KQkq` 记录按已经走过的棋，还允许哪些王车易位。只要一步棋的起点或终点是王的初始格或那个车的初始格，对应的权利就失效。这一条规则同时覆盖了王走动、车走动和车在初始格被吃这三种情况。*过路兵格*（en passant cell）是上一步中兵走两格时越过的格子，其他任何一步都会把它清空。`_targets` 加上两类走法：权利还在、王车之间为空、王经过的三个格子都没有被攻击的王车易位，以及斜走到过路兵格的一步。`_place` 完成附带的变化：车的跳动，以及拿走目标格旁边的兵。Part 2 的将军检查走的是完整的一步棋。所以如果吃过路兵从王所在的行上同时拿走两个兵，让对方的车或后能直接攻击王，这一步会被拒绝。
+**思路**：王车易位和吃过路兵取决于棋局的历史，而不只是当前的棋盘，所以 `Chess` 多维护两项状态，每步棋都会更新它们，生成走法时读取它们。
+
+**易位权利**：`rights` 存放 `KQkq` 中按已走过的棋仍然允许的那些王车易位，称为*易位权利*（castling rights）。只要一步棋的起点或终点是王的初始格或那个车的初始格，对应的权利就失效（`rights_lost`）。这一条规则覆盖了失去权利的三种情况：王第一次走动是从初始格出发的，车第一次走动也是；车在初始格被吃时，吃它的那步棋终点就在那里。所以只要权利还在，王和那个车就都还站在各自的初始格上，`_targets` 不必去找它们。
+
+**过路兵格**：`en_passant` 是上一步中兵走两格时越过的格子，称为*过路兵格*（en passant cell），没有时为 `None`。`move` 在兵走两格之后设置它，在其他任何一步之后清空它，所以只有紧接着的下一步才能吃过路兵。只有站在刚走的兵旁边的对方兵，斜前方一步才是这个格子，而它们正是允许吃过路兵的兵，所以 `_targets` 可以把这个格子提供给每个兵。
+
+**`_targets(r, c)`** 在 Part 1 的目标格之外再加上：
+
+- 对兵：斜走到过路兵格的一步；
+- 对王：`castle_rules` 中满足以下条件的易位：权利还在，`between` 各列的格子都为空，`crossed` 各列的格子（王所在的格子、越过的格子和到达的格子）都没有被攻击。朝 a 列一侧易位时，`between` 是 b、c、d 三列，而 `crossed` 只有 e、d、c 三列，所以 b1 必须为空，但可以被攻击。
+
+**`_place`** 在 `place` 之外完成附带的变化。吃过路兵时还要拿走被吃的兵，它站在目标格所在的列、吃子的兵所在的行（`board[r][nc]`），而不在目标格上。王车易位是王唯一一种横走两列的走法，这时把车放到王越过的格子上。
+
+**`move`** 像 Part 2 那样检查尝试，只是目标格改由 `_targets` 给出；它在棋盘改变之前记下这是不是兵走两格，用 `_place` 走这一步，然后更新 `rights` 和 `en_passant`。
+
+**将军检查**：`_safe` 在副本上用 `_place` 走完整的一步棋。这对吃过路兵很重要，因为它是唯一一种从终点以外的格子拿走棋子的吃子：如果在这两个兵所在的行上，王和对方的车或后之间只有这两个兵，吃过路兵会把两个兵都从这一行拿走，副本上的王就被攻击了，所以这一步会被拒绝。
+
+题目的示例，以及每次尝试之后的状态：
+
+```text
+走子     结果   过路兵格   易位权利
+e2-e4    执行   e3         KQkq
+g8-f6    执行   -          KQkq
+e4-e5    执行   -          KQkq
+d7-d5    执行   d6         KQkq
+e5-d6    执行   -          KQkq    吃过路兵：d5 的兵被拿走
+c7-d6    执行   -          KQkq
+g1-f3    执行   -          KQkq
+c8-g4    执行   -          KQkq
+e1-g1    拒绝   -          KQkq    王和车之间的 f1 上有象
+f1-e2    执行   -          KQkq
+b8-c6    执行   -          KQkq
+e1-g1    执行   -          kq      王车易位：车从 h1 跳到 f1；这步棋从 e1 出发
+```
 
 ```python
 # castling right -> (the file the king goes to, the files between king and rook,
@@ -626,14 +722,57 @@ class Chess:
 <details>
 <summary>English Original</summary>
 
-Two pieces of state join the board. The castling *rights* `KQkq` record which castlings the history still allows. A
-right ends as soon as a move starts or ends on the king's home cell or on that rook's home cell, and this one rule
-covers a king move, a rook move and the capture of a rook on its home cell. The *en passant cell* is the cell a pawn
-crossed with a double step on the last move, and every other move clears it. `_targets` adds the castlings whose
-right is alive, whose cells between king and rook are empty and whose three king cells are not attacked, and the
-diagonal step onto the en passant cell. `_place` carries out the side effects: the rook's jump, and the removal of
-the pawn beside the target cell. The check test of Part 2 plays the whole move, so an en passant capture that takes
-two pawns off the king's rank and opens it to an enemy rook or queen is refused.
+**The idea.** Castling and en passant depend on the history of the game, not only on the board, so `Chess` keeps
+two more pieces of state, which every move updates and the move generator reads.
+
+**Castling rights.** `rights` holds the letters of `KQkq` whose castling the history still allows. A right ends as
+soon as a move starts or ends on the king's home cell or on that rook's home cell (`rights_lost`). This one rule
+covers the three ways to lose a right: the king's first move starts on its home cell, so does the rook's first move,
+and a capture of the rook on its home cell ends there. So while a right is alive, the king and that rook still stand
+on their home cells, and `_targets` need not look for them.
+
+**En passant cell.** `en_passant` is the cell a pawn crossed with a double step on the last move, or `None`. `move`
+sets it after a double step and clears it after every other move, so the capture is possible on the very next move
+only. The cell is one diagonal step ahead of exactly the enemy pawns that stand beside the pawn that moved, the
+pawns allowed to capture it, so `_targets` can offer it to every pawn.
+
+**`_targets(r, c)`** adds to the targets of Part 1:
+
+- for a pawn, the diagonal step onto the en passant cell;
+- for a king, each castling of `castle_rules` whose right is alive, whose `between` files are empty and whose
+  `crossed` files (the cell the king stands on, the cell it crosses and the cell it lands on) are not attacked. On
+  the queen side, `between` holds the files b, c and d but `crossed` only e, d and c, so b1 must be empty but may be
+  attacked.
+
+**`_place`** adds the side effects to `place`. An en passant capture also removes the captured pawn, which stands on
+the target's file but on the capturing pawn's rank (`board[r][nc]`), not on the target cell. Castling, the only king
+move of two files, puts the rook on the cell the king crossed.
+
+**`move`** checks the attempt as in Part 2 with `_targets`, notes whether it is a double step before the board
+changes, plays it with `_place`, and then updates `rights` and `en_passant`.
+
+**Check.** `_safe` plays the whole move with `_place` on the copy. This matters for en passant, the only capture
+that takes a piece from a cell other than the destination: if the two pawns are the only pieces on their rank
+between the king and an enemy rook or queen, the capture takes both off the rank, the copy shows the king attacked,
+and the capture is refused.
+
+The example of the statement, with the state after each attempt:
+
+```text
+move     result   en passant cell   rights
+e2-e4    played   e3                KQkq
+g8-f6    played   -                 KQkq
+e4-e5    played   -                 KQkq
+d7-d5    played   d6                KQkq
+e5-d6    played   -                 KQkq    en passant: the pawn on d5 is removed
+c7-d6    played   -                 KQkq
+g1-f3    played   -                 KQkq
+c8-g4    played   -                 KQkq
+e1-g1    refused  -                 KQkq    f1, between the king and the rook, holds the bishop
+f1-e2    played   -                 KQkq
+b8-c6    played   -                 KQkq
+e1-g1    played   -                 kq      castling: the rook jumps from h1 to f1; the move starts on e1
+```
 
 </details>
 

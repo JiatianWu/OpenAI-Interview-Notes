@@ -252,30 +252,67 @@ Worth confirming with the interviewer: whether an annotator's reliability should
 
 ### Part 1
 
-1. `make_data` 构造出 `X`（`(N, D)`）和观察到的标签 `Y`（`(N, A)`），过程中用到固定的 `M_TRUE`。真实类别 `y` 之后只在 `train_acc` 和 `test_acc` 里再次出现，从不参与损失的计算。在 `run` 里，`X` 经过 `net` 得到 logits，再经过 `softmax` 得到 `p`（`(N, C)`）；`crowd()` 给出 `M`（`(A, C, C)`）；`nll_loop(p, M, Y)` 把 `p`、`M`、`Y` 合起来算出标量 `loss`；`loss.backward()` 把梯度写进 `net` 和 `crowd` 的参数，`opt.step()` 再用这些梯度更新参数。
+1. 一个训练步依次是：
+   - `net(X)` 把 `X`（`(N, D)`）映射为 logits（`(N, C)`），`F.softmax(..., dim=-1)` 再把它变成 `p`（`(N, C)`）；
+   - `crowd()` 对参数 `crowd.logits` 的每一行做 softmax，得到 `M`（`(A, C, C)`）；
+   - `nll_loop(p, M, Y) / n_votes` 把 `p`、`M`、`Y` 合起来算出标量 `loss`，即每个观察到的标签的平均负对数似然（`n_votes` 就是 $`P`$）；
+   - `loss.backward()` 把梯度写进 `net` 和 `crowd` 两者的参数，`opt.step()` 再用这些梯度更新参数。
+
+   真实类别 `y` 不出现在这条链上的任何一步。`make_data` 用它和固定的 `M_TRUE` 生成 `X` 和 `Y`；之后它只在记录日志时被读取，即 `train_acc` 和 `raw_annotator_accuracy`；`test_acc` 用的是 `y_test`，也就是另一个测试集的类别。
 2. `net(X)`：`(N, C) = (400, 4)`。`p`：形状相同，`(N, C) = (400, 4)`。`crowd()`：`(A, C, C) = (5, 4, 4)`。
 3. `p[i]` 的形状是 `(C,)`，`M[a]` 的形状是 `(C, C)`。这是一次 `(m,) @ (m, k)` 的向量-矩阵乘法，这里 $m = k = C$，时间是 $O(C^2)$；结果 `q` 是长度为 $C$ 的向量，占 $O(C)$ 内存。
 4. `net.l1`：`(N, D) @ (D, H)`，时间 $O(NDH)$，前向输出 `(N, H)`，内存 $O(NH)$。`net.l2`：`(N, H) @ (H, C)`，时间 $O(NHC)$，输出 `(N, C)`，内存 $O(NC)$。反向传播要保留三个张量：`l1` 的输入 `X`（$`O(ND)`$）；`ReLU` 的输出（$`O(NH)`$），它既是 `l2` 的输入，也决定梯度能否通过 `ReLU`，所以激活前的值本身不用保留；softmax 的输出 `p`（$`O(NC)`$）。它们都与前向激活同阶。
-5. 宽松上界是 $O(NAC^2)$：双重循环最多执行 $N \cdot A$ 次，每次没有 `continue` 的迭代都做一次 $O(C^2)$ 的向量-矩阵乘法。`lab < 0` 时循环直接 `continue`，所以紧界是 $O(PC^2)$，$`P`$ 是真正执行到乘法的迭代次数。这里 $N \cdot A = 2000$，$`P = 998`$，两者相差约 2 倍。
+5. 宽松上界是 $O(NAC^2)$：双重循环执行 $N \cdot A$ 次，每次没有 `continue` 的迭代都做一次 $O(C^2)$ 的向量-矩阵乘法。只有 `lab >= 0` 的 $`P`$ 次迭代会执行到乘法，所以更紧的界是 $`O(PC^2)`$，再加上其余 $`N \cdot A - P`$ 次迭代各 $`O(1)`$ 的开销，它们只读出 `lab` 就 `continue`。这里 $N \cdot A = 2000$，$`P = 998`$，两者相差约 2 倍。
 6. 一次性算出所有（样本，标注者）对的 `p[i] @ M[a]`（比如用 `einsum('nc,acd->nad', p, M)`），得到的张量形状是 `(N, A, C)`，占 $O(NAC)$ 内存。在这个规模下只有 $2000 \times 4 = 8000$ 个浮点数，不必担心。但它与真正需要的 $O(PC)$ 之比会随 $N \cdot A / P$ 增大：如果标注者的总数远多于每个样本实际收到的标签数，这张网格的大部分位置对应的（样本，标注者）对根本没有标签。这个开销可以避免：在做任何计算之前先选出 $P$ 个有效（样本，标注者）对，Part 3 就是这样做的。
 7. `net` 的前向传播约做 $NDH + NHC = 134{,}400$ 次乘加；`nll_loop` 的紧界是 $PC^2 = 998 \times 16 = 15{,}968$，约为前者的 1/8。但实测一个训练步：`net` 的前向传播约 0.4 毫秒，`nll_loop` 算出损失约 34 毫秒，对它做反向传播约 67 毫秒。`nll_loop` 的计算量更少，耗时却比 `net` 多两个数量级。原因是它的 $P$ 次乘法是 $P$ 次各自独立的 Python 级张量调用，每次调用都要付出固定的解释器开销和 autograd 记录开销；而 `net` 的两个线性层只是两次调用同一个批量矩阵乘法 kernel。乘加次数和实际耗时不是一回事。
 
 <details>
 <summary>English Original</summary>
 
-1. `make_data` builds `X` (`(N, D)`), the observed labels `Y` (`(N, A)`), and uses the fixed `M_TRUE`; `y`, the true class, only reappears afterwards in `train_acc` and `test_acc`, and never touches the loss. Inside `run`, `X` goes through `net` to logits, then `softmax` to `p` (`(N, C)`); `crowd()` produces `M` (`(A, C, C)`); `nll_loop(p, M, Y)` combines `p`, `M`, and `Y` into the scalar `loss`; `loss.backward()` writes gradients into the parameters of both `net` and `crowd`, and `opt.step()` applies them.
-2. `net(X)`: `(N, C) = (400, 4)`. `p`: the same shape, `(N, C) = (400, 4)`. `crowd()`: `(A, C, C) = (5, 4, 4)`.
-3. `p[i]` has shape `(C,)`, `M[a]` has shape `(C, C)`: a `(m,) @ (m, k)` vector-matrix product with $m = k = C$, costing $O(C^2)$ time; the result `q` is a length-$`C`$ vector, $O(C)$ memory.
-4. `net.l1`: `(N, D) @ (D, H)`, time $O(NDH)$, forward output `(N, H)`, memory $O(NH)$. `net.l2`: `(N, H) @ (H, C)`, time $O(NHC)$, output `(N, C)`, memory $O(NC)$. Backward keeps `l1`'s input (`X`, $`O(ND)`$), the `ReLU` output ($O(NH)$; it is `l2`'s input and also gates the `ReLU` gradient, so the pre-activation itself is not kept) and the softmax output `p` ($`O(NC)`$): the same order as the forward activations.
-5. Loose bound $O(NAC^2)$: the double loop runs up to $N \cdot A$ times, and every iteration that does not `continue` does an $O(C^2)$ vector-matrix product. Since it `continue`s whenever `lab < 0`, the tight bound is $O(PC^2)$, with $P$ the number of iterations that actually reach the product. Here $N \cdot A = 2000$ and $P = 998$ — about a factor of 2 apart.
-6. Computing `p[i] @ M[a]` for every pair at once, e.g. with `einsum('nc,acd->nad', p, M)`, produces a tensor of shape `(N, A, C)`, $O(NAC)$ memory. At this scale that is $2000 \times 4 = 8000$ floats, nothing to worry about, but the ratio to the $O(PC)$ actually needed grows with $N \cdot A / P$: with many more annotators than any one item receives, most of that grid holds pairs with no label at all. It is avoidable — select the $P$ valid pairs before doing any arithmetic, which is what Part 3 does.
-7. `net`'s forward does about $NDH + NHC = 134{,}400$ multiply-adds; `nll_loop`'s tight bound is $PC^2 = 998 \times 16 = 15{,}968$, about $8\times$ fewer. Measured on one training step, though, `net`'s forward takes about 0.4 ms, while `nll_loop` takes about 34 ms to produce the loss and about 67 ms to run backward through it — `nll_loop` dominates by two orders of magnitude despite doing less arithmetic. The reason: its $P$ products are $P$ separate Python-level tensor calls, each paying a fixed interpreter and autograd bookkeeping cost, while `net`'s two linear layers are two calls into a single batched matrix-multiply kernel. Multiply-add counts and wall-clock time are not the same thing.
+1. The training step, in order:
+   - `net(X)` maps `X` (`(N, D)`) to logits (`(N, C)`), and `F.softmax(..., dim=-1)` turns them into `p`
+     (`(N, C)`);
+   - `crowd()` applies a softmax to each row of its parameter `crowd.logits`, giving `M` (`(A, C, C)`);
+   - `nll_loop(p, M, Y) / n_votes` combines `p`, `M` and `Y` into the scalar `loss`, the mean negative
+     log-likelihood per observed label (`n_votes` is $P$);
+   - `loss.backward()` writes gradients into the parameters of both `net` and `crowd`, and `opt.step()` applies
+     them.
+
+   `y`, the true class, enters nowhere in this chain. `make_data` uses it, with the fixed `M_TRUE`, to generate
+   `X` and `Y`; afterwards it is only read for logging, in `train_acc` and `raw_annotator_accuracy`, while
+   `test_acc` uses `y_test`, the classes of a separate test set.
+2. `net(X)`: `(N, C) = (400, 4)`. `p`: the same shape, `(N, C) = (400, 4)`. `crowd()`:
+   `(A, C, C) = (5, 4, 4)`.
+3. `p[i]` has shape `(C,)`, `M[a]` has shape `(C, C)`: a `(m,) @ (m, k)` vector-matrix product with
+   $m = k = C$, costing $O(C^2)$ time; the result `q` is a length-$`C`$ vector, $O(C)$ memory.
+4. `net.l1`: `(N, D) @ (D, H)`, time $O(NDH)$, forward output `(N, H)`, memory $O(NH)$. `net.l2`:
+   `(N, H) @ (H, C)`, time $O(NHC)$, output `(N, C)`, memory $O(NC)$. Backward keeps `l1`'s input (`X`,
+   $`O(ND)`$), the `ReLU` output ($O(NH)$; it is `l2`'s input and also gates the `ReLU` gradient, so the
+   pre-activation itself is not kept) and the softmax output `p` ($`O(NC)`$): the same order as the forward
+   activations.
+5. Loose bound $O(NAC^2)$: the double loop runs $N \cdot A$ times, and every iteration that does not
+   `continue` does an $O(C^2)$ vector-matrix product. Only the $P$ iterations with `lab >= 0` reach the product,
+   so the tighter bound is $O(PC^2)$, plus $O(1)$ for each of the other $N \cdot A - P$ iterations, which only
+   read `lab` and `continue`. Here $N \cdot A = 2000$ and $P = 998$, about a factor of 2 apart.
+6. Computing `p[i] @ M[a]` for every pair at once, e.g. with `einsum('nc,acd->nad', p, M)`, produces a
+   tensor of shape `(N, A, C)`, $O(NAC)$ memory. At this scale that is $2000 \times 4 = 8000$ floats,
+   nothing to worry about, but the ratio to the $O(PC)$ actually needed grows with $N \cdot A / P$: with
+   many more annotators than any one item receives, most of that grid holds pairs with no label at all.
+   It is avoidable — select the $P$ valid pairs before doing any arithmetic, which is what Part 3 does.
+7. `net`'s forward does about $NDH + NHC = 134{,}400$ multiply-adds; `nll_loop`'s tight bound is
+   $PC^2 = 998 \times 16 = 15{,}968$, about $8\times$ fewer. Measured on one training step, though,
+   `net`'s forward takes about 0.4 ms, while `nll_loop` takes about 34 ms to produce the loss and about
+   67 ms to run backward through it — `nll_loop` dominates by two orders of magnitude despite doing less
+   arithmetic. The reason: its $P$ products are $P$ separate Python-level tensor calls, each paying a
+   fixed interpreter and autograd bookkeeping cost, while `net`'s two linear layers are two calls into a
+   single batched matrix-multiply kernel. Multiply-add counts and wall-clock time are not the same
+   thing.
 
 </details>
 
 ### Part 2
 
-每位标注者的混淆矩阵都是一个行随机矩阵（row-stochastic matrix），第 $c$ 行表示真实类别为 $c$ 时该标注者上报各类别的概率分布。对角元 $M_a[c, c]$ 就是该标注者把类别 $c$ 标对的概率，因此对对角线取平均即可得到每位标注者的可靠度估计值，整个过程完全不需要查看 `y`。
+**用对角线估计可靠度。** 每位标注者的混淆矩阵都是一个行随机矩阵（row-stochastic matrix），第 $c$ 行表示真实类别为 $c$ 时该标注者上报各类别的概率分布。对角元 $M_a[c, c]$ 就是该标注者把类别 $c$ 标对的概率，因此对对角线取平均即可得到每位标注者的可靠度估计值，整个过程完全不需要查看 `y`。代码里，`M.diagonal(dim1=-2, dim2=-1)` 取出 $`A`$ 个矩阵各自的对角线，形状为 `(A, C)`，`.mean(-1)` 再对类别取平均。`least_reliable` 最后调用 `.item()`，因为约定的返回类型是 `int`，而单独的 `argmin` 返回的是 0 维张量。
 
 ```python
 def reliability(self) -> torch.Tensor:
@@ -294,19 +331,36 @@ def least_reliable(r: torch.Tensor) -> int:
     return r.argmin().item()  # warning: the contract asks for an int, not a 0-dim tensor
 ```
 
-在题目训练好的 `crowd` 上，`crowd.reliability()` 约为 `[0.94, 0.82, 0.58, 0.31, 0.26]`，与真实值 `RELIABILITY = [0.95, 0.8, 0.6, 0.4, 0.15]` 排序完全一致，`least_reliable` 正确返回 `4`；再换三个随机种子、少训练几轮，结论依然成立。
+**训练好的模型上的结果。** 在题目训练好的 `crowd` 上，`crowd.reliability()` 约为 `[0.94, 0.82, 0.58, 0.31, 0.26]`，与真实值 `RELIABILITY = [0.95, 0.8, 0.6, 0.4, 0.15]` 排序完全一致，`least_reliable` 正确返回 `4`；再换三个随机种子、少训练几轮，结论依然成立。
 
-后两位标注者的估计值（0.31 与 0.26）比真实值（0.4 与 0.15）靠得更近，但仍保持了 `least_reliable` 所需的相对排序。偏近的原因有两点：
+**后两个估计值为什么靠得更近。** 后两位标注者的估计值（0.31 与 0.26）比真实值（0.4 与 0.15）靠得更近，但仍保持了 `least_reliable` 所需的相对排序。原因有两点：
 
-- **观测标签本身的采样波动**：`run` 打印出这两位标注者的原始准确率本来就是 0.33 和 0.18。
-- **25 轮尚未完全收敛**：`CrowdLayer` 将 logits 初始化为单位矩阵的 `2.0` 倍，因此每个混淆矩阵的对角元都从 0.71 起步；标注者 4 的真实可靠度（0.15）离这个起点最远，到第 25 轮时该估计值仍在持续下降，多训练几轮后会稳定在 0.17 左右。
+- **观测标签本身的采样波动**：一部分偏近已经体现在样本里，`run` 打印出这两位标注者的原始准确率本来就是 0.33 和 0.18。
+- **只训练了 25 轮**：`CrowdLayer` 将 logits 初始化为单位矩阵的 `2.0` 倍，因此每个混淆矩阵的对角元都从 $`e^2 / (e^2 + 3) \approx 0.71`$ 起步。标注者 4 的真实可靠度离这个起点最远，到第 25 轮时它的估计值仍在下降（训练 20 轮时为 0.33，25 轮时为 0.26，30 轮时为 0.20），多训练一些轮次后会稳定在 0.17 左右。
 
 <details>
 <summary>English Original</summary>
 
-An annotator's confusion matrix is a stochastic matrix whose row $c$ is its reporting distribution given that the true class is $c$; the diagonal entry $M_a[c, c]$ is the probability it gets class $c$ right, so averaging the diagonal gives one reliability number per annotator, without ever looking at `y`.
+**Reliability from the diagonal.** An annotator's confusion matrix is a stochastic matrix whose row $c$ is its
+reporting distribution given that the true class is $c$; the diagonal entry $M_a[c, c]$ is the probability it gets
+class $c$ right, so averaging the diagonal gives one reliability number per annotator, without ever looking at
+`y`. In the code, `M.diagonal(dim1=-2, dim2=-1)` takes the diagonal of each of the $A$ matrices, `(A, C)`, and
+`.mean(-1)` averages it over the classes. `least_reliable` ends with `.item()` because its contract asks for an
+`int`, while `argmin` alone returns a 0-dim tensor.
 
-On the trained `crowd` of the problem statement, `crowd.reliability()` is about `[0.94, 0.82, 0.58, 0.31, 0.26]`, against the ground truth `RELIABILITY = [0.95, 0.8, 0.6, 0.4, 0.15]`: the ranking matches, `least_reliable` returns `4`, and the same holds for three more seeds trained for fewer epochs. The last two estimates (0.31 and 0.26) lie closer together than the true values (0.4 and 0.15), but the ordering `least_reliable` needs is preserved. Part of the narrowing is already in the labels: the raw accuracies `run` prints for those two annotators are 0.33 and 0.18. The rest comes from stopping after 25 epochs: every learned confusion matrix starts with 0.71 on its diagonal (`CrowdLayer` initializes its logits to `2.0` times the identity), annotator 4's true reliability is the farthest from that start, and its estimate is still falling at epoch 25; trained longer, it settles near 0.17.
+**On the trained model.** On the trained `crowd` of the problem statement, `crowd.reliability()` is about
+`[0.94, 0.82, 0.58, 0.31, 0.26]`, against the ground truth `RELIABILITY = [0.95, 0.8, 0.6, 0.4, 0.15]`: the
+ranking matches, `least_reliable` returns `4`, and the same holds for three more seeds trained for fewer epochs.
+
+**Why the last two estimates are close.** They (0.31 and 0.26) lie closer together than the true values (0.4 and
+0.15), but the ordering `least_reliable` needs is preserved. There are two causes:
+
+- **Sampling noise in the labels.** Part of the narrowing is already in the sample: the raw accuracies `run`
+  prints for those two annotators are 0.33 and 0.18.
+- **Only 25 epochs.** `CrowdLayer` initializes its logits to `2.0` times the identity, so every learned confusion
+  matrix starts with $e^2 / (e^2 + 3) \approx 0.71$ on its diagonal. Annotator 4's true reliability is the
+  farthest from that start, and its estimate is still falling at epoch 25 (0.33 after 20 epochs, 0.26 after 25,
+  0.20 after 30); trained longer, it settles near 0.17.
 
 </details>
 
@@ -330,19 +384,62 @@ def nll_vectorized(p: torch.Tensor, M: torch.Tensor, Y: torch.Tensor) -> torch.T
     return -torch.log(chosen + 1e-8).sum()  # warning: the same 1e-8 floor as nll_loop, else the values differ
 ```
 
-各步骤的语义、复杂度与实测效果如下：
+**逐步说明。**
 
-- **向量化执行流程**：`p[sample_idx]` 和 `M[annotator_idx]` 通过高级索引分别生成形状为 `(P, C)` 和 `(P, C, C)` 的新张量；`torch.bmm` 将第一维视为 batch，一次性算出 $P$ 个独立的 `(1, C) @ (C, C)` 乘积；`gather` 从 `q` 的每一行取出对应标注者实际上报标签的概率。
-- **时间与空间复杂度**：渐近时间复杂度与 `nll_loop` 的紧界相同，仍为 $O(PC^2)$（乘加次数未变）；中间张量内存为 $O(PC^2)$，主要由 `M[annotator_idx]` 决定。由于 `torch.where` 在计算前就筛选出了 $P$ 个有效（样本，标注者）对，内存随 $P$ 而非 $N \cdot A$ 增长，避免了 Part 1 第 6 问中的 $O(NAC)$ 完整网格。
-- **数值与梯度一致性**：在题目训练好的 `p`、`M`、`Y` 上与 `nll_loop` 对比，前向损失值与对 `p`、`M` 的反向梯度均在浮点误差内一致。
-- **实测加速**：预热后重复 30 次计时取平均，`nll_loop` 约 21 毫秒，而 `nll_vectorized` 远低于 1 毫秒。在当前规模（$`N = 400`$、$`A = 5`$、$`P = 998`$）下加速超过百倍——变化仅在于把 $P$ 次 Python 级调用合并成一次 `torch.bmm` 调用，收益几乎全部来自消除了 Part 1 第 7 问提到的 Python 循环与 autograd 调度开销，而非算法本身的改变。
+1. `torch.where(Y >= 0)` 按行优先（row-major）顺序返回所有观察到的标签的坐标，即两个长度为 $`P`$ 的下标张量 `sample_idx` 和 `annotator_idx`；`lab` 读出这些坐标上的标签。以一个小的 `Y` 为例：
+
+   ```text
+   Y = [[ 2, -1],      sample_idx    = [0, 1, 1, 2]
+        [ 0,  1],      annotator_idx = [0, 0, 1, 1]
+        [-1,  3]]      lab           = [2, 0, 1, 3]
+   ```
+
+2. `p[sample_idx]` 和 `M[annotator_idx]` 是高级索引（advanced indexing），会复制数据，分别生成形状为 `(P, C)` 和 `(P, C, C)` 的新张量：第 $`k`$ 行是第 $`k`$ 个（样本，标注者）对的分类器输出和混淆矩阵。
+3. `unsqueeze(1)` 把前者变成一批行向量，形状 `(P, 1, C)`；`torch.bmm` 把第一维视为 batch，一次算出 $`P`$ 个独立的 `(1, C) @ (C, C)` 乘积；`squeeze(1)` 之后得到形状为 `(P, C)` 的 `q`，第 $`k`$ 行就是第 $`k`$ 个对 $`(i, a)`$ 的 `p[i] @ M[a]`。
+4. `gather` 从 `q` 的每一行取出该标注者实际上报的标签的概率，损失是 `-torch.log(chosen + 1e-8).sum()`。这里保留了与 `nll_loop` 相同的 `1e-8` 下限，这样即使某个概率接近 0，两者返回的值也相同。
+
+**复杂度。** 渐近时间复杂度与 `nll_loop` 的紧界相同，仍为 $`O(PC^2)`$：乘加次数没有变。中间张量占 $`O(PC^2)`$ 内存，主要来自 `M[annotator_idx]`。由于 `torch.where` 在任何计算之前就选出了 $`P`$ 个有效（样本，标注者）对，内存随 $`P`$ 增长，而不是像 Part 1 第 6 问的 $`O(NAC)`$ 网格那样随 $`N \cdot A`$ 增长。变化的只是：这 $`P`$ 次乘法现在是一次 `torch.bmm` 调用，而不是 $`P`$ 次 Python 级调用。
+
+**验证与计时。** 在题目训练好的 `p`、`M`、`Y` 上与 `nll_loop` 对比，前向损失值与对 `p`、`M` 的梯度都在浮点误差内一致。预热几次后重复 30 次计时取平均，`nll_loop` 约 21 毫秒，而 `nll_vectorized` 远低于 1 毫秒，在当前规模（$`N = 400`$、$`A = 5`$、$`P = 998`$）下快了一百多倍。收益几乎全部来自消除了 Part 1 第 7 问提到的 Python 循环开销，而不是算法上的差别。
 
 <details>
 <summary>English Original</summary>
 
-Idea: instead of a Python loop over $(i, a)$, take the $P$ valid pairs at once with `torch.where`, gather the corresponding rows of `p` and matrices of `M`, and run all $P$ vector-matrix products as one batched matrix multiply.
+Idea: instead of a Python loop over $(i, a)$, take the $P$ valid pairs at once with `torch.where`, gather the
+corresponding rows of `p` and matrices of `M`, and run all $P$ vector-matrix products as one batched
+matrix multiply.
 
-`p[sample_idx]` and `M[annotator_idx]` are advanced indexing, producing new tensors of shape `(P, C)` and `(P, C, C)`; `torch.bmm` treats the leading dimension as a batch of $P$ independent `(1, C) @ (C, C)` products; `gather` reads off, from each of the $P$ rows of `q`, the probability of the label that annotator actually reported. The asymptotic time is the same $O(PC^2)$ as `nll_loop`'s tight bound — the multiply-add count has not changed — and its intermediate tensors are $O(PC^2)$, dominated by `M[annotator_idx]`: they grow with $P$ rather than with $N \cdot A$ like the $O(NAC)$ grid of Part 1's question 6, because `torch.where` selects the $P$ pairs before any arithmetic runs. What changes is that those $P$ products are now one call into `torch.bmm` instead of $P$ Python-level calls. Checked against `nll_loop` on the trained `p`, `M`, `Y` of the problem statement, the two agree to floating-point tolerance, and so do their gradients with respect to `p` and `M`. Timed over 30 repetitions after a few warm-up calls, `nll_loop` takes about 21 ms and `nll_vectorized` well under 1 ms — over a hundred times faster at this scale ($N = 400$, $A = 5$, $P = 998$), almost entirely the Python-loop overhead from Part 1's question 7, not a difference in algorithm.
+**Step by step.**
+
+1. `torch.where(Y >= 0)` returns the coordinates of the observed labels, in row-major order, as two index tensors
+   of length $P$, `sample_idx` and `annotator_idx`; `lab` reads the labels at those coordinates. On a small `Y`:
+
+   ```text
+   Y = [[ 2, -1],      sample_idx    = [0, 1, 1, 2]
+        [ 0,  1],      annotator_idx = [0, 0, 1, 1]
+        [-1,  3]]      lab           = [2, 0, 1, 3]
+   ```
+
+2. `p[sample_idx]` and `M[annotator_idx]` are advanced indexing, which copies: new tensors of shape `(P, C)` and
+   `(P, C, C)` whose row $k$ holds the classifier output and the confusion matrix of the $k$-th pair.
+3. `unsqueeze(1)` turns the first into a batch of row vectors, `(P, 1, C)`; `torch.bmm` treats the leading
+   dimension as a batch of $P$ independent `(1, C) @ (C, C)` products, and `squeeze(1)` leaves `q` of shape
+   `(P, C)`, whose row $k$ is `p[i] @ M[a]` for the $k$-th pair $(i, a)$.
+4. `gather` reads off, from each of the $P$ rows of `q`, the probability of the label that annotator actually
+   reported, and the loss is `-torch.log(chosen + 1e-8).sum()`. It keeps the same `1e-8` floor as `nll_loop`, so
+   that the two return the same value even when a probability is close to 0.
+
+**Cost.** The asymptotic time is the same $O(PC^2)$ as `nll_loop`'s tight bound: the multiply-add count has not
+changed. The intermediate tensors are $O(PC^2)$, dominated by `M[annotator_idx]`; they grow with $P$ rather than
+with $N \cdot A$ like the $O(NAC)$ grid of Part 1's question 6, because `torch.where` selects the $P$ pairs before
+any arithmetic runs. What changes is that those $P$ products are now one call into `torch.bmm` instead of $P$
+Python-level calls.
+
+**Check and timing.** Checked against `nll_loop` on the trained `p`, `M`, `Y` of the problem statement, the two
+agree to floating-point tolerance, and so do their gradients with respect to `p` and `M`. Timed over 30
+repetitions after a few warm-up calls, `nll_loop` takes about 21 ms and `nll_vectorized` well under 1 ms, over a
+hundred times faster at this scale ($N = 400$, $A = 5$, $P = 998$). Almost all of the gain is the Python-loop
+overhead from Part 1's question 7, not a difference in algorithm.
 
 </details>
 

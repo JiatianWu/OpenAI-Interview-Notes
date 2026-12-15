@@ -135,6 +135,11 @@ A dict maps each id to its inbox, a Python list in send order. `send` appends to
 caller and puts a new empty list in its place, so the caller's list is no longer the inbox and nothing is copied.
 `unregister` drops the entry, which discards the unread messages, and a later `register` creates a new empty list.
 
+**Costs and one pitfall.** Every operation does a constant number of dict operations, so it takes $O(1)$ time on
+average; `read` is $O(1)$ too, since it swaps lists instead of copying messages. `send` must test `inbox is None`
+rather than `not inbox`: an empty inbox is falsy, so a registered machine with no unread messages would be taken for
+an unregistered one.
+
 ```python
 class MessageRouter:
     """Part 1: a dict from machine id to its inbox, a list in send order."""
@@ -180,16 +185,39 @@ class MessageRouter:
 
 ### Part 2
 
-The template is the same for every recipient, so it is parsed once into pieces, each a literal text or a field name,
-and every recipient's message is the join of the pieces with its own values. Scanning from left to right settles each
-brace on the spot: a doubled brace is a literal, a single `{` must be followed by a name and `}`, and any other brace is
-an error. Python's `str.format_map` is not a shortcut: it renders `{a[0]}`, `{a!r}` and `{a:>5}` without an error, and
-it rejects `{0}` only as a positional field and `{a.b}` only when the value has no attribute `b`; all five are malformed
-here.
+**The idea.** The template is the same for every recipient, so it is parsed once into pieces, each a literal text or
+a field name, and every recipient's message is the join of the pieces with its own values.
 
-Delivery is all or nothing, so `send_template` parses, then renders the message of every recipient, and only then
-appends; an exception in either of the first two phases leaves every inbox as it was. A template of length `L` costs
-$O(L)$ to parse, plus the length of every rendered message.
+**`parse_template`** scans the template from left to right and settles each brace on the spot:
+
+- `{{` or `}}` adds one literal brace to the current text and uses up both characters;
+- a single `{` must be followed by a field name and then `}`: the text so far becomes a `("text", ...)` piece, the
+  name a `("field", name)` piece, and the scan goes on after the `}`. If there is no `}`, or what lies between is not a
+  name, the template is malformed;
+- a single `}` is malformed;
+- any other character is literal text.
+
+Since a doubled brace is consumed before a single one is looked at, `{{pool}} = {pool}` gives the pieces
+`("text", "{pool} = ")` and `("field", "pool")`. Python's `str.format_map` is not a shortcut: it renders `{a[0]}`,
+`{a!r}` and `{a:>5}` without an error, and it rejects `{0}` only as a positional field and `{a.b}` only when the value
+has no attribute `b`; all five are malformed here.
+
+**`send_template`** delivers all or nothing:
+
+1. Parse the template first, so that a malformed one raises `ValueError` even with no recipient.
+2. Pick the recipients: `dict.fromkeys(machine_ids)` keeps each id once, at its first occurrence, and the ids that
+   are not registered are dropped.
+3. Render the message of every recipient, from its fields plus `"id"` mapped to its id, so `{id}` needs no special
+   case (no field is named `id`, so none is overwritten). A missing field raises `KeyError` here, before anything is
+   delivered.
+4. Only then append the messages to the inboxes.
+
+An exception in step 1 or 3 therefore leaves every inbox as it was. In the example, the first `send_template` call
+picks `gpu-2` and `gpu-1`, which receive `"gpu-2 in eu-west: drain serve"` and `"gpu-1 in us-east: drain train"`.
+In the second, the message of `gpu-1` is rendered, then `cpu-9` raises `KeyError`, and `gpu-1` receives nothing.
+
+**Cost.** A template of length `L` costs $O(L)$ to parse, since each character is scanned a constant number of times.
+Then each id costs $O(1)$ on average to deduplicate and look up, and each message costs its length to build.
 
 ```python
 import re

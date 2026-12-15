@@ -231,11 +231,35 @@ is acceptable (assumed yes, this is a logic exercise, not a long-running service
 
 ### Part 1
 
-Parts 1 and 2 are the same shape — broadcast a request down, aggregate the answers back up — with
-only the combining rule different, so write that shape once, keyed by a `query_type`, and configure
-it with a pair of functions: `leaf_value(node)` for what a childless machine contributes, and
-`combine(node, child_values)` for what a machine with children computes once every child has answered,
-with the values listed in increasing order of child id.
+**The idea.** Parts 1 and 2 have the same shape, a request broadcast down the tree and the answers aggregated back
+up, and differ only in how a machine combines its children's answers. So the shape is written once, in `QueryNode`,
+and each query type is configured in `QUERIES` with a pair of functions: `leaf_value(node)` for what a childless
+machine contributes, and `combine(node, child_values)` for what a machine with children computes once every child
+has answered, with the values listed in increasing order of child id.
+
+**A request** (from the parent, or from outside for the root): a leaf answers at once with `leaf_value(self)`. Any
+other machine records the children it waits for, `_pending[query_type] = set(children_ids)`, starts an empty
+`_answers[query_type]` and forwards the request to every child.
+
+**A response** from child `from_id` is stored as `_answers[query_type][from_id]`, and `from_id` leaves `_pending`.
+Children answer in any order, so nothing else happens until `_pending` is empty; then the values are put back in
+increasing order of child id, combined, and passed to `_respond`.
+
+**`_respond`** stores the value in `result` on the root, whose `parent_id` is `None`, and sends
+`("response", query_type, value)` to the parent on any other machine.
+
+The count on the example tree, round by round. Whatever the network's seed, each message arrives in the round after
+the one in which it was sent, so only the order within a round changes:
+
+```text
+round  messages delivered                            A._pending["count"] after the round
+1      requests A->B, A->C, A->D                     {B, C, D}
+2      requests B->E, B->F, D->G; response C->A 1    {B, D}
+3      request G->H; responses E->B 1, F->B 1        {B, D}
+4      responses B->A 3, H->G 1                      {D}
+5      response G->D 2                               {D}
+6      response D->A 3                               {}, so A.result = 1 + 3 + 1 + 3 = 8
+```
 
 ```python
 # we write the shape once: broadcast a request down, aggregate the answers back up
@@ -313,11 +337,51 @@ TopologyNode = QueryNode      # Part 2: the same class, started with ("request",
 
 ### Part 3
 
-Three pieces of state are kept per `request_id`: whether the aggregation is already `done`, and
-with what `value`; the children still `pending`, together with the answers received so far, keyed by
-child id as in `QueryNode`; and, for each pending child, the tick at which it was last asked.
-`RobustNode` looks up the same `leaf_value` and `combine` functions in `QUERIES` as Parts 1 and 2 —
-only the state machine wrapped around them changes.
+**The idea.** With retries and duplicates, the same message can arrive several times and at any moment, so every
+handler must be idempotent: a repeated request or response must leave what a machine has recorded unchanged.
+`RobustNode` looks up the same `leaf_value` and `combine` functions in `QUERIES` as Parts 1 and 2; only the state
+machine wrapped around them changes, and all of its state is kept per `request_id`.
+
+**State per request.** `_new_state` holds, for one `request_id`: the `query_type`; the children still `pending`
+and the `answers` received so far, keyed by child id as in `QueryNode`; whether the aggregation is `done`, and
+with what `value`; and `last_sent[child]`, the tick at which each child was last asked. Finished states are kept
+forever, so they double as the cache of answers.
+
+**A request** for `request_id`:
+
+- unknown: create the state; a leaf finishes at once with `leaf_value(self)`, and any other machine sends the
+  request to every child;
+- already `done`: `_reply` sends the cached `value` again, and nothing is recomputed;
+- still in progress: ignore it, so a duplicate never starts a second broadcast.
+
+**A response** from `from_id` is accepted only if the request is known, not yet `done`, and `from_id` is still in
+`pending`. Accepting it records the value in `answers` and removes `from_id` from `pending`, so every later copy
+from that child, a network duplicate or the reply to a retry, is dropped, and each child enters `combine` exactly
+once. When `pending` is empty, the answers are combined in increasing order of child id, and `_finish` marks the
+state `done`, stores the `value` and replies.
+
+**`_reply`** stores the value in `results[request_id]` on the root, and sends it to the parent on any other
+machine.
+
+**`on_tick`** advances `_tick` and, for every unfinished request, resends the request to each child still in
+`pending` whose `last_sent` is at least `TIMEOUT = 3` ticks old, to that child alone, and records the tick in
+`last_sent`. It walks `children_ids`, a list, rather than the `pending` set: the order of the sends decides which
+ones the seeded network drops, and the iteration order of a set of strings changes with the hash seed
+(`PYTHONHASHSEED`).
+
+A walkthrough on the example tree, with one query `q1` whose messages are delivered, duplicated or lost by hand,
+and only the timers that matter ticked:
+
+1. A starts `q1`. C and D answer 1 and 3, so A waits only for B: `pending {B}`, `answers {C: 1, D: 3}`.
+2. The request from A to B arrives twice. The first copy creates B's state, and B sends one request each to E and
+   F; the second copy finds `q1` in progress and is ignored.
+3. The request from B to F is lost. E answers 1, and its answer arrives twice: the first copy is recorded
+   (`pending {F}`, `answers {E: 1}`), the second is dropped, since E is no longer pending.
+4. Three ticks later, B resends the request to F alone.
+5. F answers 1. B is done with the value 1 + 1 + 1 = 3 and sends it to A, but the response is lost.
+6. Three ticks later, A resends the request to B, its only pending child. B is done, so it replays 3 from its cache
+   without asking E or F again.
+7. The replay arrives, and A is done with the value 1 + 3 + 1 + 3 = 8: `results["q1"] == 8`.
 
 ```python
 class RobustNode(Node):
@@ -398,22 +462,16 @@ class RobustNode(Node):
                     state["last_sent"][child] = self._tick
 ```
 
-No replayed message changes what has been recorded. A duplicate request never starts a second broadcast: it is ignored
-while the aggregation is in progress and answered from the cache once it is `done`. Accepting a
-response removes its sender from `pending`, so every later copy from that child — a network
-duplicate, or the replay triggered by a retry — is dropped, and each child enters `combine` exactly
-once. A timeout resends only to children still in `pending`; if the lost message was a machine's own
-response, the retry reaches a machine that is already `done`, which replays `state["value"]` without
-asking its children again. The only value a run can settle on is therefore the one a reliable network
-would produce.
+**Why the value is right.** A finished machine never changes its `value` and only replays it, and each child enters
+`combine` exactly once, with that value. Going up from the leaves, every machine therefore computes the value a
+reliable network would give it, and so does the root: no replayed message can change the result.
 
-Termination holds with high probability, not with certainty. While the root is unfinished, some
-machine has a pending child and resends every `TIMEOUT` ticks, so on a network that kept running the
-query would finish with probability 1. `run()`, however, gives up after `idle_rounds_to_stop = 30`
-silent rounds, which takes at least ten lost resends in a row: on the order of `drop_prob ** 10`,
-negligible at 0.2 (about $10^{-7}$) but not at 0.5 (about $10^{-3}$). On the 8-machine tree with
-`drop_prob = duplicate_prob = 0.5`, 6 of 10,000 seeds return with no entry in `results` — never
-with a wrong one — and with `idle_rounds_to_stop=100` all of them finish.
+**Termination** holds with high probability, not with certainty. While the root is unfinished, it has a pending
+child and resends to it every `TIMEOUT` ticks, so on a network that kept running the query would finish with
+probability 1. `run()`, however, gives up after `idle_rounds_to_stop = 30` silent rounds, which takes at least ten
+lost resends in a row: on the order of `drop_prob ** 10`, negligible at 0.2 (about $10^{-7}$) but not at 0.5 (about
+$10^{-3}$). On the 8-machine tree with `drop_prob = duplicate_prob = 0.5`, 6 of 10,000 seeds return with no entry
+in `results`, never with a wrong one, and with `idle_rounds_to_stop=100` all of them finish.
 
 ### Follow-ups
 

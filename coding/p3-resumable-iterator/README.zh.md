@@ -434,6 +434,8 @@ come back as text or bytes and what ends a line (assumed: UTF-8 text, `"\n"` onl
 
 抽象基类不含业务逻辑，仅定义接口约定；所有迭代器共用同一个状态类型检查函数 `_check_int_tuple`。
 
+**`_check_int_tuple`**：除非状态是长度正确、元素全是 `int` 的元组或列表，否则抛出约定中的 `TypeError`。`bool` 必须单独排除，因为它是 `int` 的子类（`isinstance(True, int)` 为 `True`）；列表也接受，并转换为元组，因为经过 JSON 往返的状态会变成列表。
+
 ```python
 from abc import ABC, abstractmethod
 
@@ -469,15 +471,23 @@ def _check_int_tuple(state, length: int) -> tuple:
 
 The base class carries no logic, only the contract; the type check is shared by all the iterators.
 
+**`_check_int_tuple`** raises the contract's `TypeError` unless the state is a tuple or a list of the right length
+whose elements are all `int`s. `bool` has to be excluded explicitly, because it is a subclass of `int`
+(`isinstance(True, int)` is `True`); a list is accepted and turned into a tuple, because a state that went through
+JSON comes back as a list.
+
 </details>
 
 ### Part 2
 
-接口约定本身无需了解状态内部结构即可验证：消耗 $k$ 个元素后保存的状态，必须能将同一份数据上的任意迭代器恢复到位置 $k$，使剩余产出恰好为 `expected[k:]`。因此，测试模型只需跟踪一个位置下标即可，并通过四个阶段捕获常见缺陷：
+**思路**：接口约定无需了解状态的内部结构就能验证：消耗 $`k`$ 个元素后保存的状态，必须能把同一份数据上的任意迭代器带回位置 $`k`$，剩下的就是 `expected[k:]`。所以测试只用一个位置来模拟任意迭代器，`check_rest(it, k)` 检查剩下的元素正好是 `expected[k:]`，并且之后会一直抛出 `StopIteration`。
 
-- **全位置采样后延迟恢复**：先在每个位置依次保存状态，待原迭代器完全耗尽后再恢复到新迭代器——可捕获状态共享内部可变对象、`get_state` 误移动迭代器、以及耗尽位置差一错误（off-by-one）。
-- **在已耗尽的原迭代器上恢复**：可捕获 `set_state` 忘记清除“已耗尽”内部标志的错误。
-- **随机游走（random walk）**：随机交错调用 `next`、`get_state` 和 `set_state`，额外覆盖向前跳转、同一状态多次恢复以及“恢复后立即再保存”等路径。
+**四个阶段**，各自针对一种违反约定的方式：
+
+1. 在每个位置保存一次状态：第一个元素之前，以及每个元素之后。每次 `next` 都与 `expected` 比对，所以会移动迭代器的 `get_state` 在这里就会被发现：它之后的元素会出错。
+2. 等保存状态的迭代器走到末尾之后，再把每个状态恢复到一个新的迭代器上。与迭代器共享可变数据的状态，比如 `get_state` 交出去、迭代器又不断修改的列表，到这时已经变了，无法再回到位置 $`k`$。最后一个元素之后保存的状态检查耗尽位置，那里的差一错误（off-by-one）会让最后一个元素再出现一次。
+3. 把每个状态恢复到保存它的迭代器本身上，这时它已经耗尽。这能发现 `set_state` 忘记清除的“已耗尽”标志，以及拒绝向后移动的 `set_state`。
+4. 随机交错调用 `next`、`get_state` 和 `set_state`（random walk），只用位置来核对。它补充了向前跳转、同一状态多次恢复，以及恢复后立刻保存的状态。
 
 ```python
 import random
@@ -538,14 +548,23 @@ def check_resumable(make_iterator: Callable[[], ResumableIterator], expected: li
 <details>
 <summary>English Original</summary>
 
-What the contract promises is checkable without knowing what a state is: a state saved after $k$ items
-have been consumed must bring any iterator over the same data back to position $k$, so what remains is
-`expected[k:]`. The helper therefore keeps a model that is only a position. It saves a state at every
-position first and restores them only after the saving iterator has run to the end, which catches a
-state that aliases mutable data of the iterator, a `get_state` that moves the iterator, and an
-off-by-one at the exhausted position. Restoring on the exhausted iterator itself catches a leftover
-"done" flag; the random walk adds forward jumps, one state restored twice, and states saved after a
-restore.
+**The idea.** What the contract promises is checkable without knowing what a state is: a state saved after $k$
+items have been consumed must bring any iterator over the same data back to position $k$, so what remains is
+`expected[k:]`. The helper therefore models any iterator by a position alone, and `check_rest(it, k)` checks that
+the items left are `expected[k:]` and that `StopIteration` keeps being raised after them.
+
+**Four phases**, each aimed at a different way of breaking the contract:
+
+1. Save a state at every position: before the first item and after each one. Every `next` is checked against
+   `expected`, so a `get_state` that moves the iterator is caught here: the item after it comes out wrong.
+2. Restore each state on a fresh iterator, only after the saving iterator has run to the end. A state that shares
+   mutable data with the iterator, such as a list that `get_state` hands out and the iterator keeps updating, has
+   changed by then and no longer leads back to position $k$. The state saved after the last item checks the
+   exhausted position, where an off-by-one would produce the last item again.
+3. Restore each state on the saving iterator itself, which is exhausted by then. This catches a "done" flag that
+   `set_state` forgets to clear, and a `set_state` that refuses to move backward.
+4. Run a random walk of `next`, `get_state` and `set_state` calls, checked against the position alone. It adds
+   forward jumps, a state restored more than once, and states saved right after a restore.
 
 </details>
 
@@ -589,9 +608,18 @@ One index, advanced by one on every call; `len(items)` is the exhausted state.
 
 ### Part 4
 
-文件迭代器的位置天然就是一个整数——下一行的字节偏移：`readline()` 负责推进偏移，`tell()` 负责读取偏移，因此 `get_state()` 只需单次调用，耗尽状态 `(size,)` 也无需特殊分支，且状态中不包含文件句柄。
+**状态就是字节偏移**：文件迭代器的位置本来就是一个数：下一行的字节偏移。`readline` 推进它，`tell` 报告它，所以 `get_state` 只需一次调用；到了文件末尾，它报告的就是耗尽状态 `(size,)`，不需要特殊处理。文件句柄不放进状态。题目的例子：
 
-`set_state` 仅允许跳转到行首偏移，只需读取 `offset - 1` 处的一个字节判断其是否为 `b"\n"`，无论文件多大时间复杂度均为 $O(1)$；`__next__` 的时间复杂度为 $`O(L)`$，其中 $`L`$ 为该行字节长度。
+```text
+在 (0,)    next -> "ab\n"       之后 (3,)
+在 (3,)    next -> "\n"         之后 (4,)
+在 (4,)    next -> "héllo\n"    之后 (11,)    é 占两个字节
+在 (11,)   next -> "end"        之后 (14,)    文件大小：已耗尽
+```
+
+**二进制模式**：文件用 `"rb"` 打开，这样 `tell` 和 `seek` 按字节计数：文本模式下 `tell` 返回的是一个不透明的 cookie，而不是字节数，而且在 `next(f)` 之后调用会抛出 `OSError`。每一行单独解码，这对 UTF-8 是安全的：多字节字符的各个字节都不会是 `"\n"`，所以一个字符不会跨两行。
+
+**`set_state`**：偏移为 `0` 或 `size`，或者严格位于两者之间且紧跟在换行字节之后，才是规范的。对于严格位于文件内部的偏移，`set_state` 跳到它前面那个字节，读出这一个字节再跳回去，这样被拒绝的状态不会改变当前位置；无论文件多大，这都只需 $`O(1)`$。例子里 `set_state((5,))` 被拒绝，因为字节 4 是 `h`。`__next__` 的代价是 $`O(L)`$，$`L`$ 为这一行的长度。
 
 ```python
 import os
@@ -637,11 +665,27 @@ class ResumableFileIterator(ResumableIterator):
 <details>
 <summary>English Original</summary>
 
-The position of a file iterator is already a number: the byte offset of the next line, which
-`readline` advances and `tell` reports, so `get_state` is a single call and the exhausted state `(size,)`
-needs no special case. The file handle stays out of the state. `set_state` accepts an offset only at a
-line start, found with one one-byte read before it, so it costs $O(1)$ however large the file is;
-`__next__` costs $O(\text{length of the line})$.
+**The state is a byte offset.** The position of a file iterator is already a number: the byte offset of the next
+line, which `readline` advances and `tell` reports, so `get_state` is a single call, and at the end of the file it
+reports `(size,)`, the exhausted state, with no special case. The file handle stays out of the state. The example
+of the statement:
+
+```text
+at (0,)    next -> "ab\n"       now (3,)
+at (3,)    next -> "\n"         now (4,)
+at (4,)    next -> "héllo\n"    now (11,)    é takes two bytes
+at (11,)   next -> "end"        now (14,)    the size of the file: exhausted
+```
+
+**Binary mode.** The file is opened with `"rb"`, so that `tell` and `seek` count bytes: in text mode `tell` returns
+an opaque cookie rather than a byte count, and after `next(f)` it raises `OSError`. Each line is decoded on its own,
+which is safe for UTF-8: the bytes of a multi-byte character are never the byte `"\n"`, so a character never spans
+two lines.
+
+**`set_state`.** An offset is canonical if it is `0` or `size`, or lies strictly between them right after a newline
+byte. For an offset strictly inside the file, `set_state` seeks to the byte before it, reads that one byte and seeks
+back, so that a rejected state leaves the position untouched; this costs $O(1)$ however large the file is. In the
+example, `set_state((5,))` is rejected because byte 4 is `h`. `__next__` costs $O(\text{length of the line})$.
 
 </details>
 
@@ -698,7 +742,30 @@ instead would leave `(0, 2)` behind after the 2 in the Part 5 example, a state `
 
 ### Part 6
 
-将 Part 5 的做法推广到任意深度，即维护一个由 `(container, index)` 帧（frame）构成的栈，每层对应一帧；栈为空表示已耗尽。`_advance` 通过*统计层数*（`len(self._stack) < self.depth`）决定是否继续向内层下钻，而不是检查 `isinstance(x, list)`：例如当 `depth=1` 时，`[[], [], []]` 包含三个碰巧都是空列表的元素，若用 `isinstance` 判断则会误将它们全部当作空分支跳过。
+**思路**：把 Part 5 推广为一个由 `(container, index)` 帧（frame）组成的栈，每层一帧：第 $`k`$ 帧存放列表 $`L_k`$ 和其中的下标 $`i_k`$，所以栈上的下标就是状态。两次调用之间，栈要么有 `depth` 帧，栈顶指向下一个元素；要么为空，表示已耗尽。
+
+**`_advance`**：在构造之后和每次 `__next__` 之后恢复这一形态。它反复查看栈顶帧：
+
+- 如果下标已经越过列表末尾，这个列表就走完了：弹出它，并把父帧的下标加一；
+- 否则，如果栈里的帧少于 `depth` 个，就把下标指向的列表压栈，下标为 0；
+- 否则栈顶帧指向一个元素，`_advance` 停下。
+
+它靠*数层数*（`len(self._stack) < self.depth`）决定是否往下走，而不是检查 `isinstance(x, list)`：`depth=1` 时，`[[], [], []]` 有三个元素，只是碰巧都是空列表，用 `isinstance` 判断会把它们都当作空分支跳过。题目的例子里，产出 3 之后栈顶帧越过了 `[5, 3]` 的末尾，`_advance` 接着跳过空列表 `items[0][1]`、`items[1]` 和 `items[2][0]`（每一步之后栈上的下标）：
+
+```text
+弹出 [5, 3]，items[0] 中前进一位   (0, 1)
+压入 items[0][1] = []              (0, 1, 0)
+弹出 []，items[0] 中前进一位       (0, 2)
+弹出 items[0]，items 中前进一位    (1,)
+压入 items[1] = []                 (1, 0)
+弹出 []，items 中前进一位          (2,)
+压入 items[2]                      (2, 0)
+压入 items[2][0] = []              (2, 0, 0)
+弹出 []，items[2] 中前进一位       (2, 1)
+压入 items[2][1] = [9, 1]          (2, 1, 0)    三帧：栈顶指向 9
+```
+
+**`get_state` 与 `set_state`**：`get_state` 从栈上读出各个下标；栈为空时返回耗尽元组，因为空栈本身只会给出 `()`。`set_state` 先在旁边搭好新栈，逐层检查 `0 <= idx < len(container)`，全部通过后才替换旧栈，所以被拒绝的状态不会移动迭代器。规范的元组本来就指向一个元素，所以新栈不需要再调用 `_advance`。
 
 ```python
 class ResumableNestedIterator(ResumableIterator):
@@ -761,26 +828,51 @@ class ResumableNestedIterator(ResumableIterator):
         self._stack = stack
 ```
 
-设总元素数为 $N$、各层列表总数为 $`M`$：
-
-- **遍历复杂度**：`_advance` 对每个列表最多入栈、出栈各一次，因此完整遍历的总时间复杂度为 $O(N + M)$；单次 `__next__` 若需跨越一长串空列表，最坏仍可能耗时 $O(M)$。
-- **状态与空间复杂度**：`get_state` 和 `set_state` 均为 $O(\text{depth})$；无论元素总数多大，迭代器额外空间始终为 $O(\text{depth})$。
-- **对比预展平方案**：先展平为一维列表再复用 Part 3 虽然更简单，但需要 $O(N)$ 额外内存，且其状态是展平后的单一偏移量，不符合约定要求的下标元组格式。
+**代价**：设共有 $`N`$ 个元素，遍历途中进入的列表共有 $`M`$ 个（即所有经过少于 `depth` 次下标访问就能到达的列表）。`_advance` 对每个这样的列表各压栈、弹栈一次，所以完整遍历的总工作量是 $`O(N + M)`$；不过单次 `__next__` 如果要跳过一长串空列表，仍可能花 $`O(M)`$。`get_state` 和 `set_state` 的代价是 $`O(\text{depth})`$，无论元素多少，迭代器额外保存的状态都是 $`O(\text{depth})`$。先展平成一个列表再复用 Part 3 更简单，但要 $`O(N)`$ 内存，而且它的状态是展平后的单个位置，不是约定要求的下标元组。
 
 <details>
 <summary>English Original</summary>
 
-Part 5 generalizes to a stack of `(container, index)` frames, one per level; an empty stack means
-exhausted. `_advance` decides whether to descend by *counting* levels (`len(self._stack) < self.depth`),
-not by testing `isinstance(x, list)`: at `depth=1`, `[[], [], []]` holds three items that happen to be
-empty lists, and an `isinstance` test would skip all three as empty branches.
+**The idea.** Part 5 generalizes to a stack of `(container, index)` frames, one per level: frame $k$ holds the list
+$L_k$ and the index $i_k$ in it, so the indices on the stack are the state. Between calls the stack either has
+`depth` frames, and its top points at the next item, or is empty, which means exhausted.
 
-A full pass does $O(N + M)$ work in total for $N$ items and $M$ lists at all levels, because `_advance`
-pushes and pops each list once; a single `__next__` can still cost $O(M)$ when it has to skip a long run
-of empty lists. `get_state` and `set_state` cost $O(\text{depth})$, and the iterator keeps
-$O(\text{depth})$ extra state however many items there are. Flattening into one list and reusing Part 3
-is simpler, but costs $O(N)$ memory, and its state, a single flat position, is not the index tuple the
-contract asks for.
+**`_advance`** restores that form after construction and after every `__next__`. It loops on the top frame:
+
+- if its index is past the end of its list, that list is done: pop it and move the parent's index on by one;
+- otherwise, if the stack has fewer than `depth` frames, push the list the index points at, with index 0;
+- otherwise the top frame points at an item, and `_advance` stops.
+
+It decides whether to descend by *counting* levels (`len(self._stack) < self.depth`), not by testing
+`isinstance(x, list)`: at `depth=1`, `[[], [], []]` holds three items that happen to be empty lists, and an
+`isinstance` test would skip all three as empty branches. In the example of the statement, producing the 3 leaves
+the top frame past the end of `[5, 3]`, and `_advance` then skips the empty lists `items[0][1]`, `items[1]` and
+`items[2][0]` (the indices on the stack after each step):
+
+```text
+pop [5, 3], move on in items[0]       (0, 1)
+push items[0][1] = []                 (0, 1, 0)
+pop [], move on in items[0]           (0, 2)
+pop items[0], move on in items        (1,)
+push items[1] = []                    (1, 0)
+pop [], move on in items              (2,)
+push items[2]                         (2, 0)
+push items[2][0] = []                 (2, 0, 0)
+pop [], move on in items[2]           (2, 1)
+push items[2][1] = [9, 1]             (2, 1, 0)    three frames: the top points at the 9
+```
+
+**`get_state` and `set_state`.** `get_state` reads the indices off the stack, and returns the exhausted tuple for an
+empty stack, which on its own would give `()`. `set_state` builds the new stack aside, checking
+`0 <= idx < len(container)` at every level, and only then replaces the old one, so a rejected state leaves the
+iterator where it was. A canonical tuple points at an item, so the new stack needs no `_advance`.
+
+**Cost.** A full pass does $O(N + M)$ work in total for $N$ items and $M$ lists entered on the way (every list
+reached by fewer than `depth` indexing steps), because `_advance` pushes and pops each of them once; a single
+`__next__` can still cost $O(M)$ when it has to skip a long run of empty lists. `get_state` and `set_state` cost
+$O(\text{depth})$, and the iterator keeps $O(\text{depth})$ extra state however many items there are. Flattening
+into one list and reusing Part 3 is simpler, but costs $O(N)$ memory, and its state, a single flat position, is not
+the index tuple the contract asks for.
 
 </details>
 

@@ -135,6 +135,10 @@ field left `None`. That single check is enough to tell the two cases apart, incl
 (`children == []`, not `None`). `__str__` recurses over `children` when it is not `None`, otherwise
 returns `name`; `Function.__str__` joins `parameters` the same way and appends the return type.
 
+**`__eq__`** compares `name` and `children`, and comparing the two lists calls `__eq__` on the children pair by
+pair, so equality is structural. As long as names contain no brackets or commas, that is the same as comparing the
+strings, without building them.
+
 ```python
 from typing import List, Union
 
@@ -185,17 +189,35 @@ class Function:
 
 ### Part 2
 
-`get_return_type` runs two passes over the trees. `bind_generics` walks `function.parameters` and
-`parameters` two nodes at a time and fills one dict `bindings` (generic name → concrete `Node`); then
-`substitute_generics` walks `function.return_type` once and replaces every generic it finds with its
-binding.
+**The idea.** `get_return_type` checks the arity first (`ArityError`) and then runs two passes over the trees. In
+the matching pass, `bind_generics` walks each declared parameter together with its argument, two nodes at a time,
+and fills one dict `bindings` (generic name → concrete `Node`); in the substitution pass, `substitute_generics`
+walks `function.return_type` once and replaces every generic it finds with its binding.
 
-`bind_generics` must check whether the declared side is a generic *before* anything else, and that
-check (`node.is_generic`) asks about the node itself, never about whether a generic appears somewhere
-inside it — a tuple such as `[T1,int]` is not a generic (it falls through to the tuple branch and
-matches its two children separately), even though `T1` is generic *inside* it. Once the generic case is
-ruled out, tuple-vs-tuple recurses pairwise and primitive-vs-primitive checks equal names; anything
-left over is a mismatch:
+**`bind_generics(expected, actual, bindings)`** looks at the declared node `expected`:
+
+1. If it is a generic, bind it to a clone of `actual` when it has no binding yet; otherwise compare its binding with
+   `actual`, and raise `GenericConflictError` if they differ. This check comes first, and `is_generic` asks about
+   the node itself, never whether a generic appears somewhere inside it: a tuple such as `[T1,int]` is not a
+   generic, even though `T1` is generic *inside* it, so it falls through to the tuple branch, and its two children
+   are matched separately.
+2. If both nodes are tuples, they must have the same length (otherwise `TypeMismatchError`), and their children
+   are matched pairwise.
+3. If both are primitives with the same name, they match. Anything else, a different primitive or a primitive
+   against a tuple, is a `TypeMismatchError`.
+
+The second example of the statement, `(T1,[T1,bool],T2) -> [T2,[T1,T1]]` called with `char, [char,bool], int`:
+
+```text
+T1 vs char                  T1 has no binding: bind it         {T1: char}
+[T1,bool] vs [char,bool]    two tuples of length 2: recurse
+  T1 vs char                T1 is bound to char: consistent
+  bool vs bool              the same primitive
+T2 vs int                   T2 has no binding: bind it         {T1: char, T2: int}
+```
+
+Substituting into `[T2,[T1,T1]]` then gives `[int,[char,char]]`. In the last example, the second argument binds
+`T3` to `bool`, and the third, `char`, conflicts with that binding.
 
 ```python
 class TypeInferenceError(Exception):
@@ -237,13 +259,19 @@ def bind_generics(expected: Node, actual: Node, bindings: dict) -> None:
     raise TypeMismatchError(f"expected {expected} but received {actual}")
 ```
 
-Substitution walks the return type in a single $O(S)$ pass: a tuple is rebuilt from its substituted
-children, a generic is replaced by its binding (raising `TypeInferenceError` if unbound), and a
-primitive is copied as a fresh `Node`. Every branch returns a *clone*, never a node taken from
-`function.return_type` or from `bindings` directly: `function` is reused across many calls, so a node
-written into one call's result must not be part of the object graph that the next call reads from; and
-within a single call, a generic that appears twice in the return type must produce two independent
-`Node` objects, or mutating one copy would silently mutate the other.
+**`substitute_generics`** walks the return type once: a tuple is rebuilt from its substituted children, a generic is
+replaced by a clone of its binding, which may be a whole tuple, and a primitive is copied as a fresh `Node`. A
+generic that no parameter binds, as in `(int) -> T1`, has nothing to be replaced by and raises `TypeInferenceError`.
+
+**Why every branch returns a clone.** No branch returns a node taken from `function.return_type` or from `bindings`
+directly: `function` is reused across many calls, so a node written into one call's result must not be part of the
+object graph that the next call reads from; and within a single call, a generic that appears twice in the return
+type must produce two independent `Node` objects, or mutating one copy would silently mutate the other.
+
+**Cost.** Each node of the result is created once, so substitution takes $O(S)$ time for a result of $S$ nodes.
+Matching visits each node of the declared parameter types once, and each generic clones or compares the argument
+subtree at its own position; a generic is a leaf, so these subtrees do not overlap, and matching takes time linear
+in the total size of the declared and argument types.
 
 ```python
 def substitute_generics(node: Node, bindings: dict) -> Node:

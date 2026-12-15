@@ -190,12 +190,37 @@ other's writes).
 
 ### Part 1
 
-Each key maps to two parallel lists kept in increasing order of timestamp: `_timestamps` and `_values`.
-`set` uses `bisect_left` to find where `timestamp` belongs — if an entry already sits there, it is
-overwritten (the later call wins); otherwise a new entry is inserted at that position, which is how a
-timestamp arriving late still lands in the right place. `get` uses `bisect_right`, not `bisect_left`: with
-an exact match at `timestamp`, `get` must still include it, so the answer sits at index `pos - 1`, one before
-where `bisect_right` would insert a value equal to `timestamp`.
+**Storage.** Each key maps to two parallel lists, `_timestamps[key]` and `_values[key]`, kept in increasing order
+of timestamp: the value at index `i` of one list was recorded at the timestamp at index `i` of the other.
+
+**`set`.** `bisect_left(timestamps, timestamp)` returns `pos`, the first index whose timestamp is at least
+`timestamp`. If the timestamp at `pos` equals `timestamp`, the key already has an entry at exactly this time, and
+its value is overwritten, since the later call wins. Otherwise `timestamp` is new, and inserting it at `pos` keeps
+the list sorted, which is how a timestamp that arrives late still lands in the right place. It has to be
+`bisect_left`: `bisect_right` stops after an equal timestamp, not on it, and the overwrite would become a second
+entry.
+
+**`get`.** `bisect_right(timestamps, timestamp)` returns `pos`, the number of entries recorded at or before
+`timestamp`. They sit at indices `0` to `pos - 1`, so the answer is the value at `pos - 1`, or `None` if `pos`
+is 0. It has to be `bisect_right`: `bisect_left` counts only the timestamps strictly before `timestamp`, and
+would miss an entry recorded at exactly `timestamp`.
+
+The example's calls on `"probe-1"`:
+
+```text
+call              bisection                  entries afterwards (timestamp -> value), or result
+set(68.0, 100.0)  bisect_left = 0: insert    100.0 -> 68.0
+set(71.5, 140.0)  bisect_left = 1: insert    100.0 -> 68.0, 140.0 -> 71.5
+get(130.0)        bisect_right = 1           index 0: 68.0
+get(90.0)         bisect_right = 0           None
+set(65.0, 120.0)  bisect_left = 1: insert    100.0 -> 68.0, 120.0 -> 65.0, 140.0 -> 71.5
+get(130.0)        bisect_right = 2           index 1: 65.0
+set(70.0, 140.0)  bisect_left = 2: overwrite 100.0 -> 68.0, 120.0 -> 65.0, 140.0 -> 70.0
+get(140.0)        bisect_right = 3           index 2: 70.0
+```
+
+In the last call `bisect_left` would return 2 and give the value at index 1, the 65.0 recorded at 120.0. A key
+that was never set, such as `"probe-2"`, has no list, and `get` returns `None`.
 
 ```python
 import bisect
@@ -302,19 +327,28 @@ assert tm2.get("probe-1", 1000.0) == 68.0
 
 ### Part 3
 
-Once every recorded timestamp for a key is guaranteed larger than the one before it, `set` no longer needs
-`bisect_left` plus `list.insert` — the new entry is always the last one, so a plain `append` is enough,
-turning the per-call cost from $O(n)$ into $O(1)$ amortized. `get` stays unchanged, because the two lists
-remain sorted; we evolve `TimeMap` in place by adding `self._last` and replacing `bisect_left` + `insert`
-in `set` with the `last + 1` nudge and `append`.
+**Append instead of insert.** After the nudge, the timestamp that `set` records is larger than `last(key)`: either
+`timestamp` already was, or it becomes `last(key) + 1`. The new entry therefore always belongs at the end, and
+`set` needs neither `bisect_left` nor `list.insert`: a plain `append` keeps both lists sorted and turns the
+per-call cost from $O(n)$ into $O(1)$ amortized. `get` stays unchanged, because the lists remain sorted. We evolve
+`TimeMap` in place: `self._last` holds `last(key)` for every key, and in `set` the `last + 1` nudge and `append`
+replace `bisect_left` and `insert`.
 
-Rejecting a non-increasing timestamp with an exception instead would keep every recorded timestamp a
-genuine clock reading, but leave the retry-or-drop decision to the caller. The `last(key) + 1` rule never
-rejects a write, but the 1 is one unit of whatever the clock counts, a whole second with `time.time()`.
-After the clock moves back, a key written more than once per unit is nudged on every write and runs ever
-further ahead of the clock instead of catching up, and a `get` that omits `timestamp` queries at
-`clock.now()`, so it misses those writes until the clock catches up. Counting in the clock's finest unit
-(integer nanoseconds from `time.time_ns()`) makes each nudge negligible, so the clock does catch up.
+**Rejecting instead.** Rejecting a non-increasing timestamp with an exception would keep every recorded timestamp a
+genuine clock reading, but leave the retry-or-drop decision to the caller.
+
+**The price of the `+ 1`.** The `last(key) + 1` rule never rejects a write, but the 1 is one unit of whatever the
+clock counts, a whole second with `time.time()`. After the clock moves back, every write to the key is nudged to
+one unit after the previous one, so a key written more than once per unit moves forward faster than the clock and
+runs ever further ahead of it instead of being caught up. Say the last write was recorded at 1000.0, the clock
+moves back to 990.0, and the key is written every 0.5 s: the writes are recorded at 1001.0, 1002.0, 1003.0, …
+while the clock reads 990.0, 990.5, 991.0, …, so they are 11.0, 11.5, 12.0, … ahead, half a second more with
+every write. A `get` that omits `timestamp` queries at `clock.now()`, so it misses those writes until the clock
+catches up.
+
+**A finer unit.** Counting in the clock's finest unit (integer nanoseconds from `time.time_ns()`) makes each nudge
+negligible: as long as a key is written less than once per nanosecond, the nudged timestamps move forward more
+slowly than the clock, so the clock does catch up.
 
 ```python
 class TimeMap:
@@ -363,24 +397,31 @@ assert tm.get("probe-1", 102.0) == 65.0
 
 ### Part 4
 
-Making `set` thread-safe means locking the *whole* read-modify-write sequence — read `last(key)`, decide
-whether to nudge, append, update `last(key)` — not just the individual dictionary or list calls inside it:
-CPython's GIL never interrupts a single bytecode, but it can switch threads between any two of them, and
-"read `last`, then write it back" leaves exactly such a gap: two threads that both read `last(key)` as
-100.0, each with a clock reading of 100.0, both record 101.0.
+**What the lock must cover.** Making `set` thread-safe means locking the *whole* read-modify-write sequence of
+Part 3 (read `last(key)`, decide whether to nudge, append, update `last(key)`), not just the individual dictionary
+or list calls inside it. CPython's GIL never interrupts a single bytecode, but it can switch threads between any
+two of them, and "read `last`, then write it back" leaves exactly such a gap. In the example, both threads read the
+clock as 1040.0; if both also read `last("probe-1")` before either has recorded anything, neither is nudged, and
+both record 1040.0.
 
-Both locking strategies subclass Part 3's `TimeMap` and only wrap `super().set` and `super().get` in
-a lock, so what is protected is the sequence already written in Part 3, and `clock.now()` is read inside
-the lock too. Read before waiting for the lock, a call that read the clock first could reach the lock
-second, and would then be nudged to `last(key) + 1` although the clock never moved back. The simpler
-strategy, `GlobalLockTimeMap`, uses one `threading.Lock` for the whole store, which makes an update to
-`"probe-1"` wait behind an unrelated update to `"probe-2"`.
+**Wrapping Part 3.** Both locking strategies subclass Part 3's `TimeMap` and only wrap `super().set` and
+`super().get` in a lock, so what is protected is the sequence already written in Part 3, and `clock.now()` is read
+inside the lock too. Read before waiting for the lock, a call that read the clock first could reach the lock
+second, and would then be nudged to `last(key) + 1` although the clock never moved back. `get` takes the lock as
+well: `set` appends the timestamp before the value, so a `get` that ran between the two appends could find the new
+timestamp and raise `IndexError` on the value that is not there yet.
 
-Giving each key its own lock removes that, but creating a key's lock is itself a read-modify-write ("is
-there one already? if not, make one"), so it needs a small lock of its own, held only while it is created
-or looked up. The attributes inherited from `TimeMap` stay shared without a lock of their own: a single
-`dict.get`/`setdefault` call cannot be interrupted mid-call, only a sequence of several such calls can,
-and the per-key lock is exactly what protects that sequence.
+**One global lock.** The simpler strategy, `GlobalLockTimeMap` (its code is in the checks), uses one
+`threading.Lock` for the whole store, which makes an update to `"probe-1"` wait behind an unrelated update to
+`"probe-2"`.
+
+**One lock per key.** `PerKeyLockTimeMap` removes that wait with a lock per key in `_key_locks`. Creating a key's
+lock is itself a read-modify-write ("is there one already? if not, make one"): two threads that both found no lock
+for a new key would each create one, the second would replace the first in `_key_locks`, and the two would then
+hold different locks for the same key. So `_lock_for` looks the lock up, and creates it if needed, under a small
+lock of its own, `_registry_lock`, held only for that and never during the operation. The attributes inherited from
+`TimeMap` stay shared without a lock of their own: a single `dict.get`/`setdefault` call cannot be interrupted
+mid-call, only a sequence of several such calls can, and the per-key lock is exactly what protects that sequence.
 
 ```python
 import threading

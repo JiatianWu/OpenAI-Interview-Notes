@@ -171,11 +171,33 @@ beyond equality (assumed not; it is only ever compared with `==`).
 
 ### Part 1
 
-A single `Condition` guards a triple: the current mode, the number of holders, and the number of callers
-parked in `wait()`. `waiting_count()` reports the last of these. An observer sees a call counted from
-the moment it enters `wait()` until it is granted: a call that is granted without blocking increments
-and decrements the count without ever releasing the condition's lock in between, so no outside observer
-can see the value change.
+**State.** A single `Condition` guards three fields: the current mode `_mode` (`None` while the lock is idle), the
+number of holders `_n_holders`, and the number of calls parked in `wait()`, `_n_waiting`, which `waiting_count()`
+reports.
+
+**`acquire(mode)`** waits while the lock is held in another mode, then sets `_mode` and counts itself as a holder.
+The wait is a `while` loop, not an `if`: `notify_all()` wakes the parked calls of every mode at once, and by the
+time one of them gets the condition back, another may already hold the lock in its own mode.
+
+**`release(mode)`** raises `ModeMismatchError` if the lock has no holders or is held in another mode. It checks
+this before touching any state, so a bad call leaves nothing to undo. When the last holder leaves, the lock
+becomes idle and `notify_all()` wakes every parked call; `notify()` would wake only one, and the others parked for
+the same mode would stay asleep instead of joining it.
+
+**The waiting count.** `acquire` counts itself into `_n_waiting` before the loop and out after it. A call that is
+granted without blocking does both without ever releasing the condition's lock in between, so no observer can see
+it counted: a call shows in `waiting_count()` from the moment it parks in `wait()` until it is granted.
+
+The statement's example, with the three fields after each step:
+
+```text
+a  acquire train   mode train, 1 holder,  0 waiting
+b  acquire train   mode train, 2 holders, 0 waiting    # same mode: b joins at once
+c  acquire infer   mode train, 2 holders, 1 waiting    # another mode: c parks
+a  release         mode train, 1 holder,  1 waiting    # train has not drained, so c stays parked
+b  release         mode infer, 1 holder,  0 waiting    # the last train holder leaves: notify_all, c is granted
+d  acquire infer   mode infer, 2 holders, 0 waiting
+```
 
 ```python
 import threading
@@ -228,9 +250,9 @@ class ModalLock:
             return self._n_waiting
 ```
 
-`ModalLock` starves a mode whenever the current mode never fully drains. With `Rig`, this needs no luck
-at all: an `"infer"` request is made to arrive first and park; then, repeatedly, a fresh `"train"`
-request arrives *before* the previous `"train"` holder releases, so `_n_holders` never reaches zero and
+**Starvation.** `ModalLock` starves a mode whenever the current mode never fully drains. With `Rig` this needs no
+luck at all: while `w0` holds `"train"`, an `"infer"` request arrives and parks; then, again and again, a fresh
+`"train"` request arrives *before* the previous `"train"` holder releases, so `_n_holders` never reaches zero and
 `notify_all()` is never called -- the parked `"infer"` call cannot possibly wake up.
 
 ```python
@@ -251,20 +273,41 @@ rig.release('starved')
 
 ### Part 2
 
-`_Batch` records one queue entry: its mode, how many calls are still parked in it, and how many of its
-members currently hold the lock. `acquire` only ever inspects the *last* batch in the queue to decide
-whether to join it -- checking "does a batch of this mode exist anywhere" instead would let a same-mode latecomer
-cut in front of whatever is already queued behind the running batch, breaking fairness. A call is
-granted the moment its own batch reaches the front (`_queue[0] is batch`); this condition already covers
-both the idle-lock case (an empty queue with one freshly appended batch is trivially at the front) and
-the join-the-running-batch case (the batch stays at index 0 while active), so no separate fast path is
-needed. `release` removes the front batch only once both of its counts are zero: a member woken when
-its batch reached the front may not have re-entered the condition yet (`n_active == 0` while
-`n_waiting > 0`), and removing the batch under it would leave that member waiting for a batch that is no
-longer in the queue. Calling `notify()` instead of `notify_all()` here hangs the lock whenever a batch
-reaches the front with two or more members parked: `notify()` wakes just one of them, and once that one
-releases, the batch has `n_active == 0` but `n_waiting > 0`, so it is not removed and nothing calls `notify`
-again -- the remaining members, and every batch behind them, wait forever.
+**Batches.** `_Batch` records one queue entry: its mode, `n_waiting`, the members still parked in `acquire`, and
+`n_active`, the members that hold the lock now. The front batch `_queue[0]` is the one being served, and
+`waiting_count()` adds up `n_waiting` over the queue.
+
+**`acquire(mode)`** joins the last batch if it asks for `mode`, and starts a new batch at the back otherwise. Only
+the tail is checked: joining an older batch of the same mode would let a latecomer cut in front of the batches
+queued behind it, which breaks fairness. The call is then granted as soon as its own batch is at the front
+(`_queue[0] is batch`). This one test covers both the idle lock, where the new batch is alone in the queue, and
+the running batch, which stays at the front while it is active, so no separate fast path is needed.
+
+**`release(mode)`** raises `ModeMismatchError` unless the front batch has mode `mode` and an active member. It
+removes the front batch only once both of its counts are zero. A member woken when its batch reached the front may
+not have got the condition back yet while another member of the batch has already got in and released: `n_active`
+is then 0 while `n_waiting` is not, and removing the batch would leave the late member waiting for a batch that is
+no longer in the queue.
+
+**Why `notify_all`.** With `notify()` the lock hangs whenever a batch reaches the front with two or more members
+parked. `notify()` wakes a single parked call, so at least one of those members stays asleep; once the members
+that did get in have released, the batch has `n_active == 0` but `n_waiting > 0`, so it is not removed and nothing
+calls `notify` again. The remaining members, and every batch behind them, wait forever.
+
+The statement's three-mode example, with the queue after each step, front first:
+
+```text
+a  acquire train    [train: a holds]
+b  acquire infer    [train: a holds] [infer: b waits]
+c  acquire export   [train: a holds] [infer: b waits] [export: c waits]
+d  acquire infer    [train: a holds] [infer: b waits] [export: c waits] [infer: d waits]   # the tail is export
+a  release          [infer: b holds] [export: c waits] [infer: d waits]
+e  acquire infer    [infer: b holds] [export: c waits] [infer: d e wait]                   # e joins the tail
+b  release          [export: c holds] [infer: d e wait]
+c  release          [infer: d e hold]
+d  release          [infer: e holds]
+e  release          (empty)
+```
 
 ```python
 class _Batch:
@@ -313,12 +356,11 @@ class FairModalLock:
             return sum(batch.n_waiting for batch in self._queue)
 ```
 
-Once a batch is in the queue, every batch ahead of it has stopped being the tail, so none of them gains
-another member: each has a fixed, finite set of members. As long as every holder eventually calls
-`release` (the only assumption this needs), the front batch therefore empties and is removed, then the
-next one, so every batch reaches the front after finitely many others and no mode can be locked out
-forever -- unlike `ModalLock`, where a batch's own members joining forever is exactly what keeps a
-*different* batch waiting.
+**Why no mode starves.** Once a batch is in the queue, every batch ahead of it has stopped being the tail, so none
+of them gains another member: each has a fixed, finite set of members. As long as every holder eventually calls
+`release` (the only assumption this needs), the front batch therefore empties and is removed, then the next one,
+so every batch reaches the front after finitely many others and no mode can be locked out forever -- unlike
+`ModalLock`, where new holders joining the current mode forever is exactly what keeps a *different* mode waiting.
 
 ### Follow-ups
 

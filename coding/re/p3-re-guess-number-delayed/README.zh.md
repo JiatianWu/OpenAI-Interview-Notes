@@ -183,13 +183,15 @@ Worth confirming first: this assumes `check` (and its batched and multi-game var
 
 ### Part 1
 
-第 $i$ 次调用的参数在这次调用返回之前就必须确定，因此每次调用时你都还不知道刚刚那次猜测的比较结果，只知道再前一次的。算法的核心不变量如下：
+**难点**：一次调用的参数在这次调用的返回值出现之前就已经定下，所以返回值 `r` 说的总是上一次的猜测 `prev`：你永远不知道刚刚那次猜测的比较结果，只知道再前一次的。
 
-- **已返回的猜测一定落在 `[lo, hi]` 之外**：一次猜测的比较结果一旦返回，该猜测值本身就落到了 `[lo, hi]` 之外——猜小了，`lo` 会越过该值；猜大了，`hi` 会退到该值以下；猜中了，搜索直接结束。
-- **区间内唯一可能用过的数是 `prev`**：因此 `[lo, hi]` 中唯一可能已经使用过的值，就是结果仍在路上的上一次猜测 `prev`。
-- **无需维护已用集合**：每次调用直接猜当前 `[lo, hi]` 的中点；若中点恰好等于 `prev`，则改猜它右边的数 `mid + 1`。由于循环条件保证 `lo < hi`，该数一定仍在 `[1, n]` 内且从未用过。
-- **及时停止，不越界调用**：每个返回结果都用来收窄 `[lo, hi]`，一旦区间缩为单点，循环立即终止，不会在 `secret` 已唯一确定后再发起调用。
-- **收窄区间时必须用 `max` / `min`**：提交 `prev` 的那次调用同时带回了再前一次猜测的比较结果，因此 `[lo, hi]` 可能已经被收窄到 `prev` 之外；后续拿到 `prev` 的结果时必须用 `max` 和 `min` 更新边界，防止把区间重新撑大。
+**哪些值还没用过**：一次猜测的比较结果一旦返回，它就离开了 `[lo, hi]`：猜小了，`lo` 移到它右边；猜大了，`hi` 移到它左边；猜中了，搜索直接结束。`[lo, hi]` 只会缩小，所以这个猜测再也回不到区间里。因此 `[lo, hi]` 里唯一可能已经用过的值就是比较结果还在路上的 `prev`，不需要记录哪些值已经用过。
+
+**选 `x`**：每次调用猜中点 `(lo + hi) // 2`；中点恰好是 `prev` 时，改猜它右边的数。这个数同样没用过：循环只在 `lo < hi` 时继续，所以中点小于 `hi`，它右边的数仍在 `[lo, hi]` 里；而且它不是 `prev`，因为 `prev` 就是中点。
+
+**读返回值**：`r == 0` 说明 `prev` 就是秘密数字。否则 `r` 把 `lo` 或 `hi` 移过 `prev`，但要通过 `max` 和 `min`：发出 `prev` 的那次调用同时带回了再前一次猜测的比较结果，`[lo, hi]` 可能已经越过了 `prev`，这时 `prev` 的比较结果不能把区间重新撑大。以 `n = 7`、`secret = 2` 为例，第二次调用的返回值说中点 4 太大，于是 `hi = 3`；这次调用发出的 5 还在路上，它的返回值 `1` 会把 `hi` 设成 4，`min` 让 `hi` 保持 3。
+
+**停止**：`[lo, hi]` 只剩一个值时循环立即结束，这个值一定就是秘密数字，所以秘密数字确定之后不会再发起调用。
 
 ```python
 def find_secret(n: int, check) -> int:
@@ -222,14 +224,36 @@ check(5) -> -1      # 中点 4 就是 prev，改猜 5；返回的是 4 的比较
 check(6) -> 0       # [5, 7] 的中点；返回的是 5 的比较结果：5 就是 secret
 ```
 
-这些调用会自然地两两成对，在**中点探测**与**填充**（filler）两种角色之间交替：区间刚缩小时，本次调用探测新的中点；到下一次调用时，这个中点的比较结果尚未返回，区间未变、中点仍是 `prev`，于是改猜其右边的数。这第二次调用就是一次*填充调用*（filler）——它的主要作用是推进一轮以取回中点的比较结果，而且由于紧挨着中点，它自身的比较结果往往还能顺带多排除一个候选值。
+**中点与填充**：调用会自然地两两成对：每个奇数次调用猜 `[lo, hi]` 的中点，每个偶数次调用猜刚发出的那个中点右边的数，称为*填充*（filler）。填充的作用是推动下一次调用发生，好让中点的比较结果返回；它紧挨着中点，所以它自己的比较结果往往还能顺带多排除一个候选值。
 
-每两次调用就有一个中点的结果将 `[lo, hi]` 折半，因此经过 $\lceil \log_2 n \rceil$ 次折半后最多只剩一个候选，总调用次数不超过 $2\lceil \log_2 n \rceil$。下面的验证代码直接统计了调用次数：对所有小于 400 的 $`n`$ 穷举全部秘密数字，并测试直到 $10^9$ 的 54 个规模，调用次数从未超过 $2\lceil \log_2 n \rceil$——签名中为取回最后一次结果预留的那一次额外调用始终没有用上。
+**为什么会成对**：偶数次调用时，中点的比较结果还没有返回。奇数次调用自己的返回值说的是上一个填充，它等于上一个中点加一：上一个中点的比较结果回来之后，这个填充要么就是 `lo`，要么在 `hi` 之上，所以它的返回值最多去掉 `lo` 这一个值。于是 `[lo, hi]` 的中点仍是 `prev` 或它右边的数，无论哪种情况，偶数次调用猜的都是这个数。只有最后一次调用可能打破这个规律：中点恰好是 `prev` 的奇数次调用会往右挪一位，而它带回的结果就结束了搜索。
+
+**调用次数**：中点的比较结果在填充那次调用时返回，把 `[lo, hi]` 折半：如果发出中点时 `[lo, hi]` 有 `s` 个值，留下的那一侧最多有 $`\lfloor s/2 \rfloor`$ 个值。所以 $`2j`$ 次调用之后最多剩 $`\lfloor n/2^j \rfloor`$ 个值；取 $`k = \lceil \log_2 n \rceil`$，使 $`2^k \ge n`$，那么 $`2k`$ 次调用之后最多只剩一个。下面的验证代码直接统计了调用次数：对所有小于 400 的 $`n`$ 穷举全部秘密数字，再测试直到 $`10^9`$ 的 54 个规模。调用次数能达到 $`2\lceil \log_2 n \rceil`$，但从不超过它，签名里为取回最后一次比较结果预留的那次额外调用始终用不上。
 
 <details>
 <summary>English Original</summary>
 
-Because the argument passed to call $i$ is fixed before call $i$'s own return value exists, you never know the comparison for the guess you *just* made — only for the one before it. The key fact is that a guess leaves `[lo, hi]` as soon as its comparison comes back: too small moves `lo` past it, too large moves `hi` below it, and equal ends the search. So the only value inside `[lo, hi]` that may already have been used is the previous guess `prev`, whose comparison is still on its way. Every call therefore guesses the midpoint of the current `[lo, hi]`, or the number just right of it when the midpoint is `prev`; that value always lies in `[1, n]` and has never been used, so nothing needs to remember which values were spent. Every comparison that comes back narrows the range, and the loop stops the moment `[lo, hi]` collapses to one value, so no call is made once the secret is pinned down. The call that sent `prev` also brought back the comparison before it, so `[lo, hi]` may already have moved past `prev`; narrowing uses `max` and `min` so that `prev`'s comparison never widens it again.
+**The difficulty.** The argument of a call is fixed before that call's reply exists, so the reply `r` is always
+about the previous guess `prev`: you never know the comparison for the guess you *just* made, only for the one
+before it.
+
+**Which values are still free.** A guess leaves `[lo, hi]` as soon as its comparison comes back: too small moves
+`lo` past it, too large moves `hi` below it, and equal ends the search. Since `[lo, hi]` only shrinks, the guess
+never gets back in. So the only value inside `[lo, hi]` that may already have been used is `prev`, whose comparison
+is still on its way, and nothing needs to remember which values were spent.
+
+**Choosing `x`.** Every call guesses the midpoint `(lo + hi) // 2`, or the number right of it when the midpoint is
+`prev`. That number is free too: the loop runs only while `lo < hi`, so the midpoint is below `hi` and the number
+right of it still lies in `[lo, hi]`, and it is not `prev`, which is the midpoint.
+
+**Reading the reply.** If `r == 0`, `prev` is the secret. Otherwise `r` moves `lo` or `hi` past `prev`, through
+`max` and `min`: the call that sent `prev` also brought back the comparison of the guess before it, so `[lo, hi]`
+may already have moved past `prev`, and `prev`'s comparison must not widen it again. With `n = 7` and `secret = 2`,
+the reply to the second call says that the midpoint 4 is too large and sets `hi = 3`, while the 5 sent on that call
+is still pending; its reply `1` would set `hi = 4`, and `min` keeps 3.
+
+**Stopping.** The loop stops as soon as `[lo, hi]` holds a single value, which must be the secret, so no call is
+made once the secret is pinned down.
 
 For example, `n = 7` and `secret = 5` take only three calls:
 
@@ -239,15 +263,34 @@ check(5) -> -1      # the midpoint 4 is prev, so guess 5; the reply is about 4: 
 check(6) -> 0       # the midpoint of [5, 7]; the reply is about 5: 5 is the secret
 ```
 
-The calls pair up on their own. Right after `[lo, hi]` shrinks, a call guesses the new midpoint; on the next call that midpoint's comparison has not come back yet, `[lo, hi]` is unchanged and its midpoint is `prev`, so the call guesses the number right of it. That second call is a *filler*: its job is to make the next call happen so the midpoint's comparison comes back, and because it sits right next to the midpoint, its own comparison often rules out one more candidate. Every two calls a midpoint's comparison halves `[lo, hi]`, so $\lceil \log_2 n \rceil$ halvings leave at most one candidate within $2\lceil \log_2 n \rceil$ calls. The checks below measure the count directly — every secret for every $n$ below 400, then 54 sizes up to $10^9$ — and it never exceeds $2\lceil \log_2 n \rceil$: the call the signature allows for retrieving a pending comparison is never spent.
+**Midpoints and fillers.** The calls pair up on their own: every odd call guesses the midpoint of `[lo, hi]`, and
+every even call guesses the number right of the midpoint just sent, a *filler*. The filler's job is to make the
+next call happen, so that the midpoint's comparison comes back; because it sits right next to the midpoint, its
+own comparison often rules out one more candidate.
+
+**Why they pair up.** On an even call the midpoint's comparison has not come back yet. The odd call's own reply
+was about the previous filler, which is the previous midpoint plus one: once the previous midpoint's comparison is
+in, that filler is `lo` or lies above `hi`, so its reply can at most remove `lo`. The midpoint of `[lo, hi]` is
+then still `prev` or the number right of it, and either way the even call guesses that number. Only the very last
+call can break the pattern: an odd call whose midpoint is `prev` steps right, and the reply it brings back ends
+the search.
+
+**Counting the calls.** The midpoint's comparison comes back on the filler call and halves `[lo, hi]`: if
+`[lo, hi]` held `s` values when the midpoint went out, the side that survives holds at most $\lfloor s/2 \rfloor$.
+So after $2j$ calls at most $\lfloor n/2^j \rfloor$ values are left, and with $k = \lceil \log_2 n \rceil$, so
+that $2^k \ge n$, at most one is left after $2k$ calls. The checks below measure the count directly — every secret
+for every $n$ below 400, then 54 sizes up to $10^9$ — and it reaches $2\lceil \log_2 n \rceil$ but never exceeds
+it: the call the signature allows for retrieving a pending comparison is never spent.
 
 </details>
 
 ### Part 2
 
-一批两个猜测时，同样的做法可以直接推广：每次调用提交把 `[lo, hi]` 三等分的两个点 `lo + (hi - lo)//3` 和 `lo + 2*(hi - lo)//3`，碰到还没返回结果的猜测就往右挪开；读回它们的比较结果，就能把范围缩小到包含 `secret` 的那三分之一，而不是那一半。和 Part 1 一样，调用会两两成对：紧跟在一批新三分点后面的那次调用，看到的区间还没变，它的点只能挪到旁边，起的就是填充调用的作用。最多只剩两个候选时，一个点就足以确定答案，所以这时只提交一个点，也就是 Part 1 的二分。
+**用三等分代替二分**：一批可以放两个猜测，所以每次调用瞄准把 `[lo, hi]` 三等分的两个点 `lo + (hi - lo) // 3` 和 `lo + 2 * (hi - lo) // 3`。它们的比较结果在下一次调用时返回，读法和 Part 1 一样：每个结果通过 `max` 和 `min` 把 `lo` 或 `hi` 移过对应的猜测，结果为 `0` 时直接返回那个猜测。两个结果合起来只留下包含 `secret` 的那三分之一，而不是一半。最多只剩两个候选时，一个点就足以确定答案，所以这时只瞄准中点，也就是 Part 1 的二分。
 
-有一种情况是 Part 1 没有的。每次提交两个点，`[lo, hi]` 就可能正好缩成上一批的那两个猜测：比如区间只剩三个数时，一批占掉其中两个，随后返回的结果又排除了第三个。这时区间里已经没有可猜的数，这次调用就提交区间外任意一个没用过的数，只为把那两个比较结果取回来，也就是规则允许的那次额外调用；`used` 集合就是用来找这个数的。
+**挪开**：和 Part 1 一样，比较结果已经返回的猜测都已离开 `[lo, hi]`，所以在 `[lo, hi]` 里，目标点只可能碰上还在路上的猜测，或者同一批里的第一个点。代码让目标点往右挪，跳过 `used` 里的所有值，并且每选定一个点就立刻把它加进 `used`，这样第二个点不会和第一个点重复；挪过 `hi` 的点直接丢弃。和 Part 1 一样，调用大多两两成对：紧跟在一批新三分点后面的那次调用，看到的 `[lo, hi]` 几乎没变，它的目标点落在还在路上的点上或紧挨着它们，于是这次调用起的是填充的作用。
+
+**只取结果的调用**：有一种情况是 Part 1 没有的：`[lo, hi]` 可能正好缩成还在路上的那两个猜测。这时每个目标点都会挪过 `hi`，区间里已经没有可猜的数，于是这次调用提交不在 `used` 里的最小值（它在 `[lo, hi]` 之外），只为取回那两个比较结果，也就是规则允许的那次额外调用。
 
 ```python
 def find_secret_batched(n: int, check_batch) -> int:
@@ -287,22 +330,71 @@ def find_secret_batched(n: int, check_batch) -> int:
     return lo
 ```
 
-每两次调用，就有一批三分点的结果把 `[lo, hi]` 缩小到三分之一，所以 $`k = \lceil \log_3 n \rceil`$ 次之后最多只剩一个候选，调用次数最多是 $2\lceil \log_3 n \rceil$。挪开的点和只为取回结果的那次调用，都会让实际次数和这个估计有出入，所以下面的验证代码同样直接统计了调用次数，从来没有超过 $2\lceil \log_3 n \rceil$。对任何 $n$ 都有 $\lceil \log_3 n \rceil \le \lceil \log_2 n \rceil$，所以这一问从不输给 Part 1；随着 $n$ 增大，两者的差距会拉开到 $\log_2 3 \approx 1.58$ 倍。$`n = 10^9`$ 时，下面的验证代码测得 38 次调用，而 Part 1 是 58 次。
+题目的例子 `n = 13`、`secret = 9` 两次调用就结束；`n = 5`、`secret = 4` 则需要一次只取结果的调用：
+
+```text
+n = 13，secret = 9：
+check_batch([5, 9])   -> None       # [1, 13] 的两个三分点
+check_batch([6, 10])  -> [-1, 0]    # 5 和 9 还在路上，往右挪；返回值说 5 < 9，9 就是秘密数字
+
+n = 5，secret = 4：
+check_batch([2, 3])   -> None       # [1, 5] 的两个三分点
+check_batch([4, 5])   -> [-1, -1]   # 2 跳过 3 挪到 4，3 跳过 4 挪到 5；2 < 4、3 < 4，区间变成 [4, 5]
+check_batch([1])      -> [0, 1]     # 4 和 5 都还在路上，1 只为取回它们的结果：4 就是秘密数字
+```
+
+**调用次数**：每两次调用就有一对三分点的结果返回，把 `[lo, hi]` 缩到大约三分之一，所以 $`k = \lceil \log_3 n \rceil`$ 次之后最多只剩一个候选，调用次数最多是 $`2\lceil \log_3 n \rceil`$。挪开的点和偶尔出现的只取结果的调用，都会让实际次数和这个估计有出入，所以下面的验证代码同样直接统计了调用次数，从来没有超过 $`2\lceil \log_3 n \rceil`$。对任何 $`n`$ 都有 $`\lceil \log_3 n \rceil \le \lceil \log_2 n \rceil`$，所以这个上界从不比 Part 1 的差；随着 $`n`$ 增大，两者的差距会拉开到 $`\log_2 3 \approx 1.58`$ 倍。$`n = 10^9`$ 时，下面的验证代码测得最坏 38 次调用，而 Part 1 是 58 次。
 
 <details>
 <summary>English Original</summary>
 
-With a batch of two the same approach carries over directly: every call submits the two points that cut `[lo, hi]` into thirds, `lo + (hi - lo)//3` and `lo + 2*(hi - lo)//3`, stepping right off any guess still pending, and reading their comparisons back one call later narrows to whichever third contains `secret`, instead of whichever half. As in Part 1 the calls pair up: the call right after a fresh pair of points still sees the same `[lo, hi]`, so its points can only step aside, and it plays the filler. Once at most two candidates are left a single point already settles them, so the call sends one point — exactly Part 1's bisection.
+**Thirds instead of halves.** With two guesses per call, each call targets the two points that cut `[lo, hi]` into
+thirds, `lo + (hi - lo) // 3` and `lo + 2 * (hi - lo) // 3`. Their comparisons come back one call later and are
+read as in Part 1: each moves `lo` or `hi` past its guess through `max` and `min`, and a `0` returns that guess.
+Together they leave only the third that contains `secret`, instead of a half. Once at most two candidates are
+left, a single point already settles them, so the call targets only the midpoint: exactly Part 1's bisection.
 
-One case has no counterpart in Part 1. With two points per call, `[lo, hi]` can shrink to exactly the two pending guesses: say three values are left, a call takes two of them, and the comparison that comes back rules out the third. Nothing inside `[lo, hi]` is left to guess, so the call sends any unused value outside it, purely to fetch those two comparisons — the extra call the rules allow — and the `used` set exists to find that value.
+**Stepping aside.** As in Part 1, every guess whose comparison has come back has left `[lo, hi]`, so inside
+`[lo, hi]` a target can only meet a pending guess or the first point of its own batch. The code steps it right past
+every value in `used`, and adds each point to `used` as soon as it is chosen, so that the second point cannot
+repeat the first; a point that steps past `hi` is dropped. As in Part 1 the calls mostly pair up: the call right
+after a fresh pair still sees nearly the same `[lo, hi]`, so its targets fall on the pending points or right next
+to them, and it plays the filler.
 
-Every two calls a pair of third points comes back and cuts `[lo, hi]` to a third, so $k = \lceil \log_3 n \rceil$ cuts leave at most one candidate within $2\lceil \log_3 n \rceil$ calls. Points that step aside and the occasional fetch-only call make the real count drift from this estimate, so the checks below again measure it directly, and it never exceeds $2\lceil \log_3 n \rceil$. Since $\lceil \log_3 n \rceil \le \lceil \log_2 n \rceil$ for every $n$, this never loses to Part 1, and the two pull apart by the factor $\log_2 3 \approx 1.58$ as $n$ grows: at $n = 10^9$ the checks below measure 38 calls against Part 1's 58.
+**A call that only fetches.** One case has no counterpart in Part 1: `[lo, hi]` can shrink to exactly the two
+pending guesses. Then every target steps past `hi` and nothing is left to guess, so the call sends the smallest
+value not in `used`, which lies outside `[lo, hi]`, purely to fetch the two pending comparisons: the extra call
+the rules allow.
+
+The statement's example, `n = 13` and `secret = 9`, ends after two calls; `n = 5` and `secret = 4` needs the
+fetch-only call:
+
+```text
+n = 13, secret = 9:
+check_batch([5, 9])   -> None       # the thirds of [1, 13]
+check_batch([6, 10])  -> [-1, 0]    # 5 and 9 are pending: step right; the reply says 5 < 9 and 9 is the secret
+
+n = 5, secret = 4:
+check_batch([2, 3])   -> None       # the thirds of [1, 5]
+check_batch([4, 5])   -> [-1, -1]   # 2 steps past 3 to 4, 3 steps past 4 to 5; 2 < 4 and 3 < 4 leave [4, 5]
+check_batch([1])      -> [0, 1]     # 4 and 5 are pending, so 1 only fetches their comparisons: 4 is the secret
+```
+
+**Counting the calls.** Every two calls a pair of third points comes back and cuts `[lo, hi]` to about a third,
+so $k = \lceil \log_3 n \rceil$ cuts leave at most one candidate within $2\lceil \log_3 n \rceil$ calls. Points
+that step aside and the occasional fetch-only call make the real count drift from this estimate, so the checks
+below again measure it directly, and it never exceeds $2\lceil \log_3 n \rceil$. Since
+$\lceil \log_3 n \rceil \le \lceil \log_2 n \rceil$ for every $n$, this bound is never worse than Part 1's, and
+the two pull apart by the factor $\log_2 3 \approx 1.58$ as $n$ grows: at $n = 10^9$ the checks below measure a
+worst case of 38 calls against Part 1's 58.
 
 </details>
 
 ### Part 3
 
-多局游戏共用一条通道时，每一局都直接照搬 Part 1 的规则，而且所有游戏在同一轮里一起走：每一轮给每个还没解出的游戏提交它自己 `[lo, hi]` 的中点，中点恰好是它上一轮的猜测时改猜右边那个数。`check_round` 不管这一轮带了哪些 id，都会把上一轮每个 id 的结果送回来，所以每一局走的每一步都和单独用 Part 1 解它时完全一样；某一局的 `[lo, hi]` 一缩成一个点，它就从字典里退出。这样总轮数正好等于各局单独用 Part 1 解时调用次数的最大值，只取决于最慢的那一局；更小的游戏都在途中顺带解决，不额外花轮数。
+**所有游戏在同一轮里一起走**：每一局都照搬 Part 1 的规则：每一轮给每个还没解出的游戏提交它自己的中点；中点恰好是它上一轮的猜测 `prev[g]` 时，改猜右边那个数。`check_round` 不管这一轮带了哪些 id，都会把上一轮每个 id 的结果送回来，所以每一局走的每一步都和单独用 Part 1 解它时完全一样；某一局的 `[lo, hi]` 一缩成一个点，它就从字典里退出。这样总轮数正好等于各局单独用 Part 1 解时调用次数的最大值，只取决于最慢的那一局；更小的游戏都在途中顺带解决，不额外花轮数。
+
+**迟到的回声**：某一局在某一轮的返回值里被解出时，这一轮本身也带着它的一个猜测；只要还有别的游戏让轮次继续，这个猜测的比较结果会在下一轮返回，称为*迟到的回声*（late echo）。代码直接跳过它，因为这一局的 `lo` 和 `hi` 已经是答案了。
 
 ```python
 def solve_games(bounds: dict[str, int], check_round) -> dict[str, int]:
@@ -337,14 +429,47 @@ def solve_games(bounds: dict[str, int], check_round) -> dict[str, int]:
     return lo
 ```
 
-记 $k = \lceil \log_2(\max_g n[g]) \rceil$。Part 1 单独解一局最多花 $2k$ 次调用，所以不管同时带上多少局，`solve_games` 最多也只花 $2k$ 轮。对规模为 $n$ 的一局，任何协议都不可能少于 $\lceil \log_2(n + 1) \rceil$ 轮：$`r`$ 轮之后，这一局最多只有 $r - 1$ 个比较结果返回，而 $c$ 次三路比较最多只能区分 $2^{c+1} - 1$ 个值，所以 $n \le 2^r - 1$。下面的验证代码给出了两头的具体数字：30 局游戏（$`n`$ 最大到 $10^9$）一起解只用 58 轮，而这个下界是 30 轮；逐局单独解则要 1648 次调用。
+题目的例子，游戏 `"A"`（`n = 5`、`secret = 4`）和 `"B"`（`n = 20`、`secret = 15`）：
+
+```text
+check_round({"A": 3, "B": 10}) -> None                 # [1, 5] 和 [1, 20] 的中点
+check_round({"A": 4, "B": 11}) -> {"A": -1, "B": -1}   # 中点都是 prev，往右挪；现在 A 在 [4, 5]，B 在 [11, 20]
+check_round({"A": 5, "B": 15}) -> {"A": 0, "B": -1}    # A 的中点 4 是 prev，改猜 5；A = 4，B 在 [12, 20]
+check_round({"B": 16})         -> {"A": 1, "B": 0}     # A 已退出；"A": 1 是 5 的迟到回声；B = 15
+```
+
+**轮数**：记 $`k = \lceil \log_2(\max_g n[g]) \rceil`$。Part 1 单独解一局最多花 $`2k`$ 次调用，所以不管同时带上多少局，`solve_games` 最多也只花 $`2k`$ 轮。对规模为 $`n`$ 的一局，任何协议都不可能少于 $`\lceil \log_2(n + 1) \rceil`$ 轮：第一轮什么也不返回，所以 $`r`$ 轮之后这一局最多只有 $`r - 1`$ 个比较结果返回。一次比较把候选分成被比较的那个值和它的两侧，所以 $`c`$ 次比较最多区分 $`f(c) = 2f(c - 1) + 1 = 2^{c+1} - 1`$ 个值，其中 $`f(0) = 1`$；于是 $`n \le 2^r - 1`$。下面的验证代码给出了两头的具体数字：30 局游戏（$`n`$ 最大到 $`10^9`$）一起解只用 58 轮，而这个下界是 30 轮；逐局单独解则要 1648 次调用。
 
 <details>
 <summary>English Original</summary>
 
-With several games sharing the channel, every game simply runs Part 1's rule, all of them in the same rounds: each round submits every still-unsolved game's own midpoint, or the number right of it when that midpoint is the game's own guess from the round before. `check_round` returns every id of the previous round whatever the current round contains, so each game takes exactly the steps Part 1 would take on it alone, and it drops out of the dict the moment its own `[lo, hi]` collapses. The number of rounds is therefore exactly the most calls Part 1 needs on any single game: it is fixed only by the slowest game, and every smaller game finishes for free along the way.
+**All games in the same rounds.** Every game runs Part 1's rule: each round submits, for every still-unsolved
+game, its own midpoint, or the number right of it when that midpoint is the game's own guess from the round
+before, `prev[g]`. `check_round` returns every id of the previous round whatever the current round contains, so
+each game takes exactly the steps Part 1 would take on it alone, and it drops out of the dict the moment its own
+`[lo, hi]` collapses. The number of rounds is therefore exactly the most calls Part 1 needs on any single game: it
+is fixed only by the slowest game, and every smaller game finishes for free along the way.
 
-Let $k = \lceil \log_2(\max_g n[g]) \rceil$. Part 1 needs at most $2k$ calls on any one game, so `solve_games` needs at most $2k$ rounds however many games ride along. No protocol can beat $\lceil \log_2(n + 1) \rceil$ rounds on a game of size $n$: after $r$ rounds at most $r - 1$ of its comparisons have come back, and $c$ three-way comparisons separate at most $2^{c+1} - 1$ values, so $n \le 2^r - 1$. The checks below put numbers on both ends: 30 games with $n$ up to $10^9$ finish together in 58 rounds against that floor of 30, versus 1648 calls solving them one at a time.
+**Late echoes.** The round whose reply solves a game also carried a guess for that game, so if other games keep
+the rounds going, that guess's comparison still comes back one round later, a *late echo*. The code skips it,
+since the game's `lo` and `hi` already hold the answer.
+
+The statement's example, games `"A"` (`n = 5`, `secret = 4`) and `"B"` (`n = 20`, `secret = 15`):
+
+```text
+check_round({"A": 3, "B": 10}) -> None                 # the midpoints of [1, 5] and [1, 20]
+check_round({"A": 4, "B": 11}) -> {"A": -1, "B": -1}   # step right off prev; now A in [4, 5], B in [11, 20]
+check_round({"A": 5, "B": 15}) -> {"A": 0, "B": -1}    # A's midpoint 4 is prev, so 5; A = 4, B in [12, 20]
+check_round({"B": 16})         -> {"A": 1, "B": 0}     # A has dropped out; "A": 1 is the late echo of 5; B = 15
+```
+
+**Counting the rounds.** Let $k = \lceil \log_2(\max_g n[g]) \rceil$. Part 1 needs at most $2k$ calls on any one
+game, so `solve_games` needs at most $2k$ rounds however many games ride along. No protocol can beat
+$\lceil \log_2(n + 1) \rceil$ rounds on a game of size $n$: the first round returns nothing, so after $r$ rounds at
+most $r - 1$ of its comparisons have come back. A comparison splits the candidates into the value compared and
+the two sides of it, so $c$ comparisons separate at most $f(c) = 2f(c - 1) + 1 = 2^{c+1} - 1$ values, with
+$f(0) = 1$; hence $n \le 2^r - 1$. The checks below put numbers on both ends: 30 games with $n$ up to $10^9$
+finish together in 58 rounds against that floor of 30, versus 1648 calls solving them one at a time.
 
 </details>
 

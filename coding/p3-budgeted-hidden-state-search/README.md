@@ -204,10 +204,47 @@ Three observations carry the design.
    `y` the second call of the example: on the candidates its worst case is 2, against 3 for `z`. But `y` separates
    only pairs that `x` separates already, so that call would be wasted.
 
-Each call is stored under its id as `[probe, status]`, with three statuses, and looking up an id that was never
-issued raises `KeyError` by itself. `next_call` numbers the joint classes of the pending probes once, from every
-candidate's tuple of pending responses, then counts the pairs `(class number, table[q][s])` for each probe `q`:
-$O(k \cdot |C| + |P| \cdot |C|)$ time with $k$ calls in flight.
+**Call records.** Each call is stored under its id as `[probe, status]`, so looking up an id that was never issued
+raises `KeyError` by itself. The status only moves forward:
+
+- `next_call` stores a new call as `IN_FLIGHT`. The calls with this status are the calls in flight, and their
+  probes are the pending ones.
+- `on_timeout` turns `IN_FLIGHT` into `TIMED_OUT`, and returns `False` for any other status. The probe is then no
+  longer pending, so `next_call` may choose it again, as a retry with a new id.
+- `on_response` turns `IN_FLIGHT` or `TIMED_OUT` into `ANSWERED`, since a late response is still true, and returns
+  `False` for a call that is already `ANSWERED`. It builds the set of kept candidates before changing anything, so
+  a response that matches no candidate raises `ValueError` and changes nothing.
+
+**`next_call`.** If the budget is used up it returns `None`. Otherwise:
+
+1. It numbers the joint classes of the pending probes: `class_ids` gives each distinct tuple of pending responses
+   a number, and `joint[s]` is the number of the class of candidate `s`.
+2. For each probe `q` it counts the pairs `(joint[s], table[q][s])`. Two candidates have the same pair exactly
+   when they are in the same joint class of the pending probes and `q`, so the counts are the sizes of those
+   classes.
+3. If there are only as many distinct pairs as pending classes, `q` splits none of them and is skipped. Otherwise
+   its key is the largest count, then the sum of squared counts, then its index in `probes`, and the smallest key
+   wins.
+4. If every probe was skipped, it returns `None` without spending budget; otherwise it spends one unit and stores
+   the call under the next id.
+
+The second call of the example, with call 1 (probe `x`) in flight:
+
+```text
+pending x: joint classes {A} {B} {C D} {E F}, numbered 0 1 2 3
+q = w   pairs (0,0) (1,0) (2,0) (2,0) (3,1) (3,1)   ->  4 classes, as many as pending: skipped
+q = x   pairs (0,0) (1,1) (2,2) (2,2) (3,3) (3,3)   ->  4 classes: skipped
+q = y   pairs (0,0) (1,0) (2,1) (2,1) (3,2) (3,2)   ->  4 classes: skipped
+q = z   pairs (0,0) (1,1) (2,0) (2,1) (3,0) (3,1)   ->  6 classes of one: key (1, 6, 3), call 2 is z
+```
+
+With `x` and `z` both pending, every joint class holds a single candidate, which no probe can split, so the third
+`next_call` returns `None` and keeps the last unit.
+
+**Cost.** Numbering the classes reads the `k` pending responses of every candidate, $O(k \cdot |C|)$ time with $k$
+calls in flight, and counting reads one response per probe and candidate, $O(|P| \cdot |C|)$. The pairs hold a
+class number rather than the tuple itself: hashing a tuple of `k` responses costs $O(k)$, which would make the
+counting $O(k \cdot |P| \cdot |C|)$.
 
 ```python
 from collections import Counter

@@ -189,7 +189,34 @@ epoch is a bug, not reproducibility.
 
 ### Part 1
 
-一个 epoch 就是一个顺序，加上沿这个顺序走一遍。两个数组只通过 `x[chunk]` 和 `y[chunk]` 读取，而且用的是同一个 `chunk`，所以每个输入都和自己的目标在一起。用整数数组做索引会返回新数组，所以输入和之前的 batch 都不会变。生成器只在构造函数里保存一次，每个 epoch 从中抽一个排列：这样种子决定了整个 epoch 序列，而各个 epoch 之间仍然不同。`divmod(n, batch_size)` 给出完整 batch 的个数和剩下的样本数；除非设了 `drop_last`，剩下的样本再组成一个 batch。一个 epoch 用 $O(n)$ 的时间抽顺序，再加上复制各个 batch 的时间；额外内存是存顺序用的 $O(n)$。
+**思路。** 一个 epoch 就是一个顺序，加上沿这个顺序走一遍：抽出顺序，把它切成每块 `batch_size` 个位置的块，再用每一块同时索引两个数组。
+
+**`__iter__`** 分四步完成一个 epoch 的工作：
+
+1. 抽出 `order`：洗牌时是 `self.rng.permutation(n)`，不洗牌时是 `np.arange(n)`。
+2. 算出各块在哪里结束，即 `stop`：一般是 `n`；设了 `drop_last` 时，是不超过 `n` 的最大的 `batch_size` 的倍数 `n - n % batch_size`，这样就不会切出较短的块。
+3. 对 `range(0, stop, batch_size)` 里的每个 `start`，切出 `order[start:start + batch_size]`。切片越过 `order` 的末尾时会停在末尾，所以不设 `drop_last` 时，最后一块就是较短的那块。
+4. 返回一个生成器表达式，按次序为每一块产出 `(self.x[chunk], self.y[chunk])`。
+
+`__iter__` 是普通方法，而不是生成器函数，所以第 1 到 3 步在调用 `iter(loader)` 时就执行了，这个 epoch 的顺序在那时就已确定，正如约定所要求的；只有各个 batch 是在被读取时才构造出来。
+
+**输入和目标始终成对。** 同一个 `chunk` 同时索引两个数组，所以 `x[i]` 总是和 `y[i]` 在一起；如果两个数组各用一个排列，输入就会配上别的样本的目标。
+
+**调用方手里的东西不会变。** 用整数数组做索引和切片不同，会返回新数组，所以一个 batch 不和 `x`、`y` 或别的 batch 共享内存：加载器改不了输入，产出新的 batch 也改不了之前的 batch。
+
+**所有 epoch 共用一个生成器。** 构造函数只保存一次 `rng`，每个 epoch 从中抽一个排列。每抽一次，生成器的状态就往前推进一步，所以相邻的 epoch 得到不同的顺序，而用相同种子的生成器会重放同样的 epoch 序列：用 `default_rng(0)` 时，例子里两个 epoch 的顺序是 `[2 4 3 6 5 0 1]` 和 `[5 2 4 6 1 0 3]`。如果每个 epoch 都新建一个 `default_rng(0)`，随机数流就会从头开始，每次都抽出 `[2 4 3 6 5 0 1]`。
+
+**`__len__`。** `divmod(n, batch_size)` 给出完整 batch 的个数和剩下的样本数；除非设了 `drop_last`，剩下的样本再组成一个 batch。`stop` 遵循的也是这条规则，所以 `len(loader)` 正是一个 epoch 产出的 batch 数。题目里的例子：
+
+```text
+n = 7，batch_size = 3：divmod(7, 3) = (2, 1)，两个完整的 batch，剩下一个样本
+drop_last=False   stop = 7   start 为 0、3、6   各块 order[0:3]、order[3:6]、order[6:9]   len 为 3
+drop_last=True    stop = 6   start 为 0、3      各块 order[0:3]、order[3:6]               len 为 2
+```
+
+`order[6:9]` 只有一个位置，因为切片停在了 `order` 的末尾。
+
+**代价。** 抽顺序要 $O(n)$ 的时间。各块都是 `order` 的切片，是不复制任何数据的视图（view）；每个样本最多被复制进一个 batch，所以一个 epoch 还要花与 `x`、`y` 的大小成正比的时间。额外内存是顺序及其各块的 $O(n)$，再加上正在构造的那个 batch。
 
 ```python
 from collections.abc import Iterator
@@ -233,13 +260,49 @@ class MiniBatchLoader:
 <details>
 <summary>English Original</summary>
 
-An epoch is one order and one pass over it. Both arrays are read only as `x[chunk]` and `y[chunk]` with
-the same `chunk`, so every input keeps its target. Indexing with an integer array returns a new array, so
-neither the inputs nor an earlier batch can change. The generator is stored once, in the constructor, and
-every epoch draws one permutation from it: the seed then fixes the whole sequence of epochs, and the
-epochs still differ from each other. `divmod(n, batch_size)` gives the number of full batches and the
-number of examples left over, which form one more batch unless `drop_last` is set. An epoch takes $O(n)$
-time for the order plus the copies of its batches, and $O(n)$ extra memory for the order.
+**The idea.** An epoch is one order and one pass over it: draw the order, cut it into chunks of `batch_size`
+positions, and index both arrays with each chunk.
+
+**`__iter__`** does the work of an epoch in four steps:
+
+1. Draw `order`: `self.rng.permutation(n)` with shuffling, `np.arange(n)` without.
+2. Compute `stop`, where the chunks end: `n`, or with `drop_last` the largest multiple of `batch_size` that is at
+   most `n`, `n - n % batch_size`, so that no short chunk is cut.
+3. Cut `order[start:start + batch_size]` for every `start` in `range(0, stop, batch_size)`. A slice that runs past
+   the end of `order` stops at the end, which is what makes the last chunk short when `drop_last` is off.
+4. Return a generator expression that yields `(self.x[chunk], self.y[chunk])` for one chunk after another.
+
+`__iter__` is a plain method, not a generator function, so steps 1 to 3 run at the call `iter(loader)` and fix the
+order of the epoch then, as the contract asks; only the batches are built as they are read.
+
+**Pairs stay together.** One `chunk` indexes both arrays, so `x[i]` always travels with `y[i]`; two permutations,
+one for each array, would pair inputs with the targets of other examples.
+
+**Nothing the caller holds changes.** Indexing with an integer array, unlike slicing, returns a new array, so a
+batch shares no memory with `x`, `y` or another batch: the loader cannot change the inputs, and making a batch
+cannot change an earlier one.
+
+**One generator for all epochs.** The constructor stores `rng` once, and every epoch draws one permutation from it.
+Each draw advances the state of the generator, so consecutive epochs get different orders, and a generator seeded
+the same way replays the same sequence of epochs: with `default_rng(0)`, the epochs of the example come in the
+orders `[2 4 3 6 5 0 1]` and `[5 2 4 6 1 0 3]`. A new `default_rng(0)` in every epoch would restart the stream and
+draw `[2 4 3 6 5 0 1]` every time.
+
+**`__len__`.** `divmod(n, batch_size)` gives the number of full batches and the number of examples left over, which
+form one more batch unless `drop_last` is set. This is the rule `stop` follows, so `len(loader)` is the number of
+batches an epoch yields. The example of the statement:
+
+```text
+n = 7, batch_size = 3: divmod(7, 3) = (2, 1), two full batches and one example left over
+drop_last=False   stop = 7   starts 0, 3, 6   chunks order[0:3], order[3:6], order[6:9]   len 3
+drop_last=True    stop = 6   starts 0, 3      chunks order[0:3], order[3:6]               len 2
+```
+
+`order[6:9]` holds a single position, since the slice stops at the end of `order`.
+
+**Cost.** Drawing the order takes $O(n)$ time. The chunks are slices of `order`, views that copy nothing, and every
+example is copied into at most one batch, so an epoch also spends time proportional to the size of `x` and `y`. The
+extra memory is $O(n)$ for the order and its chunks, plus the batch being built.
 
 </details>
 
@@ -324,7 +387,20 @@ def check_loader(loader_cls: type) -> None:
     assert len(empty) == 0 and list(empty) == [], "an empty training set has no batches"
 ```
 
-这个测试套件能通过 Part 1 的加载器，也能通过另一个用普通列表写的加载器；它拒绝八个错误的加载器时，给出的信息各不相同（见验证代码）。整个测试套件大约用时一毫秒。
+这个测试套件能通过 Part 1 的加载器，也能通过另一个用普通列表写的加载器，整个测试套件大约用时一毫秒。它拒绝题目里的八个错误的加载器时，给出的信息各不相同（见验证代码）：
+
+```text
+1  漏掉较短的最后一个 batch          wrong batches, batch_size=3, drop_last=False
+2  保留较短的最后一个 batch          wrong batches, batch_size=3, drop_last=True
+3  len 忽略了 drop_last              wrong len, batch_size=3, drop_last=True
+4  每个 epoch 新建种子为 0 的生成器  two epochs have the same order
+5  x 和 y 用两个不同的排列           x and y batches are out of step
+6  有放回地抽取                      an example comes twice in one epoch
+7  所有 batch 共用一个缓冲区         a batch changed after it was yielded
+8  原地给 x 和 y 洗牌                the loader modified x or y
+```
+
+第 1 到 3 个加载器能通过 `batch_size = 1`（它整除 `n = 10`），到 `batch_size = 3` 才失败，这是第一个会剩下样本的大小。第 7 个加载器在第一个 epoch（`batch_size = 1`）就失败了：到这个 epoch 结束时，它产出的每个 `y` batch 都变成了最后一个，即 `[9]`。第 4、5、6、8 个加载器不洗牌时都是对的，只在洗牌的测试里失败。
 
 <details>
 <summary>English Original</summary>
@@ -349,8 +425,24 @@ The cases cover batch sizes that divide `n` and that do not, `1`, `n` and more t
 `drop_last`, several epochs, an empty training set and both bad arguments. Every message names the
 clause that broke, so a failure says what to fix.
 
-The suite passes the loader of Part 1 and a second one written with plain lists, and it rejects each of
-the eight broken loaders with a different message (see the checks). It takes about a millisecond.
+The suite passes the loader of Part 1 and a second one written with plain lists, and it takes about a millisecond.
+It rejects each of the eight broken loaders of the statement with a different message (see the checks):
+
+```text
+1  leaves out a short last batch       wrong batches, batch_size=3, drop_last=False
+2  keeps a short last batch            wrong batches, batch_size=3, drop_last=True
+3  len ignores drop_last               wrong len, batch_size=3, drop_last=True
+4  a generator seeded 0 every epoch    two epochs have the same order
+5  two permutations for x and y        x and y batches are out of step
+6  draws with replacement              an example comes twice in one epoch
+7  one buffer for every batch          a batch changed after it was yielded
+8  shuffles x and y in place           the loader modified x or y
+```
+
+Loaders 1 to 3 survive `batch_size = 1`, which divides `n = 10`, and fail at 3, the first size that leaves an
+example over. Loader 7 already fails in the first epoch, with `batch_size = 1`: by its end, every `y` batch it
+yielded reads `[9]`, the last one. Loaders 4, 5, 6 and 8 are correct without shuffling and fail only in the
+shuffled tests.
 
 </details>
 

@@ -201,9 +201,33 @@ smart targeting, add `Team.best_attacker_against` and pass a `choose_attacker` s
 
 ### Part 1
 
-A round is two calls of one helper, `hit`: the strike, and the counterattack with the two roles swapped.
-The only decision is whether the reply happens, `defender.is_alive() or is_final_pair`, and the final pair
-has to be read before the strike, because the strike can eliminate the defender.
+**A round** is two calls of one helper, `hit`: the strike, and the counterattack with the two roles swapped. The
+`while` loop runs rounds until a team is defeated, and each round goes:
+
+1. The defender is `team_b.first_alive()` and the attacker `team_a.first_alive()`, picked afresh every round, so
+   Team `A` strikes first also after its attacker fell to a counterattack.
+2. Read `is_final_pair`: each team has exactly one alive monster.
+3. The strike, `hit(attacker, defender, log)`.
+4. The counterattack, `hit(defender, attacker, log)`, if `defender.is_alive() or is_final_pair`.
+
+**Why `is_final_pair` is read before the strike.** The strike can eliminate the defender, and then
+`team_b.n_alive()` is 0, so the same test after the strike would never see the final pair, and the one reply the
+rules grant an eliminated defender would be lost.
+
+**`hit`** subtracts the damage first and only then reads the defender's HP, so the line shows the HP left after the
+hit. HP is never clamped and can go negative; `is_alive` tests `hp > 0`.
+
+**The example**, round by round:
+
+```text
+round  attacker  defender   is_final_pair  defender after the strike  reply
+1      Talonis   Sable      False          -4 HP, eliminated          no
+2      Talonis   Thornback  True           6 HP                       yes
+3      Talonis   Thornback  True           -8 HP, eliminated          yes, as the final pair
+```
+
+In round 3 the strike leaves Team `Marsh` with no alive monster, so the test would fail if it were read after the
+strike.
 
 ```py
 class Monster:
@@ -267,12 +291,21 @@ def run_battle(team_a: Team, team_b: Team) -> list[str]:
 
 ### Part 2
 
-The four elements form a single cycle of advantage, so the table only needs the four "strong against"
-entries plus their four reverses; a pair that is not in `TYPE_CHART` (same element, or the two elements
-that are neither strong nor weak against each other) defaults to `1.0`. We extend `Monster` in place with
-`element` and `calculate_damage`, and update `hit` to compute type-adjusted damage and append
-`type_effect_tag`. `Team` and `run_battle` stay unchanged from Part 1: the counterattack calls the same
-`hit` with the roles swapped, so the type chart and multiplier tag apply to the reply with no extra code.
+**The type chart.** The four elements form a single cycle of advantage, so `TYPE_CHART` only needs the four "strong
+against" entries plus their four reverses; a pair that is not in it (same element, or the two elements that are
+neither strong nor weak against each other) defaults to `1.0` in `type_multiplier`.
+
+**Damage.** `calculate_damage` floors `attack * multiplier` and raises the result to at least 1, since a weak
+attack at `0.5x` would otherwise floor to 0: attack 1 gives $\lfloor 0.5 \rfloor = 0$. In the example, Cinder
+deals $9 \times 2 = 18$ to Mossken, and Mossken deals $\lfloor 7 \times 0.5 \rfloor = \lfloor 3.5 \rfloor = 3$ to
+Cinder.
+
+**The tag.** `type_effect_tag` writes the multiplier with `format_multiplier`, which drops a trailing `.0`: `2.0`
+becomes `2x` and `1.0` becomes `1x`, while `0.5` stays `0.5x`.
+
+**What stays.** We extend `Monster` in place with `element` and `calculate_damage`, and `hit` now takes the damage
+from `calculate_damage` and appends the tag. `Team` and `run_battle` stay unchanged from Part 1: the counterattack
+calls the same `hit` with the roles swapped, so the type chart and the tag apply to the reply with no extra code.
 
 ```py
 from enum import Enum
@@ -344,12 +377,18 @@ Calling `run_battle(wildfire, thicket)` reproduces the Part 2 example.
 
 ### Part 3
 
-Add `best_attacker_against` to `Team`: Python's `max` returns the first element that reaches the maximum
-key when several tie, which is exactly the required tie-break. Because we now have two attacker-selection
-strategies (Part 1–2's first-alive and Part 3's highest-damage, plus any custom strategy), this is the
-natural point to parameterize `run_battle` with an optional `choose_attacker` callback defaulting to
-`smart_choose_attacker`. The reply already goes to `attacker`, not `team_a.first_alive()`, so the
-counterattack hits whoever struck.
+**`best_attacker_against`** runs `max` over the living monsters, in list order, with `calculate_damage(defender)`
+as the key. Python's `max` returns the first element that reaches the maximum key when several tie, which is
+exactly the required tie-break.
+
+**`choose_attacker`.** Because we now have two attacker-selection strategies (Part 1–2's first-alive and Part 3's
+highest-damage, plus any custom strategy), this is the natural point to parameterize `run_battle` with an optional
+`choose_attacker` callback defaulting to `smart_choose_attacker`. The reply already goes to `attacker`, not
+`team_a.first_alive()`, so the counterattack hits whoever struck.
+
+**The example.** Against Coraline (`Tide`), Talos (`Spark`) would deal $\lfloor 10 \times 0.5 \rfloor = 5$ and
+Draketh (`Ember`) $12 \times 1 = 12$, so Draketh strikes although Talos comes first. Coraline's reply hits Draketh
+for 8; aimed at Talos, the first alive monster, it would have dealt 16.
 
 Below is the complete, runnable implementation combining Parts 1–3. Making `element` optional
 (`ElementType | None = None`) lets Part 1's 3-argument `Monster(name, hp, attack)` run without a

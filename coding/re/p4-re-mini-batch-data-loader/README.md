@@ -119,13 +119,49 @@ epoch is a bug, not reproducibility.
 
 ### Part 1
 
-An epoch is one order and one pass over it. Both arrays are read only as `x[chunk]` and `y[chunk]` with
-the same `chunk`, so every input keeps its target. Indexing with an integer array returns a new array, so
-neither the inputs nor an earlier batch can change. The generator is stored once, in the constructor, and
-every epoch draws one permutation from it: the seed then fixes the whole sequence of epochs, and the
-epochs still differ from each other. `divmod(n, batch_size)` gives the number of full batches and the
-number of examples left over, which form one more batch unless `drop_last` is set. An epoch takes $O(n)$
-time for the order plus the copies of its batches, and $O(n)$ extra memory for the order.
+**The idea.** An epoch is one order and one pass over it: draw the order, cut it into chunks of `batch_size`
+positions, and index both arrays with each chunk.
+
+**`__iter__`** does the work of an epoch in four steps:
+
+1. Draw `order`: `self.rng.permutation(n)` with shuffling, `np.arange(n)` without.
+2. Compute `stop`, where the chunks end: `n`, or with `drop_last` the largest multiple of `batch_size` that is at
+   most `n`, `n - n % batch_size`, so that no short chunk is cut.
+3. Cut `order[start:start + batch_size]` for every `start` in `range(0, stop, batch_size)`. A slice that runs past
+   the end of `order` stops at the end, which is what makes the last chunk short when `drop_last` is off.
+4. Return a generator expression that yields `(self.x[chunk], self.y[chunk])` for one chunk after another.
+
+`__iter__` is a plain method, not a generator function, so steps 1 to 3 run at the call `iter(loader)` and fix the
+order of the epoch then, as the contract asks; only the batches are built as they are read.
+
+**Pairs stay together.** One `chunk` indexes both arrays, so `x[i]` always travels with `y[i]`; two permutations,
+one for each array, would pair inputs with the targets of other examples.
+
+**Nothing the caller holds changes.** Indexing with an integer array, unlike slicing, returns a new array, so a
+batch shares no memory with `x`, `y` or another batch: the loader cannot change the inputs, and making a batch
+cannot change an earlier one.
+
+**One generator for all epochs.** The constructor stores `rng` once, and every epoch draws one permutation from it.
+Each draw advances the state of the generator, so consecutive epochs get different orders, and a generator seeded
+the same way replays the same sequence of epochs: with `default_rng(0)`, the epochs of the example come in the
+orders `[2 4 3 6 5 0 1]` and `[5 2 4 6 1 0 3]`. A new `default_rng(0)` in every epoch would restart the stream and
+draw `[2 4 3 6 5 0 1]` every time.
+
+**`__len__`.** `divmod(n, batch_size)` gives the number of full batches and the number of examples left over, which
+form one more batch unless `drop_last` is set. This is the rule `stop` follows, so `len(loader)` is the number of
+batches an epoch yields. The example of the statement:
+
+```text
+n = 7, batch_size = 3: divmod(7, 3) = (2, 1), two full batches and one example left over
+drop_last=False   stop = 7   starts 0, 3, 6   chunks order[0:3], order[3:6], order[6:9]   len 3
+drop_last=True    stop = 6   starts 0, 3      chunks order[0:3], order[3:6]               len 2
+```
+
+`order[6:9]` holds a single position, since the slice stops at the end of `order`.
+
+**Cost.** Drawing the order takes $O(n)$ time. The chunks are slices of `order`, views that copy nothing, and every
+example is copied into at most one batch, so an epoch also spends time proportional to the size of `x` and `y`. The
+extra memory is $O(n)$ for the order and its chunks, plus the batch being built.
 
 ```python
 from collections.abc import Iterator
@@ -259,8 +295,24 @@ def check_loader(loader_cls: type) -> None:
     assert len(empty) == 0 and list(empty) == [], "an empty training set has no batches"
 ```
 
-The suite passes the loader of Part 1 and a second one written with plain lists, and it rejects each of
-the eight broken loaders with a different message (see the checks). It takes about a millisecond.
+The suite passes the loader of Part 1 and a second one written with plain lists, and it takes about a millisecond.
+It rejects each of the eight broken loaders of the statement with a different message (see the checks):
+
+```text
+1  leaves out a short last batch       wrong batches, batch_size=3, drop_last=False
+2  keeps a short last batch            wrong batches, batch_size=3, drop_last=True
+3  len ignores drop_last               wrong len, batch_size=3, drop_last=True
+4  a generator seeded 0 every epoch    two epochs have the same order
+5  two permutations for x and y        x and y batches are out of step
+6  draws with replacement              an example comes twice in one epoch
+7  one buffer for every batch          a batch changed after it was yielded
+8  shuffles x and y in place           the loader modified x or y
+```
+
+Loaders 1 to 3 survive `batch_size = 1`, which divides `n = 10`, and fail at 3, the first size that leaves an
+example over. Loader 7 already fails in the first epoch, with `batch_size = 1`: by its end, every `y` batch it
+yielded reads `[9]`, the last one. Loaders 4, 5, 6 and 8 are correct without shuffling and fail only in the
+shuffled tests.
 
 ### Follow-ups
 

@@ -177,19 +177,36 @@ names no square), and what a pawn promotes to (here always a queen, so that two 
 
 ### Part 1
 
-The board is a list of eight lists, `board[r][c]` with `r` the rank minus 1 and `c` the file index; a cell holds a
-piece letter, or `.` when it is empty. One function, `piece_targets`, lists the cells a piece may move to. The king,
-the knight and the three sliding pieces differ only in their steps and in whether a step repeats, so a table maps
-each letter to its steps and a flag. The function has three cases:
+**The board** is a list of eight lists, `board[r][c]` with `r` the rank minus 1 and `c` the file index, so `e2` is
+`(1, 4)`; a cell holds a piece letter, or `.` (`EMPTY`) when it is empty. `to_cell` turns a square name into a cell
+and returns `None` for any string that is not a square name. `fen_placement` writes the ranks from 8 down to 1 and
+replaces each run of `.` by its length.
+
+**`piece_targets(board, r, c)`** lists the cells the piece on `(r, c)` may move to. A target is an empty cell or one
+that `capturable` accepts: a cell holding an enemy piece other than a king. Every kind of piece goes through this
+test, which is why a king is never captured. The king, the knight and the three sliding pieces differ only in their
+steps and in whether a step repeats, so the table `piece_steps` maps each letter to its steps and a flag `slides`.
+The function has three cases:
 
 - The king and the knight take each of their steps once.
-- A sliding piece repeats its step until it leaves the board or reaches an occupied cell, which it takes if that
-  cell holds an enemy piece other than a king.
-- The pawn has rules of its own: a step forward onto an empty cell, a double step from its starting rank over two
-  empty cells, and diagonal steps only onto enemy pieces.
+- A sliding piece repeats its step until it leaves the board or reaches an occupied cell. It takes that cell if
+  `capturable` accepts it, and stops there either way, so it never passes over a piece.
+- The pawn has rules of its own: a step forward onto an empty cell, a double step from its starting rank when both
+  cells in front of it are empty, and diagonal steps only onto cells that `capturable` accepts. The forward step
+  needs no bounds check: a pawn never stands on the last rank, because `place` turns it into a queen there.
 
-`move` plays an attempt exactly when the destination is among the targets of a piece of the side to move, so `move`
-and `legal_moves` cannot disagree. A move list looks at the 64 cells and at most 27 targets per piece.
+**`place`** moves the piece onto the destination, overwriting, and so capturing, whatever stood there, and turns a
+pawn that reaches rank 1 or 8 into a queen of its side.
+
+**`move` and `legal_moves`** both take the targets of the pieces of the side to move (`_own`). `legal_moves` lists
+all of them, and `move` plays an attempt exactly when its destination is among the targets of its start, so the two
+cannot disagree. Every refusal (a bad square name, a start that is empty or holds an enemy piece, a destination that
+is not a target) returns `False` before `place` runs and before the turn changes, so a refused attempt changes
+nothing. In the example, `c1-g5` is refused because both diagonals of the bishop on c1 begin with a white pawn, on
+b2 and d2, so the bishop has no targets; `f7-e8` is refused because `capturable` rejects the king on e8.
+
+**Cost.** A move list looks at the 64 cells and at most 27 targets per piece: no piece reaches more cells than a
+queen on one of the four centre cells of an empty board, which reaches 27.
 
 ```python
 import re
@@ -305,14 +322,42 @@ class BasicChess:
 
 ### Part 2
 
-A move is legal when it is legal in Part 1 and leaves the mover's king out of check, so we play it on a copy of the
-board and test the king. That test does not need the moves of every enemy piece, because attacks are symmetric: a
-knight on cell `x` attacks cell `y` exactly when a knight on `y` would attack `x`, and the same holds for the king,
-and for the rook, the bishop and the queen along a free line. Only the pawn breaks the symmetry: a white pawn
-attacks upward, so a white pawn that attacks `(r, c)` stands on rank index `r - 1`. So `attacked` looks outward from
-the cell once: two pawn cells, eight knight cells, and on each of the eight lines the first piece it meets. `status`
-then needs this test on the king and whether any legal move exists. A move list now costs, for each of a few dozen
-candidate moves, one copy of the board and one look along eight lines.
+**The idea.** A move is legal when it is legal in Part 1 and the mover's king is not in check after it. So `_safe`
+plays the move on a copy of the board (`[row[:] for row in self.board]`) with `place` and asks `in_check` about the
+mover. `in_check` finds the king by scanning the board, where it always is, since a king is never captured, and asks
+`attacked` whether an enemy piece attacks its cell. Most of the work is in answering that question quickly.
+
+**Looking outward from the cell.** To learn whether Black attacks a cell `y`, we could generate the moves of every
+black piece. We do not need to, because attacks are symmetric: every step set (`knight_jumps`, the king's steps,
+`rook_directions`, `bishop_directions`) contains the reverse `(-dr, -dc)` of each of its steps, so a knight on `x`
+attacks `y` exactly when a knight on `y` would attack `x`. The same holds for the king, and for the rook, the bishop
+and the queen along a line, since the cells between `x` and `y` are the same seen from either end. Only the pawn
+breaks the symmetry, because it attacks forward only: a white pawn that attacks `(r, c)` stands one rank lower, on
+`(r - 1, c - 1)` or `(r - 1, c + 1)`, and a black pawn one rank higher. So `attacked(board, r, c, by_white)` looks
+outward from `(r, c)` once:
+
+1. at the two cells from which a pawn of the attacking side would attack `(r, c)`;
+2. at the eight cells a knight's jump away;
+3. along the eight lines (ranks, files and diagonals). The enemy king attacks if it stands on the first cell of a
+   line. Otherwise the empty cells are skipped and the first piece decides: a rook or a queen on a rank or a file,
+   or a bishop or a queen on a diagonal, attacks; any other piece blocks the line.
+
+**The example.** After `e2-e4 e7-e5 g1-f3 d7-d6 f1-b5`, `attacked` looks from e8 along the diagonal toward a4: d7
+and c6 are empty, since the pawn went to d6, and the first piece is the bishop on b5, so Black is in check. Of
+Black's 31 moves by the rules of Part 1, `_safe` keeps the six of the statement: five put a piece on c6 or d7,
+between the bishop and the king, and `e8-e7` steps off the diagonal. Once the knight stands on c6, `c6-d4` is
+refused, because on the copy the diagonal is open again.
+
+**`status`** combines `in_check` with whether `_moves()` is empty, as in the four cases of the statement. In the
+second example the queen on h4 attacks e1 across g3 and f2, and none of White's 19 moves by the rules of Part 1
+passes `_safe`, so it is checkmate. Nothing special is needed once the game is over: `move` accepts exactly the
+moves that `_moves` lists, the targets of Part 1 that pass `_safe`, so when there are none, every attempt is
+refused.
+
+**Cost.** A move list tries every move of Part 1 on a copy. Each try copies 64 cells, scans at most 64 to find the
+king, and reads 2 + 8 cells in `attacked` plus at most 27 on the lines, since the eight lines from a cell hold at
+most 27 cells (the queen's maximum of Part 1). That is a constant per candidate move, and a position has a few dozen
+of them.
 
 ```python
 def attacked(board: list[list[str]], r: int, c: int, by_white: bool) -> bool:
@@ -393,14 +438,57 @@ class LegalChess:
 
 ### Part 3
 
-Two pieces of state join the board. The castling *rights* `KQkq` record which castlings the history still allows. A
-right ends as soon as a move starts or ends on the king's home cell or on that rook's home cell, and this one rule
-covers a king move, a rook move and the capture of a rook on its home cell. The *en passant cell* is the cell a pawn
-crossed with a double step on the last move, and every other move clears it. `_targets` adds the castlings whose
-right is alive, whose cells between king and rook are empty and whose three king cells are not attacked, and the
-diagonal step onto the en passant cell. `_place` carries out the side effects: the rook's jump, and the removal of
-the pawn beside the target cell. The check test of Part 2 plays the whole move, so an en passant capture that takes
-two pawns off the king's rank and opens it to an enemy rook or queen is refused.
+**The idea.** Castling and en passant depend on the history of the game, not only on the board, so `Chess` keeps
+two more pieces of state, which every move updates and the move generator reads.
+
+**Castling rights.** `rights` holds the letters of `KQkq` whose castling the history still allows. A right ends as
+soon as a move starts or ends on the king's home cell or on that rook's home cell (`rights_lost`). This one rule
+covers the three ways to lose a right: the king's first move starts on its home cell, so does the rook's first move,
+and a capture of the rook on its home cell ends there. So while a right is alive, the king and that rook still stand
+on their home cells, and `_targets` need not look for them.
+
+**En passant cell.** `en_passant` is the cell a pawn crossed with a double step on the last move, or `None`. `move`
+sets it after a double step and clears it after every other move, so the capture is possible on the very next move
+only. The cell is one diagonal step ahead of exactly the enemy pawns that stand beside the pawn that moved, the
+pawns allowed to capture it, so `_targets` can offer it to every pawn.
+
+**`_targets(r, c)`** adds to the targets of Part 1:
+
+- for a pawn, the diagonal step onto the en passant cell;
+- for a king, each castling of `castle_rules` whose right is alive, whose `between` files are empty and whose
+  `crossed` files (the cell the king stands on, the cell it crosses and the cell it lands on) are not attacked. On
+  the queen side, `between` holds the files b, c and d but `crossed` only e, d and c, so b1 must be empty but may be
+  attacked.
+
+**`_place`** adds the side effects to `place`. An en passant capture also removes the captured pawn, which stands on
+the target's file but on the capturing pawn's rank (`board[r][nc]`), not on the target cell. Castling, the only king
+move of two files, puts the rook on the cell the king crossed.
+
+**`move`** checks the attempt as in Part 2 with `_targets`, notes whether it is a double step before the board
+changes, plays it with `_place`, and then updates `rights` and `en_passant`.
+
+**Check.** `_safe` plays the whole move with `_place` on the copy. This matters for en passant, the only capture
+that takes a piece from a cell other than the destination: if the two pawns are the only pieces on their rank
+between the king and an enemy rook or queen, the capture takes both off the rank, the copy shows the king attacked,
+and the capture is refused.
+
+The example of the statement, with the state after each attempt:
+
+```text
+move     result   en passant cell   rights
+e2-e4    played   e3                KQkq
+g8-f6    played   -                 KQkq
+e4-e5    played   -                 KQkq
+d7-d5    played   d6                KQkq
+e5-d6    played   -                 KQkq    en passant: the pawn on d5 is removed
+c7-d6    played   -                 KQkq
+g1-f3    played   -                 KQkq
+c8-g4    played   -                 KQkq
+e1-g1    refused  -                 KQkq    f1, between the king and the rook, holds the bishop
+f1-e2    played   -                 KQkq
+b8-c6    played   -                 KQkq
+e1-g1    played   -                 kq      castling: the rook jumps from h1 to f1; the move starts on e1
+```
 
 ```python
 # castling right -> (the file the king goes to, the files between king and rook,

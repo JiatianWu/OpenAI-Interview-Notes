@@ -256,14 +256,20 @@ def simulate_sweep(n_floors: int, requests: list[Request]) -> list[int]:
 
 ### Part 2
 
-Work ahead depends on which floors somebody needs, so the car also keeps `n_demand[f]`: the riders bound for `f` plus
-the passengers waiting on `f`. `has_work(d)` looks at the passengers waiting here with direction `d` and scans
-`n_demand` beyond the car. Two consequences of the rules shape the code:
+**`n_demand` and `has_work`.** Of the three kinds of work in the statement, two concern a floor beyond the car: a
+rider bound for it, or a passenger waiting on it, whichever way they go. Both only ask whether somebody needs that
+floor, so the car keeps one count per floor, `n_demand[f]`: the riders bound for `f` plus the passengers waiting on
+`f`. `has_work(d)` checks the third kind, the passengers waiting here with direction `d`, and scans `n_demand`
+beyond the car. Three consequences of the rules:
 
 - The direction step comes before the stop, so on the floor where its last rider going up gets off, the car can turn
-  and board passengers going down in the same tick (tick 3 of the example).
-- A rider's destination always lies ahead or on the car's floor: riders board in the car's direction, and the car does
-  not turn while work lies ahead. So a move, which needs work beyond the car, never leaves the building.
+  and board passengers going down in the same tick (tick 3 of the example). The rider getting off is not work above
+  the car: their destination is the car's floor, not beyond it.
+- A rider is carried straight to their destination: riders board in the car's direction, so their destination lies
+  ahead, where it counts as work, and the car does not turn while work lies ahead.
+- A move never leaves the building, so the code needs no bounds check. The car moves only when work lies ahead, and
+  work ahead is either demand on a floor beyond the car or a passenger here whose destination lies beyond the car;
+  either way the next floor exists.
 
 The scan costs $`O(n_{floors})`$ per tick, $`O(m \log m + T \cdot n_{floors})`$ for `T` ticks in all.
 

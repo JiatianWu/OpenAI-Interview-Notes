@@ -197,7 +197,7 @@ The file contains 5 bugs, all in `backward`; `forward` and `check_gradients` are
 动手前值得和面试官确认三件事：
 
 - 先切分 $W$ 的哪个轴；
-- $X$ 一开始是完整副本，还是已经分好片（无论哪种情况，下面的推导都是对称的，只是转置换到另一边）；
+- $X$ 一开始是完整副本，还是已经分好片（两种方案互为镜像：列并行要求每个设备上都有完整的 $X$，在反向传播里做一次全局归约；行并行要求 $X$ 已经分片，在前向传播里做一次全局归约）；
 - Part 3 中可用的集合通信原语有哪些（这里只有 `all_gather`，所以跨设备求和只能用它来构造）。
 
 把 `all_gather` 和 `all_reduce` 写成独立函数，让每次跨设备数据交换都显式经过其中之一，这样在 Part 3 中追踪张量形状时，所有通信都会一目了然。
@@ -205,7 +205,12 @@ The file contains 5 bugs, all in `backward`; `forward` and `check_gradients` are
 <details>
 <summary>English Original</summary>
 
-Worth confirming with the interviewer: which axis of $W$ is split first, whether $X$ starts out replicated or already sharded (the derivation below is symmetric either way, only the transposes move to the other side) and, for Part 3, which collective operations exist (only `all_gather` here, so a sum over devices has to be built from it). Writing `all_gather` and `all_reduce` as separate functions, so that every exchange of data goes through one of them and nowhere else, keeps the traffic visible when tracing shapes in Part 3.
+Worth confirming with the interviewer: which axis of $W$ is split first, whether $X$ starts out
+replicated or already sharded (the two schemes mirror each other: column-parallel needs the full $X$ on every
+device and an all-reduce in the backward pass, row-parallel a sharded $X$ and an all-reduce in the forward pass)
+and, for Part 3, which collective operations exist (only `all_gather` here, so a sum over devices has to be built
+from it). Writing `all_gather` and `all_reduce` as separate functions, so that every exchange of data goes through
+one of them and nowhere else, keeps the traffic visible when tracing shapes in Part 3.
 
 </details>
 
@@ -213,21 +218,31 @@ Worth confirming with the interviewer: which axis of $W$ is split first, whether
 
 对任意数组 $A$，记 $\bar A = \partial L / \partial A$。
 
-**列并行（column-parallel）。** 设备 $k$ 上有 $W$ 的第 $k$ 块列 $W_k$（形状为 `(d_in, d_out_k)`），以及一份完整的 $X$。
+**单次乘法的规则。** 下面所有的梯度都来自同一条规则。对 $Y = AB$，元素 $`Y_{ab} = \sum_c A_{ac} B_{cb}`$ 随 $`A_{ac}`$ 每变化一个单位就变化 $`B_{cb}`$（对每个 $b$ 都如此），所以由链式法则得 $`\bar A_{ac} = \sum_b \bar Y_{ab} B_{cb}`$；同理 $`\bar B_{cb} = \sum_a A_{ac} \bar Y_{ab}`$：
+
+$$\bar A = \bar Y B^\top, \qquad \bar B = A^\top \bar Y .$$
+
+一个数组参与多次乘法时，链式法则把每次乘法传回来的梯度加起来。
+
+**列并行（column-parallel）。** 设备 $k$ 上有 $W$ 的第 $k$ 块列 $W_k$（形状为 `(d_in, d_out_k)`），以及一份完整的 $X$。$`XW`$ 的第 $j$ 列等于 $X$ 乘以 $W$ 的第 $j$ 列，所以 $W$ 的一块列给出 $Y$ 中同样位置的一块列：
 
 $`\displaystyle Y_k = X W_k \quad (B \times d_{out,k}), \qquad Y = \mathrm{all\_gather}_{\mathrm{axis}=1}(Y_0, \dots, Y_{n-1}).`$
 
-算出 $Y_k$ 本身不需要通信；只有需要每个设备上都有完整的 $Y$ 时，才要做这次全局收集（`all_gather`）。在本地把给定的 $\bar Y$ 切出 $\bar Y_k$（设备 $k$ 的那些列），再对 $Y_k = X W_k$ 应用矩阵乘法反向传播规则：
+算出 $Y_k$ 本身不需要通信；只有需要每个设备上都有完整的 $Y$ 时，才要做这次全局收集（`all_gather`）。
+
+**列并行的反向传播。** $Y_k$ 是 $Y$ 的一块列，所以它的梯度 $\bar Y_k$ 就是给定的 $\bar Y$ 中同样位置的那块列，在本地切出即可。取 $A = X$、$`B = W_k`$ 套用上面的规则：
 
 $`\displaystyle \bar W_k = X^\top \bar Y_k \quad \text{（本地）}, \qquad \bar X = \sum_k \bar Y_k W_k^\top = \mathrm{all\_reduce}\bigl(\bar Y_k W_k^\top\bigr).`$
 
-每个设备的本地乘积都用到了 $X$，所以 $X$ 的梯度是跨设备的求和，需要一次全局归约（`all_reduce`）。
+$W_k$ 只参与设备 $k$ 的乘积，所以 $\bar W_k$ 不需要其他设备的任何数据。每个设备的乘积都用到了 $X$，所以 $X$ 的梯度是 $n$ 项 $`\bar Y_k W_k^\top`$ 之和，每个设备一项，形状都是完整的 `(B, d_in)`：这需要一次全局归约（`all_reduce`）。这个和就是不分片时的 $`\bar X = \bar Y W^\top`$，只是按 $\bar Y$ 的列块拆开来算。
 
-**行并行（row-parallel）。** 设备 $k$ 上有 $W$ 的第 $k$ 块行 $W_k$（形状为 `(d_in_k, d_out)`），以及 $X$ 中对应的那块列 $X_k$（形状为 `(B, d_in_k)`）。
+**行并行（row-parallel）。** 设备 $k$ 上有 $W$ 的第 $k$ 块行 $W_k$（形状为 `(d_in_k, d_out)`），以及 $X$ 中对应的那块列 $X_k$（形状为 `(B, d_in_k)`）。$`Y_{ab} = \sum_c X_{ac} W_{cb}`$ 中的求和沿输入轴 $c$ 进行，而被切分的正是这个轴，所以把求和切成 $n$ 段，$`Y`$ 就拆成了 $n$ 项：
 
 $`\displaystyle Y_k = X_k W_k \quad \text{（部分和，形状 } B \times d_{out}\text{）}, \qquad Y = \sum_k Y_k = \mathrm{all\_reduce}(Y_0, \dots, Y_{n-1}).`$
 
-这里 $Y_k$ 的形状已经对了，但它只是结果的一部分，所以前向传播本身就需要一次全局归约（`all_reduce`）。给定完整的 $\bar Y$（做完这次归约之后，它在每个设备上都相同）：
+这里 $Y_k$ 的形状已经对了，但它只是结果的一部分，所以前向传播本身就需要一次全局归约（`all_reduce`）。
+
+**行并行的反向传播。** $Y$ 就是各个 $Y_k$ 直接相加，$`Y_k`$ 变化多少，$`Y`$ 就变化多少，所以每一项都收到完整的上游梯度 $`\bar Y_k = \bar Y`$，做完前向的那次归约之后，它在每个设备上都相同。取 $`A = X_k`$、$`B = W_k`$ 套用规则：
 
 $$\bar W_k = X_k^\top \bar Y \quad \text{（本地）}, \qquad \bar X_k = \bar Y W_k^\top \quad \text{（本地；设备 } k\text{ 自己那块 } \bar X\text{）}.$$
 
@@ -238,25 +253,50 @@ $$\bar W_k = X_k^\top \bar Y \quad \text{（本地）}, \qquad \bar X_k = \bar Y
 
 Write $\bar A = \partial L / \partial A$ for any array $A$.
 
-**Column-parallel.** Device $k$ holds $W_k$, the $k$-th block of columns of $W$, shape `(d_in, d_out_k)`, and a full copy of $X$.
+**The rule for one product.** All the gradients below come from one rule. For $Y = AB$, the entry
+$Y_{ab} = \sum_c A_{ac} B_{cb}$ changes by $B_{cb}$ per unit change of $A_{ac}$, for every $b$, so the chain rule
+gives $\bar A_{ac} = \sum_b \bar Y_{ab} B_{cb}$, and in the same way $\bar B_{cb} = \sum_a A_{ac} \bar Y_{ab}$:
+
+$$\bar A = \bar Y B^\top, \qquad \bar B = A^\top \bar Y .$$
+
+When an array feeds several products, the chain rule adds the gradients that come back from each of them.
+
+**Column-parallel.** Device $k$ holds $W_k$, the $k$-th block of columns of $W$, shape `(d_in, d_out_k)`, and a
+full copy of $X$. Column $j$ of $XW$ is $X$ times column $j$ of $W$, so a block of columns of $W$ gives the same
+block of columns of $Y$:
 
 $$Y_k = X W_k \quad (B \times d\_{out,k}), \qquad Y = \mathrm{all\\\_gather}\_{\mathrm{axis}=1}(Y_0, \dots, Y\_{n-1}).$$
 
-No communication is needed to produce $Y_k$ itself; the gather is only needed where the full $Y$ must live on every device. Slice the given $\bar Y$ locally into $\bar Y_k$ (device $k$'s columns) and apply the product rule to $Y_k = X W_k$:
+No communication is needed to produce $Y_k$ itself; the gather is only needed where the full $Y$ must
+live on every device.
+
+**Column-parallel backward.** $Y_k$ is a block of columns of $Y$, so its gradient $\bar Y_k$ is the same block of
+columns of the given $\bar Y$, sliced locally. The rule with $A = X$ and $B = W_k$ gives
 
 $$\bar W_k = X^\top \bar Y_k \quad \text{(local)}, \qquad \bar X = \sum_k \bar Y_k W_k^\top = \mathrm{all\\\_reduce}\bigl(\bar Y_k W_k^\top\bigr).$$
 
-$X$ feeds every device's local product, so its gradient is a sum over devices — an all-reduce.
+$W_k$ feeds only device $k$'s product, so $\bar W_k$ needs nothing from the other devices. $X$ feeds every device's
+product, so its gradient is the sum of the $n$ terms $\bar Y_k W_k^\top$, one per device, each of the full shape
+`(B, d_in)`: an all-reduce. The sum is the unsharded $\bar X = \bar Y W^\top$, split over the blocks of columns of
+$\bar Y$.
 
-**Row-parallel.** Device $k$ holds $W_k$, the $k$-th block of rows of $W$, shape `(d_in_k, d_out)`, and $X_k$, the matching block of columns of $X$, shape `(B, d_in_k)`.
+**Row-parallel.** Device $k$ holds $W_k$, the $k$-th block of rows of $W$, shape `(d_in_k, d_out)`, and $X_k$, the
+matching block of columns of $X$, shape `(B, d_in_k)`. The sum in $Y_{ab} = \sum_c X_{ac} W_{cb}$ runs over the
+input axis $c$, which is the axis being split, so cutting the sum into the $n$ blocks splits $Y$ into $n$ terms:
 
 $$Y_k = X_k W_k \quad \text{(a partial sum, shape } B \times d\_{out}\text{)}, \qquad Y = \sum_k Y_k = \mathrm{all\\\_reduce}(Y_0, \dots, Y\_{n-1}).$$
 
-Here $Y_k$ already has the right shape but is only part of the answer, so the forward pass itself needs an all-reduce. Given the full $\bar Y$, identical on every device once that reduction has run:
+Here $Y_k$ already has the right shape but is only part of the answer, so the forward pass itself needs
+an all-reduce.
+
+**Row-parallel backward.** $Y$ is the plain sum of the $Y_k$, so a change in $Y_k$ changes $Y$ by the same amount,
+and every term receives the whole upstream gradient, $\bar Y_k = \bar Y$, identical on every device once the
+forward reduction has run. The rule with $A = X_k$ and $B = W_k$ gives
 
 $$\bar W_k = X_k^\top \bar Y \quad \text{(local)}, \qquad \bar X_k = \bar Y W_k^\top \quad \text{(local; device } k\text{'s own shard of } \bar X\text{)}.$$
 
-Both gradients are local: $X_k$ and $W_k$ are each used by exactly one device, so nothing needs combining.
+Both gradients are local: $X_k$ and $W_k$ are each used by exactly one device, so nothing needs
+combining.
 
 </details>
 
@@ -325,18 +365,63 @@ def row_parallel_backward(X_shards: list, W_shards: list, dY) -> tuple:
     return dW_shards, dX_shards
 ```
 
-切分用的是 `np.array_split(A, n, axis=...)`，遇到不能被 $n$ 整除的大小，它会分得尽量均匀（`d_out = 7`、$`n = 3`$ 时宽度是 $3, 2, 2$）。行并行（row-parallel）时，用同样的 $n$ 沿 $X$ 的特征轴调用它，就能保证 $X_k$ 和 $W_k$ 的 `d_in_k` 一致。末尾的验证代码在 `float64` 下，把两种切分方式都与不分片的参考实现、`torch.autograd` 做了对照，切分均匀和不均匀的情形都包括在内。
+**切分。** 这里用 `np.array_split(A, n, axis=...)` 切分，遇到不能被 $n$ 整除的大小，它会分得尽量均匀（`d_out = 7`、$`n = 3`$ 时宽度是 $3, 2, 2$）。切出的宽度只取决于轴的长度和 $n$，所以行并行（row-parallel）时，用同样的 $n$ 分别沿 $X$ 的特征轴和 $W$ 的输入轴调用它（两个轴的长度都是 `d_in`），就能保证 $X_k$ 和 $W_k$ 的 `d_in_k` 一致。末尾的验证代码在 `float64` 下，把两种切分方式都与不分片的参考实现、`torch.autograd` 做了对照，切分均匀和不均匀的情形都包括在内。
+
+**一个不均匀切分的例子。** 每个函数都是 Part 1 中对应方案的公式，列表里每个设备占一项；只有调用 `all_gather` 和 `all_reduce` 的地方才跨设备合并数据。取 `B = 5`、`d_in = 4`、`d_out = 7`、$`n = 3`$（验证代码中的一个不均匀情形），各数组的形状是：
+
+```text
+列并行            W_shards    (4, 3)  (4, 2)  (4, 2)
+                  Y_shards    (5, 3)  (5, 2)  (5, 2)   all_gather(axis=1) → Y (5, 7)
+                  dY_shards   (5, 3)  (5, 2)  (5, 2)   dY (5, 7) 的各块列
+                  dW_shards   (4, 3)  (4, 2)  (4, 2)   本地
+                  dX_partial  (5, 4)  (5, 4)  (5, 4)   all_reduce → dX (5, 4)
+行并行            X_shards    (5, 2)  (5, 1)  (5, 1)
+                  W_shards    (2, 7)  (1, 7)  (1, 7)
+                  Y_partial   (5, 7)  (5, 7)  (5, 7)   all_reduce → Y (5, 7)
+                  dW_shards   (2, 7)  (1, 7)  (1, 7)   本地
+                  dX_shards   (5, 2)  (5, 1)  (5, 1)   本地
+```
+
+要求和的 `dX_partial` 和 `Y_partial` 在每个设备上都是完整形状；留在本地的结果，宽度就是各自分片的宽度。
 
 <details>
 <summary>English Original</summary>
 
-Sharding uses `np.array_split(A, n, axis=...)`, which spreads a non-divisible size as evenly as possible (widths $3, 2, 2$ for `d_out = 7`, $n = 3$); calling it on $X$'s feature axis with the same $n$ for row-parallel guarantees $X_k$ and $W_k$ agree on `d_in_k`. The checks at the end confirm both schemes against an unsharded reference and against `torch.autograd`, in `float64`, for even and uneven splits alike.
+**Sharding.** Sharding uses `np.array_split(A, n, axis=...)`, which spreads a non-divisible size as evenly as
+possible (widths $3, 2, 2$ for `d_out = 7`, $n = 3$). The widths depend only on the length of the axis and on $n$,
+so for row-parallel, calling it with the same $n$ on $X$'s feature axis and on $W$'s input axis, both of length
+`d_in`, guarantees that $X_k$ and $W_k$ agree on `d_in_k`. The checks at the end confirm both schemes against an
+unsharded reference and against `torch.autograd`, in `float64`, for even and uneven splits alike.
+
+**Shapes in an uneven case.** Each function is the formula of Part 1 for its scheme, one list entry per device,
+and the only steps that combine devices are the calls to `all_gather` and `all_reduce`. With `B = 5`,
+`d_in = 4`, `d_out = 7` and $n = 3$, one of the uneven cases of the checks:
+
+```text
+column-parallel   W_shards    (4, 3)  (4, 2)  (4, 2)
+                  Y_shards    (5, 3)  (5, 2)  (5, 2)   all_gather(axis=1) -> Y (5, 7)
+                  dY_shards   (5, 3)  (5, 2)  (5, 2)   the columns of dY (5, 7)
+                  dW_shards   (4, 3)  (4, 2)  (4, 2)   local
+                  dX_partial  (5, 4)  (5, 4)  (5, 4)   all_reduce -> dX (5, 4)
+row-parallel      X_shards    (5, 2)  (5, 1)  (5, 1)
+                  W_shards    (2, 7)  (1, 7)  (1, 7)
+                  Y_partial   (5, 7)  (5, 7)  (5, 7)   all_reduce -> Y (5, 7)
+                  dW_shards   (2, 7)  (1, 7)  (1, 7)   local
+                  dX_shards   (5, 2)  (5, 1)  (5, 1)   local
+```
+
+What gets summed, `dX_partial` and `Y_partial`, has the full shape on every device; what stays local has the
+width of its shard.
 
 </details>
 
 ### Part 3
 
-这就是 Part 1 的列并行（column-parallel）切分，只是输入换成了向量：设备 $k$ 计算 $y_k = W_k v$，再用全局收集（`all_gather`）汇总出完整的 $y$。反向传播里 $\bar W_k = \bar y_k v^\top$ 是本地的，而 $\bar v = \sum_k W_k^\top \bar y_k$ 是跨设备的求和，Part 1 用全局归约（`all_reduce`）算这个和。只有 `all_gather` 时，先把各设备的部分向量 $W_k^\top \bar y_k$（长度都是 $d$）通过 `all_gather` 按设备顺序收集成一个长度为 $n d$ 的向量，再用 `.reshape(n, d).sum(axis=0)` 把它们加起来。第二层用这个求和算出 $\bar h$，第一层用它算出 $\bar x$；前向传播每层需要一次全局收集（`all_gather`）。
+**方案。** 这就是 Part 1 的列并行（column-parallel）切分，只是输入换成了向量：设备 $k$ 计算 $y_k = W_k v$，再用全局收集（`all_gather`）汇总出完整的 $y$。前向传播每层需要一次全局收集，因为下一步要用完整的向量：第二层每个设备的那块行都要乘以完整的 $`h = \max(z_1, 0)`$，损失要拿完整的 $y$ 和 $t$ 比较。
+
+**梯度。** 由 $`y_a = \sum_b W_{ab} v_b`$，链式法则给出 $`\bar W_{ab} = \bar y_a v_b`$，所以 $`\bar W_k = \bar y_k v^\top`$：这是一个外积，形状和 $W_k$ 相同，只用本地数据就能算出。每个 $y_k$ 都用到了 $v$，所以 $`\bar v = \sum_k W_k^\top \bar y_k`$ 是跨设备的求和，Part 1 用全局归约（`all_reduce`）算这个和。第二层用这个求和算出 $\bar h$，第一层用它算出 $\bar x$。
+
+**用 `all_gather` 求和。** 各设备的部分向量 $W_k^\top \bar y_k$（长度都是 $d$）通过 `all_gather` 按设备顺序收集成一个长度为 $n d$ 的向量。`.reshape(n, d)` 按顺序逐行填充，所以第 $k$ 行就是设备 $k$ 的部分向量，再用 `.sum(axis=0)` 把它们加起来。
 
 下表各行按 bug 暴露的先后排列：修好上面各行指出的 bug 之后，`check_gradients()` 打印的就是这一行的输出。
 
@@ -357,7 +442,15 @@ Sharding uses `np.array_split(A, n, axis=...)`, which spreads a non-divisible si
 
 **ReLU 的导数写成了 ReLU 本身。** $\bar z_1 = \bar h \odot \mathrm{ReLU}'(z_1)$，其中 $z > 0$ 时 $\mathrm{ReLU}'(z) = 1$，否则为 $0$。`np.maximum(z1, 0)` 在导数为零的地方也是零，但在导数为一的地方等于 $z_1$，所以它会缩放梯度，而不是让梯度原样通过。`dW1` 和 `dx` 都由 `dz1` 算出，所以两者都错，而 `y` 和 `dW2` 不依赖 `dz1`。
 
-**设备轴不在最前面。** 经 `all_gather` 收集后的部分向量按设备依次排列：`[partial_0, partial_1]`，所以正确的视图是 `(N, D_IN)`，并对 axis 0 求和。`reshape(D_IN, N)` 的元素个数相同，所以不会报错，但它把扁平向量里相邻的元素配成一对，对 axis 1 求和加起来的正是这些相邻元素。第二层用的是正确的视图，所以第一层里照着它写的那一行很容易被看漏。没有别的地方读 `dx`，所以 `dx` 是唯一出错的输出。
+**设备轴不在最前面。** 经 `all_gather` 收集后的部分向量按设备依次排列：`[partial_0, partial_1]`，所以正确的视图是 `(N, D_IN)`，并对 axis 0 求和。`reshape(D_IN, N)` 的元素个数相同，所以不会报错，但它把扁平向量里相邻的元素配成一对，对 axis 1 求和加起来的正是这些相邻元素。以部分向量 `[1, 2, 3, 4, 5]` 和 `[10, 20, 30, 40, 50]` 为例：
+
+```text
+收集后                         [1, 2, 3, 4, 5, 10, 20, 30, 40, 50]
+reshape(N, D_IN).sum(axis=0)   [11, 22, 33, 44, 55]   两行 [1, 2, 3, 4, 5] 和 [10, 20, 30, 40, 50]
+reshape(D_IN, N).sum(axis=1)   [3, 7, 15, 50, 90]     配对 (1, 2)、(3, 4)、(5, 10)、(20, 30)、(40, 50)
+```
+
+第二层用的是正确的视图，所以第一层里照着它写的那一行很容易被看漏。没有别的地方读 `dx`，所以 `dx` 是唯一出错的输出。
 
 ```python
 def backward(x, W1_shards, W2_shards, z1, h, dy):
@@ -387,9 +480,22 @@ def backward(x, W1_shards, W2_shards, z1, h, dy):
 <details>
 <summary>English Original</summary>
 
-This is Part 1's column-parallel sharding for a vector input: device $k$ computes $y_k = W_k v$, and `all_gather` assembles $y$. In the backward pass $\bar W_k = \bar y_k v^\top$ stays local, and $\bar v = \sum_k W_k^\top \bar y_k$ is a sum over devices, which Part 1 did with an `all_reduce`. With only `all_gather`, the partial vectors $W_k^\top \bar y_k$, each of length $d$, are gathered device after device into one vector of length $n d$, and `.reshape(n, d).sum(axis=0)` adds them. Layer 2 needs this sum for $\bar h$, layer 1 for $\bar x$; the forward pass needs one gather per layer.
+**The scheme.** This is Part 1's column-parallel sharding for a vector input: device $k$ computes $y_k = W_k v$,
+and `all_gather` assembles $y$. The forward pass needs one gather per layer, because the next step needs the full
+vector: every device's block of layer 2 multiplies all of $h = \max(z_1, 0)$, and the loss compares all of $y$
+with $t$.
 
-The rows follow the order in which the bugs surface: each output is what `check_gradients()` prints once the bugs of the rows above it are fixed.
+**The gradients.** Since $y_a = \sum_b W_{ab} v_b$, the chain rule gives $\bar W_{ab} = \bar y_a v_b$, so
+$\bar W_k = \bar y_k v^\top$: an outer product with the shape of $W_k$, computed from local data. $v$ feeds every
+$y_k$, so $\bar v = \sum_k W_k^\top \bar y_k$ is a sum over devices, which Part 1 did with an `all_reduce`. Layer 2
+needs this sum for $\bar h$, layer 1 for $\bar x$.
+
+**A sum from `all_gather`.** The partial vectors $W_k^\top \bar y_k$, each of length $d$, are gathered device
+after device into one vector of length $n d$. `.reshape(n, d)` fills its rows in order, so row $k$ is the partial
+vector of device $k$, and `.sum(axis=0)` adds them.
+
+The rows follow the order in which the bugs surface: each output is what `check_gradients()` prints once
+the bugs of the rows above it are fixed.
 
 | Already fixed | Output of `check_gradients()` | Points to |
 | --- | --- | --- |
@@ -400,15 +506,39 @@ The rows follow the order in which the bugs surface: each output is what `check_
 | bugs 1–4 | `y`, `dW1`, `dW2` exact; `dx` 20.6 | only `dx` is wrong: the final sum |
 | all five | all four errors below `1e-12` | — |
 
-**The blocks of `dy` have the wrong size.** `rows(n_rows, k)` is device $k$'s block of `n_rows` rows. Layer 2 has `D_OUT` rows to split, but the slice copies layer 1's `D_HIDDEN`: with $N = 2$, device 0 gets the three entries `dy[0:3]` for a `W2_0` of two rows, and `W2_k.T @ dy_k` fails on the mismatch.
+**The blocks of `dy` have the wrong size.** `rows(n_rows, k)` is device $k$'s block of `n_rows` rows.
+Layer 2 has `D_OUT` rows to split, but the slice copies layer 1's `D_HIDDEN`: with $N = 2$, device 0
+gets the three entries `dy[0:3]` for a `W2_0` of two rows, and `W2_k.T @ dy_k` fails on the mismatch.
 
-**The outer product is transposed.** For $y = W v$, $\bar W = \bar y v^\top$, and a gradient has the shape of its parameter: `np.outer(dz1_k, x)` is `(D_HIDDEN // N, D_IN)`, the shape of `W1_k`. The buggy `np.outer(x, dz1_k)` is its transpose, `(D_IN, D_HIDDEN // N)`; two of those concatenated along axis 0 have shape `(10, 3)` against the reference's `(6, 5)`, so the error appears only where `check_gradients` subtracts them.
+**The outer product is transposed.** For $y = W v$, $\bar W = \bar y v^\top$, and a gradient has the shape
+of its parameter: `np.outer(dz1_k, x)` is `(D_HIDDEN // N, D_IN)`, the shape of `W1_k`. The buggy
+`np.outer(x, dz1_k)` is its transpose, `(D_IN, D_HIDDEN // N)`; two of those concatenated along axis 0
+have shape `(10, 3)` against the reference's `(6, 5)`, so the error appears only where `check_gradients`
+subtracts them.
 
-**`dW2` uses the pre-activation.** $W_2$ multiplies $h = \max(z_1, 0)$, so $\bar W_{2,k} = \bar y_k h^\top$. `z1` is in scope, because the forward pass gathered it, and `np.outer(dy_k, z1)` has the right shape: it is wrong exactly in the columns where $z_1 < 0$ and $h = 0$. Nothing else reads `dW2_shards`, so `y`, `dW1` and `dx` stay exact.
+**`dW2` uses the pre-activation.** $W_2$ multiplies $h = \max(z_1, 0)$, so $\bar W_{2,k} = \bar y_k h^\top$.
+`z1` is in scope, because the forward pass gathered it, and `np.outer(dy_k, z1)` has the right shape: it
+is wrong exactly in the columns where $z_1 < 0$ and $h = 0$. Nothing else reads `dW2_shards`, so
+`y`, `dW1` and `dx` stay exact.
 
-**The ReLU derivative is replaced by the ReLU.** $\bar z_1 = \bar h \odot \mathrm{ReLU}'(z_1)$ with $\mathrm{ReLU}'(z) = 1$ for $z > 0$ and $0$ otherwise. `np.maximum(z1, 0)` is zero where the derivative is zero, but equals $z_1$ where the derivative is one, so it scales the gradient instead of passing it. Both `dW1` and `dx` are computed from `dz1`, so both are wrong, while `y` and `dW2` do not depend on it.
+**The ReLU derivative is replaced by the ReLU.** $\bar z_1 = \bar h \odot \mathrm{ReLU}'(z_1)$ with
+$\mathrm{ReLU}'(z) = 1$ for $z > 0$ and $0$ otherwise. `np.maximum(z1, 0)` is zero where the derivative is
+zero, but equals $z_1$ where the derivative is one, so it scales the gradient instead of passing it. Both
+`dW1` and `dx` are computed from `dz1`, so both are wrong, while `y` and `dW2` do not depend on it.
 
-**The device axis is not first.** The gathered partials lie device after device, `[partial_0, partial_1]`, so the right view is `(N, D_IN)` and the sum runs over axis 0. `reshape(D_IN, N)` has the same number of elements, so nothing raises, but it pairs neighbouring entries of the flat vector, and summing axis 1 adds those. Layer 2 uses the correct view, which is what makes the copy in layer 1 easy to miss. Nothing reads `dx`, so it is the only wrong output.
+**The device axis is not first.** The gathered partials lie device after device, `[partial_0, partial_1]`,
+so the right view is `(N, D_IN)` and the sum runs over axis 0. `reshape(D_IN, N)` has the same number of
+elements, so nothing raises, but it pairs neighbouring entries of the flat vector, and summing axis 1 adds
+those. With the partials `[1, 2, 3, 4, 5]` and `[10, 20, 30, 40, 50]`:
+
+```text
+gathered                       [1, 2, 3, 4, 5, 10, 20, 30, 40, 50]
+reshape(N, D_IN).sum(axis=0)   [11, 22, 33, 44, 55]   rows [1, 2, 3, 4, 5] and [10, 20, 30, 40, 50]
+reshape(D_IN, N).sum(axis=1)   [3, 7, 15, 50, 90]     pairs (1, 2), (3, 4), (5, 10), (20, 30), (40, 50)
+```
+
+Layer 2 uses the correct view, which is what makes the copy in layer 1 easy to miss. Nothing
+reads `dx`, so it is the only wrong output.
 
 </details>
 

@@ -120,12 +120,29 @@ orders* of the directed graph whose vertices are the letters and whose edges are
 **The first of them.** *Kahn's algorithm* builds a topological order one letter at a time. A letter is *free* when
 every letter with a rule into it is placed already, and any free letter may go next. Every alphabet for `words`
 starts with a free letter, and every free letter starts some alphabet: the other letters form a graph without a
-cycle, which has a topological order, and none of them has to come before the free letter. So the best first
-letter is the free letter that appears first in `words`, and the same argument applies to every later place. A
-min-heap of the free letters keyed by first appearance picks it.
+cycle (some alphabet obeys all the rules, so they have none), which has a topological order, and none of them has
+to come before the free letter. So the best first letter is the free letter that appears first in `words`, and the
+same argument applies to every later place. A min-heap of the free letters keyed by first appearance picks it.
 
-With `S` the total length of the words, finding the rules takes `O(S)` time and gives at most `len(words) - 1`
-rules, and the heap holds at most 26 letters, so the time is `O(S)`.
+**In the code.** `rank[ch]` is the place where `ch` first appears. Every letter of `words` gets one, also a letter
+that no rule mentions, such as `l` in the example, since an alphabet must order all the letters used. `after[x]`
+holds the letters that must come after `x`, and `n_before[y]` counts the rules `x < y` whose `x` is not placed yet,
+so `y` becomes free when it drops to 0. A rule given by two pairs is stored once: placing `x` lowers `n_before[y]`
+once, so a rule counted twice would leave `y` waiting forever. In the example the rules are `k < r`, `z < k`,
+`z < v`, `k < o` and `o < v`, and the heap `free` holds, before each pop:
+
+```text
+free, by first appearance   popped
+z l                         z
+k l                         k
+o r l                       o
+r l v                       r
+l v                         l
+v                           v
+```
+
+**Cost.** With `S` the total length of the words, finding the rules takes `O(S)` time and gives at most
+`len(words) - 1` rules, and the heap holds at most 26 letters, so the time is `O(S)`.
 
 ```python
 import heapq
@@ -167,19 +184,30 @@ def alien_order(words: list[str]) -> str:
 ### Part 2
 
 **Prefix violations.** A pair whose second word is a proper prefix of the first is out of order under every
-alphabet. Scanning the pairs in order and stopping at the first such pair gives the smallest `i`.
+alphabet. The check runs while the rules are collected, scanning the pairs in order and raising at the first such
+pair, so it gives the smallest `i`, and it comes before any search for a cycle: in the last example of the
+statement the rules `o < k`, `k < v` and `v < o` form a cycle, but the exception carries `prefix_at = 3`.
 
 **Cycles.** Without prefix violations, an alphabet exists exactly when the rules contain no cycle: a topological
 order obeys every rule, and an order that obeyed a cycle `c0 < c1 < ... < c0` would put `c0` before itself. Kahn's
-algorithm tells the two cases apart. Without a cycle some letter is free at every step, so it places every letter;
-the letters of a cycle never become free, since each waits for the one before it. When it stops early, every
-letter left has a rule from another letter left, which is why it is not free. Start at any letter left and step to
-such a letter again and again: the walk stays among the letters left, so it repeats a letter, and the stretch
-between the two visits, read backwards, is a cycle.
+algorithm tells the two cases apart. The letters of a cycle never become free, since each waits for the one before
+it, so with a cycle it stops early. Conversely, when it stops early, every letter left has a rule from another
+letter left, which is why it is not free. Start at any letter left and step to such a letter again and again: the
+walk stays among the letters left, so it repeats a letter, and the stretch between the two visits, read backwards,
+is a cycle. So without a cycle Kahn's algorithm places every letter.
+
+**Finding the cycle.** The code walks backwards from the letter left that appears first, each time to the letter
+of `before[ch] & left` that appears first. It steps only to letters left, since every letter left has one before
+it but a placed letter may have none. `seen_at` records where each letter was visited; when the walk reaches a
+letter a second time, the code keeps the part from its first visit, closes it with that letter and reverses it. In
+the fourth example no letter is free at the start, the walk goes `o → v → k → o`, and reversed,
+`["o", "k", "v", "o"]` is the cycle.
 
 **Uniqueness.** If at some step two letters `x` and `y` are free, placing `x` next and placing `y` next both extend
 to alphabets, and the two differ. If exactly one letter is free at every step, every alphabet must place that
 letter there. So the alphabet is unique exactly when the heap holds a single letter every time a letter is taken.
+The code checks `len(free) > 1` before every pop; in the first example `z` and `l` are both free at the first pop,
+so `unique` is `False`.
 
 ```python
 import heapq

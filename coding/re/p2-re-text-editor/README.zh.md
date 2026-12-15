@@ -299,7 +299,7 @@ for Part 4 rather than operational transformation.
 
 ### Part 1
 
-缓冲区用 Python 的字符 `list` 表示，而不是 `str`。`insert` 和 `delete` 都靠切片赋值来移动字符，复杂度都是 $O(n)$，$`n`$ 是需要移动的字符数。
+缓冲区用 Python 的字符 `list` 表示，而不是 `str`：这样一次编辑只移动编辑点之后的字符，切片赋值用一次内存移动就能完成；如果重建 `str`，每次编辑都要复制整段文本。`insert` 和 `delete` 的时间与需要移动的字符数加上插入或删除的文本长度成正比，`read` 和 `text` 则拼接它们返回的字符。
 
 ```py
 class TextBuffer:
@@ -342,14 +342,32 @@ class TextBuffer:
 <details>
 <summary>English Original</summary>
 
-The buffer is a Python `list` of characters, not a `str`; slice assignment does the shifting for both
-`insert` and `delete`, each $O(n)$ in the number of characters that move.
+The buffer is a Python `list` of characters, not a `str`: an edit then moves only the characters after the edit
+point, which slice assignment does in one memory move, while rebuilding a `str` would copy the whole text on every
+edit. `insert` and `delete` take time proportional to the number of characters that move plus the length of the
+inserted or removed text, and `read` and `text` join the characters they return.
 
 </details>
 
 ### Part 2
 
-直接在 `TextBuffer` 类内演进：在 `__init__` 中增加 `_undo` 和 `_redo` 两个栈，并把底层修改抽成 `_raw_insert` 与 `_raw_delete`。对外方法 `insert` 和 `delete` 调用它们，并把非空编辑压入 `_undo`（同时清空 `_redo`）；`undo` 和 `redo` 通过 `_raw_insert`/`_raw_delete` 重放，因此撤销与重做本身永远不会被记录下来。
+**思路**：把每次编辑连同撤销它所需的信息记在一个栈上，这样 `undo` 撤销的总是最近一次编辑；另一个栈保存被撤销的编辑，供 `redo` 使用。
+
+**记录什么**：`TextBuffer` 增加 `_undo` 和 `_redo` 两个栈，底层修改移到 `_raw_insert` 和 `_raw_delete` 中。对外的 `insert` 和 `delete` 调用它们，再把 `(kind, pos, payload)` 压入 `_undo` 并清空 `_redo`。插入的 payload 是插入的文本；删除的 payload 是 `_raw_delete` 返回的被删文本，撤销这次删除时要放回去的正是它。什么都没改变的编辑（`text` 为空，或 `start == end`）不入栈，两个栈都不受影响。
+
+**`undo` 与 `redo`**：`undo` 弹出最近的记录并执行它的逆操作：在 `pos` 插入 `payload` 的逆操作是删除 `[pos, pos + len(payload))`，删除的逆操作是在 `pos` 插入 `payload`；然后这条记录进入 `_redo`。`redo` 把它弹回来，再执行一次，并放回 `_undo`。两者都通过 `_raw_insert`/`_raw_delete` 重放，所以撤销和重做本身永远不会被记录。记录里的 `pos` 依然正确：缓冲区等于从初始文本出发、按顺序执行 `_undo` 中各条记录的结果，所以弹出栈顶记录时，缓冲区正是那次编辑之后的样子；而 `_redo` 的栈顶是最近被撤销的编辑，此后没有新的编辑（新的编辑会清空 `_redo`），所以缓冲区正是那次编辑之前的样子。题目的例子，`ins 3 "s"` 代表记录 `("insert", 3, "s")`，栈顶在右边：
+
+```text
+调用               文本       _undo                        _redo
+                   cat        []                           []
+insert(3, "s")     cats       [ins 3 "s"]                  []
+insert(0, "wild")  wildcats   [ins 3 "s", ins 0 "wild"]    []
+undo()             cats       [ins 3 "s"]                  [ins 0 "wild"]
+undo()             cat        []                           [ins 0 "wild", ins 3 "s"]
+redo()             cats       [ins 3 "s"]                  [ins 0 "wild"]
+insert(4, "!")     cats!      [ins 3 "s", ins 4 "!"]       []
+redo()             cats!      [ins 3 "s", ins 4 "!"]       []     返回 False
+```
 
 ```py
 class TextBuffer:
@@ -413,16 +431,52 @@ class TextBuffer:
 <details>
 <summary>English Original</summary>
 
-Evolve `TextBuffer` in place: add `_undo` and `_redo` stacks to `__init__` and split the raw buffer
-mutations into `_raw_insert` and `_raw_delete`. Public `insert` and `delete` delegate to them and push
-non-empty edits onto `_undo` (clearing `_redo`); `undo` and `redo` replay through
-`_raw_insert`/`_raw_delete`, so reversing an edit is never itself recorded.
+**The idea.** Record every edit, with what it takes to reverse it, on a stack, so that `undo` always reverses the
+most recent one; a second stack keeps the undone edits for `redo`.
+
+**What is recorded.** `TextBuffer` gains the stacks `_undo` and `_redo`, and the raw buffer mutations move into
+`_raw_insert` and `_raw_delete`. Public `insert` and `delete` delegate to them, then push `(kind, pos, payload)`
+onto `_undo` and clear `_redo`. For an insert the payload is the inserted text; for a delete it is the removed text
+that `_raw_delete` returns, which is exactly what undoing the delete has to put back. An edit that changes nothing
+(an empty `text`, or `start == end`) is not pushed and leaves both stacks alone.
+
+**`undo` and `redo`.** `undo` pops the latest record and applies its inverse: an insert of `payload` at `pos` is
+undone by deleting `[pos, pos + len(payload))`, a delete by inserting `payload` at `pos`; the record then goes onto
+`_redo`. `redo` pops it back, applies it again and returns it to `_undo`. Both replay through
+`_raw_insert`/`_raw_delete`, so reversing an edit is never itself recorded. The recorded `pos` is still right: the
+buffer is what applying the records on `_undo` in order to the initial text gives, so when the top one is popped,
+the buffer is just as that edit left it; and the top of `_redo` is the last edit undone, with no new edit since (a
+new edit clears `_redo`), so the buffer is just as it was before that edit. The example of the statement, with
+`ins 3 "s"` standing for the record `("insert", 3, "s")` and the top of each stack on the right:
+
+```text
+call               text       _undo                        _redo
+                   cat        []                           []
+insert(3, "s")     cats       [ins 3 "s"]                  []
+insert(0, "wild")  wildcats   [ins 3 "s", ins 0 "wild"]    []
+undo()             cats       [ins 3 "s"]                  [ins 0 "wild"]
+undo()             cat        []                           [ins 0 "wild", ins 3 "s"]
+redo()             cats       [ins 3 "s"]                  [ins 0 "wild"]
+insert(4, "!")     cats!      [ins 3 "s", ins 4 "!"]       []
+redo()             cats!      [ins 3 "s", ins 4 "!"]       []     returns False
+```
 
 </details>
 
 ### Part 3
 
-`TextBuffer` 在 `self._trie` 中维护一棵懒重建的 trie：只要文本发生实际改动，`_raw_insert` 和 `_raw_delete` 就把 `self._trie` 置为 `None`（脏标记）——这几行代码既自动与 `undo`/`redo` 保持同步，又天然处理了编辑导致的单词分裂与合并，避免容易写错的增量维护。`suggest` 仅在 `self._trie is None` 时对当前文本分词、用 `Counter` 计数并重建一次 trie（缓冲区长 $n$ 时为 $O(n)$）；连续多次查询直接复用缓存，走到 `prefix` 对应节点（$`O(\lvert \text{prefix} \rvert)`$）、深搜收集子树并排序 $m$ 个候选词，只需 $O(m \log m)$。下面是合并 Part 1–3 的完整可运行 `TextBuffer` 实现。
+**思路**：把 trie 当作当前文本的缓存：`suggest` 需要时才构建，文本一改就丢掉，而不是在每次编辑时更新它。
+
+**失效**：只要文本实际改变，`_raw_insert` 和 `_raw_delete` 就把 `self._trie` 置为 `None`。所有改动都经过这两个方法，`undo` 和 `redo` 也不例外，所以缓存永远不会过时。而且 trie 是从整段文本重建的，被编辑拆开或合并的单词（在 `cats` 中间插入一个空格，得到 `ca` 和 `ts`）不需要特殊处理；增量更新则要在每次编辑时重新切分编辑点附近的单词。
+
+**`suggest(prefix, k)`**：`k < 0` 抛出 `ValueError`，`k == 0` 直接返回 `[]`。否则：
+
+1. 如果 `self._trie` 是 `None`，用 `WORD_RE` 切分文本，用 `Counter` 计数，然后构建 trie，每个单词的计数存在它的最后一个字母上：缓冲区有 $`n`$ 个字符时为 $`O(n)`$。中间没有编辑的多次查询复用同一棵 trie。
+2. 从根沿着 `prefix` 的字母往下走，花 $`O(\lvert \text{prefix} \rvert)`$；某个字母不存在时，没有单词匹配。
+3. 收集下面子树中的每个单词及其计数；`count` 恰好在缓冲区中某个单词结束的节点上不为零。
+4. 把 $`m`$ 个匹配按 `(-count, word)` 排序，花 $`O(m \log m)`$，返回前 `k` 个。Python 按码点比较字符串，所以大写字母排在小写字母前面，`"Zoo"` 排在 `"apple"` 前面，符合题目要求。
+
+例子里的计数是 `the` 2 次，`cat`、`sat`、`on`、`mat` 各 1 次，所以 `suggest("", 3)` 把五个匹配排成 `the, cat, mat, on, sat`，返回前三个。接着 `delete(4, 8)` 清空缓存，下一次 `suggest("ca", 5)` 重建的 trie 里没有 `cat`，返回 `[]`。下面是合并 Part 1–3 的完整可运行 `TextBuffer` 实现。
 
 ```python
 import re
@@ -557,25 +611,46 @@ class TextBuffer:
 <details>
 <summary>English Original</summary>
 
-`TextBuffer` keeps a lazily built trie in `self._trie`, invalidated (`self._trie = None`) inside
-`_raw_insert` and `_raw_delete` whenever the text actually changes — which automatically stays in sync
-with `undo`/`redo` and handles words splitting or merging across edit boundaries without error-prone
-incremental trie surgery. When `self._trie` is `None`, `suggest` tokenizes the current text, counts with
-`Counter`, and builds the trie once ($O(n)$ for a buffer of $n$ characters); consecutive queries without
-edits reuse the cached trie directly, walking to the prefix node ($`O(\lvert \text{prefix} \rvert)`$),
-collecting its subtree, and sorting the $m$ matches in $O(m \log m)$. Below is the complete, runnable
+**The idea.** Treat the trie as a cache of the current text: build it when `suggest` needs it, and throw it away
+whenever the text changes, instead of updating it on every edit.
+
+**Invalidation.** `_raw_insert` and `_raw_delete` set `self._trie = None` whenever the text actually changes. Every
+change goes through them, `undo` and `redo` included, so the cache is never stale. And since the trie is rebuilt
+from the whole text, a word that an edit splits or merges (a space typed into `cats` leaves `ca` and `ts`) needs no
+special handling, where an incremental update would have to re-tokenize the words around every edit.
+
+**`suggest(prefix, k)`.** `k < 0` raises `ValueError` and `k == 0` returns `[]` at once. Otherwise:
+
+1. If `self._trie` is `None`, tokenize the text with `WORD_RE`, count the words with `Counter`, and build the trie,
+   with each word's count stored at its last letter: $O(n)$ for a buffer of $n$ characters. Queries without edits
+   in between reuse it.
+2. Walk from the root along the letters of `prefix`, in $`O(\lvert \text{prefix} \rvert)`$; if a letter is missing,
+   no word matches.
+3. Collect every word in the subtree below with its count; `count` is nonzero exactly at the nodes where a word of
+   the buffer ends.
+4. Sort the $m$ matches by `(-count, word)`, in $O(m \log m)$, and return the first `k`. Python compares strings by
+   code point, so uppercase letters come before lowercase ones and `"Zoo"` before `"apple"`, as the statement asks.
+
+In the example, the counts are `the` 2 and `cat`, `sat`, `on`, `mat` 1 each, so `suggest("", 3)` sorts the five
+matches into `the, cat, mat, on, sat` and returns the first three. `delete(4, 8)` then empties the cache, and the
+next `suggest("ca", 5)` rebuilds the trie without `cat` and returns `[]`. Below is the complete, runnable
 `TextBuffer` combining Parts 1–3.
 
 </details>
 
 ### Part 4
 
-每个字符都带有一个绝对的、自包含（self-contained）位置，核心设计如下：
+**思路**：给每个字符一个绝对的、自包含（self-contained）的位置，这样文档就是所有插入的字符按位置排序，再去掉被删除的那些。于是结果与操作到达的顺序无关。
 
-- **分数位置与唯一标识**：位置是一个 `Fraction`，在字符被输入的那一刻严格落在左右两个可见邻居的位置之间（0 和 1 是文档固定的两端），并附带 `(site_id, 本地计数器)` 以保证全局唯一。
-- **状态化简为两个集合**：位置从不引用别的操作（不同于 RGA、WOOT 等用 id 指明左邻居的方案），因此一个副本的全部状态就是两个集合——已应用的插入操作，以及在任意副本上被删除的字符 id。
-- **与到达顺序无关**：`text()` 将插入集合按 `(pos, site, seq)` 排序并隐藏已删除的 id，结果只取决于已应用操作的*集合*，与到达顺序无关——重复送达的操作，或者早于对应插入操作到达的删除操作，最终都会收敛到同一份文档。
-- **随机选点保留空隙**：在相邻空隙里取**随机**点而不是中点，这样两个副本同时填充同一空隙时会得到不同位置，之后再往这两个字符之间插入仍有空间。
+**位置**：`local_insert(index, ch)` 取出空隙两侧可见邻居的位置 `left` 和 `right`（0 和 1 代表文档固定的两端），在两者之间严格选一个 `Fraction`。id `char_id = (site_id, counter)` 让这个字符全局唯一，操作 `("insert", _Entry(pos, char_id, ch))` 带着副本需要的全部信息。位置从不引用别的操作，这一点不同于用 id 指明左邻居的方案（RGA、WOOT）。
+
+**状态与 `apply`**：一个副本的全部状态就是两个集合：已应用的插入，存放在按 `(pos, char_id, ch)` 排序的 `_entries` 中；以及 `_deleted`，即在任意副本上被删除的字符 id。应用插入时，除非它的 id 已在 `_inserted`（已应用插入的 id）中，否则加入它的条目，所以重复送达不会改变任何东西。应用删除时把 id 加入 `_deleted`，即使创建这个字符的插入还没到达也是如此。`text()` 按顺序输出条目，跳过 `_deleted` 中的每个 id。
+
+**为什么副本会收敛**：两个集合都只增不减，而往集合里加元素，不论顺序如何、每个元素加几次，得到的集合都一样。所以应用过同一组操作的两个副本持有相同的两个集合，排序的条目和隐藏的 id 都相同：不管操作是怎样送达的，两份文档都一致。例如一个删除赶在它所删字符的插入之前到达时，id 先进入 `_deleted`，字符一到就被隐藏。
+
+**一个例子**：副本 A 输入 `abc`，于是 `a`、`b`、`c` 得到递增的位置 $`p_a < p_b < p_c`$，B 应用这三个插入。然后 A 删除 `b`，同时 B 在 `b` 和 `c` 之间插入 `Y`，位置 $`p_Y`$ 满足 $`p_b < p_Y < p_c`$。两个操作交换之后，两个副本都按 `a, b, Y, c` 的顺序持有这些条目并隐藏 `b`，所以都显示 `aYc`：删除 `b` 不会移动 `Y`，因为 `Y` 的位置并不依赖 `b`。
+
+**随机点而非中点**：在空隙中取**随机**点而不是中点，这样两个副本填充同一空隙时会得到不同的位置。若取中点，它们会得到相同的位置；id 仍能决定两者的先后，但再也没有位置严格位于两者之间，以后就无法在它们之间插入字符。
 
 ```python
 import bisect
@@ -654,24 +729,44 @@ class CRDTDoc:
             raise ValueError(f"unknown operation: {op!r}")
 ```
 
-两个副本只要应用过同一组操作，它们的两个集合就相同，排序的条目和隐藏的 id 也都相同：不管操作是怎样送达的，两份文档都一致。在上面例子的一次运行中，两个副本都收敛到 `text() == "iH"`。
+题目的例子里，`H` 和 `i` 都落在 0 和 1 之间的某处，它们的两个位置决定先后；在一次运行中，两个副本都收敛到 `text() == "iH"`。
 
 <details>
 <summary>English Original</summary>
 
-Every character gets an absolute, self-contained position: a `Fraction` strictly between the positions
-of its two visible neighbours at the moment it is typed (0 and 1 are the document's fixed ends), tagged
-with `(site_id, a local counter)` to make it unique. A position never refers to another operation —
-unlike a scheme naming a left neighbour by id (RGA, WOOT) — so a replica's entire state is two sets:
-the inserts it has applied, and the ids of characters deleted anywhere. `text()` sorts the first by
-`(pos, site, seq)` and hides the second, so it depends on the *set* of operations applied and not on
-their arrival order: a repeated delivery, or a deletion overtaking its own character, lands on the same
-document. The point in the gap is **random** rather than its midpoint, so two replicas filling the same
-gap get different positions and a later insert between those two characters still has room.
+**The idea.** Give every character an absolute, self-contained position, so that the document is simply the
+inserted characters sorted by position, minus the deleted ones. Then nothing depends on the order in which the
+operations arrive.
 
-Two replicas that have applied the same operations hold the same two sets, so they sort the same
-entries and hide the same ids: the documents agree whatever the deliveries did. One run of the example
-above converges both replicas to `text() == "iH"`.
+**Positions.** `local_insert(index, ch)` takes the positions of the two visible neighbours of the gap, `left` and
+`right` (0 and 1 stand for the document's fixed ends), and picks a `Fraction` strictly between them. The id
+`char_id = (site_id, counter)` makes the character unique, and the operation `("insert", _Entry(pos, char_id, ch))`
+carries everything a replica needs. A position never refers to another operation, unlike a scheme that names a
+left neighbour by id (RGA, WOOT).
+
+**State and `apply`.** A replica's entire state is two sets: the inserts it has applied, kept in `_entries` sorted
+by `(pos, char_id, ch)`, and `_deleted`, the ids of characters deleted on any replica. Applying an insert adds its
+entry unless its id is already in `_inserted`, the ids of the inserts applied so far, so a repeated delivery changes
+nothing. Applying a delete adds the id to `_deleted`, even if the insert that creates the character has not arrived
+yet. `text()` shows the entries in order and skips every id in `_deleted`.
+
+**Why the replicas converge.** Both sets only grow, and adding elements to a set gives the same set in any order
+and however many times each is added. Two replicas that have applied the same operations therefore hold the same
+two sets, sort the same entries and hide the same ids: the documents agree whatever the deliveries did. A deletion
+that overtakes its own character, for instance, puts the id into `_deleted` first, and the character is hidden the
+moment it arrives.
+
+**An example.** Replica A types `abc`, so `a`, `b` and `c` get increasing positions $p_a < p_b < p_c$, and B
+applies the three inserts. Then A deletes `b` while, concurrently, B inserts `Y` between `b` and `c`, at a position
+$p_Y$ with $p_b < p_Y < p_c$. Once the two operations are exchanged, both replicas hold the entries `a, b, Y, c` in
+this order and hide `b`, so both show `aYc`: deleting `b` does not move `Y`, whose position does not depend on `b`.
+
+**Random, not the midpoint.** The point in the gap is **random** rather than its midpoint, so two replicas filling
+the same gap get different positions. With midpoints they would get the same position; their ids would still order
+them, but no position would lie strictly between the two, so nothing could be inserted between them later.
+
+In the example of the statement, `H` and `i` both land somewhere between 0 and 1, and their two positions decide the
+order; one run converges both replicas to `text() == "iH"`.
 
 </details>
 

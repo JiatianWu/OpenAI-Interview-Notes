@@ -172,6 +172,8 @@ answer on every run, which is what makes it worth keeping once the bug is fixed.
 
 ### 四个 bug
 
+**正确的限流器做什么。** 它为每个用户的每条规则各保存一个窗口（window），存放已放行请求的时间戳。每来一个请求，它先读时钟，从每个窗口里淘汰已不再计入的时间戳，再让三条规则分别判断；只有三条规则都同意，才把这个时间戳追加到三个窗口里，而这一切都在同一把锁里完成。每个 bug 都破坏了其中一步：bug 1 破坏淘汰，bug 3 破坏“先全部判断、再记录”的顺序，bug 4 破坏锁，bug 2 则让每日规则根本没有窗口。
+
 下表每一行对应一个仅通过公开接口编写的测试，修复前后均可直接运行；“原始代码表现”列为原样运行给定类的实测结果：
 
 | 测试 | 原始代码表现 | 对应根因 |
@@ -181,32 +183,57 @@ answer on every run, which is what makes it worth keeping once the bug is fixed.
 | 每分钟上限 4 次、每小时上限 2 次：同一时刻发 4 次；应放行 2 次 | 只放行 1 次 | Bug 3：两档共享同一列表 |
 | 每分钟上限 5 次：20 个线程全部先完成判断再开始记录；最多应放行 5 次 | 20 个全部放行 | Bug 4：缺少并发互斥锁 |
 
-四个测试互不掩盖，各自因独立原因失败；不过代码本身不像表格那样彼此割裂——Bug 1 和 Bug 3 是对同一处代码的两重解读，也正因为检查与记录混在同一个函数里，切片重绑定才同时丢掉了过期淘汰与新记录写入。
+四个测试互不掩盖，各自因独立原因失败。
 
-**Bug 1：`_within_window` 淘汰循环中的列表切片。** 初始时局部变量 `timestamps` 绑定到 `self.recent[user_id]` 指向的列表，但执行 `timestamps = timestamps[1:]` 会新建一个去掉首元素的*新*列表并将局部变量重新绑定到副本上，`self.recent[user_id]` 指向的原列表毫发未损。这引发两个后果：
+**Bug 1：`_within_window` 淘汰循环中的列表切片。** 局部变量 `timestamps` 一开始绑定的正是 `self.recent[user_id]` 中存储的那个列表。切片 `timestamps[1:]` 会新建一个去掉首元素的*新*列表，并把局部变量重新绑定到这个新列表上，而 `self.recent[user_id]` 仍指向原来的列表，原封不动。由此产生两个后果：
 
-- 持久保存的列表永远不会删除过期项，只会单调膨胀；
-- 一旦淘汰循环至少执行过一次，两行之后的 `timestamps.append(now)` 就会写入这份私有副本而非存储列表。从此该规则每次判断都面对同一份不再更新的过期副本，从首次过期起便会放行一切请求（即表格第 1 行：上限 3 次却放行全部 10 次）。
+- 存储的列表永远不会删除任何一项，不论过去多久，只会越来越长；
+- 两行之后的 `timestamps.append(now)` 通过同一个局部变量追加，所以只要循环至少执行过一次，这次追加就落在私有副本上，随副本一起丢失。
 
-修复的关键是在存储容器本身上**原地**淘汰过期记录；选用 `deque` 则是为了获得 $O(1)$ 的队头弹出开销，而非为了正确性本身。
+**为什么第 1 行会全部放行。** 存储列表的队头永远不变，时钟也不会倒退，所以一旦队头比某条规则的周期还旧，这条规则此后的每次检查都会进入循环、丢掉自己的追加：这条规则再也不会记录任何请求。第 1 行里两条窗口规则的周期都是 60 秒，所以时钟前进 61 秒之后，两条规则都不再记录。存储列表就此冻结，其中每一项都已过期，每次检查都把副本淘汰成空列表，判定通过。以相对时钟起点的秒数计：
+
+```text
+t = 0    3 个请求：放行 2 个，之后列表已满（bug 3 让每次放行记录两次）
+         self.recent["ana"] == [0, 0, 0, 0]
+t = 61   10 个请求：每次检查都把副本淘汰成 []，判定通过，再追加到副本上
+         self.recent["ana"] == [0, 0, 0, 0]，10 个全部放行
+```
+
+如果小时规则的周期更长，小时检查会继续往存储列表里追加，分钟规则也就仍能限流，直到队头也超过一小时为止。
+
+**修复。** 淘汰必须作用在存储的对象本身上。用哪种容器存时间戳是另一个问题：选用 `deque` 是为了淘汰的开销，而不是为了正确性。
 
 ```py
 while window and now - window[0] > period:
     window.popleft()                   # warning: mutates the stored deque in place; a rebind would not
 ```
 
-**Bug 2：`should_allow_request` 中的 `self.day_count[user_id] += 1`。** 没有任何代码会递减或重置 `day_count`，导致它统计的是用户自始至终的**历史累计总数**，而非最近 `day_rule` 秒滑动窗口内的请求数。这种只增不减的计数器一旦越过上限就永远无法恢复：表格第 2 行中用户每隔一整天才发一次请求，任意 86,400 秒窗口内最多只有 1 条记录，却仍从第 6 次起被永久拦截。每日档位必须像分钟档和小时档一样，维护时间戳滑动窗口。
+**Bug 2：`should_allow_request` 中的 `self.day_count[user_id] += 1`。** 每日规则的周期被解包到 `_period` 之后就再没用过：检查不是统计最近 `day_rule` 秒内的请求，而是拿一个历史累计总数和上限比较。没有任何代码会递减或重置 `day_count`，而且加一发生在比较之前，所以它统计的是所有走到每日检查的请求，被这次检查拒绝的也算在内。只增不减的总数只会从通过变成拒绝，再也变不回来。第 2 行的用户每隔一整天（86,401 秒）才发一次请求，每个请求到达时，上一个请求都已不再计入；尽管如此，第 6 个请求让总数变成 6 而被拒绝，此后每个请求也都被拒绝，不论间隔多长。每日规则必须像另外两条规则一样，用时间戳维护一个窗口。
 
 ```py
 fits_day = self._fits(w["day"], now, *self.day_rule)  # warning: a window like the other two, not a total
 ```
 
-**Bug 3：两档滑动窗口规则共用 `self.recent[user_id]` 列表，且 `_within_window` 在单条规则通过后立即写入。** 在共享容器上逐条“检查并立刻记录”会造成两重错误：
+**Bug 3：两条窗口规则共用 `self.recent[user_id]` 这一个列表，而且每次调用 `_within_window` 时，只要本条规则通过就立即追加。** 在共享的存储上逐条规则地“检查并立即记录”会错两次：
 
-- **重复记账**：单次放行的请求会被分钟检查和小时检查各追加一次，导致两档额度均以约两倍的速度耗尽；
-- **拒绝后不回滚**：小时检查读取列表时，分钟检查的 `append` 已经写入；若小时检查拒绝该请求，这次写入不会被撤销，被拒请求白白消耗了用户的配额。
+- **重复记账**：一个被放行的请求会被记录两次，分钟检查一次、小时检查一次，所以两条规则的额度都以大约两倍的速度耗尽；
+- **拒绝后不回滚**：小时检查读取列表时，分钟检查的追加已经发生；如果小时检查随后拒绝，这次追加不会被撤销，被拒绝的请求照样消耗了用户的额度。
 
-当 `minute_rule=(4, 60)`、`hour_rule=(2, 3600)` 时即复现表格第 3 行：第 1 次请求放行并写入 2 条记录；第 2 次请求本应放行（真实成功数仅 1，低于小时上限 2），但它在分钟检查阶段又追加了第 3 条记录，随即被长度已达 3 的共享列表拒之门外。修复方法是将流程拆分为**判断阶段**与**记录阶段**，并为每条规则分配独立的时间戳容器——互不干扰，且仅在三条规则全部通过后统一记录。
+第 3 行（`minute_rule=(4, 60)`、`hour_rule=(2, 3600)`）把两种错误都暴露了出来。四个请求在同一时刻到达，每次检查之后的列表如下：
+
+```text
+请求 1   分钟检查   []            0 < 4，通过   →  [0]
+         小时检查   [0]           1 < 2，通过   →  [0, 0]         放行，记录了两次
+请求 2   分钟检查   [0, 0]        2 < 4，通过   →  [0, 0, 0]
+         小时检查   [0, 0, 0]     3 >= 2，已满                    拒绝，分钟检查的追加留了下来
+请求 3   分钟检查   [0, 0, 0]     3 < 4，通过   →  [0, 0, 0, 0]
+         小时检查   [0, 0, 0, 0]  4 >= 2，已满                    拒绝
+请求 4   分钟检查   [0, 0, 0, 0]  4 >= 4，已满                    拒绝
+```
+
+第 2 个请求本应放行：到这时真正成功的只有 1 个，而小时上限是 2；但小时检查看到的列表，已经被这次调用自己推到了长度 3。
+
+**修复。** 把一次调用拆成判断阶段和记录阶段，并为每条规则分配独立的存储。独立存储让一条规则的记录不再计入另一条规则；三条规则都同意之后才记录，被拒绝的请求就不会留下任何痕迹。
 
 ```py
 fits_minute = self._fits(w["minute"], now, *self.minute_rule)
@@ -220,9 +247,9 @@ w["hour"].append(now)
 w["day"].append(now)
 ```
 
-**Bug 4：缺少并发同步机制。** 读取 `len(timestamps)`、判断是否放行、追加时间戳是三个分离的步骤，两个线程可能在任何一方写入之前同时看到“未达上限”，从而把仅剩的 1 个名额放行给 2 个请求。将 `checkpoint` 替换为 `threading.Barrier` 可以将竞态从碰运气变为必现：20 个线程全部完成判断后才开始写入，上限为 5 却放行了全部 20 个请求。
+**Bug 4：没有任何机制让两个线程互不干扰。** 读取 `len(timestamps)`、做出判断、追加时间戳是三个分开的步骤，所以两个线程可能都在对方追加之前读到低于上限的计数，结果只有一个名额，却放行了两个请求。把 `checkpoint` 换成 `threading.Barrier`，这种情况就从碰运气变成必然发生：20 个线程全部判断完之后才有线程开始记录，上限是 5，却 20 个全部放行。
 
-修复方法是用同一把互斥锁包住整个“读时钟 -> 检查 -> 记录”流程。**必须将 `self.clock()` 放在锁内读取**：若线程在拿锁前读时钟，后拿到锁的线程可能把更早的时间戳追加到队尾；而淘汰循环只检查队头 `window[0]`，导致乱序记录永远无法被清理。并发正确性不能仅凭一次碰巧通过的运行来证明，因此验证代码同时做正反对照：去掉锁并加屏障时必然超额放行（证明测试有效），加回锁后数百并发线程争抢同一配额时放行数严格等于上限。
+**修复。** 用一把锁包住整个“先检查、后记录”的过程，并且在锁内读时钟。在拿锁之前读时钟的两个线程，可能以错误的顺序追加时间戳，较新的排在较旧的前面。淘汰循环只看窗口的队头，所以那个较旧的条目过期时不会被删除，要等它前面的条目全部过期才会被删掉；在此之前，它一直占着额度。
 
 ```py
 with self._lock:                                      # warning: one lock over the check and the record
@@ -230,10 +257,16 @@ with self._lock:                                      # warning: one lock over t
     w = self.windows[user_id]                         #       timestamps come out non-decreasing
 ```
 
-四个 bug 全部修复后：每条规则拥有独立的 `deque` 存储时间戳，过期条目原地弹出，三条规则先全部判断再统一记录，且整个读时钟、检查与记录过程受同一把锁保护。
+**验证代码怎样检验这一点。** 一次碰巧正确的运行证明不了并发正确，所以验证代码从正反两头检验。去掉锁（换成 `contextlib.nullcontext()`）并保留屏障时，上限是 5，20 个线程却全部放行，说明这个测试确实能失败。加回锁之后，屏障会造成死锁，因为第一个线程会拿着锁在屏障处等待；所以改用 `time.sleep(0)` 作为 `checkpoint`，让其他线程有机会在判断与记录之间运行，这时 200 个线程争抢上限 5，恰好放行 5 个。另有一个时钟，在锁空闲时被读取就会失败，以此检验读时钟确实发生在锁内。
 
 <details>
 <summary>English Original</summary>
+
+**What a correct limiter does.** It keeps, for each user, one window of admitted timestamps per rule. For each
+request it reads the clock, prunes every window of the timestamps that no longer count, lets all three rules
+decide, and appends the timestamp to all three windows only if every rule said yes, all of it under one lock. Each
+bug breaks one of these steps: bug 1 the pruning, bug 3 the order of deciding and recording, bug 4 the lock, and
+bug 2 gives the day rule no window at all.
 
 Each row is one test written against the public API, so the same test can be run before and after the
 fix. The measured column comes from running the class exactly as given.
@@ -245,57 +278,91 @@ fix. The measured column comes from running the class exactly as given.
 | caps of 4 per minute and 2 per hour, 4 requests at one instant — 2 may pass | 1 passes | bug 3, the shared list |
 | cap of 5 per minute, 20 threads all made to decide before any of them records — at most 5 may pass | all 20 pass | bug 4, no lock |
 
-No row masks another: each test fails for its own reason. The code, though, is not as separable as the
-table — bugs 1 and 3 are two readings of the same two lines, and it is only because the check and the
-record sit in one function that the slice loses the record as well as the eviction.
+No row masks another: each test fails for its own reason.
 
 **Bug 1: the slice in `_within_window`'s eviction loop.** `timestamps` starts out bound to the very list
-stored in `self.recent[user_id]`; slicing it, `timestamps[1:]`, builds a *new* list with the first entry
-gone and rebinds the local name to it, leaving `self.recent[user_id]` pointing at the original,
-untouched list. Two things follow. The stored list never loses an entry, however much time passes, so it
-only ever grows. And the `timestamps.append(now)` two lines down lands on the private copy whenever the
-loop ran at least once, so a rule that has expired entries to prune stops recording altogether: it keeps
-deciding against a copy of a stored list that no longer changes, and from the first expiry onwards it
-admits everything. That is the first row of the table — ten requests through a cap of three. The line
-that prunes has to reach the stored object; which container holds the timestamps is a separate
-question, and a `deque` is chosen for the cost of the eviction, not for its correctness.
+stored in `self.recent[user_id]`. Slicing it, `timestamps[1:]`, builds a *new* list without the first entry and
+rebinds the local name to it, while `self.recent[user_id]` keeps pointing at the original, untouched list. Two
+things follow:
 
-**Bug 2: `self.day_count[user_id] += 1` in `should_allow_request`.** Nothing ever subtracts from
-`day_count` or resets it, so it holds every request the user has ever had admitted: the check compares a
-lifetime total against a fixed cap instead of counting the requests made in the last `day_rule` seconds.
-A check like that can only ever go from passing to failing, never back. The user in the second row sends
-one request a real day apart, is never more than one deep inside the 86,400-second window, and is still
-blocked from the sixth request on, whatever the gap between requests. The day rule needs timestamps and
-a window like the other two.
+- the stored list never loses an entry, however much time passes, so it only ever grows;
+- the `timestamps.append(now)` two lines down goes through the same local name, so whenever the loop ran at least
+  once, the append lands on the private copy and is lost with it.
+
+**Why the first row admits everything.** The head of the stored list never changes and the clock never goes back,
+so once the head is older than a rule's period, every later check of that rule runs the loop and loses its append:
+the rule never records again. In the first row both windowed rules have a period of 60 s, so once the clock has
+moved 61 s on, neither of them records any more. The stored list is frozen, every entry in it is too old to count,
+and each check prunes its copy to nothing and passes. In seconds from the clock's start:
+
+```text
+t = 0    3 requests: 2 admitted, then the list is full (bug 3 records each admission twice)
+         self.recent["ana"] == [0, 0, 0, 0]
+t = 61   10 requests: each check prunes a copy to [], fits, and appends to the copy
+         self.recent["ana"] == [0, 0, 0, 0]; all 10 admitted
+```
+
+With a longer hour period the hour check would keep appending to the stored list, and the minute rule would keep
+limiting until the head was more than an hour old as well.
+
+**The fix** prunes the stored object itself. Which container holds the timestamps is a separate question: a `deque`
+is chosen for the cost of the eviction, not for its correctness.
+
+**Bug 2: `self.day_count[user_id] += 1` in `should_allow_request`.** The day rule's period is unpacked into
+`_period` and never used: instead of counting the requests of the last `day_rule` seconds, the check compares a
+lifetime total with the cap. Nothing ever subtracts from `day_count` or resets it, and the increment comes before
+the comparison, so it counts every request that has ever reached the day check, the ones that check rejects
+included. A total that only grows can only go from passing to failing, never back. The user in the second row
+sends one request a real day (86,401 s) apart, so when each request arrives the one before no longer counts; still,
+the sixth request takes the total to 6 and is rejected, and so is every later one, whatever the gap. The day rule
+needs timestamps and a window like the other two.
 
 **Bug 3: `self.recent[user_id]` is one list for both windowed rules, and each call to `_within_window`
-appends to it the moment its own rule passes.** Checking and recording one rule at a time on shared
-storage goes wrong twice over. A single admitted request is recorded twice — once by the minute check,
-once by the hour check — so both rules run out about twice as fast as their numbers promise. Worse, the
-minute check's append has already happened by the time the hour check reads the list; if the hour check
-then rejects, that append is never undone, and a request that was refused has still cost the user
-budget. With `minute_rule=(4, 60)` and `hour_rule=(2, 3600)` that is the third row: the first request is
-admitted and recorded twice, and the second — which should still fit, one real success so far against an
-hourly cap of 2 — is rejected by a list this same call had already pushed to length 3. Splitting the call
-into a decide phase and a record phase is what fixes both halves at once: per-rule storage stops one
-rule's record from counting against another, and recording only after all three have said yes means a
-rejected request leaves nothing behind.
+appends to it the moment its own rule passes.** Checking and recording one rule at a time on shared storage goes
+wrong twice over:
+
+- a single admitted request is recorded twice, once by the minute check and once by the hour check, so both rules
+  run out about twice as fast as their numbers promise;
+- the minute check's append has already happened by the time the hour check reads the list, and if the hour check
+  then rejects, that append is never undone: a refused request has still cost the user budget.
+
+The third row, `minute_rule=(4, 60)` and `hour_rule=(2, 3600)`, shows both. Four requests arrive at one instant;
+the list after each check:
+
+```text
+request 1   minute check   []            0 < 4, fits   ->  [0]
+            hour check     [0]           1 < 2, fits   ->  [0, 0]         admitted, recorded twice
+request 2   minute check   [0, 0]        2 < 4, fits   ->  [0, 0, 0]
+            hour check     [0, 0, 0]     3 >= 2, full                     rejected, the minute append stays
+request 3   minute check   [0, 0, 0]     3 < 4, fits   ->  [0, 0, 0, 0]
+            hour check     [0, 0, 0, 0]  4 >= 2, full                     rejected
+request 4   minute check   [0, 0, 0, 0]  4 >= 4, full                     rejected
+```
+
+The second request should fit, with one real success so far against an hourly cap of 2, but the hour check finds a
+list that this same call has just pushed to length 3.
+
+**The fix** splits the call into a decide phase and a record phase, with storage of its own for each rule. Per-rule
+storage stops one rule's record from counting against another, and recording only after all three have said yes
+means a refused request leaves nothing behind.
 
 **Bug 4: nothing keeps two threads out of each other's way.** Reading `len(timestamps)`, deciding, and
 appending are three separate steps, so two threads can both read a count under the cap before either one
-appends, and both are admitted where there was room for one. Replacing `checkpoint` with a
-`threading.Barrier` makes that certain instead of lucky — all 20 threads finish deciding before any of
-them records — and all 20 are admitted against a cap of 5. One lock around the whole check-then-record
-is the fix, and the clock is read inside it as well: two threads reading the clock before taking the
-lock can record their timestamps in the wrong order, and since the eviction loop only ever looks at the
-head of the window, an entry that lands out of order is never removed. Concurrency cannot be argued from
-one run that happened to come out right, so the checks do it from both ends: with the lock taken away and
-the barrier in place, the over-admission is forced and the test is shown to be able to fail; with the
-lock back, a few hundred threads against the same cap admit exactly the cap.
+appends, and both are admitted where there was room for one. Replacing `checkpoint` with a `threading.Barrier`
+makes that certain instead of lucky: all 20 threads finish deciding before any of them records, and all 20 are
+admitted against a cap of 5.
 
-With all four fixed, each rule keeps its own deque of timestamps, expiry is pruned from that deque
-itself, all three rules decide before any of them records, and the whole decision happens under one
-lock.
+**The fix** is one lock around the whole check-then-record, with the clock read inside it as well. Two threads that
+read the clock before taking the lock can append their timestamps in the wrong order, a newer one ahead of an older
+one. The eviction loop only ever looks at the head of the window, so the older entry is not removed when it
+expires, only once every entry in front of it has expired too; until then it still counts against the cap.
+
+**How the checks test it.** One run that happens to come out right proves nothing about concurrency, so the checks
+test from both ends. With the lock taken away (`contextlib.nullcontext()`) and the barrier in place, all 20 threads
+are admitted against a cap of 5, which shows that the test can fail. With the lock back, the barrier would
+deadlock, since the first thread would wait at it while holding the lock; so `checkpoint` becomes `time.sleep(0)`,
+which lets other threads run between deciding and recording, and 200 threads against a cap of 5 admit exactly 5. A
+clock that fails when it is read while the lock is free checks that the read happens inside the lock.
 
 </details>
 

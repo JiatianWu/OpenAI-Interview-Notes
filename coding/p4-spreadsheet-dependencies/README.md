@@ -99,16 +99,43 @@ only once it is actually read (assumed immediately, in both `set` and `get`).
 
 ### Part 1
 
-`_FORMULA_RE` encodes the whole grammar — a term, then any number of `[+-]term` blocks — in one pattern,
-so a single `fullmatch` both validates a formula and rejects a leading operator, two terms in a row,
-and a trailing operator; `_SIGNED_TERM_RE` then splits an already-valid formula into its signed terms.
-`get` walks the formula tree recursively, with a `visiting` set catching a path back into a cell still
-being evaluated, the same idea as DFS cycle detection in a directed graph. A memo persisted across
-separate `get` calls would go stale the moment a cell it read is `set` again, since Part 1 keeps no
-record of who depends on whom; a `memo` local to one call needs no invalidation and still gives $O(N)$
-time for $N$ cells, since a shared sub-cell is evaluated once per call rather than once per path. The
-price is recursion depth: three Python frames per cell of the longest chain, so a chain of about 330
-cells exhausts the default limit of 1000.
+**Parsing.** `_FORMULA_RE` encodes the whole grammar, a term and then any number of `[+-]term` blocks, in one
+pattern. A formula must start with a bare term, and every later term needs exactly one operator before it, so a
+single `fullmatch` both validates a formula and rejects a leading operator, two terms in a row, and a trailing
+operator. `_SIGNED_TERM_RE` then splits an already-valid formula into its signed terms.
+
+**Python details.** Cell names are checked with `fullmatch`, since `match` with a `$` anchor also accepts `"A1\n"`.
+A `bool` is rejected as a value, although Python counts it as an `int`. And the code starts with
+`from __future__ import annotations`: without it, the annotation `set[str]` inside the class would name the method
+`set` defined above it, and defining the class would fail.
+
+**`get` is a depth-first search.** `set` only validates and stores, so `get` must find cycles itself. `_eval(name)`
+evaluates the cells that `name`'s formula reads, recursively, and `visiting` holds the cells on the current path,
+those whose evaluation has started but not finished. A cell joins `visiting` before its formula is read and leaves
+when its value is known, so meeting a cell of `visiting` again means that its own evaluation has led back to it: a
+circular dependency, and `CycleError`. A cell met again after it is done, through a second path, is no cycle; it
+answers from `memo`.
+
+**A memo for one call only.** A memo persisted across separate `get` calls would go stale the moment a cell it read
+is `set` again, since Part 1 keeps no record of who depends on whom. A `memo` local to one call needs no
+invalidation and still gives $O(N)$ time for $N$ cells, since a shared sub-cell is evaluated once per call rather
+than once per path. In the example, `get("M8")` reads `P4` twice, once through `M3` and once directly:
+
+```text
+M8 = M3 - P4 + 30       evaluate
+  M3 = Q2 - P4          evaluate
+    Q2 = 17
+    P4 = 6
+  M3 = 11
+  P4 = 6                from memo
+M8 = 11 - 6 + 30 = 35
+```
+
+For the cycle, `get("U1")` puts `U1` on the path and evaluates `U2`, whose formula reads `U1`, still in `visiting`.
+
+**Recursion depth.** Each cell of a chain costs three Python frames (`_eval`, `_eval_terms` and the `lookup`
+lambda), so a chain of about 330 cells exhausts the default limit of 1000. The statement's bound of 200 cells along
+any chain of references keeps the recursion well inside it.
 
 ```python
 from __future__ import annotations  # warning: keeps set[str] from naming the class's set() method
@@ -207,16 +234,44 @@ class LazySpreadsheet:
 
 ### Part 2
 
-Two maps replace the recursion: `dependencies[name]` is what `name`'s formula reads, `dependents[name]`
-is who reads `name`. A formula referencing `refs` creates a cycle exactly when some cell in `refs` is
-`name` itself or already transitively depends on `name` — i.e. `name` can reach it by walking
-`dependents` forward. One traversal from `name` over `dependents`, run *before* touching anything,
-answers that (is any of `refs` in the reached set?) and also gives `affected`: exactly the cells to
-recompute, since that set depends only on who reads `name`, untouched by this call. Because the check
-runs before any mutation, rejecting means simply not proceeding; committing first and rolling back on
-a detected cycle would have to restore the cell's *previous* formula, not just erase it — easy to get
-wrong for a cell that already existed. Once accepted, `affected` is recomputed in topological order, so
-a diamond-shaped dependency is visited once, not once per path into it.
+**The idea.** Keep the dependency graph in both directions, so that `set` can find every cell it affects, and check
+for a cycle before it changes anything.
+
+**Two maps.** `dependencies[name]` is what `name`'s formula reads, and `dependents[name]` is who reads `name`.
+
+**The cycle test.** The sheet never holds a cycle, so a new one would have to use one of the new edges: `name` reads
+some cell of `new_refs` that is `name` itself or already reads `name`, directly or through other cells, that is, a
+cell that `name` reaches by walking `dependents` forward. One traversal from `name` over `dependents`, `_affected`,
+answers that (does `new_refs` meet the reached set?), and it runs before anything is touched.
+
+**The cells to recompute.** The same traversal gives `affected`: `name` and every cell that reads it, directly or
+not, which are exactly the cells whose values can change. That set depends only on who reads `name`, which this
+call does not change.
+
+**No rollback.** Because the check runs before any mutation, rejecting means simply not proceeding. Committing first
+and rolling back on a detected cycle would have to restore the cell's previous formula, not just erase it, which is
+easy to get wrong for a cell that already existed.
+
+**Updating.** Once the value is accepted, `set`:
+
+1. drops the old edges, removing `name` from `dependents[old]` for every cell `old` that the previous formula read;
+2. adds the new edges and stores the value;
+3. recomputes the cells of `affected` in topological order, which `_topological_order` finds with Kahn's algorithm,
+   counting only the inputs inside `affected`.
+
+A cell's inputs inside `affected` are recomputed before it, and its inputs outside `affected` did not change, so
+`_recompute_one` can read them all from `cache`, and every cell is recomputed once, even in a diamond. In the
+example:
+
+```text
+set("P4", 14)      affected = {P4, M3, M8} and new_refs is empty: no cycle
+                   order P4, M3, M8: M8 reads P4 and M3, so it comes after both
+                   cache: P4 = 14, M3 = 17 - 14 = 3, M8 = 3 - 14 + 30 = 19
+set("U2", "=U1")   U1 = "=U2" is stored, so affected = {U2, U1}, and new_refs = {U1} meets it:
+                   CycleError, and nothing has changed
+```
+
+Recomputing `M8` before `M3` would have read the old value `M3 = 11` and given 27.
 
 ```python
 from __future__ import annotations  # warning: keeps set[str] from naming the class's set() method
@@ -296,22 +351,29 @@ class Spreadsheet:
         self.cache[cell] = _eval_terms(value, lambda ref: self.cache.get(ref, 0))  # its inputs are already computed
 ```
 
-`get` is a name check plus one dict lookup: a few hundred nanoseconds, the same on a sheet of two cells
+**Cost.** `get` is a name check plus one dict lookup: a few hundred nanoseconds, the same on a sheet of two cells
 as on one of 20000. `set` takes time linear in the number of affected cells plus the length of their
 formulas (and of `name`'s old one), since every dependency edge it follows is a term of one of those
 formulas: several microseconds per cell of a long chain, however many cells lie outside it.
 
 ### Part 3
 
-The first three fall out of the pieces above: dropping old edges is the loop right after the cycle
-check in `set`; a never-`set` cell reads as `0` through `.get(name, 0)`, and setting it later finds its
-readers in `dependents` like any other `set`; `LazySpreadsheet` keeps no graph, so it finds a cycle
-only by recursing into one. The diamond is what the topological order is for: `_affected` collects each cell
-once and `_topological_order` emits each once, so no cell is recomputed twice in one `set`. The last
-point is the same code path seen from the other side: `set` reads `self.dependencies.get(name, ())`
-before writing anything, which is simply empty the first time `name` holds a formula, so adding edges
-for a literal-to-formula change and dropping edges for the reverse are the same four lines, not two
-separate cases to keep in sync.
+Each edge case falls out of the pieces above:
+
+- **Old edges are dropped.** Right after the cycle check, `set` removes `name` from `dependents[old]` for every
+  cell `old` in `self.dependencies.get(name, ())`; without that loop, a cell that `name` no longer reads would
+  still trigger its recomputation.
+- **Cycles.** `_affected(name)` contains `name` itself, so the references of a self-reference such as
+  `set("H2", "=H2")` meet it at once, and those of a cycle through several cells meet it at a cell that reads
+  `name`. `LazySpreadsheet` keeps no graph, so it finds a cycle only when `get` recurses into one.
+- **Cells never set.** They read as `0` through `.get(name, 0)`, and a formula that reads one adds itself to that
+  cell's `dependents` like any other, so setting the cell later finds and recomputes all its readers.
+- **The diamond.** This is what the topological order is for: `_affected` collects each cell once and
+  `_topological_order` emits each once, so no cell is recomputed twice in one `set`.
+- **Literal to formula.** `set` reads `self.dependencies.get(name, ())` before writing anything, and that is
+  simply empty the first time `name` holds a formula, so adding edges for a literal-to-formula change and dropping
+  edges for the reverse are the same lines, not two separate cases to keep in sync. The new edges are in place
+  before the recomputation, so `name` and its readers reflect the formula at once.
 
 ### Follow-ups
 

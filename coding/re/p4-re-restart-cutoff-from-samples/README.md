@@ -117,24 +117,50 @@ independent, the time still needed from then on is again $E(\tau)$ on average:
 $$E(\tau) = M + (1 - F)\\,E(\tau) \quad\Longrightarrow\quad E(\tau) = \frac{E[\min(T, \tau)]}{P(T \le \tau)} .$$
 
 Solving for $E(\tau)$ is allowed because it is finite when $F > 0$: the number of runs is geometric with mean
-$1/F$, and each run lasts at most $\tau$. If $F = 0$, no run ever finishes and $E(\tau) = \infty$. On the
-samples, let $k(\tau)$ be the number of samples at most $\tau$ and $W(\tau) = \sum_i \min(x_i, \tau)$ the time
-of the $n$ sample runs cut at $\tau$. Then $M = W(\tau)/n$ and $F = k(\tau)/n$, so
+$1/F$, and each run lasts at most $\tau$. If $F = 0$, no run ever finishes and $E(\tau) = \infty$.
+
+**On the samples.** Let $k(\tau)$ be the number of samples at most $\tau$ and $W(\tau) = \sum_i \min(x_i, \tau)$
+the time of the $n$ sample runs cut at $\tau$. Then $M = W(\tau)/n$ and $F = k(\tau)/n$, and the $n$ cancels:
 
 $$E(\tau) = \frac{W(\tau)}{k(\tau)} .$$
 
-**Only sample values.** Let $a < b$ be consecutive distinct sample values. For $a \le \tau < b$ the count
-$k(\tau) = k(a)$ stays the same, while $W(\tau) = W(a) + (n - k(a))(\tau - a)$ grows strictly, because
-$n - k(a) \ge 1$ samples exceed $a$. So on that interval $E$ is smallest at $\tau = a$ and strictly larger
-everywhere else. Below the smallest sample $E = \infty$, and from the largest sample on $E$ is the mean. A best
-cutoff is therefore a sample value, and the tie rule only has to choose among sample values.
+`expected_time` computes exactly this: `n_done` is $k(\tau)$, the sum of `min(x, cutoff)` is $W(\tau)$, and when
+`n_done` is 0, that is when $F = 0$, it returns `math.inf`.
 
-**One pass.** Sort the samples, $x_{(1)} \le \dots \le x_{(n)}$, and keep the prefix sum $P_j$ of the $j$
-smallest. At the last copy $j$ of a value $x = x_{(j)}$, $k = j$ and $`W = P_j + (n - j)\,x`$: the $j$ shortest
-runs finish and the other $n - j$ are cut at $x$. On the example the cutoff 4 is the 6th sample in sorted
-order, $P_6 = 17$, so $W = 17 + 2 \cdot 4 = 25$ and $E(4) = 25/6$. The sort takes $O(n \log n)$ time and the
-scan $O(n)$. $E$ need not be unimodal: for `[3, 3, 6, 8, 30]` the candidates give 7.5, 8, 7 and 10, so the scan
-must not stop at the first increase.
+**Only sample values.** Let $a < b$ be consecutive distinct sample values. For $a \le \tau < b$ the count
+$k(\tau) = k(a)$ stays the same. The samples at most $a$ are not cut, and each of the other $n - k(a)$ is at least
+$b > \tau$ and is cut at $\tau$, so $W(\tau) = W(a) + (n - k(a))(\tau - a)$, which grows strictly because
+$n - k(a) \ge 1$. So on that interval $E$ is smallest at $\tau = a$ and strictly larger everywhere else. Below the
+smallest sample $E = \infty$, and from the largest sample on $E$ is the mean. A best cutoff is therefore a sample
+value, and the tie rule only has to choose among sample values.
+
+**One pass.** `best_cutoff` sorts the samples into `xs` and walks through them with `j` = 1, ..., `n`, keeping in
+`prefix` the sum of the `j` smallest. A value `x` is evaluated only at its last copy, where `j` is $k(x)$; at the
+earlier copies `j` has not yet counted every sample equal to `x`, so the code skips them. At the last copy
+`work = prefix + (n - j) * x` is $W(x)$: the `j` shortest runs finish and the other `n - j` are cut at `x`. Then
+$E(x)$ is `work / j`, and `ans` holds the best cutoff so far. On the example:
+
+```text
+sorted runtimes: 2 2 3 3 3 4 25 40   (n = 8)
+
+x    j   prefix   work = prefix + (n - j) * x   E(x) = work / j   ans
+2    2    4        4 + 6 * 2  = 16              8.0               2
+3    5   13       13 + 3 * 3  = 22              4.4               3
+4    6   17       17 + 2 * 4  = 25              4.1666...         4
+25   7   42       42 + 1 * 25 = 67              9.5714...         4
+40   8   82       82 + 0 * 40 = 82              10.25             4
+```
+
+The sort takes $O(n \log n)$ time and the scan $O(n)$. $E$ need not be unimodal: for `[3, 3, 6, 8, 30]` the
+candidates give 7.5, 8, 7 and 10, so the scan must not stop at the first increase.
+
+**Exact ties.** Floats are rounded, and a rounding error can decide a tie: for `[12, 2, 3, 7, 11]` the cutoffs 3
+and 12 both give exactly 7, but $M / F$ computed in floats gives 6.999999999999999 for the cutoff 3, which would
+then win. So instead of comparing `work / j` with the best so far, `best_work / best_done`, the code compares the
+integer cross products `work * best_done <= best_work * j`, which is equivalent because `j` and `best_done` are
+positive. With `<=` a candidate that ties replaces the best so far, and as the scan goes up, the larger cutoff wins
+the tie: for `[1, 3]` the cutoff 1 has `work` 2 and `j` 1, the cutoff 3 has `work` 4 and `j` 2, and
+`4 * 1 <= 2 * 2` makes 3 the answer.
 
 ```python
 import math
@@ -192,31 +218,63 @@ $E_c(\tau) = M + (1 - F)(c + E_c(\tau))$ and
 $$E_c(\tau) = \frac{E[\min(T, \tau)] + c\\,P(T > \tau)}{P(T \le \tau)} = \frac{W(\tau) + c\\,(n - k(\tau))}{k(\tau)} .$$
 
 On $[a, b)$ the denominator is again fixed and the numerator grows, so the candidates are still the sample
-values, scanned as in Part 1 with $c$ more seconds for each of the $n - j$ killed runs.
+values.
+
+**The shared scan.** Both functions need, for every distinct sample value `x`, the count and the sum of the
+samples on each side of `x`. The generator `_sample_cuts` yields them in one pass over the sorted samples, at the
+last copy of `x` as in Part 1: for the samples at most `x`, their number `n_done`, which is $k(x)$, and their sum
+`done_sum`; for the samples above `x`, their number `n_longer`, which is $n - k(x)$, and their sum `longer_sum`.
+In `best_cutoff_with_cost` each of the `n_longer` killed runs costs `x` seconds and then `restart_cost`, so the
+numerator is `total = done_sum + n_longer * (x + restart_cost)`, compared by cross products with the tie rule of
+Part 1.
 
 **When a cutoff pays.** Let $S = P(T > \tau) > 0$, and let $m(\tau) = E[T - \tau \mid T > \tau]$ be the *mean
-residual life*, the expected remaining time of a run that has lasted $\tau$ seconds. Splitting
-$T = \min(T, \tau) + \max(T - \tau, 0)$ gives $`E[T] = M + S\,m(\tau)`$, and with $F = 1 - S$:
+residual life*, the expected remaining time of a run that has lasted $\tau$ seconds. Split
+$T = \min(T, \tau) + \max(T - \tau, 0)$: the second term is $T - \tau$ when $T > \tau$ and 0 otherwise, so its
+mean is $`S\,m(\tau)`$ and $`E[T] = M + S\,m(\tau)`$. With $F = 1 - S$, and with $`M = E[T] - S\,m(\tau)`$
+substituted in the second step:
 
 $$E_c(\tau) \< E[T] \iff M + cS \< (1 - S)\\,E[T] \iff S\\,(E[T] + c) \< S\\,m(\tau) \iff m(\tau) > E[T] + c .$$
 
 Killing at $\tau$ pays exactly when a run that has lasted $\tau$ seconds still needs more time, on average, than
-a fresh start plus the restart. Restarting pays for the cost $c$ if and only if $c$ is below the largest
-$m(\tau) - E[T]$ over the cutoffs with $S > 0$. On $[a, b)$, $m(\tau)$ is the mean of the samples above $a$
-minus $\tau$, which falls, and below the smallest sample $m(\tau) = E[T] - \tau < E[T]$. So the largest value
-is reached at a sample value $x$ below the maximum, and with $`\bar{x}_{>x}`$ the mean of the samples above $x$,
+a fresh start plus the restart.
+
+**The break-even cost.** So restarting pays for the cost $c$ if and only if $c$ is below the largest
+$m(\tau) - E[T]$ over the cutoffs with $S > 0$. That largest value is reached at a sample value:
+
+- on $[a, b)$ the runs still going are those above $a$, so $m(\tau)$ is the mean of the samples above $a$ minus
+  $\tau$, which falls as $\tau$ grows;
+- below the smallest sample every run is still going and $m(\tau) = E[T] - \tau < E[T]$, so no cost pays there.
+
+With $`\bar{x}_{>x}`$ the mean of the samples above $x$, the maximum is therefore taken over the sample values $x$
+below the largest:
 
 $$c^\ast = \max\Bigl(0,\ \max\_{x \< \max_i x_i} \bigl(\bar{x}\_{>x} - x\bigr) - E[T]\Bigr) .$$
 
-On the example $m(2) = 11$, $m(3) = 20$, $m(4) = 32.5 - 4 = 28.5$ and $m(25) = 15$, so
-$c^\ast = 28.5 - 10.25 = 18.25$.
+`break_even_cost` evaluates `Fraction(longer_sum, n_longer) - x - mean`, that is $`\bar{x}_{>x} - x - E[T]`$, at
+every sample value except the largest, where `n_longer` is 0: no run is killed there, and there is no residual
+life. `ans` starts at `Fraction(0)`, which is the outer $\max(0, \cdot)$, since a cost is never negative. On the
+example:
+
+```text
+x    n_longer  longer_sum  mean above x  m(x) = mean above x - x  m(x) - E[T]
+2    6         78          13            11                       0.75
+3    3         69          23            20                       9.75
+4    2         65          32.5          28.5                     18.25
+25   1         40          40            15                       4.75
+40   0         0           (the largest sample: skipped)
+```
+
+So $c^\ast = 28.5 - 10.25 = 18.25$: with the cost 18 the cutoff 4 still beats never restarting, and with the cost
+19 no cutoff does, as in the examples of `best_cutoff_with_cost`.
 
 **Which distributions.** For the exponential distribution $m(\tau) = E[T]$ for every $\tau$ (it is
 memoryless), so every cutoff has the expected total time $E[T]$ and restarting never pays: the counterpart of
-Part 5 of [Restart Strategies under a Known Mean](../../math/p2-re-restart-strategy-math/README.md). A
-distribution whose hazard rate grows, such as a uniform runtime, has a falling $m$, and restarting never pays
-either. It pays when $m$ rises: a mixture of fast and very slow runs, or a heavy tail. For a Pareto tail
-$m(\tau)$ grows in proportion to $\tau$, so restarting pays for any cost, with a large enough cutoff.
+Part 5 of [Restart Strategies under a Known Mean](../../math/p2-re-restart-strategy-math/README.md). The
+*hazard rate* is the rate at which a run that has lasted $\tau$ seconds finishes. When it grows, as for a uniform
+runtime, $m$ falls, so $m(\tau) \le m(0) = E[T]$ and restarting never pays either. It pays when $m$ rises: a
+mixture of fast and very slow runs, or a heavy tail. For a Pareto tail $m(\tau)$ grows in proportion to $\tau$,
+so restarting pays for any cost, with a large enough cutoff.
 
 ```python
 from fractions import Fraction

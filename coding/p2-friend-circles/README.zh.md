@@ -287,7 +287,11 @@ happen and change nothing.
 
 ### Part 1
 
-朋友圈就是这样一张图的连通分量：顶点是人，边是朋友关系。从一个人出发做一次搜索（深度优先或广度优先都可以），到达的正好是这个人所在朋友圈的所有人。所以我们从每个还没被之前的搜索到达的人出发各做一次搜索，搜索的次数就是朋友圈的个数。矩阵的每一行只在对应的人出栈时读一次，所以时间是 `O(n^2)`。输入是矩阵时，任何算法都不可能更快：没有读到的那个元素，可能正是把两个朋友圈连起来的那段朋友关系。
+**思路**：朋友圈就是这样一张图的连通分量：顶点是人，边是朋友关系。从一个人出发做一次搜索（深度优先或广度优先都可以），到达的正好是这个人所在朋友圈的所有人。所以我们从每个还没被之前的搜索到达的人出发（`seen[start]` 仍为假）各做一次搜索，搜索的次数就是朋友圈的个数。题目的例子里，从 0 出发的搜索依次弹出 0、3、4，从 1 出发的弹出 1、5，从 2 出发的只弹出 2：三次搜索，三个朋友圈。
+
+**搜索的两个细节**：一个人在入栈时就标记 `seen`，而不是等到出栈，并且只有没标记过的人才会入栈，所以每个人只入栈一次；如果出栈时才标记，在他之前出栈的每个朋友都会把他再压一次。栈用显式的列表，因为在一条 2000 人的链上递归搜索会嵌套 2000 层调用，超过 Python 默认的递归上限 1000。
+
+**代价**：每个人只出栈一次，出栈时读他那一行的 `n` 个元素，所以时间是 `O(n^2)`。输入是矩阵时，任何算法都不可能更快：没有读到的那个元素，可能正是把两个朋友圈连起来的那段朋友关系。
 
 ```python
 def count_circles(friends: list[list[int]]) -> int:
@@ -317,20 +321,42 @@ def count_circles(friends: list[list[int]]) -> int:
 <details>
 <summary>English Original</summary>
 
-A circle is a connected component of the graph whose vertices are the people and whose edges are the friendships.
-A search started at a person, depth-first or breadth-first, reaches exactly the people of that person's circle. So
-we start a search from every person that no earlier search has reached, and the number of searches is the number
-of circles. Each row of the matrix is read once, when its person leaves the stack, so the time is `O(n^2)`. No
+**The idea.** A circle is a connected component of the graph whose vertices are the people and whose edges are the
+friendships. A search started at a person, depth-first or breadth-first, reaches exactly the people of that person's
+circle. So we start a search from every person that no earlier search has reached (`seen[start]` is still false),
+and the number of searches is the number of circles. In the example, the search from 0 pops 0, 3 and 4, the one
+from 1 pops 1 and 5, and the one from 2 pops only 2: three searches, three circles.
+
+**Two details of the search.** A person is marked in `seen` when pushed, not when popped, and only unmarked people
+are pushed, so everyone enters the stack once; marking on pop would let every friend popped earlier push them again.
+The stack is an explicit list because a recursive search on a chain of 2000 people would nest 2000 calls, beyond
+Python's default recursion limit of 1000.
+
+**Cost.** Everyone is popped once, and a pop reads that person's row of `n` entries, so the time is `O(n^2)`. No
 algorithm can do better on a matrix: an entry left unread could be the one friendship that joins two circles.
 
 </details>
 
 ### Part 2
 
-每来一段朋友关系就重新搜索一遍，单次调用要花 `O(n + m)`。但这里朋友圈只会合并，而合并正是*不相交集合森林*（disjoint-set forest），也就是*并查集*（union-find）做的事：每个朋友圈是一棵由父指针连成的树，用树根来代表。`befriend(a, b)` 找到两人的树根，如果不同，就把一棵树挂到另一棵树的根下面；`same_circle` 比较树根；每合并一次，朋友圈个数减一。下面两条规则让树保持扁平：
+**思路**：每来一段朋友关系就重新搜索一遍，单次调用要花 `O(n + m)`。但这里朋友圈只会合并，而合并正是*不相交集合森林*（disjoint-set forest），也就是*并查集*（union-find）擅长的事。
 
-1. *按大小合并*（union by size）：较小那棵树的根挂到较大那棵树的根下面。一个人只有在他所在的树是合并中较小的一方时才会变深，而这时他所在的树至少扩大一倍。所以没有人的深度超过 `log2 n`，一次查找花 `O(log n)`。
-2. *路径压缩*（path compression）：一次查找之后，路径上的每个人都直接指向树根。两条规则一起使用时，`m` 次调用共花 `O((n + m) α(n))` 时间。这里的 `α` 是*反阿克曼函数*（inverse Ackermann function），对任何能放进计算机的 `n`，它都小于 5。
+**父指针**：每个人 `p` 存一个链接 `_parent[p]`，指向同一个朋友圈里的某个人，也可能指向自己。从任何人出发沿着链接往上走，最后都会走到这个朋友圈里唯一一个指向自己的人，称为*树根*（root）：每个朋友圈是一棵挂在树根下的树，用树根来代表这个朋友圈。`_root(a)` 就是从 `a` 沿着链接往上走。一开始每个人都是自己的树根，共 `n` 个单人朋友圈。
+
+**`befriend(a, b)`** 先找到两人的树根 `ra` 和 `rb`。如果两者相同，`a` 和 `b` 已经在同一个朋友圈里（重复的朋友关系和 `a == b` 都属于这种情况），什么都不变。否则执行 `_parent[rb] = ra`，把一棵树挂到另一棵树的根下面，两个朋友圈就合并了，`_n_circles` 减一。**`same_circle(a, b)`** 比较两人的树根。`_root` 自己检查下标，因为 Python 遇到 `_parent[-1]` 会悄悄从末尾读取，而不会报错；两个方法都先查完两个树根再做修改，所以下标非法时，在任何合并之前就会抛出 `IndexError`。题目的例子：
+
+```text
+调用            返回     _parent             说明
+befriend(0, 3)  5        [0, 1, 2, 0, 4, 5]  大小相同：树根 3 挂到树根 0 下面
+befriend(4, 3)  4        [0, 1, 2, 0, 0, 5]  3 的树根是 0；树根 4（大小 1）挂到树根 0（大小 2）下面
+befriend(1, 5)  3        [0, 1, 2, 0, 0, 1]  树根 5 挂到树根 1 下面
+befriend(0, 4)  3        [0, 1, 2, 0, 0, 1]  两人的树根都是 0：什么都不变
+befriend(5, 3)  2        [0, 0, 2, 0, 0, 1]  树根 1（大小 2）挂到树根 0（大小 3）下面；5 现在离 0 有两步
+```
+
+**按大小合并**（union by size）：`_size[r]` 是以 `r` 为根的树的人数（只在树根上读取），较小那棵树的根挂到较大那棵树的根下面。一个人只有在他的树根挂到另一个树根下面时，也就是他的树不是较大的那棵时，才会深一层；这时合并后的树至少是他原来那棵树的两倍大。一棵树最多 `n` 个人，所以同一个人最多遇到 `log2 n` 次这种情况：没有人的深度超过 `log2 n`，`_root` 的时间是 `O(log n)`。每次调用做两次查找，另加 `O(1)` 的工作，所以仅靠这一条规则就能满足题目要求的 `O((n + m) log n)`。
+
+**路径压缩**（path compression）：`_root(a)` 找到树根之后，会把从 `a` 出发的路径再走一遍，让路径上的每个人都直接指向树根；这只会让路径变短，所以上面的界仍然成立。例子里，之后再调用 `_root(5)` 会走 5 → 1 → 0，然后令 `_parent[5] = 0`。两条规则一起使用时，`m` 次调用共花 `O((n + m) α(n))` 时间。这里的 `α` 是*反阿克曼函数*（inverse Ackermann function），对任何能放进计算机的 `n`，它都小于 5。
 
 ```python
 class FriendCircles:
@@ -378,27 +404,61 @@ class FriendCircles:
 <details>
 <summary>English Original</summary>
 
-Searching again after every friendship costs `O(n + m)` per call. But circles only ever merge here, and merging is
-what a *disjoint-set forest* (union-find) does: every circle is a tree of parent links, named by its root.
-`befriend(a, b)` finds the two roots and, if they differ, hangs one tree below the other root; `same_circle`
-compares roots; the number of circles drops by one at every merge. Two rules keep the trees flat:
+**The idea.** Searching again after every friendship costs `O(n + m)` per call. But circles here only ever merge,
+and merging is what a *disjoint-set forest* (union-find) does cheaply.
 
-1. *Union by size*: the root of the smaller tree goes below the root of the larger one. A person gets deeper only
-   when their tree is the smaller side of a merge, and then the size of their tree at least doubles. So no person
-   is deeper than `log2 n`, and a lookup costs `O(log n)`.
-2. *Path compression*: after a lookup, every person on the walked path points straight at the root. With both
-   rules, `m` calls take `O((n + m) α(n))` time, where `α` is the inverse Ackermann function, below 5 for any `n`
-   that fits in a computer.
+**Parent links.** Every person `p` stores one link, `_parent[p]`, to a person of the same circle, possibly
+themselves. Following the links from anyone leads to the one member of the circle who links to themselves, the
+*root*: every circle is a tree hanging from its root, and the root names the circle. `_root(a)` follows the links
+up from `a`. At the start everyone is their own root, `n` circles of one.
+
+**`befriend(a, b)`** finds the roots `ra` and `rb`. If they are equal, `a` and `b` already share a circle (which
+covers a repeated friendship and `a == b`) and nothing changes. Otherwise `_parent[rb] = ra` hangs one tree below
+the other root, which merges the two circles, and `_n_circles` drops by one. **`same_circle(a, b)`** compares the
+two roots. `_root` checks the index itself, since Python would quietly read `_parent[-1]` from the end instead of
+raising, and both methods look up both roots before changing anything, so a bad index raises `IndexError` before
+any merge. The example:
+
+```text
+call            returns  _parent             note
+befriend(0, 3)  5        [0, 1, 2, 0, 4, 5]  equal sizes: root 3 goes below root 0
+befriend(4, 3)  4        [0, 1, 2, 0, 0, 5]  3's root is 0; root 4 (size 1) goes below root 0 (size 2)
+befriend(1, 5)  3        [0, 1, 2, 0, 0, 1]  root 5 goes below root 1
+befriend(0, 4)  3        [0, 1, 2, 0, 0, 1]  both roots are 0: nothing changes
+befriend(5, 3)  2        [0, 0, 2, 0, 0, 1]  root 1 (size 2) goes below root 0 (size 3); 5 is now two links from 0
+```
+
+**Union by size.** `_size[r]` is the number of people in the tree of root `r` (it is read at roots only), and the
+root of the smaller tree goes below the root of the larger one. A person gets one link deeper only when their root
+goes below another root, that is, when their tree is not the larger one; the merged tree then has at least twice as
+many people as their tree had. A tree never has more than `n` people, so this happens to a person at most `log2 n`
+times: no one is deeper than `log2 n`, and `_root` takes `O(log n)` time. A call makes two lookups and `O(1)` other
+work, so this rule alone meets the required `O((n + m) log n)`.
+
+**Path compression.** Once `_root(a)` has found the root, it walks the path from `a` again and points everyone on it
+straight at the root; this only shortens paths, so the bound above still holds. In the example, a later `_root(5)`
+walks 5 → 1 → 0 and sets `_parent[5] = 0`. With both rules, `m` calls take `O((n + m) α(n))` time, where `α` is the
+inverse Ackermann function, below 5 for any `n` that fits in a computer.
 
 </details>
 
 ### Part 3
 
-`largest()` 是一个累计最大值：朋友圈只会合并，所以最大的人数不会变小。它只可能在合并时改变，变成合并后那个朋友圈的人数。
+**`largest()`** 是一个累计最大值 `_largest`：朋友圈只会合并，所以最大的人数不会变小。它只可能在合并时改变，变成合并后那个朋友圈的人数 `_size[ra]`。
 
-`members(a)` 不能查看 `a` 的朋友圈以外的人。给每个人一个链接 `ring_next`，让每个朋友圈里从任意成员出发沿着链接走，都能把所有成员各访问一次再回到起点，也就是说成员连成一个*环*（ring）。一开始每个人自己是一个单人环，`ring_next[p] = p`。要合并两个不同朋友圈里 `a` 和 `b` 所在的环，只需交换 `ring_next[a]` 和 `ring_next[b]`：环 `a → a1 → ... → a` 和环 `b → b1 → ... → b` 变成 `a → b1 → ... → b → a1 → ... → a`，一个包含所有人的环。在同一个环里做同样的交换，会把这个环切成两个，所以只在两个树根不同时才交换。`members(a)` 用 `O(s)` 时间沿环走一圈，再排序。
+**环**：`members(a)` 不能查看 `a` 的朋友圈以外的人，而父指针只朝上指，从树根出发，不扫描全部 `n` 个人就列不出它的朋友圈。所以再给每个人一个链接 `ring_next`，让每个朋友圈里从任意成员出发沿着链接走，都能把所有成员各访问一次再回到起点，也就是说成员连成一个*环*（ring）。一开始每个人自己是一个单人环，`ring_next[p] = p`。
 
-`circles()` 按 `0, 1, ..., n-1` 的顺序扫一遍所有人，按树根分组。每组都按从小到大的顺序填入；每组在它最小的成员出现时创建。所以每组本身有序，组与组之间也符合要求的顺序。
+**合并两个环**：`befriend` 合并两个朋友圈时，交换 `ring_next[a]` 和 `ring_next[b]`：环 `a → a1 → ... → a` 和环 `b → b1 → ... → b` 变成 `a → b1 → ... → b → a1 → ... → a`，一个包含所有人的环。只有两个树根不同时才交换：如果 `b` 就在 `a` 的环上，即 `a → a1 → ... → b → b1 → ... → a`，交换后会得到 `a → b1 → ... → a` 和 `b → a1 → ... → b` 两个环。题目的例子：
+
+```text
+befriend(6, 2)  交换 ring_next[6] 和 ring_next[2]  →  环 6 → 2 → 6
+befriend(0, 4)  交换 ring_next[0] 和 ring_next[4]  →  环 0 → 4 → 0
+befriend(4, 2)  交换 ring_next[4] 和 ring_next[2]  →  环 4 → 6 → 2 → 0 → 4
+```
+
+**`members(a)`** 调用 `_root(a)` 只是为了检查下标，然后从 `a` 出发沿环走，直到回到 `a`，再把收集到的人排序：走一圈 `O(s)`，排序 `O(s log s)`。`members(6)` 依次走过 6、2、0、4，返回 `[0, 2, 4, 6]`。
+
+**`circles()`** 按 `0, 1, ..., n-1` 的顺序扫一遍所有人，查出每个人的树根，把他加进字典 `by_root` 中这个树根的组。每组都按从小到大的顺序填入，所以组内有序。每组在它最小的成员出现时创建，而字典按插入顺序保存键，所以组与组之间按最小成员排序。这一遍做 `n` 次查找，每次 `O(log n)`，共 `O(n log n)`。
 
 ```python
 class CircleRoster:
@@ -470,27 +530,63 @@ class CircleRoster:
 <details>
 <summary>English Original</summary>
 
-`largest()` is a running maximum: circles only merge, so the largest size never shrinks, and it can change only at
-a merge, to the size of the merged circle.
+**`largest()`** is a running maximum, `_largest`: circles only merge, so the largest size never shrinks, and it can
+change only at a merge, to the size of the merged circle, `_size[ra]`.
 
-`members(a)` must not look at people outside `a`'s circle. Give every person a link `ring_next` such that, in every
-circle, following the links from any member visits all members once and comes back: the members form a *ring*. At
-the start every person is a ring of one, `ring_next[p] = p`. To merge the rings of `a` and `b` from two different
-circles, swap `ring_next[a]` and `ring_next[b]`: the rings `a → a1 → ... → a` and `b → b1 → ... → b` become
-`a → b1 → ... → b → a1 → ... → a`, one ring with everyone. The same swap inside one ring would cut it in two, so it
-happens only when the roots differ. `members(a)` walks the ring in `O(s)` time and sorts it.
+**Rings.** `members(a)` must not look at people outside `a`'s circle, and the parent links point upwards only, so
+from a root we cannot list its circle without scanning all `n` people. So every person also gets a link `ring_next`
+such that, in every circle, following the links from any member visits all members once and comes back: the members
+form a *ring*. At the start every person is a ring of one, `ring_next[p] = p`.
 
-`circles()` groups all people by root in one pass over `0, 1, ..., n-1`. Every group is filled in increasing order,
-and a group is created when its smallest member comes up, so the groups come out sorted and in the required order.
+**Merging two rings.** When `befriend` merges two circles, it swaps `ring_next[a]` and `ring_next[b]`: the rings
+`a → a1 → ... → a` and `b → b1 → ... → b` become `a → b1 → ... → b → a1 → ... → a`, one ring with everyone. The
+swap is done only when the roots differ: if `b` were on `a`'s ring, `a → a1 → ... → b → b1 → ... → a`, the swap
+would give `a → b1 → ... → a` and `b → a1 → ... → b`, two rings. In the example:
+
+```text
+befriend(6, 2)  swap ring_next[6] and ring_next[2]  ->  ring 6 -> 2 -> 6
+befriend(0, 4)  swap ring_next[0] and ring_next[4]  ->  ring 0 -> 4 -> 0
+befriend(4, 2)  swap ring_next[4] and ring_next[2]  ->  ring 4 -> 6 -> 2 -> 0 -> 4
+```
+
+**`members(a)`** calls `_root(a)` only for its index check, walks the ring from `a` until it is back at `a`, and
+sorts what it collected: `O(s)` for the walk and `O(s log s)` for the sort. `members(6)` walks 6, 2, 0, 4 and
+returns `[0, 2, 4, 6]`.
+
+**`circles()`** looks up the root of every person in one pass over `0, 1, ..., n-1` and appends the person to the
+group of that root in the dict `by_root`. Each group is filled in increasing order, so it comes out sorted. A group
+is created when its smallest member comes up, and a dict keeps its keys in insertion order, so the groups come out
+ordered by their smallest members. The pass makes `n` lookups of `O(log n)` each, `O(n log n)` in all.
 
 </details>
 
 ### Part 4
 
-并查集的树无法拆分：它只记录两个朋友圈合并过，不记录是哪段朋友关系让它们合并的。所以我们保存朋友关系本身（每个人一个朋友集合），并给每个人一个朋友圈*标签*（label）；`same_circle` 比较标签，耗时 `O(1)`。
+**思路**：并查集的树无法拆分：它只记录两个朋友圈合并过，不记录是哪段朋友关系让它们合并的。所以我们保存朋友关系本身，在 `_friends` 里给每个人存一个朋友集合，并在 `_label` 里给每个人一个朋友圈*标签*（label）；`same_circle` 比较两个标签，耗时 `O(1)`。字典 `_members` 把每个在用的标签映射到带这个标签的人的集合，所以朋友圈的个数就是 `len(_members)`。
 
-- `befriend(a, b)` 加入这段朋友关系。如果两人的标签不同，较小的朋友圈改用较大朋友圈的标签。每个标签都保存自己的成员集合，所以代价是较小朋友圈的人数。
-- `unfriend(a, b)` 删除这段朋友关系，然后从 `a` 出发搜索。如果搜索到达 `b`，朋友圈仍然完整，搜索就此停止。否则，搜到的人正好是切断处 `a` 这一侧的人：他们得到一个新标签，`b` 这一侧保留旧标签。搜索不会走出原来的朋友圈，所以代价与这个朋友圈的人数和朋友关系数成线性关系。
+**`befriend(a, b)`**：如果 `a == b`，或者两人已经是朋友，什么都不变。所以一对人之间最多只有一段朋友关系，不管它被建立了几次，一次 `unfriend` 就能结束它。否则把这段朋友关系加进两人的集合。如果两人的标签不同，两个朋友圈合并：较小朋友圈里的每个人（从 `_members` 读出）改用较大朋友圈的标签，较小的标签从 `_members` 中删除。代价是较小朋友圈的人数。
+
+**`unfriend(a, b)`**：如果 `a` 和 `b` 不是朋友（包括 `a == b`），什么都不变。否则从两人的集合中删除这段朋友关系，再从 `a` 出发，在剩下的朋友关系上搜索：
+
+- 如果搜索遇到 `b`，朋友圈仍然完整，`unfriend` 立即返回，不改任何人的标签；
+- 否则朋友圈断开了，搜到的人 `reached` 正好是 `a` 这一侧：他们得到一个从未用过的标签 `_next_label`，`b` 这一侧保留旧标签。
+
+题目的例子：
+
+```text
+调用               返回     _label           说明
+befriend(0, 1)     4        [0, 0, 2, 3, 4]  大小相同：1 改用标签 0
+befriend(1, 2)     3        [0, 0, 0, 3, 4]  {2} 是较小的朋友圈：2 改用标签 0
+befriend(2, 0)     3        [0, 0, 0, 3, 4]  标签相同：只加入这段朋友关系
+unfriend(0, 1)     3        [0, 0, 0, 3, 4]  搜索从 0 走到 2，在 2 的朋友中遇到 1
+unfriend(1, 2)     4        [0, 5, 0, 3, 4]  1 已经没有朋友：{1} 得到新标签 5，{0, 2} 保留 0
+same_circle(0, 1)  False                     标签 0 和 5 不同
+unfriend(3, 4)     4        [0, 5, 0, 3, 4]  3 和 4 不是朋友：什么都不变
+```
+
+**为什么搜到的人正好是 `a` 这一侧**：删掉一段朋友关系，不会让任何人同时与 `a` 和 `b` 断开。在原来的朋友圈里取一条从某人到 `a` 的链：如果它没有用到被删的朋友关系，它仍然成立；如果用到了，它在这段朋友关系之前的部分就停在 `a` 或 `b` 上。所以没搜到 `b` 时，原来的朋友圈正好分成两个：`reached` 和其余的人。新标签必须是全新的，因为现成的候选可能还在使用：比如编号 `a` 可能正是旧标签本身，而 `b` 这一侧还保留着它。
+
+**代价**：搜索不会走出原来的朋友圈，所以 `unfriend` 的时间与这个朋友圈的人数和朋友关系数成线性关系，重新标记 `reached` 也是如此。
 
 ```python
 class DynamicCircles:
@@ -563,16 +659,44 @@ class DynamicCircles:
 <details>
 <summary>English Original</summary>
 
-A union-find tree cannot be split: it records that two circles were merged, not which friendship merged them. So we
-keep the friendships themselves, as a set of friends per person, and give every person a circle *label*;
-`same_circle` compares labels in `O(1)` time.
+**The idea.** A union-find tree cannot be split: it records that two circles were merged, not which friendship
+merged them. So we keep the friendships themselves, a set of friends per person in `_friends`, and give every person
+a circle *label* in `_label`; `same_circle` compares two labels in `O(1)` time. The dict `_members` maps every label
+in use to the set of people who carry it, so the number of circles is `len(_members)`.
 
-- `befriend(a, b)` adds the friendship. If the labels differ, the smaller of the two circles takes the label of the
-  larger one; every label keeps its set of members, so this costs the size of the smaller circle.
-- `unfriend(a, b)` removes the friendship and searches from `a`. If the search reaches `b`, the circle is still
-  whole, and the search stops there. Otherwise the people reached are exactly `a`'s side of the cut: they get a new
-  label, and `b`'s side keeps the old one. The search stays inside the old circle, so its cost is linear in that
-  circle's people and friendships.
+**`befriend(a, b)`.** If `a == b` or the two are already friends, nothing changes, so a pair is friends at most
+once, and one `unfriend` ends a friendship however many times it was made. Otherwise the friendship goes into both
+sets. If the labels differ, the circles merge: every person of the smaller circle, read from `_members`, takes the
+label of the larger one, and the smaller label leaves `_members`. This costs the size of the smaller circle.
+
+**`unfriend(a, b)`.** If `a` and `b` are not friends (`a == b` included), nothing changes. Otherwise the friendship
+is removed from both sets, and we search from `a` over the friendships that remain:
+
+- if the search meets `b`, the circle is still whole, and `unfriend` returns at once without relabelling anyone;
+- otherwise the circle has split, and the people reached, `reached`, are exactly `a`'s side: they get a label never
+  used before, `_next_label`, and `b`'s side keeps the old one.
+
+The example:
+
+```text
+call               returns  _label           note
+befriend(0, 1)     4        [0, 0, 2, 3, 4]  equal sizes: 1 takes label 0
+befriend(1, 2)     3        [0, 0, 0, 3, 4]  {2} is the smaller circle: 2 takes label 0
+befriend(2, 0)     3        [0, 0, 0, 3, 4]  same label: only the friendship is added
+unfriend(0, 1)     3        [0, 0, 0, 3, 4]  the search goes from 0 to 2 and meets 1 among the friends of 2
+unfriend(1, 2)     4        [0, 5, 0, 3, 4]  1 has no friend left: {1} gets the new label 5, {0, 2} keeps 0
+same_circle(0, 1)  False                     labels 0 and 5 differ
+unfriend(3, 4)     4        [0, 5, 0, 3, 4]  3 and 4 are not friends: nothing changes
+```
+
+**Why the people reached are exactly `a`'s side.** Removing one friendship cannot cut anyone off from both `a` and
+`b`. Take a chain from a person to `a` in the old circle: if it does not use the removed friendship, it still
+works; if it does, its part before that friendship ends at `a` or at `b`. So when `b` is not reached, the old circle
+falls into exactly two circles, `reached` and the rest. The new label has to be fresh because the obvious candidates
+can still be in use: the number `a`, for instance, may be the old label itself, which `b`'s side keeps.
+
+**Cost.** The search stays inside the old circle, so `unfriend` takes time linear in that circle's people and
+friendships, and so does the relabelling of `reached`.
 
 </details>
 

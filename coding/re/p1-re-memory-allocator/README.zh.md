@@ -141,7 +141,26 @@ some interviewers forbid libraries, so the code below uses only the standard lib
 
 ### Part 1
 
-把空闲块存进一个按起始地址排序的普通列表。`allocate` 从左到右扫描，遇到第一个足够大的块就停下，这种扫描方式本身就保证了首次适配。`free` 先找到第一个起始地址不小于 `address` 的块（下标为 `i`），把 `[address, size]` 插入 `i`，再先尝试向右合并（保持下标 `i` 有效）、再尝试向左合并，用统一逻辑处理全部四种合并情形。`allocated` 映射既负责校验，也记住了各块的大小：`address` 是 `free` 的合法参数，当且仅当它是 `allocated` 的键，对应的值就是要释放的字节数。
+**空闲列表**：把空闲块存进 `gaps`，这是一个按起始地址排序的普通列表，每项是 `[start, size]`。它不叫 `free`，因为属性 `self.free` 会遮住 `free` 方法。`allocated` 映射既负责校验，也记住了各块的大小：`address` 是 `free` 的合法参数，当且仅当它是 `allocated` 的键，对应的值就是要释放的字节数。
+
+**`allocate(size)`** 从左到右扫描 `gaps`，遇到第一个足够大的块就停下，这种扫描方式本身就保证了首次适配。大小恰好是 `size` 的块直接删掉；更大的块把剩下的字节留作空闲，变成 `[start + size, gap_size - size]`。
+
+**`free(address)`** 先从 `allocated` 里取出这个块的大小，然后：
+
+1. 找到 `i`，即第一个起始地址在 `address` 之后的空闲块的下标。空闲块有序且互不相交，而被释放的块 `[address, address + size)` 是已分配的，里面不会有空闲块的起点。所以左邻居（应结束于 `address`）只可能是 `gaps[i - 1]`，右邻居（应起始于 `address + size`）只可能是 `gaps[i]`。
+2. 把 `[address, size]` 插入下标 `i`。
+3. 如果右邻居（现在是 `gaps[i + 1]`）相接，就把它并进来。弹出下标 `i + 1` 后新块仍在下标 `i`，这就是先向右合并的原因。
+4. 如果左邻居 `gaps[i - 1]` 相接，就把下标 `i` 的块并进左邻居。
+
+这两次检查覆盖了全部四种情形：不合并、只合并左边、只合并右边、两边都合并。题目的例子，空闲块写成 `[start, size]`：
+
+```text
+free(5)    i = 0   两侧都不相接                             gaps: [5, 5]
+free(10)   i = 1   左邻居 [5, 5] 相接                       gaps: [5, 10]
+free(20)   i = 1   两侧都不相接                             gaps: [5, 10], [20, 5]
+free(15)   i = 1   两侧都相接：先右 [20, 5]，再左 [5, 10]   gaps: [5, 20]
+free(0)    i = 0   右邻居 [5, 20] 相接                      gaps: [0, 25]
+```
 
 ```python
 class MemoryAllocator:
@@ -189,13 +208,36 @@ class MemoryAllocator:
 <details>
 <summary>English Original</summary>
 
-Keep the free blocks in a plain list sorted by start address. `allocate` scans left to right and stops
-at the first block of sufficient size — first fit, by construction. `free` finds the index `i` of the
-first block starting at or after `address`, inserts `[address, size]` at `i`, merges with the right
-neighbour if it touches (keeping `i` valid), and then merges with the left neighbour — handling all four
-merge cases uniformly. The `allocated` map
-is both the validation and the memory of sizes: `address` is a legal argument of `free` exactly when
-it is a key of `allocated`, and the value is the number of bytes to release.
+**Free list.** Keep the free blocks in `gaps`, a plain list of `[start, size]` pairs sorted by start address; it is
+not called `free`, because an attribute `self.free` would shadow the `free` method. The `allocated` map is both the
+validation and the memory of sizes: `address` is a legal argument of `free` exactly when it is a key of `allocated`,
+and the value is the number of bytes to release.
+
+**`allocate(size)`** scans `gaps` left to right and stops at the first block of sufficient size, which is first fit
+by construction. A block of exactly `size` bytes is deleted; a larger one keeps its remaining bytes free as
+`[start + size, gap_size - size]`.
+
+**`free(address)`** pops the block's size from `allocated`, then:
+
+1. Find `i`, the index of the first gap that starts after `address`. The gaps are sorted and disjoint, and no gap
+   starts inside the released block `[address, address + size)`, which is allocated. So a left neighbour, which
+   would end at `address`, can only be `gaps[i - 1]`, and a right neighbour, which would start at
+   `address + size`, can only be `gaps[i]`.
+2. Insert `[address, size]` at `i`.
+3. If the right neighbour, now `gaps[i + 1]`, touches, merge it in. Popping index `i + 1` leaves the new block at
+   index `i`, which is why the right merge comes first.
+4. If the left neighbour `gaps[i - 1]` touches, merge the block at `i` into it.
+
+The two checks cover all four cases: no merge, left only, right only, both. The example of the statement, with the
+gaps written as `[start, size]`:
+
+```text
+free(5)    i = 0   neither neighbour touches                      gaps: [5, 5]
+free(10)   i = 1   the left one [5, 5] touches                    gaps: [5, 10]
+free(20)   i = 1   neither neighbour touches                      gaps: [5, 10], [20, 5]
+free(15)   i = 1   both touch: right [20, 5], then left [5, 10]   gaps: [5, 20]
+free(0)    i = 0   the right one [5, 20] touches                  gaps: [0, 25]
+```
 
 Both operations cost $O(n)$ time, $n$ the count of free blocks: the scan itself, and — because blocks
 live in a plain list — `list.insert`, `list.pop` and `del`, which shift every later element.
@@ -204,7 +246,27 @@ live in a plain list — `list.insert`, `list.pop` and `del`, which shift every 
 
 ### Part 2
 
-两个操作要回答的问题不一样。`allocate` 要找大小足够的块里最小的那个，大小相同时取地址最低的。把二元组 `(size, start)` 按 Python 比较元组的方式排序（先比大小，再比地址），要找的就是 `(size, 0)` 处或之后的第一个元素，所以大小相同时怎么选不需要额外代码。`free` 要找结束于 `address` 的空闲块和起始于 `address + size` 的空闲块：在按起始地址排序的 `(start, size)` 列表里，它们就是 `(address, 0)` 应插入位置两侧的两个元素。两种顺序都回答不了对方的问题，因为按大小排序已经丢掉了哪些块相邻的信息，所以我们保留两个对称的有序索引 `by_start` 和 `by_size`。块只在 `_add` 和 `_remove` 里出现和消失，这两个方法会同时更新两个索引，所以它们之间不会脱节。
+**思路**：两个操作要回答的问题不一样，而每个问题都能变成在一个按合适顺序排好的列表里做一次二分查找。两种顺序都回答不了对方的问题（按大小排序已经丢掉了哪些块相邻的信息），所以两个都保留：`by_start` 把每个空闲块存成 `(start, size)`，`by_size` 把同样的块存成 `(size, start)`，两者都按 Python 比较元组的方式排序，先比第一个元素。
+
+**`allocate(size)`** 要找大小足够的块里最小的那个，大小相同时取地址最低的。地址不小于 0，所以在 `by_size` 里，大小不小于 `size` 的块都排在 `(size, 0)` 处或之后，更小的块都排在它之前。因此 `bisect_left` 找到的 `(size, 0)` 处或之后的第一个元素，就是大小足够的块里最小的那个，而且在同样大小的块里地址最低：大小相同时怎么选不需要额外代码。如果这个块比 `size` 大，剩下的部分作为空闲块 `(start + size, block_size - size)` 放回去。
+
+**`free(address)`** 要找结束于 `address` 的空闲块和起始于 `address + size` 的空闲块。被释放的块里不会有空闲块的起点，所以在 `by_start` 里，它们只可能是 `(address, 0)` 应插入位置两侧的两个元素。`bisect_left` 把这个位置返回为 `i`，于是 `left = by_start[i - 1]`，`right = by_start[i]`。两个都要在删除任何东西之前读出来，因为删除会改变 `by_start` 里的位置。相接的左邻居把合并后块的起点往下移，相接的右邻居只增加大小，合并后的块最后只添加一次。
+
+**两个索引保持同步**：块只在 `_add` 和 `_remove` 里出现和消失，这两个方法会同时更新两个列表，所以两个索引不会脱节。
+
+题目里的两个例子：
+
+```text
+capacity 30，空闲 [0, 12) 和 [15, 21)                  by_size [(6, 15), (12, 0)]
+allocate(5)   bisect_left → 0：(6, 15)    返回 15      by_size [(1, 20), (12, 0)]
+allocate(1)   bisect_left → 0：(1, 20)    返回 20      by_size [(12, 0)]
+
+capacity 20，空闲 [4, 8) 和 [12, 16)                   by_size [(4, 4), (4, 12)]
+allocate(3)   bisect_left → 0：(4, 4)     返回 4       by_size [(1, 7), (4, 12)]
+allocate(3)   bisect_left → 1：(4, 12)    返回 12      by_size [(1, 7), (1, 15)]
+```
+
+在 Part 1 的例子里，`free(15)` 时 `by_start = [(5, 10), (20, 5)]`，`i = 1`，所以 `left = (5, 10)`，`right = (20, 5)`；两个都相接，都被删掉，再添加 `(5, 20)`。
 
 ```python
 import bisect
@@ -267,7 +329,7 @@ class BestFitAllocator:
         self._add(start, total)
 ```
 
-复杂度。`bisect_left` 在 $O(\log n)$ 内找到位置，所以两个操作里的*查找*都是 $O(\log n)$。但 Python 列表是数组：在找到的位置上做 `insort` 或 `del`，要移动后面的所有元素，所以每次更新最坏是 $O(n)$。实际上这只是一次很快的内存搬移，应付 $2 \times 10^5$ 次调用绰绰有余，但它不是 $O(\log n)$。每次调用对每个索引最多做两次删除和一次插入。如果把两个列表都换成 `sortedcontainers.SortedList`（用 `add` 和 `remove` 代替 `insort` 和 `del`），更新就降到均摊 $O(\log n)$；用平衡二叉搜索树则是最坏情况 $O(\log n)$。有 $n$ 个空闲块和 $m$ 个已分配块时，空间是 $O(n + m)$。
+**复杂度**：`bisect_left` 在 $O(\log n)$ 内找到位置，所以两个操作里的*查找*都是 $O(\log n)$。但 Python 列表是数组：在找到的位置上做 `insort` 或 `del`，要移动后面的所有元素，所以每次更新最坏是 $O(n)$。实际上这只是一次很快的内存搬移，应付 $2 \times 10^5$ 次调用绰绰有余，但它不是 $O(\log n)$。每次调用对每个索引最多做两次删除和一次插入。如果把两个列表都换成 `sortedcontainers.SortedList`（用 `add` 和 `remove` 代替 `insort` 和 `del`），更新就降到均摊 $O(\log n)$；用平衡二叉搜索树则是最坏情况 $O(\log n)$。有 $n$ 个空闲块和 $m$ 个已分配块时，空间是 $O(n + m)$。
 
 **`SortedList` 版本**（均摊 $O(\log n)$ 查找与更新）：如果面试官允许使用第三方库 `sortedcontainers`，只需把两个普通列表替换成 `SortedList`，`_add`、`_remove` 与两次 `bisect_left` 几乎无需改动，就能让 `allocate` 和 `free` 的查找与更新都达到均摊 $O(\log n)$。
 
@@ -329,17 +391,43 @@ class BestFitAllocator:
 <details>
 <summary>English Original</summary>
 
-The two operations ask two different questions. `allocate` asks for the smallest sufficient size, and
-among equal sizes the lowest address: that is the first element at or after `(size, 0)` in a list of
-pairs `(size, start)` sorted the way Python compares tuples, size first and address second, so the
-tie-break costs no extra code. `free` asks for the free blocks that end at `address` and start at
-`address + size`: in a list of `(start, size)` pairs ordered by start address, those are the two elements
-on either side of the slot where `(address, 0)` would go. Neither order answers the other question — the
-size order has discarded which blocks are adjacent — so we keep both symmetric indexes `by_start` and
-`by_size`. Blocks appear and disappear only in `_add` and `_remove`, which update both together, so the
-indexes cannot drift apart.
+**The idea.** The two operations ask two different questions, and each becomes one binary search in a list sorted
+the right way. Neither order answers the other question (the size order has discarded which blocks are adjacent),
+so we keep both: `by_start` holds every free block as `(start, size)` and `by_size` the same blocks as
+`(size, start)`, each sorted the way Python compares tuples, first element first.
 
-Complexity. `bisect_left` finds a position in $O(\log n)$, so the *search* in both operations is
+**`allocate(size)`** wants the smallest sufficient size and, among equal sizes, the lowest address. Addresses are at
+least 0, so in `by_size` every block of size at least `size` sorts at or after `(size, 0)` and every smaller block
+before it. The first pair at or after `(size, 0)`, which `bisect_left` finds, is therefore the smallest sufficient
+block, and among blocks of that size the one with the lowest address: the tie-break costs no extra code. If the
+block is larger than `size`, its rest goes back as the free block `(start + size, block_size - size)`.
+
+**`free(address)`** wants the free blocks that end at `address` and that start at `address + size`. No free block
+starts inside the released block, so in `by_start` they can only be the two pairs on either side of the slot where
+`(address, 0)` would go, which `bisect_left` returns as `i`: `left = by_start[i - 1]` and `right = by_start[i]`.
+Both are read before anything is removed, because a removal shifts the positions in `by_start`. A left neighbour
+that touches moves the start of the merged block down, a right neighbour that touches only adds its size, and the
+merged block is added once at the end.
+
+**Keeping the indexes in step.** Blocks appear and disappear only in `_add` and `_remove`, which update both lists
+together, so the indexes cannot drift apart.
+
+The examples of the statement:
+
+```text
+capacity 30, free [0, 12) and [15, 21)                 by_size [(6, 15), (12, 0)]
+allocate(5)   bisect_left -> 0: (6, 15)   returns 15   by_size [(1, 20), (12, 0)]
+allocate(1)   bisect_left -> 0: (1, 20)   returns 20   by_size [(12, 0)]
+
+capacity 20, free [4, 8) and [12, 16)                  by_size [(4, 4), (4, 12)]
+allocate(3)   bisect_left -> 0: (4, 4)    returns 4    by_size [(1, 7), (4, 12)]
+allocate(3)   bisect_left -> 1: (4, 12)   returns 12   by_size [(1, 7), (1, 15)]
+```
+
+In the Part 1 example, `free(15)` finds `by_start = [(5, 10), (20, 5)]` and `i = 1`, so `left = (5, 10)` and
+`right = (20, 5)`; both touch, both are removed, and `(5, 20)` is added.
+
+**Complexity.** `bisect_left` finds a position in $O(\log n)$, so the *search* in both operations is
 $O(\log n)$. A Python list is an array, though: `insort` and `del` at that position shift every later
 element, so each update is $O(n)$ in the worst case — a fast memory move in practice, well within
 budget for $2 \times 10^5$ calls, but not $O(\log n)$. Each call makes at most two removals and one

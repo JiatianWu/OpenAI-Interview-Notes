@@ -208,8 +208,9 @@ Each row is a test against the public interface, run before and after the fix.
 **Bug 1: `_run` assumes the function returns.** When `job.func(...)` raises, the exception unwinds `_run`,
 so the line `job.status = Status.COMPLETED` never executes and nothing else records the outcome. The thread
 ends with its traceback sent to `threading.excepthook`, which prints it. The `PENDING` status is then
-indistinguishable from "not due yet". The fix catches `Exception` around the call, stores it, and sets the
-terminal status. The other jobs are unaffected, since each job has its own thread.
+indistinguishable from "not due yet". The fix catches `Exception` around the call and stores it in `error`; it sets
+the terminal status last, so that a thread that reads a final status also finds `result` or `error` filled in. The
+other jobs are unaffected, since each job has its own thread.
 
 ```py
 try:
@@ -222,12 +223,12 @@ else:
 ```
 
 **Bug 2: heap entries are `(run_at, job)`.** `heapq` orders entries with `<`, and tuples compare element by
-element: only when the first elements are equal does Python compare the second ones, and `Job` defines no
-ordering, so two jobs with the same `run_at` raise `TypeError` in `heappush` (or later in `heappop`). The bug
-hides until two jobs share a time, which is common once times are rounded to the minute. Giving `Job` an
-`__lt__` would stop the crash but leave the order of ties to chance, because a heap is not stable. A
-monotonically increasing submission number as the second element makes every entry distinct, never reaches
-the `Job`, and orders ties first-in first-out.
+element: only when the first elements are equal does Python compare the second ones, and `Job` defines no ordering,
+so two jobs with the same `run_at` raise `TypeError` in `heappush` (or later in `heappop`). The bug hides until two
+jobs share a time, which is common once times are rounded to the minute. Giving `Job` an `__lt__` would stop the
+crash but leave the order of ties to chance, because a heap is not stable. With a monotonically increasing
+submission number as the second element, no two entries agree on their first two elements, so a comparison is
+always settled before it reaches the `Job`, and ties on `run_at` go first-in first-out.
 
 ```py
 heapq.heappush(self._heap, (job.run_at, next(self._seq), job))   # warning: seq is unique, so the Job is never compared
@@ -239,7 +240,8 @@ future job B, two threads both see A at the top; one pops A, and the other, havi
 pops whatever is on top now, which is B, and starts it early. Without the `checkpoint` hook this would
 need luck to happen, with it the interleaving is forced. One lock around the whole peek-and-pop loop fixes it,
 and `submit` takes the same lock because `heappush` modifies the list that the loop is reading. The threads
-are started after the lock is released, since a job's function may itself call `submit`.
+are started after the lock is released, so that the lock covers only the heap: a job's function may itself call
+`submit`, and it would otherwise wait for the lock until every due job had been started.
 
 ```py
 with self._lock:                       # warning: peek and pop are one step, or two callers share one peek
@@ -270,11 +272,12 @@ has to turn the coroutine into a task, which is what makes the event loop run it
 task = asyncio.create_task(self._execute(job))   # warning: calling a coroutine function only builds it
 ```
 
-**Bug 2: `time.sleep` in a coroutine.** The event loop runs on one thread. `time.sleep(poll)` blocks that
-thread, so no other task makes progress while it sleeps: dispatched tasks do not start, running jobs do not
-resume from their own `await`. With bug 1 repaired, the symptom becomes jobs that start late and stall in
-lockstep with `poll`. The replacement `await asyncio.sleep(poll)` suspends only `run()` and hands control back
-to the loop. The test detects the bug without measuring time: it records every call to `time.sleep`, and a
+**Bug 2: `time.sleep` in a coroutine.** The event loop runs on one thread, and a coroutine hands it control only at
+an `await`. The loop of `run()` has none: `time.sleep(poll)` blocks the thread and then returns to `run()`, so no
+other task makes progress while `run()` loops. With bug 1 repaired, the dispatched tasks therefore all start only
+when `run()` returns, however long their jobs have waited; with bug 3 repaired as well, `run()` would wait forever
+for tasks that cannot start. The replacement `await asyncio.sleep(poll)` suspends only `run()` and hands control
+back to the loop. The test detects the bug without measuring time: it records every call to `time.sleep`, and a
 correct scheduler makes none.
 
 ```py

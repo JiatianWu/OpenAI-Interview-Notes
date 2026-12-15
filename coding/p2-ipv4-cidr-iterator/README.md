@@ -260,15 +260,26 @@ For IPv6, whether a dotted IPv4 tail or a zone id should be accepted (rejected h
 
 ### Part 1
 
-Treat every address as one 32-bit integer, most significant segment first, and format it back by
-pulling out four bytes with shifts of 24, 16, 8 and 0. Once addresses are integers, "increasing numeric
-order" is just `+= 1`, and a segment carrying past 255 falls out of the addition for free — no manual
-per-segment carry logic is needed. Per-call state is a couple of integers, so `__next__` does $O(1)$ work
-and the object uses $O(1)$ memory regardless of how far the walk has to go; that matters because the walk
-can be long. Starting from `0.0.0.0`, a full forward walk covers $2^{32} = 4{,}294{,}967{,}296$
-addresses, and building them all as a list of strings up front does not fit in memory: each string is a
-separate object of about 60 bytes (`sys.getsizeof("255.255.255.255")` is 64 on CPython 3.11), and the
-list holds an 8-byte pointer to each, so the whole space needs on the order of 300 GB.
+**The idea.** Treat every address as one 32-bit integer, most significant segment first. Addresses are ordered by
+this integer, so "increasing numeric order" is just `+= 1`.
+
+**Parsing and formatting.** `ip_to_int` splits on dots, requires exactly four segments, matches each one against
+`OCTET_RE` (`0`, or a digit from `1` to `9` followed by at most two digits), checks that it is at most 255 and
+shifts it in with `value = (value << 8) | octet`. The regex rules out the leading zeros, signs and spaces that `int`
+alone would accept. It is anchored with `\A` and `\Z` rather than `^` and `$`, because `$` also matches before a
+trailing newline: `"1.2.3.4\n"` would pass, and `int("4\n")` would quietly give 4. `int_to_ip` goes back by pulling
+out the four bytes with shifts of 24, 16, 8 and 0.
+
+**`__next__`** checks the cursor against `_hi`, produces the address and then adds 1. The check is `>`, not `>=`, so
+`255.255.255.255` itself is still produced. A segment carrying past 255 falls out of the addition for free, with no
+per-segment carry logic: in the example, `192.0.2.255` is `0xC00002FF`, and adding 1 gives `0xC0000300`, which is
+`192.0.3.0`.
+
+**Memory.** Per-call state is a couple of integers, so `__next__` does $O(1)$ work and the object uses $O(1)$ memory
+regardless of how far the walk has to go; that matters because the walk can be long. Starting from `0.0.0.0`, a full
+forward walk covers $2^{32} = 4{,}294{,}967{,}296$ addresses, and building them all as a list of strings up front
+does not fit in memory: each string is a separate object of about 60 bytes (`sys.getsizeof("255.255.255.255")` is 64
+on CPython 3.11), and the list holds an 8-byte pointer to each, so the whole space needs on the order of 300 GB.
 
 ```py
 import re
@@ -321,8 +332,13 @@ class IPV4Iterator:
 
 ### Part 2
 
-`reverse` only changes the sign of the per-call step; `__next__` compares the cursor against both ends of
-the range, which stops either direction, so both directions share one `__next__`.
+**Both directions.** `reverse` only changes the sign of the per-call step; `__next__` compares the cursor against
+both ends of the range, which stops either direction, so both directions share one `__next__`.
+
+**Past the ends.** Walking down from `0.0.0.0` leaves the cursor at `-1`. It is a plain Python int, which does not
+wrap around the way a fixed-width unsigned counter would, so `self._cursor < self._lo` catches the underflow with no
+separate check. Since `__next__` raises before it moves the cursor, a cursor that has left the range stays outside,
+and every later call raises `StopIteration` again.
 
 ```py
 class IPV4Iterator:
@@ -350,15 +366,28 @@ class IPV4Iterator:
 
 ### Part 3
 
-The low `32 - prefix` bits of the mask are `0` and the rest are `1`; clearing those bits in the address
-gives the network address, and setting them gives the broadcast address. `prefix == 0` means shifting by
-the full 32 bits. In Python that is harmless: `0xFFFFFFFF << 32` is just a wider integer whose low 32 bits
-are all `0`, so `start & mask` is already `0`, and the `& 0xFFFFFFFF` only keeps the mask itself 32 bits
-wide. In C or Java, shifting a 32-bit integer by 32 is undefined or leaves it unchanged, and the `/0`
-block would come out wrong. `__next__` from Part 2 does not change at all: it already only ever looks at
-`self._lo`/`self._hi`, and those now come from the block instead of the whole address space. Only the
-constructor changes: with a prefix, the cursor starts at the end of the block that the direction walks
-away from, not at the given address.
+**Network and broadcast addresses.** The host bits of a block are its low `n_host_bits = 32 - prefix` bits. The mask
+has `0` in them and `1` in the `prefix` bits above, so `start & mask` clears the host bits and gives the network
+address, and adding `(1 << n_host_bits) - 1` sets them and gives the broadcast address. The example
+`203.0.113.100/28` has 4 host bits, all in the last segment:
+
+```text
+address    203.0.113.100    last segment 0110 0100
+mask       255.255.255.240               1111 0000
+network    203.0.113.96                  0110 0000   host bits cleared
+broadcast  203.0.113.111                 0110 1111   host bits set
+```
+
+**`/0`.** `prefix == 0` means shifting by the full 32 bits. In Python that is harmless: `0xFFFFFFFF << 32` is just a
+wider integer whose low 32 bits are all `0`, so `start & mask` is already `0`, and the `& 0xFFFFFFFF` only keeps the
+mask itself 32 bits wide. In C or Java, shifting a 32-bit integer by 32 is undefined or leaves it unchanged, and the
+`/0` block would come out wrong.
+
+**The constructor.** `parse_ip_or_cidr` splits off the prefix (more than one `/` is rejected), and `parse_prefix`
+checks it the way a segment is checked, against `PREFIX_RE` and then the range 0 to 32. With a prefix, the cursor
+starts at the end of the block that the direction walks away from, `_lo` forward and `_hi` in reverse, not at the
+given address. `__next__` from Part 2 does not change at all: it only ever looks at `self._lo`/`self._hi`, and those
+now come from the block instead of the whole address space.
 
 ```py
 PREFIX_RE = re.compile(r"\A(0|[1-9][0-9]?)\Z")
@@ -565,21 +594,25 @@ A caller that stops draining once `len(batch) < size` must use `size > 0`: with 
 
 ### Part 6
 
-Only the width and the text form change. An address is still one integer, the cursor is still an integer,
-and `_lo`/`_hi` still bound the walk, so Parts 2 to 5 carry over with `32` replaced by `128`. A 128-bit
-value needs no special treatment in Python, whose ints have arbitrary precision; in a language with
-fixed-width integers the cursor becomes two 64-bit words, an increment is an add with carry out of the low
-word, and the bound check compares the high words first. `next_batch` only calls `next(self)`, so it has
-the same implementation as in `IPV4Iterator`.
+**Same walk, wider integers.** Only the width and the text form change. An address is still one integer, the cursor
+is still an integer, and `_lo`/`_hi` still bound the walk, so Parts 2 to 5 carry over with `32` replaced by `128`;
+`block_bounds6` gets the network and broadcast addresses by clearing and setting the bits of `host_mask`, the low
+`128 - prefix` bits. A 128-bit value needs no special treatment in Python, whose ints have arbitrary precision; in a
+language with fixed-width integers the cursor becomes two 64-bit words, an increment is an add with carry out of the
+low word, and the bound check compares the high words first. `next_batch` only calls `next(self)`, so it has the
+same implementation as in `IPV4Iterator`.
 
-Parsing splits on `::` first. With no `::` the text must have exactly eight groups; with one, the two sides
-are parsed on their own (either may be empty) and the zero groups between them are whatever is missing from
-eight, which must be at least one. Each group is checked against `[0-9A-Fa-f]{1,4}`, which on its own rules
-out signs, spaces, `%`, `.` and over-long groups, and an empty piece between colons.
+**Parsing.** `parse_ip6` splits on `::` first. With no `::` the text must have exactly eight groups; with one,
+`parse_groups` parses the two sides on their own (either may be empty, and an empty side gives `[]`), and the zero
+groups between them are whatever is missing from eight, which must be at least one: `1::2` becomes `1`, six zero
+groups and `2`. Each group is checked against `[0-9A-Fa-f]{1,4}`, which on its own rules out signs, spaces, `%`, `.`
+and over-long groups, and an empty piece between colons, as in `:::`, `:1::2` or `1::2:`.
 
-Formatting scans the eight groups for maximal runs of zeros, remembers the first run of the greatest length,
-and writes `::` in its place when that length is at least 2. Replacing `>` by `>=` in the scan would move
-the compression to the rightmost run on a tie, which is what RFC 5952 forbids.
+**Formatting.** `int_to_ip6` scans the eight groups for maximal runs of zeros, remembers in `best_start` and
+`best_len` the first run of the greatest length, and writes `::` in its place when that length is at least 2.
+Replacing `>` by `>=` in the scan would move the compression to the rightmost run on a tie, which is what RFC 5952
+forbids. In the example, `2001:db8::ffff` plus 1 has the groups `2001 db8 0 0 0 0 1 0`: the run of four zeros
+becomes `::` and the lone zero at the end stays `0`, so call 3 gives `2001:db8::1:0`.
 
 ```python
 GROUP_RE = re.compile(r"\A[0-9A-Fa-f]{1,4}\Z")
@@ -715,14 +748,41 @@ must bound the walk with `next_batch` or `islice`.
 
 ### Part 7
 
-Cover the range from its left end. The block that contains `ip` cannot begin before it, so it begins
-exactly at `ip`, and its size $2^k$ is limited twice: it must be aligned, which means $2^k$ divides the
-address, and it must fit in the addresses still uncovered. Let $S$ be the largest size meeting both limits.
-Taking $S$ is always right. If an optimal cover used a smaller first block, every block that starts
-among the $S$ addresses from `ip` would lie inside them (two aligned blocks are either nested or
-disjoint, and a block larger than $S$ would break one of the two limits), so at least two blocks would tile
-those $S$ addresses, and a single block could replace them. Repeating the choice from the end of the block
-gives the greedy loop below. The same argument shows that the cover with the fewest blocks is unique.
+**The idea.** Cover the range from its left end, one block at a time, always taking the largest block allowed there.
+
+**Two limits on the first block.** No block may begin before `ip`, so the block that contains `ip` begins exactly at
+`ip`. Its size $2^k$ is limited twice:
+
+- it must be *aligned*: `ip` is its network address, so the low `k` bits of `ip` are `0`, that is, $2^k$ divides
+  `ip`. The largest such size is the lowest set bit of `ip`; `0.0.0.0` has no set bit and is aligned for every size;
+- it must *fit*: $2^k$ is at most `n`, so the largest such size is the largest power of two not above `n`.
+
+**Why the largest block is right.** Let $S$ be the largest size within both limits, and suppose a cover with the
+fewest blocks began with a smaller block.
+
+1. The $S$ addresses from `ip` form an aligned block, since $S$ divides `ip`, and they lie in the range, since $S$
+   is at most `n`.
+2. Every block of the cover that starts among them lies inside them: two aligned blocks are either nested or
+   disjoint, and a block that contained all $S$ addresses and more would contain `ip`, so it would be the first
+   block, which is smaller than $S$.
+3. No block starts before `ip`, so these blocks tile the $S$ addresses. There are at least two of them, since the
+   first is smaller than $S$, and the single block of size $S$ can replace them: a cover with fewer blocks.
+
+So a cover with the fewest blocks begins with the block of size $S$, and what is left is the same problem on the
+rest of the range. The same argument shows that the cover with the fewest blocks is unique.
+
+**The loop.** `cur` is the start of what is left and `n_left` its length. `lowest_bit = cur & -cur` is the alignment
+limit (the `or 1 << 32` handles `cur == 0`), `fit` the other limit, and `size` the smaller of the two; a block of
+$2^k$ addresses has prefix $32 - k$, which is `33 - size.bit_length()`. The first example:
+
+```text
+cur = 10.0.0.3   n_left = 7   lowest_bit = 1   fit = 4   ->  size 1   10.0.0.3/32
+cur = 10.0.0.4   n_left = 6   lowest_bit = 4   fit = 4   ->  size 4   10.0.0.4/30
+cur = 10.0.0.8   n_left = 2   lowest_bit = 8   fit = 2   ->  size 2   10.0.0.8/31
+```
+
+In the second, `192.168.0.0` is aligned for blocks of up to $2^{19}$ addresses, so only `fit` limits the sizes, and
+they are the powers of two that make up 1000 in binary: 512, 256, 128, 64, 32 and 8.
 
 ```python
 def cidr_cover(ip: str, n: int) -> list[str]:
@@ -747,10 +807,16 @@ def cidr_cover(ip: str, n: int) -> list[str]:
     return ans
 ```
 
-The block sizes strictly grow while alignment is the limit (after a block of the lowest-set-bit size, the
-next address has a larger lowest set bit), and strictly shrink once what is left is the limit (a block
-larger than half of what is left leaves less than half). So there are at most $2 \cdot 32$ blocks, one
-$O(1)$ step each.
+**Number of blocks.** The loop goes through two phases.
+
+- While alignment is the smaller limit, `size` is the lowest set bit of `cur`, and adding it carries into a higher
+  bit, so the next lowest set bit is larger: the sizes strictly grow.
+- Once `fit` is the smaller limit (or the two are equal), it stays so. The block takes more than half of `n_left`,
+  so the next `fit` is smaller than `size`; and since `size` is at most the lowest set bit of `cur`, `cur + size` is
+  still a multiple of `size`, so the next lowest set bit is at least `size`. The sizes strictly shrink.
+
+Apart from the single block `0.0.0.0/0` that covers everything, every size is a power of two not above $2^{31}$, so
+each phase has at most 32 blocks: at most $2 \cdot 32$ in all, one $O(1)$ step each.
 
 ### Follow-ups
 

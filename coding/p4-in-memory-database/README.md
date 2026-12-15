@@ -210,14 +210,31 @@ def _check_names(schema: list[str], table: str, names: list[str]) -> None:
 
 ### Part 2-3
 
-We evolve `Database.select` in place to accept `where` and `order_by`. `_sort_key` maps a value to a tuple
-that encodes the statement's whole order: `None` first, then every `int`, then every `str`. The `isinstance`
-flag separates an `int` from a `str`, so the two values themselves are never compared and nothing raises
-`TypeError`. `_matches` answers `False` when either side is `None` and otherwise applies the operator to
-the two keys, which makes `5 = "5"` false and `5 != "5"` true. Sorting by several columns is $o$ stable
-sorts, one per `order_by` column, run from the **least** significant column to the **most** significant
-one: `sorted` is stable, so a later pass never disturbs the relative order an earlier pass decided, and
-rows that tie on every column keep insertion order.
+**One order for all values.** We evolve `Database.select` in place to accept `where` and `order_by`. `_sort_key`
+maps a value to a tuple that encodes the statement's whole order: `(0,)` for `None`, `(1, False, value)` for an
+`int` and `(1, True, value)` for a `str`. Tuples compare element by element, so `None` comes first, then every
+`int`, then every `str`. Two values are compared themselves only when they have the same type: the keys of an `int`
+and a `str` already differ at the `isinstance` flag, so nothing raises `TypeError`.
+
+**`_matches`** answers `False` when either side is `None`, for every operator, `"!="` included. Otherwise it
+applies the operator to the two keys, which makes `5 = "5"` false, `5 != "5"` true and `5 < "5"` true.
+
+**Several sort columns.** Sorting by several columns is $o$ stable sorts, one per `order_by` column, run from the
+**least** significant column to the **most** significant one. Each pass orders the rows by its own column, and
+because `sorted` is stable, rows that tie on that column keep the order the earlier passes gave them. After the
+last pass the rows are therefore ordered by the most significant column, ties by the next one, and so on, and rows
+that tie on every column keep insertion order. A descending column uses `reverse=True` rather than a negated key,
+since a `str` has no `-x`; `reverse=True` keeps the sort stable, so tied rows are not reversed. The statement's
+`order_by=[("dept", True), ("salary", False)]` runs two passes:
+
+```text
+start                Ana  Bo   Cy   Dee  Eli  Fo   Gia  Hu    insertion order
+salary, descending   Ana  Cy   Eli  Bo   Fo   Dee  Gia  Hu    95000, 88000, 88000, 71000, 71000, 60000, None, None
+dept, ascending      Ana  Cy   Eli  Dee  Gia  Hu   Bo   Fo    eng, eng, eng, ops, ops, ops, sales, sales
+```
+
+**Filter, sort, project.** `select` filters first, sorts second and projects last, because `where` and `order_by`
+may name columns that `columns` leaves out.
 
 ```py
 import operator
@@ -270,17 +287,56 @@ $O(m \log m)$ on the $m$ surviving rows: $O(n \cdot w + m \log m \cdot o)$ altog
 
 ### Part 4
 
-We add `self._indexes` to `__init__` (initialized per table in `create_table`), build indexes in
-`create_index`, and update every index of the table inside `insert`. A `"hash"` index is a `dict` from
-value to the row positions with that value, in insertion order; a `"sorted"` index is a list of
-`(_sort_key(value), position)` pairs kept sorted by `bisect.insort` (the standard library has no balanced
-tree), which shifts every later element and so costs $O(n)$ per insert. Storing the key instead of the raw
-value lets one index hold `int`s and `str`s side by side; `None` never satisfies a range operator and is
-left out. Filtering moves into `_filtered_rows`, called by `select`: it returns `[]` at once if any
-condition compares against `None`; otherwise it takes the first condition in `where` that an index can
-serve, reads the matching positions from the index, sorts them back into insertion order (a slice of the
-sorted index is ordered by value), and checks the other conditions on just those rows. Below is the
-complete, runnable `Database` combining Parts 1–4.
+**Two kinds of index.** We add `self._indexes` to `__init__`, for each table a dict from `(column, kind)` to the
+index, initialized in `create_table`. A `"hash"` index is a `dict` from a value to the positions of the rows with
+that value, in insertion order. A `"sorted"` index is a list of `(_sort_key(value), position)` pairs kept sorted by
+`bisect.insort` (the standard library has no balanced tree), which shifts every later element and so costs $O(n)$
+per insert. Storing the key instead of the raw value lets one index hold `int`s and `str`s side by side, and `None`
+is left out, since it never satisfies a range operator. `create_index` builds an index from the rows already in the
+table, and `insert` adds every new row to each index of its table through `_add_to_index`. On the example table:
+
+```text
+("dept", "hash")      {"eng": [0, 2, 4], "sales": [1, 5], "ops": [3, 6, 7]}
+("salary", "sorted")  [((1, False, 60000), 3), ((1, False, 71000), 1), ((1, False, 71000), 5),
+                       ((1, False, 88000), 2), ((1, False, 88000), 4), ((1, False, 95000), 0)]
+```
+
+**`_filtered_rows`**, which `select` now calls to filter, works in four steps:
+
+1. If any condition compares against `None`, return `[]` at once: that condition is false on every row. A
+   `"hash"` index files the rows whose value is `None` under `None`, and would otherwise return them.
+2. Otherwise find the first condition in `where` that an index can serve: an `"="` on a column with a `"hash"`
+   index, or a range operator on a column with a `"sorted"` one. Without such a condition, every row is a
+   candidate, as in Part 2-3.
+3. Read the positions of the rows that satisfy that condition from its index; these rows are the candidates.
+4. Keep the candidates that satisfy all the other conditions.
+
+Every row of the answer satisfies the indexed condition, so it is among the candidates, and checking the other
+conditions on them gives exactly the rows a full scan would.
+
+**Which side of the cut.** For a range, `cut` is where `_sort_key(value)` falls among the keys of the sorted index.
+After `bisect_left`, the entries before `cut` have smaller keys and the rest have keys at least as large; after
+`bisect_right`, the entries before `cut` have keys at most as large and the rest larger keys. So the matching
+entries are:
+
+- for `"<"`, those before the `bisect_left` cut;
+- for `"<="`, those before the `bisect_right` cut;
+- for `">"`, those from the `bisect_right` cut on;
+- for `">="`, those from the `bisect_left` cut on.
+
+A slice of the index is ordered by value, so its positions are sorted back into insertion order, the order in which
+`select` returns rows that `order_by` does not separate. On the example:
+
+```text
+where=[("dept", "=", "eng"), ("salary", ">=", 90000)]
+    hash index on dept: positions 0, 2, 4 (Ana, Cy, Eli); salary >= 90000 then keeps Ana
+where=[("salary", "<=", 71000)]
+    bisect_right: cut = 3, entries before it at positions 3, 1, 5, sorted 1, 3, 5 (Bo, Dee, Fo)
+where=[("salary", ">=", 88000)]
+    bisect_left: cut = 3, entries from it on at positions 2, 4, 0, sorted 0, 2, 4 (Ana, Cy, Eli)
+```
+
+Below is the complete, runnable `Database` combining Parts 1–4.
 
 ```python
 import bisect

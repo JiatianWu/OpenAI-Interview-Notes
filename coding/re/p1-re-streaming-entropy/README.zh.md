@@ -165,6 +165,11 @@ handles both).
 
 ### Part 1
 
+直接按定义计算：取指数、归一化，再返回 $-\sum_i p_i \log p_i$。logits 不大时结果正确（例子得到 0.4761），但有两种情况会出错，代码里的警告注释也指出了：
+
+- **上溢**：`np.exp(1000.0)` 是 `inf`（指数超过约 709.8 都会上溢），所以对 `[1000.0, 1002.0, 998.0]`，`exp_x` 的每一项都是 `inf`，`p = inf / inf` 得到 `nan`。
+- **下溢**：对 `[0.0, -800.0, -900.0]`，不会上溢，但 $e^{-800}$ 下溢成恰好 `0.0`（指数低于约 $-745$ 都会这样），于是 $p = (1, 0, 0)$，`np.log(0.0)` 是 `-inf`，`0.0 * -inf` 这一项是 `nan`，而不是它的极限 0。
+
 ```python
 import numpy as np
 
@@ -182,17 +187,38 @@ def softmax_entropy(logits: np.ndarray) -> float:
     return -np.sum(p * np.log(p))
 ```
 
+<details>
+<summary>English Original</summary>
+
+Straight from the definition: exponentiate, normalize, and return $-\sum_i p_i \log p_i$. This is correct for
+moderate logits (the example gives 0.4761) but breaks in two ways, as the warnings in the code say:
+
+- **Overflow.** `np.exp(1000.0)` is `inf` (every exponent above about 709.8 overflows), so for
+  `[1000.0, 1002.0, 998.0]` every entry of `exp_x` is `inf` and `p = inf / inf` is `nan`.
+- **Underflow.** For `[0.0, -800.0, -900.0]` nothing overflows, but $e^{-800}$ underflows to exactly `0.0`
+  (every exponent below about $-745$ does), so $p = (1, 0, 0)$, `np.log(0.0)` is `-inf`, and the term
+  `0.0 * -inf` is `nan` instead of its limit 0.
+
+</details>
+
 ### Part 2
 
-记 $Z = \sum_k e^{x_k}$，则 $p_i = e^{x_i}/Z$，$`\log p_i = x_i - \log Z`$。把最大的指数 $m = \max_k x_k$ 提出来：由 $e^{x_i} = e^m e^{x_i - m}$ 得
+**把最大值提出来**：记 $Z = \sum_k e^{x_k}$，则 $p_i = e^{x_i}/Z$，$`\log p_i = x_i - \log Z`$。把最大的指数 $m = \max_k x_k$ 提出来：由 $e^{x_i} = e^m e^{x_i - m}$ 得
 
 $$Z = e^m s, \qquad \log Z = m + \log s, \qquad s = \sum_k e^{x_k - m}.$$
 
-每个指数 $x_k - m$ 都 $\le 0$，取到最大值的那个 $k$ 对应的指数正好是 $0$。所以 $s$ 的每一项都在 $(0, 1]$ 内，并且 $s \ge 1$：不管 $x$ 的值有多大、分布有多散，这个和都不会溢出，也不会变成零。这就是要先减去 $m$ 再取指数的原因。
+每个指数 $x_k - m$ 都 $\le 0$，取到最大值的那个 $k$ 对应的指数正好是 $0$。所以 $s$ 的每一项都在 $(0, 1]$ 内，并且 $1 \le s \le N$：不管 $x$ 的值有多大、分布有多散，这个和都不会溢出，也不会变成零。这就是要先减去 $m$ 再取指数的原因。
 
-把 $\log p_i$ 写成 $(x_i - m) - \log s$，就从不需要对概率调用 `log`：它只对 $s$ 取对数，而 $s$ 总是有限且 $\ge 1$。
+**从不对概率取对数**：把 $\log p_i$ 写成 $(x_i - m) - \log s$，就从不需要对概率调用 `log`：它只对 $s$ 取对数，而 $s$ 总是有限且 $\ge 1$。先算出 $p_i$ 再对它调用 `np.log` 则不然：如果 $x_i - m$ 是绝对值很大的负数，那么 $p_i = e^{x_i - m}/s$ 可能恰好下溢成 `0.0`，而 `np.log(0.0)` 是 `-inf`，与 Part 1 的失败相同。代码仍然只调用一次 `exp_shifted = np.exp(shifted)`，并把结果同时用于 `s` 和 `p`。`p` 里下溢成 `0.0` 的项乘上的是 `log_p` 里的有限值，而 `0.0` 乘有限数等于 `0.0`；这也正是正确的贡献，因为 $p \to 0$ 时 $p \log p \to 0$。用题目的输入走一遍：
 
-先算出 $p_i$ 再对它调用 `np.log` 则不然：如果 $x_i - m$ 是绝对值很大的负数，那么 $p_i = e^{x_i - m}/s$ 可能恰好下溢成 `0.0`，而 `np.log(0.0)` 是 `-inf`，最终出现与 Part 1 相同的 `0.0 * -inf = nan`。平移/中心化形式（centered form）避开了这个问题，同时只需调用一次 `np.exp` 得到 `exp_shifted` 并复用于 $s$ 和 $p_i = e^{x_i - m}/s$：即便 $p_i$ 下溢成 `0.0`，由于从不对它调用 `np.log`，它与 `log_p_i` 的乘积也只是 `0.0` 乘一个有限数，而不是 `0.0` 乘 `-inf`。
+```text
+x             [1000, 1002, 998]                   m = 1002
+shifted       [-2, 0, -4]
+exp_shifted   [0.135335, 1, 0.018316]             s = 1.153651，log s = 0.142932
+log_p         [-2.142932, -0.142932, -4.142932]   shifted - log s
+p             [0.117310, 0.866813, 0.015876]      exp_shifted / s
+H = -sum(p * log_p) = 0.251388 + 0.123895 + 0.065774 = 0.4411
+```
 
 ```python
 def softmax_entropy_stable(logits: np.ndarray) -> float:
@@ -218,28 +244,37 @@ def softmax_entropy_stable(logits: np.ndarray) -> float:
 <details>
 <summary>English Original</summary>
 
-Write $Z = \sum_k e^{x_k}$, so $p_i = e^{x_i}/Z$ and $\log p_i = x_i - \log Z$. Factor out the largest
-exponent $m = \max_k x_k$: since $e^{x_i} = e^m e^{x_i - m}$,
+**Factoring out the maximum.** Write $Z = \sum_k e^{x_k}$, so $p_i = e^{x_i}/Z$ and $\log p_i = x_i - \log Z$.
+Factor out the largest exponent $m = \max_k x_k$: since $e^{x_i} = e^m e^{x_i - m}$,
 
 $$Z = e^m s, \qquad \log Z = m + \log s, \qquad s = \sum_k e^{x_k - m}.$$
 
-Every exponent $x_k - m$ is $\le 0$, and the one at the maximizing $k$ is exactly $0$, so every term of
-$s$ lies in $(0, 1]$ and $s \ge 1$: the sum can never overflow and never vanish, no matter how large or
+Every exponent $x_k - m$ is $\le 0$, and the one at the maximizing $k$ is exactly $0$, so every term of $s$
+lies in $(0, 1]$ and $1 \le s \le N$: the sum can never overflow and never vanish, no matter how large or
 spread out $x$ is. That is the reason for subtracting $m$ before exponentiating.
 
-Writing $\log p_i$ as $(x_i - m) - \log s$ never calls `log` on a probability — it only takes the log of
-$s$, which is always finite and $\ge 1$. Computing $p_i$ first and calling `np.log` on it is different:
-$p_i = e^{x_i - m}/s$ can underflow to exactly `0.0` when $x_i - m$ is very negative, and `np.log(0.0)`
-is `-inf`, the same failure as in Part 1. The centered form sidesteps this while still reusing
-`exp_shifted = np.exp(x - m)` once for both $s$ and $p_i = e^{x_i - m}/s$: even if $p_i$ underflows to
-`0.0`, we never call `np.log(p_i)`, so its product with the centered `log_p_i` is `0.0` times a finite
-number, not `0.0` times `-inf`.
+**Never the log of a probability.** Writing $\log p_i$ as $(x_i - m) - \log s$ never calls `log` on a
+probability; it only takes the log of $s$, which is always finite and $\ge 1$. Computing $p_i$ first and
+calling `np.log` on it is different: $p_i = e^{x_i - m}/s$ can underflow to exactly `0.0` when $x_i - m$ is
+very negative, and `np.log(0.0)` is `-inf`, the same failure as in Part 1. The code still computes
+`exp_shifted = np.exp(shifted)` once and reuses it for both `s` and `p`. An entry of `p` that underflows to
+`0.0` then meets a finite entry of `log_p`, and `0.0` times a finite number is `0.0`, which is also the right
+contribution, since $p \log p \to 0$ as $p \to 0$. On the statement's input:
+
+```text
+x             [1000, 1002, 998]                   m = 1002
+shifted       [-2, 0, -4]
+exp_shifted   [0.135335, 1, 0.018316]             s = 1.153651, log s = 0.142932
+log_p         [-2.142932, -0.142932, -4.142932]   shifted - log s
+p             [0.117310, 0.866813, 0.015876]      exp_shifted / s
+H = -sum(p * log_p) = 0.251388 + 0.123895 + 0.065774 = 0.4411
+```
 
 </details>
 
 ### Part 3
 
-分块计算的两个部分共用一个恒等式。把 $\log p_i = x_i - \log Z$ 代入 $H$ 的定义，再利用 $\sum_i p_i = 1$，得到
+**不需要概率的恒等式**：分块计算的两个部分共用一个恒等式。把 $\log p_i = x_i - \log Z$ 代入 $H$ 的定义，再利用 $\sum_i p_i = 1$，得到
 
 $$H(p) = -\sum_i p_i(x_i - \log Z) = \log Z - \sum_i p_i x_i.$$
 
@@ -251,7 +286,15 @@ $$\sum_i p_i x_i = \frac{1}{Z}\sum_i e^{x_i} x_i = \frac{1}{s}\sum_i e^{x_i - m}
 
 $$H(p) = \log s - \frac{u}{s}.$$
 
-$s$ 和 $u$ 都是对 $i$ 的求和，知道 $m$ 之后就可以逐块累加。第一遍扫描各块，求出 $m$；第二遍同时累加 $s$、$`u`$。不需要第三遍，因为 $u/s$ 已经给出了平移/中心化后的 logits $x_i - m$ 按概率加权的平均值，整个过程从不单独算出任何一个 $p_i$。
+**两遍扫描**：$`s`$ 和 $u$ 都是对 $i$ 的求和，知道 $m$ 之后就可以逐块累加，所以第一遍扫描各块求出 $m$，第二遍同时累加 $s$ 和 $u$。不需要第三遍，因为 $u/s$ 已经给出了中心化后的 logits $x_i - m$ 按概率加权的平均值，整个过程从不单独算出任何一个 $p_i$。块与块之间只保留标量 `m`、`s`、`u`，而 `_chunks` 每次只把一块转换成 `float64`，所以不会构造任何大小为 $N$ 的数组。$`u`$ 的每一项都是 $t e^t$，其中 $t = x_i - m \le 0$，它落在 $[-1/e, 0]$ 内，所以 $u$ 也不会溢出。用例子走一遍，`block_size = 2`：
+
+```text
+第一遍：[1.5, -2.0]、[4.0, -0.5]、[3.0] 的最大值        →  m = 4.0
+第二遍：块 [1.5, -2.0]   shifted [-2.5, -6.0]     s += 0.084564   u += -0.220085
+        块 [4.0, -0.5]   shifted [0.0, -4.5]      s += 1.011109   u += -0.049990
+        块 [3.0]         shifted [-1.0]           s += 0.367879   u += -0.367879
+s = 1.463552，u = -0.637955，H = log s - u / s = 0.380866 + 0.435895 = 0.8168
+```
 
 ```python
 def _chunks(x, block_size):
@@ -289,8 +332,8 @@ def softmax_entropy_blockwise(logits: np.ndarray, block_size: int = 2) -> float:
 <details>
 <summary>English Original</summary>
 
-The block-wise parts reuse one identity. Substituting $\log p_i = x_i - \log Z$ into the definition of
-$H$ and using $\sum_i p_i = 1$,
+**An identity without the probabilities.** The block-wise parts reuse one identity. Substituting
+$\log p_i = x_i - \log Z$ into the definition of $H$ and using $\sum_i p_i = 1$,
 
 $$H(p) = -\sum_i p_i(x_i - \log Z) = \log Z - \sum_i p_i x_i.$$
 
@@ -304,23 +347,43 @@ Substituting both into $H$ cancels $m$:
 
 $$H(p) = \log s - \frac{u}{s}.$$
 
-$s$ and $u$ are both sums over $i$ and can be accumulated block by block once $m$ is known. A first pass
-over the blocks gets $m$; a second accumulates $s$ and $u$ together — no third pass is needed, since
-$u/s$ already gives the probability-weighted average of the centered logits $x_i - m$ without ever
-forming an individual $p_i$.
+**Two passes.** $s$ and $u$ are both sums over $i$ and can be accumulated block by block once $m$ is known,
+so a first pass over the blocks finds $m$ and a second accumulates $s$ and $u$ together. No third pass is
+needed, since $u/s$ already gives the probability-weighted average of the centered logits $x_i - m$ without
+ever forming an individual $p_i$. Only the scalars `m`, `s` and `u` live from one block to the next, and
+`_chunks` casts each block to `float64` on its own, so no array of size $N$ is built. Every term of $u$ is
+$t e^t$ with $t = x_i - m \le 0$, which lies in $[-1/e, 0]$, so $u$ cannot overflow either. On the example,
+with `block_size = 2`:
+
+```text
+pass 1: maxima of [1.5, -2.0], [4.0, -0.5], [3.0]    ->  m = 4.0
+pass 2: block [1.5, -2.0]   shifted [-2.5, -6.0]     s += 0.084564   u += -0.220085
+        block [4.0, -0.5]   shifted [0.0, -4.5]      s += 1.011109   u += -0.049990
+        block [3.0]         shifted [-1.0]           s += 0.367879   u += -0.367879
+s = 1.463552, u = -0.637955, H = log s - u / s = 0.380866 + 0.435895 = 0.8168
+```
 
 </details>
 
 ### Part 4
 
-每一块都能按与 Part 3 相同的方法算出自己局部的 $(m, s, u)$（相对于该块自身的最大值）。设已处理前缀的三元组为 $(m_0, s_0, u_0)$，新块的三元组为 $(m_1, s_1, u_1)$，要把两者合并为相对于 $m = \max(m_0, m_1)$ 的三元组，就需要将各求和项重新以 $m$ 为基准平移（re-center）：
+**每块一个三元组**：每一块只能读一次，所以事先不知道全局最大值。于是每一块按与 Part 3 相同的方法，相对于自己的最大值算出自己的三元组 $(m, s, u)$（`_centered_stats`），再由 `_fold` 把它合并进一个累加的三元组，块与块之间只保留三个标量。
 
-- **合并 $s$**：对已以 $m_0$ 为基准平移的项，有 $\sum e^{x_k - m} = \sum e^{x_k - m_0} e^{m_0 - m} = s_0 e^{m_0 - m}$；以 $m_1$ 为基准平移的项同理。因此 $s = s_0 e^{m_0 - m} + s_1 e^{m_1 - m}$。
-- **合并 $u$**：记 $\delta = m_0 - m \le 0$，代入 $x_k - m = (x_k - m_0) + \delta$，得到：
+**重新中心化**：把累加的三元组 $(m_0, s_0, u_0)$ 与新块的三元组 $(m_1, s_1, u_1)$ 合并，就要把每个求和项*重新中心化*（re-center），改为以 $m = \max(m_0, m_1)$ 为基准。记 $d_0 = m_0 - m$、$`d_1 = m_1 - m`$（代码里的 `d0` 和 `d1`），两者都 $\le 0$。对累加三元组里的项，$`x_k - m = (x_k - m_0) + d_0`$，所以
 
-$$\sum_k e^{x_k - m}(x_k - m) = e^{\delta}\sum_k e^{x_k - m_0}\bigl((x_k - m_0) + \delta\bigr) = e^{\delta}\bigl(u_0 + \delta s_0\bigr),$$
+$$\sum_k e^{x_k - m} = e^{d_0} s_0, \qquad \sum_k e^{x_k - m}(x_k - m) = e^{d_0}\sum_k e^{x_k - m_0}\bigl((x_k - m_0) + d_0\bigr) = e^{d_0}\bigl(u_0 + d_0 s_0\bigr),$$
 
-以 $m_1$ 为基准平移的项同理。将新的一块归约进（fold into）当前累加的三元组，做的正是这一合并；全部处理完后，把最终三元组代入 Part 3 的公式即可得到 $H$。
+新块的项用 $d_1$ 同理。两部分相加，得到 $s = s_0 e^{d_0} + s_1 e^{d_1}$ 和 $u = (u_0 + d_0 s_0) e^{d_0} + (u_1 + d_1 s_1) e^{d_1}$，其中 `scale0` 和 `scale1` 就是 $e^{d_0}$ 和 $e^{d_1}$。两个缩放因子都在 $(0, 1]$ 内，所以重新中心化只会把求和项缩小，不会溢出。全部处理完后，把最终的三元组代入 Part 3 的公式即可得到 $H$。
+
+**边界情况**：累加的三元组从 `None` 开始，而不是从 $(-\infty, 0, 0)$ 这样的哨兵值开始：把一块合并进这个哨兵值，会得到 $d_0 = -\infty$ 和 $d_0 s_0 = -\infty \cdot 0$，结果是 `nan`。空块直接跳过，因为对空数组调用 `np.max` 会报错；整个流里一个元素都没有时，抛出 `ValueError`。例子的三个切片逐个到达：
+
+```text
+块 [1.5, -2.0]：自身 (1.5, 1.030197, -0.105691)    累加 (1.5, 1.030197, -0.105691)
+块 [4.0, -0.5]：自身 (4.0, 1.011109, -0.049990)    d0 = -2.5，d1 = 0     累加 (4.0, 1.095673, -0.270075)
+块 [3.0]：      自身 (3.0, 1.0, 0.0)               d0 = 0，d1 = -1       累加 (4.0, 1.463552, -0.637955)
+```
+
+最终的三元组就是 Part 3 的 $(m, s, u)$，所以同样得到 $H = 0.8168$。
 
 ```python
 def _centered_stats(x):
@@ -372,18 +435,34 @@ def softmax_entropy_online(blocks) -> float:
 <details>
 <summary>English Original</summary>
 
-Each chunk can supply its own local $(m, s, u)$, computed exactly as in Part 3 but relative to its own
-maximum. Merging an already-processed triple $(m_0, s_0, u_0)$ with a new chunk's triple
-$(m_1, s_1, u_1)$ into one triple relative to $m = \max(m_0, m_1)$ means re-centering every sum on $m$.
-For $s$: $\sum e^{x_k - m} = \sum e^{x_k - m_0} e^{m_0 - m} = s_0 e^{m_0 - m}$ for the terms already
-centered on $m_0$, and likewise for the $m_1$-centered terms, so $s = s_0 e^{m_0 - m} + s_1 e^{m_1 - m}$.
+**One triple per chunk.** A chunk can be read only once, so the global maximum is not known in advance.
+Instead each chunk supplies its own triple $(m, s, u)$, computed exactly as in Part 3 but relative to its own
+maximum (`_centered_stats`), and `_fold` merges it into one running triple, so only three scalars survive
+between chunks.
 
-For $u$, write $\delta = m_0 - m \le 0$ and substitute $x_k - m = (x_k - m_0) + \delta$:
+**Re-centering.** Merging the running triple $(m_0, s_0, u_0)$ with a new chunk's triple $(m_1, s_1, u_1)$
+means re-centering every sum on $m = \max(m_0, m_1)$. Write $d_0 = m_0 - m$ and $d_1 = m_1 - m$ (`d0` and `d1`
+in the code), both $\le 0$. For a term of the running triple, $x_k - m = (x_k - m_0) + d_0$, so
 
-$$\sum_k e^{x_k - m}(x_k - m) = e^{\delta}\sum_k e^{x_k - m_0}\bigl((x_k - m_0) + \delta\bigr) = e^{\delta}\bigl(u_0 + \delta s_0\bigr),$$
+$$\sum_k e^{x_k - m} = e^{d_0} s_0, \qquad \sum_k e^{x_k - m}(x_k - m) = e^{d_0}\sum_k e^{x_k - m_0}\bigl((x_k - m_0) + d_0\bigr) = e^{d_0}\bigl(u_0 + d_0 s_0\bigr),$$
 
-and symmetrically for the $m_1$-centered terms. Folding a new chunk into the running triple is exactly
-this merge, and the final triple gives $H$ by the Part 3 formula.
+and the same holds for the chunk's terms with $d_1$. Adding both gives $s = s_0 e^{d_0} + s_1 e^{d_1}$ and
+$u = (u_0 + d_0 s_0) e^{d_0} + (u_1 + d_1 s_1) e^{d_1}$, where `scale0` and `scale1` are $e^{d_0}$ and
+$e^{d_1}$. Both scales lie in $(0, 1]$, so re-centering only scales sums down and cannot overflow. The final
+triple gives $H$ by the Part 3 formula.
+
+**Edge cases.** The running triple starts as `None` rather than a sentinel such as $(-\infty, 0, 0)$: folding
+a chunk into that sentinel would give $d_0 = -\infty$ and $d_0 s_0 = -\infty \cdot 0$, which is `nan`. Empty
+chunks are skipped, since `np.max` of an empty array raises, and a stream without a single element raises
+`ValueError`. The three slices of the example, arriving one at a time:
+
+```text
+chunk [1.5, -2.0]: own (1.5, 1.030197, -0.105691)    running (1.5, 1.030197, -0.105691)
+chunk [4.0, -0.5]: own (4.0, 1.011109, -0.049990)    d0 = -2.5, d1 = 0     running (4.0, 1.095673, -0.270075)
+chunk [3.0]:       own (3.0, 1.0, 0.0)               d0 = 0, d1 = -1       running (4.0, 1.463552, -0.637955)
+```
+
+The final triple is the $(m, s, u)$ of Part 3, so $H = 0.8168$ again.
 
 </details>
 

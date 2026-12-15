@@ -161,9 +161,27 @@ only once it is actually read (assumed immediately, in both `set` and `get`).
 
 ### Part 1
 
-**公式解析**：`_FORMULA_RE` 用一条正则表达式描述完整语法（一个项，后接任意多个“`[+-]` 加一个项”），因此单次 `fullmatch` 即可完成语法校验，自动挡掉前置运算符、连续两项以及尾随运算符；随后 `_SIGNED_TERM_RE` 将已通过校验的公式拆分为带符号的项。
+**公式解析**：`_FORMULA_RE` 用一条正则表达式描述完整语法：一个项，后接任意多个“`[+-]` 加一个项”。公式必须以一个不带符号的项开头，之后的每个项前面恰好有一个运算符，因此单次 `fullmatch` 就能完成语法校验，同时挡掉前置运算符、连续两项以及尾随运算符。随后 `_SIGNED_TERM_RE` 把已通过校验的公式拆成带符号的项。
 
-**递归求值与判环**：`get` 递归展开引用图，用 `visiting` 集合记录当前递归栈路径以捕捉回边（与有向图 DFS 判环思路完全相同）。由于 Part 1 不维护反向依赖图，跨 `get` 调用持久化缓存会在任意上游单元格被重新 `set` 后立刻失效；而仅在单次 `get` 调用内生效的局部 `memo` 无需缓存失效逻辑，且能保证共享子单元格每次调用只算一次，对 $N$ 个单元格达到 $O(N)$ 时间复杂度。其代价是递归深度：最长依赖链上每个单元格约占 3 层 Python 栈帧，因此约 330 个单元格的长链就会触及默认的 1000 层递归上限。
+**Python 细节**：单元格名用 `fullmatch` 检查，因为带 `$` 锚点的 `match` 也会接受 `"A1\n"`。`bool` 值会被拒绝，尽管 Python 把它算作 `int`。代码开头有 `from __future__ import annotations`：没有它，类里的注解 `set[str]` 会指向上面定义的 `set` 方法，定义这个类时就会出错。
+
+**`get` 是一次深度优先搜索**：`set` 只做校验和存储，所以 `get` 必须自己找环。`_eval(name)` 递归地计算 `name` 的公式读取的单元格，`visiting` 存放当前路径上的单元格，也就是已经开始计算、尚未算完的那些。一个单元格在读取它的公式之前加入 `visiting`，值算出来之后离开，所以再次遇到 `visiting` 中的单元格，说明它自己的计算又绕回了它：这是循环依赖，抛出 `CycleError`。一个单元格算完之后经由另一条路径再次遇到，并不是环，直接从 `memo` 取值。
+
+**只在一次调用内有效的 memo**：如果 memo 跨多次 `get` 调用保留，那么它读过的某个单元格一旦被重新 `set`，memo 就过期了，因为 Part 1 不记录谁依赖谁。只在单次调用内有效的局部 `memo` 不需要失效逻辑，并且对 $`N`$ 个单元格仍是 $`O(N)`$ 时间，因为共享的子单元格每次调用只算一次，而不是每条路径算一次。例子里，`get("M8")` 读了两次 `P4`，一次经由 `M3`，一次直接读取：
+
+```text
+M8 = M3 - P4 + 30       计算
+  M3 = Q2 - P4          计算
+    Q2 = 17
+    P4 = 6
+  M3 = 11
+  P4 = 6                取自 memo
+M8 = 11 - 6 + 30 = 35
+```
+
+至于环，`get("U1")` 把 `U1` 放上路径，再去计算 `U2`，而 `U2` 的公式读取的 `U1` 仍在 `visiting` 中。
+
+**递归深度**：链上每个单元格占三层 Python 栈帧（`_eval`、`_eval_terms` 和 `lookup` 这个 lambda），所以约 330 个单元格的长链就会耗尽默认的 1000 层递归上限。题目保证任何引用链最多经过 200 个单元格，递归深度远在上限之内。
 
 ```python
 from __future__ import annotations  # warning: keeps set[str] from naming the class's set() method
@@ -263,24 +281,75 @@ class LazySpreadsheet:
 <details>
 <summary>English Original</summary>
 
-`_FORMULA_RE` encodes the whole grammar — a term, then any number of `[+-]term` blocks — in one pattern,
-so a single `fullmatch` both validates a formula and rejects a leading operator, two terms in a row,
-and a trailing operator; `_SIGNED_TERM_RE` then splits an already-valid formula into its signed terms.
-`get` walks the formula tree recursively, with a `visiting` set catching a path back into a cell still
-being evaluated, the same idea as DFS cycle detection in a directed graph. A memo persisted across
-separate `get` calls would go stale the moment a cell it read is `set` again, since Part 1 keeps no
-record of who depends on whom; a `memo` local to one call needs no invalidation and still gives $O(N)$
-time for $N$ cells, since a shared sub-cell is evaluated once per call rather than once per path. The
-price is recursion depth: three Python frames per cell of the longest chain, so a chain of about 330
-cells exhausts the default limit of 1000.
+**Parsing.** `_FORMULA_RE` encodes the whole grammar, a term and then any number of `[+-]term` blocks, in one
+pattern. A formula must start with a bare term, and every later term needs exactly one operator before it, so a
+single `fullmatch` both validates a formula and rejects a leading operator, two terms in a row, and a trailing
+operator. `_SIGNED_TERM_RE` then splits an already-valid formula into its signed terms.
+
+**Python details.** Cell names are checked with `fullmatch`, since `match` with a `$` anchor also accepts `"A1\n"`.
+A `bool` is rejected as a value, although Python counts it as an `int`. And the code starts with
+`from __future__ import annotations`: without it, the annotation `set[str]` inside the class would name the method
+`set` defined above it, and defining the class would fail.
+
+**`get` is a depth-first search.** `set` only validates and stores, so `get` must find cycles itself. `_eval(name)`
+evaluates the cells that `name`'s formula reads, recursively, and `visiting` holds the cells on the current path,
+those whose evaluation has started but not finished. A cell joins `visiting` before its formula is read and leaves
+when its value is known, so meeting a cell of `visiting` again means that its own evaluation has led back to it: a
+circular dependency, and `CycleError`. A cell met again after it is done, through a second path, is no cycle; it
+answers from `memo`.
+
+**A memo for one call only.** A memo persisted across separate `get` calls would go stale the moment a cell it read
+is `set` again, since Part 1 keeps no record of who depends on whom. A `memo` local to one call needs no
+invalidation and still gives $O(N)$ time for $N$ cells, since a shared sub-cell is evaluated once per call rather
+than once per path. In the example, `get("M8")` reads `P4` twice, once through `M3` and once directly:
+
+```text
+M8 = M3 - P4 + 30       evaluate
+  M3 = Q2 - P4          evaluate
+    Q2 = 17
+    P4 = 6
+  M3 = 11
+  P4 = 6                from memo
+M8 = 11 - 6 + 30 = 35
+```
+
+For the cycle, `get("U1")` puts `U1` on the path and evaluates `U2`, whose formula reads `U1`, still in `visiting`.
+
+**Recursion depth.** Each cell of a chain costs three Python frames (`_eval`, `_eval_terms` and the `lookup`
+lambda), so a chain of about 330 cells exhausts the default limit of 1000. The statement's bound of 200 cells along
+any chain of references keeps the recursion well inside it.
 
 </details>
 
 ### Part 2
 
-**双向依赖图与变更前判环**：用两张邻接表取代递归——`dependencies[name]` 记录 `name` 读取的单元格，`dependents[name]` 记录读取 `name` 的下游单元格。引用集合 `refs` 会成环，当且仅当其中存在单元格就是 `name` 本身，或已直接/间接依赖 `name`（即从 `name` 出发沿 `dependents` 可达）。
+**思路**：在两个方向上都保存依赖图，这样 `set` 能找到它影响的每个单元格，并在改动任何东西之前检查是否成环。
 
-在修改任何状态*之前*，从 `name` 沿 `dependents` 遍历一次即可同时完成两件事：一是判环（检查 `refs` 与可达集合是否有交集），二是收集所有受影响的单元格 `affected`（因为下游集合不受本次修改的入边影响）。由于校验先于写入，拒绝成环写入时直接抛异常即可，无需回滚——相比“先改再判环回滚”要小心恢复旧公式（而非简单清空），这种写法更不易出错。通过校验后，用 Kahn 算法对 `affected` 子图做拓扑排序并依次重算，保证菱形依赖中的每个节点恰好只重算一次。
+**两张表**：`dependencies[name]` 是 `name` 的公式读取的单元格，`dependents[name]` 是读取 `name` 的单元格。
+
+**判环**：表里从来没有环，所以新出现的环一定用到了某条新边：`name` 读取的 `new_refs` 中有某个单元格就是 `name` 本身，或者已经直接或间接地读取 `name`，也就是从 `name` 出发沿 `dependents` 往前走能到达的单元格。从 `name` 出发沿 `dependents` 遍历一次（`_affected`）就能回答这个问题（`new_refs` 与到达的集合是否相交），而且这次遍历在改动任何东西之前进行。
+
+**需要重算的单元格**：同一次遍历还给出 `affected`：`name` 以及直接或间接读取它的每个单元格，正好是值可能改变的那些单元格。这个集合只取决于谁读取 `name`，而本次调用不会改变这一点。
+
+**无需回滚**：因为检查在任何修改之前进行，拒绝写入时直接不往下做就行。如果先写入，发现环再回滚，就得恢复这个单元格之前的公式，而不只是把它清掉；对一个已经存在的单元格，这很容易写错。
+
+**更新**：值被接受之后，`set`：
+
+1. 删除旧边：对旧公式读取的每个单元格 `old`，把 `name` 从 `dependents[old]` 中移除；
+2. 加入新边，并存下新值；
+3. 按拓扑序重算 `affected` 中的单元格，这个顺序由 `_topological_order` 用 Kahn 算法求出，只计算 `affected` 内部的输入。
+
+一个单元格在 `affected` 内的输入都在它之前重算，在 `affected` 外的输入没有变化，所以 `_recompute_one` 可以直接从 `cache` 读取所有输入，而且每个单元格只重算一次，菱形依赖也不例外。例子里：
+
+```text
+set("P4", 14)      affected = {P4, M3, M8}，new_refs 为空：没有环
+                   顺序 P4、M3、M8：M8 读取 P4 和 M3，所以排在两者之后
+                   cache：P4 = 14，M3 = 17 - 14 = 3，M8 = 3 - 14 + 30 = 19
+set("U2", "=U1")   已存有 U1 = "=U2"，所以 affected = {U2, U1}，new_refs = {U1} 与它相交：
+                   CycleError，什么都没有改变
+```
+
+如果先重算 `M8` 再重算 `M3`，`M8` 会读到旧值 `M3 = 11`，得到 27。
 
 ```python
 from __future__ import annotations  # warning: keeps set[str] from naming the class's set() method
@@ -360,23 +429,51 @@ class Spreadsheet:
         self.cache[cell] = _eval_terms(value, lambda ref: self.cache.get(ref, 0))  # its inputs are already computed
 ```
 
-`get` 仅执行一次名称校验加一次字典查询，耗时数百纳秒，无论整张表有 2 个还是 20,000 个单元格都保持常数级。`set` 的耗时与受影响单元格数加上其公式长度（以及 `name` 旧公式的长度）成线性关系，因为遍历到的每条依赖边都对应其中的一项；在长链上每个单元格仅需数微秒，且与链外的无关单元格数量完全无关。
+**代价**：`get` 仅执行一次名称校验加一次字典查询，耗时数百纳秒，无论整张表有 2 个还是 20,000 个单元格都保持常数级。`set` 的耗时与受影响单元格数加上其公式长度（以及 `name` 旧公式的长度）成线性关系，因为遍历到的每条依赖边都对应其中的一项；在长链上每个单元格仅需数微秒，且与链外的无关单元格数量完全无关。
 
 <details>
 <summary>English Original</summary>
 
-Two maps replace the recursion: `dependencies[name]` is what `name`'s formula reads, `dependents[name]`
-is who reads `name`. A formula referencing `refs` creates a cycle exactly when some cell in `refs` is
-`name` itself or already transitively depends on `name` — i.e. `name` can reach it by walking
-`dependents` forward. One traversal from `name` over `dependents`, run *before* touching anything,
-answers that (is any of `refs` in the reached set?) and also gives `affected`: exactly the cells to
-recompute, since that set depends only on who reads `name`, untouched by this call. Because the check
-runs before any mutation, rejecting means simply not proceeding; committing first and rolling back on
-a detected cycle would have to restore the cell's *previous* formula, not just erase it — easy to get
-wrong for a cell that already existed. Once accepted, `affected` is recomputed in topological order, so
-a diamond-shaped dependency is visited once, not once per path into it.
+**The idea.** Keep the dependency graph in both directions, so that `set` can find every cell it affects, and check
+for a cycle before it changes anything.
 
-`get` is a name check plus one dict lookup: a few hundred nanoseconds, the same on a sheet of two cells
+**Two maps.** `dependencies[name]` is what `name`'s formula reads, and `dependents[name]` is who reads `name`.
+
+**The cycle test.** The sheet never holds a cycle, so a new one would have to use one of the new edges: `name` reads
+some cell of `new_refs` that is `name` itself or already reads `name`, directly or through other cells, that is, a
+cell that `name` reaches by walking `dependents` forward. One traversal from `name` over `dependents`, `_affected`,
+answers that (does `new_refs` meet the reached set?), and it runs before anything is touched.
+
+**The cells to recompute.** The same traversal gives `affected`: `name` and every cell that reads it, directly or
+not, which are exactly the cells whose values can change. That set depends only on who reads `name`, which this
+call does not change.
+
+**No rollback.** Because the check runs before any mutation, rejecting means simply not proceeding. Committing first
+and rolling back on a detected cycle would have to restore the cell's previous formula, not just erase it, which is
+easy to get wrong for a cell that already existed.
+
+**Updating.** Once the value is accepted, `set`:
+
+1. drops the old edges, removing `name` from `dependents[old]` for every cell `old` that the previous formula read;
+2. adds the new edges and stores the value;
+3. recomputes the cells of `affected` in topological order, which `_topological_order` finds with Kahn's algorithm,
+   counting only the inputs inside `affected`.
+
+A cell's inputs inside `affected` are recomputed before it, and its inputs outside `affected` did not change, so
+`_recompute_one` can read them all from `cache`, and every cell is recomputed once, even in a diamond. In the
+example:
+
+```text
+set("P4", 14)      affected = {P4, M3, M8} and new_refs is empty: no cycle
+                   order P4, M3, M8: M8 reads P4 and M3, so it comes after both
+                   cache: P4 = 14, M3 = 17 - 14 = 3, M8 = 3 - 14 + 30 = 19
+set("U2", "=U1")   U1 = "=U2" is stored, so affected = {U2, U1}, and new_refs = {U1} meets it:
+                   CycleError, and nothing has changed
+```
+
+Recomputing `M8` before `M3` would have read the old value `M3 = 11` and given 27.
+
+**Cost.** `get` is a name check plus one dict lookup: a few hundred nanoseconds, the same on a sheet of two cells
 as on one of 20000. `set` takes time linear in the number of affected cells plus the length of their
 formulas (and of `name`'s old one), since every dependency edge it follows is a term of one of those
 formulas: several microseconds per cell of a long chain, however many cells lie outside it.
@@ -385,26 +482,33 @@ formulas: several microseconds per cell of a long chain, however many cells lie 
 
 ### Part 3
 
-五种边界情形均由上述实现自然覆盖：
+每种边界情形都由上面的实现自然覆盖：
 
-- **清理旧依赖边**：`set` 在通过判环检查后立刻遍历 `self.dependencies.get(name, ())`，将 `name` 从旧上游的 `dependents` 集合中移除。
-- **未设置单元格的前向引用**：`cache.get(name, 0)` 使未设置单元格默认读作 `0`；后续对其调用 `set` 时，会像普通写入一样从 `dependents` 触发所有下游重算。
-- **按需与即时判环差异**：`LazySpreadsheet` 不维护依赖图，因此仅在 `get` 递归进入环路时触发 `CycleError`。
-- **菱形依赖单次重算**：`_affected` 将每个可达单元格去重收集一次，`_topological_order` 按拓扑序仅输出一次，确保单次 `set` 中没有任何单元格被重复计算。
-- **字面量改为公式**：与“公式改字面量”走的是完全相同的四行删旧边、加新边逻辑——单元格首次存入公式时 `self.dependencies.get(name, ())` 为空，无需拆成两条需要手工保持同步的分支。
+- **清理旧依赖边**：通过判环检查之后，`set` 立刻对 `self.dependencies.get(name, ())` 中的每个单元格 `old`，把 `name` 从 `dependents[old]` 中移除；没有这个循环，`name` 已经不再读取的单元格仍会触发它的重算。
+- **环**：`_affected(name)` 包含 `name` 本身，所以像 `set("H2", "=H2")` 这样的自引用，它的引用立刻与之相交；经过多个单元格的环，它的引用会在某个读取 `name` 的单元格处与之相交。`LazySpreadsheet` 不维护依赖图，所以只有当 `get` 递归进入环时才能发现它。
+- **从未设置的单元格**：它们通过 `.get(name, 0)` 读作 `0`；读取它们的公式会像其他公式一样把自己加入该单元格的 `dependents`，所以之后设置这个单元格时，会找到并重算它的所有读者。
+- **菱形依赖**：这正是拓扑序的用处：`_affected` 把每个单元格只收集一次，`_topological_order` 把每个单元格只输出一次，所以一次 `set` 中没有单元格会被重算两次。
+- **字面量改为公式**：`set` 在写入任何东西之前读取 `self.dependencies.get(name, ())`，单元格第一次存入公式时它就是空的，所以“字面量改公式”时加新边与“公式改字面量”时删旧边走的是同一段代码，不必拆成两个需要手工保持同步的分支。新边在重算之前就已加好，所以 `name` 和它的读者会立刻反映新公式。
 
 <details>
 <summary>English Original</summary>
 
-The first three fall out of the pieces above: dropping old edges is the loop right after the cycle
-check in `set`; a never-`set` cell reads as `0` through `.get(name, 0)`, and setting it later finds its
-readers in `dependents` like any other `set`; `LazySpreadsheet` keeps no graph, so it finds a cycle
-only by recursing into one. The diamond is what the topological order is for: `_affected` collects each cell
-once and `_topological_order` emits each once, so no cell is recomputed twice in one `set`. The last
-point is the same code path seen from the other side: `set` reads `self.dependencies.get(name, ())`
-before writing anything, which is simply empty the first time `name` holds a formula, so adding edges
-for a literal-to-formula change and dropping edges for the reverse are the same four lines, not two
-separate cases to keep in sync.
+Each edge case falls out of the pieces above:
+
+- **Old edges are dropped.** Right after the cycle check, `set` removes `name` from `dependents[old]` for every
+  cell `old` in `self.dependencies.get(name, ())`; without that loop, a cell that `name` no longer reads would
+  still trigger its recomputation.
+- **Cycles.** `_affected(name)` contains `name` itself, so the references of a self-reference such as
+  `set("H2", "=H2")` meet it at once, and those of a cycle through several cells meet it at a cell that reads
+  `name`. `LazySpreadsheet` keeps no graph, so it finds a cycle only when `get` recurses into one.
+- **Cells never set.** They read as `0` through `.get(name, 0)`, and a formula that reads one adds itself to that
+  cell's `dependents` like any other, so setting the cell later finds and recomputes all its readers.
+- **The diamond.** This is what the topological order is for: `_affected` collects each cell once and
+  `_topological_order` emits each once, so no cell is recomputed twice in one `set`.
+- **Literal to formula.** `set` reads `self.dependencies.get(name, ())` before writing anything, and that is
+  simply empty the first time `name` holds a formula, so adding edges for a literal-to-formula change and dropping
+  edges for the reverse are the same lines, not two separate cases to keep in sync. The new edges are in place
+  before the recomputation, so `name` and its readers reflect the formula at once.
 
 </details>
 

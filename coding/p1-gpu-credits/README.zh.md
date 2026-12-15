@@ -264,13 +264,45 @@ whether calls are guaranteed to arrive in timestamp order: if they are, Part 1 i
 
 ### Part 1
 
-用一个以 `timestamp + expiration` 为键的最小堆（min-heap）保存当前有效的额度包，保证最快过期的额度包始终位于堆顶；同时维护两个标量——堆内剩余额度之和 `total` 与当前累计欠额 `debt`：
+**思路**：`subtract` 每次都扣有效额度包中最早过期的那一个，所以把额度包放进以过期时刻 `timestamp + expiration` 为键的最小堆（min-heap），下一个要扣的额度包就总在堆顶。已经过期的额度包键最小，同样聚在堆顶，在那里很容易丢掉。
 
-- `add_credit`：先用新额度包的额度抵扣 `debt`，抵扣后的剩余部分再入堆并累加到 `total`。
-- `subtract`：在当前 `timestamp` 下先弹出堆顶所有已过期的额度包，再循环扣减堆顶额度包直至扣够 `amount` 或堆为空，未覆盖的缺口累加到 `debt`。
-- `get_balance`：同样先丢弃已过期的额度包，再返回 `total - debt`（若为负则返回 `None`）。由于欠额仅在堆为空时产生，且新额度包只有在欠额清零后才会入堆，因此返回 `None` 恰好等价于 `debt > 0`。
+**状态**：`_LedgerState` 保存三样东西：`active`，元素为 `[expire_at, remaining]` 的堆；`total`，堆中 `remaining` 之和；`debt`，欠额不属于任何额度包，所以只是一个数。每次入堆、扣减、出堆都同步更新 `total`，读取余额因此只需 $O(1)$，不必遍历整个堆。
 
-由于 Part 2 和 Part 3 都需要复用这套重放逻辑，我们将其封装进轻量状态类 `_LedgerState`，以元组形式接收事件；Part 1 的 `GPUCreditLedger` 只是它的薄封装：
+**哪些额度包有效**：额度包在 `[timestamp, expire_at]` 上有效，两端都包含。它在自己的时间戳才入堆，所以堆里的额度包都已开始生效；在时刻 `ts`，只要不满足 `expire_at < ts`，它就仍然有效。严格的 `<` 保证额度包在最后一个时刻也算有效。
+
+**`_drop_expired(ts)`**：只要堆顶已过期就弹出。出堆的键从小到大，而每个过期额度包的键都比每个有效额度包的键小，所以循环会弹出全部过期额度包，并停在第一个有效额度包上。调用按时间戳顺序到达，过期的额度包对之后的每次调用都仍是过期的，所以永久丢弃是安全的。
+
+**`add_credit`**：先用 `amount` 偿还 `debt`，最多还清欠额，剩下的部分（如果有）作为新额度包入堆。
+
+**`subtract(amount, ts)`** 分三步：
+
+1. 丢弃在 `ts` 时已过期的额度包。
+2. 只要 `amount > 0` 且堆不空，就从堆顶额度包扣走 `min(amount, remaining)`。扣到 0 的额度包出堆，下一个最早过期的额度包来到堆顶。
+3. `amount` 剩下的部分没有任何有效额度包能覆盖，计入 `debt`。
+
+**`get_balance(ts)`**：同样先丢弃过期额度包，再返回 `total - debt`，为负时返回 `None`。它为负恰好等价于 `debt > 0`，因为欠额和额度不会同时存在：`debt` 只在第 3 步增加，那时堆已经空了；而 `add_credit` 只有在欠额还清之后才会让额度包入堆。所以只要有欠额，`total` 就是 0。
+
+题目的例子，堆中元素按过期时刻从早到晚列出，并标上所属的额度包：
+
+```text
+调用                          调用后的 active                      total
+add_credit('r1', 6, 10, 20)   r1 [30, 6]                           6
+get_balance(10) -> 6          r1 [30, 6]                           6
+add_credit('r2', 5, 14, 6)    r2 [20, 5], r1 [30, 6]               11
+subtract(3, 16)               r2 [20, 2], r1 [30, 6]               8
+add_credit('r3', 4, 18, 8)    r2 [20, 2], r3 [26, 4], r1 [30, 6]   12
+subtract(9, 19)               r1 [30, 3]                           3
+get_balance(19) -> 3          r1 [30, 3]                           3
+get_balance(20) -> 3          r1 [30, 3]                           3
+add_credit('r4', 2, 24, 4)    r4 [28, 2], r1 [30, 3]               5
+get_balance(28) -> 5          r4 [28, 2], r1 [30, 3]               5
+get_balance(29) -> 3          r1 [30, 3]                           3
+get_balance(31) -> 0          （空）                               0
+```
+
+`subtract(9, 19)` 扣空 r2 和 r3，两者都出堆，再从 r1 的 6 中扣走 3。到 28 时 r4 仍然计入，因为它的 `expire_at` 不小于 28；`get_balance(29)` 才把它丢弃。
+
+Part 2 和 Part 3 都用同一套逻辑重放事件，所以把它放进一个小状态类 `_LedgerState`，它的 `apply(ts, event)` 接收元组形式的事件：`("add", credit_id, amount, expire_at)` 或 `("sub", amount)`；Part 1 的账本只是它的一层薄封装。
 
 ```python
 import heapq
@@ -334,33 +366,97 @@ class GPUCreditLedger:  # Part 1 is a thin wrapper around the state
         return self._state.balance(timestamp)
 ```
 
-一次 `subtract` 可能从堆中弹出多笔额度包，但每笔额度包在整个生命周期里只入堆一次、最多出堆一次，因此 $n$ 次调用的总时间复杂度为 $O(n \log n)$。
+**代价**：扣减循环每走一轮，要么扣空堆顶额度包并将其弹出，要么扣够剩余的 `amount` 并结束循环。每笔额度包一生只入堆一次、最多出堆一次（被扣空弹出，或被 `_drop_expired` 丢弃），所以 $n$ 次调用合计 $O(n \log n)$。
 
 <details>
 <summary>English Original</summary>
 
-Keep the currently valid grants in a min-heap keyed by `timestamp + expiration`, so the one that expires
-soonest is always on top, together with `total`, the sum of what the heap holds, and the running `debt`.
-`add_credit` first pays down `debt`, then pushes whatever amount is left. `subtract`, at its own
-timestamp, first discards anything from the heap that has already expired, then drains the top of the
-heap repeatedly until the requested amount is covered or the heap is empty, adding whatever is left over
-to `debt`. `get_balance` discards expired grants the same way and returns `total - debt`, or `None` when
-that is negative. Debt only arises once the heap is empty, and a new grant is pushed only after the debt
-is cleared, so `None` means exactly `debt > 0`.
+**The idea.** `subtract` always drains the valid grant that expires soonest, so keep the grants in a min-heap keyed
+by their expiry time, `timestamp + expiration`. The grant to drain next is then on top. The grants that have
+expired have the smallest keys of all, so they gather on top too, where they are easy to throw away.
 
-Parts 2 and 3 replay events through the same logic, so it lives in a small state class that takes each
-event as a tuple; the ledger of Part 1 is a thin wrapper around it.
+**State.** `_LedgerState` holds three things: `active`, a heap of `[expire_at, remaining]` pairs; `total`, the sum
+of `remaining` over the heap; and `debt`, a single number, since debt belongs to no grant. `total` is updated on
+every push, drain and pop, so reading the balance costs $O(1)$ instead of a pass over the heap.
 
-A single `subtract` can pop several grants off the heap, but each grant is pushed once and popped at
-most once over its whole lifetime, so $n$ calls cost $O(n \log n)$ in total.
+**Which grants are valid.** A grant is valid on `[timestamp, expire_at]`, both ends included. It enters the heap at
+its own timestamp, so every grant in the heap has started, and it is still valid at `ts` unless `expire_at < ts`;
+the strict `<` keeps a grant alive at its last instant.
+
+**`_drop_expired(ts)`** pops from the top while the top has expired. Pops come out in increasing order of key, and
+every expired grant has a smaller key than every valid one, so the loop pops all the expired grants and stops at
+the first valid one. Calls arrive in timestamp order, so a grant that has expired stays expired for every later
+call, and dropping it for good is safe.
+
+**`add_credit`** pays down `debt` first, with as much of `amount` as the debt needs, and pushes the rest, if any,
+as a new grant.
+
+**`subtract(amount, ts)`** works in three steps:
+
+1. Drop the grants that have expired at `ts`.
+2. While `amount > 0` and the heap is not empty, take `min(amount, remaining)` from the top grant. A grant that
+   reaches 0 is popped, and the next one to expire comes to the top.
+3. Whatever is left of `amount`, no valid grant could cover: it is added to `debt`.
+
+**`get_balance(ts)`** drops the expired grants the same way and returns `total - debt`, or `None` when that is
+negative. It is negative exactly when `debt > 0`, because debt and credit never coexist: `debt` only grows in
+step 3, once the heap is empty, and `add_credit` pushes a grant only after the debt is cleared. So while there is
+debt, `total` is 0.
+
+The example of the statement, with the heap's entries listed soonest expiry first and labelled with their grant:
+
+```text
+call                          active after the call                total
+add_credit('r1', 6, 10, 20)   r1 [30, 6]                           6
+get_balance(10) -> 6          r1 [30, 6]                           6
+add_credit('r2', 5, 14, 6)    r2 [20, 5], r1 [30, 6]               11
+subtract(3, 16)               r2 [20, 2], r1 [30, 6]               8
+add_credit('r3', 4, 18, 8)    r2 [20, 2], r3 [26, 4], r1 [30, 6]   12
+subtract(9, 19)               r1 [30, 3]                           3
+get_balance(19) -> 3          r1 [30, 3]                           3
+get_balance(20) -> 3          r1 [30, 3]                           3
+add_credit('r4', 2, 24, 4)    r4 [28, 2], r1 [30, 3]               5
+get_balance(28) -> 5          r4 [28, 2], r1 [30, 3]               5
+get_balance(29) -> 3          r1 [30, 3]                           3
+get_balance(31) -> 0          (empty)                              0
+```
+
+`subtract(9, 19)` empties r2 and r3, popping both, then takes 3 of r1's 6. At 28, r4 still counts, since its
+`expire_at` is not less than 28; `get_balance(29)` drops it.
+
+Parts 2 and 3 replay events through the same logic, so it lives in a small state class, `_LedgerState`, whose
+`apply(ts, event)` takes an event as a tuple, `("add", credit_id, amount, expire_at)` or `("sub", amount)`; the
+ledger of Part 1 is a thin wrapper around it.
+
+**Cost.** Each pass of the drain loop either empties the top grant, which is then popped, or covers the rest of
+`amount` and ends the loop. Each grant is pushed once and popped at most once over its whole lifetime, by a drain
+or by `_drop_expired`, so $n$ calls cost $O(n \log n)$ in total.
 
 </details>
 
 ### Part 2
 
-一旦调用可以乱序到达，最小堆便无法再在线实时更新：如果在 `timestamp = 42` 的 `subtract` 已经处理完毕后，才收到 `timestamp = 35` 的 `add_credit`，就无法把该笔额度包安全插回已经推进过去的堆状态中。
+**为什么堆不再适用**：一次 `subtract` 扣掉什么，取决于在它之前重放了哪些额度包。如果 `timestamp = 35` 的 `add_credit` 在 `timestamp = 42` 的 `subtract` 处理完之后才被调用，这笔新额度包本该在那次扣减时就已在堆里，可能改变它扣了哪些额度包、留下多少欠额；而堆已经推进到 42，无法倒回 35。
 
-因此，`GPUCreditLedgerAnyOrder` 改用一份只追加（append-only）日志按调用顺序记录所有事件，在每次查询时从头重建状态：按 `timestamp`（而非调用顺序）排序，筛出不晚于查询时刻的事件，依次喂给全新的 `_LedgerState`。为了严格满足题面规定的同时间戳重放顺序，每条日志存为元组 `(timestamp, is_subtract, seq, event)`（`seq` 为递增调用序号）。这样元组的字典序恰好等于重放顺序，且由于 `seq` 唯一，排序时永远不会比较到 `event` 本身。
+**每次查询都重放**：`GPUCreditLedgerAnyOrder` 用一份只追加（append-only）的日志 `_events` 按调用顺序记录所有调用；`get_balance(timestamp)` 每次都从头重建状态：取出不晚于查询时刻的日志项，排成重放顺序，再逐条应用到一个全新的 `_LedgerState`（即 Part 1 的状态类）上。
+
+**日志项**：每条日志项是 `_log_entry` 生成的元组 `(timestamp, is_subtract, seq, event)`，其中 `seq` 是调用的序号。元组逐个字段比较，所以排序结果正是题目规定的重放顺序：先按时间戳；时间戳相同时额度包在前，因为 `False < True`；再按调用顺序。`seq` 互不相同，所以比较永远不会进行到 `event`。
+
+题目的例子：`get_balance(80)` 按下面的顺序重放日志，而不是按调用顺序。42 时刻的扣减（第 0 次调用）排在 35 时刻的额度包（第 1 次调用）之后，80 时刻的额度包（第 7 次调用）排在 80 时刻的扣减（第 6 次调用）之前：
+
+```text
+(timestamp, is_subtract, seq)  event                  重放后的 active          total  debt
+(35, False, 1)                 ("add", "s1", 7, 60)   s1 [60, 7]               7      0
+(42, True, 0)                  ("sub", 5)             s1 [60, 2]               2      0
+(48, True, 2)                  ("sub", 10)            （空）                   0      8
+(52, False, 3)                 ("add", "s2", 5, 62)   （空）                   0      3
+(57, False, 4)                 ("add", "s3", 3, 67)   （空）                   0      0
+(75, False, 5)                 ("add", "s4", 6, 95)   s4 [95, 6]               6      0
+(80, False, 7)                 ("add", "s5", 4, 85)   s5 [85, 4], s4 [95, 6]   10     0
+(80, True, 6)                  ("sub", 5)             s4 [95, 5]               5      0
+```
+
+结果是 `total - debt = 5`。s2 和 s3 的额度全部用来偿还欠额，所以都没有入堆。
 
 ```python
 def _log_entry(seq: int, timestamp: int, event: tuple) -> tuple:
@@ -392,14 +488,37 @@ class GPUCreditLedgerAnyOrder:
 <details>
 <summary>English Original</summary>
 
-Once calls can arrive in any order, the heap can no longer be updated live: an `add_credit` for
-`timestamp = 35` that is called after a `subtract` for `timestamp = 42` has already been applied would
-have to be inserted into a heap that has moved past it. `GPUCreditLedgerAnyOrder` instead keeps every
-call in a plain append-only log, in call order, and rebuilds the state from scratch on every query: sort
-the log by `timestamp` — not call order — keep only the events at or before the query, and feed them to
-a fresh `_LedgerState`. Calls with the same `timestamp` replay in the order the statement fixes, so each
-log entry is a tuple `(timestamp, is_subtract, seq, event)`, with `seq` the number of the call: tuple order
-is then exactly the replay order, and since `seq` is unique, two events are never compared with each other.
+**Why the heap no longer works.** What a `subtract` drains depends on the grants replayed before it. When an
+`add_credit` for `timestamp = 35` is called after a `subtract` for `timestamp = 42` has already been applied, the
+new grant should have been in the heap when that subtract ran, and could have changed what it drained or how much
+debt it left; a heap that has already moved past 42 cannot be rewound to 35.
+
+**Replay on every query.** `GPUCreditLedgerAnyOrder` keeps every call in a plain append-only log, `_events`, in
+call order, and `get_balance(timestamp)` rebuilds the state from scratch: it keeps the entries at or before the
+query, sorts them into replay order and applies them one by one to a fresh `_LedgerState`, the class of Part 1.
+
+**Log entries.** Each entry is the tuple `(timestamp, is_subtract, seq, event)` built by `_log_entry`, with `seq`
+the number of the call. Tuples compare field by field, so sorting them gives the replay order of the statement: by
+timestamp first; at the same timestamp grants first, since `False < True`; then call order. Since `seq` is unique,
+the comparison never reaches `event`.
+
+The example of the statement: `get_balance(80)` replays the log in the order below, not in call order. The
+subtract at 42 (call 0) comes after the grant at 35 (call 1), and the grant at 80 (call 7) before the subtract at
+80 (call 6):
+
+```text
+(timestamp, is_subtract, seq)  event                  active after it          total  debt
+(35, False, 1)                 ("add", "s1", 7, 60)   s1 [60, 7]               7      0
+(42, True, 0)                  ("sub", 5)             s1 [60, 2]               2      0
+(48, True, 2)                  ("sub", 10)            (empty)                  0      8
+(52, False, 3)                 ("add", "s2", 5, 62)   (empty)                  0      3
+(57, False, 4)                 ("add", "s3", 3, 67)   (empty)                  0      0
+(75, False, 5)                 ("add", "s4", 6, 95)   s4 [95, 6]               6      0
+(80, False, 7)                 ("add", "s5", 4, 85)   s5 [85, 4], s4 [95, 6]   10     0
+(80, True, 6)                  ("sub", 5)             s4 [95, 5]               5      0
+```
+
+It returns `total - debt = 5`. s2 and s3 go entirely to the debt, so neither is ever pushed.
 
 This is correct for any arrival order, but every `get_balance` call re-sorts and replays the whole
 relevant log: $O(n \log n)$ for the $n$ calls at or before the query, every single time.
@@ -408,13 +527,33 @@ relevant log: $O(n \log n)$ for the $n$ calls at or before the query, every sing
 
 ### Part 3
 
-在高频查询场景下，Part 2 的性能瓶颈有两处：每次查询都要重新排序整段日志，且即使本次查询时间戳与上次几乎相同，也会从头重放所有事件。`GPUCreditLedgerFast` 同时消除这两处开销，并专门针对题面给定的查询模式优化：
+**思路**：在大量查询下，Part 2 慢在两处：每次查询都重新排序整段日志；即使本次查询的时间戳与上次几乎相同，也要从头重放所有事件。重放按时间戳顺序进行，所以较晚时间戳的重放，开头恰好就是较早时间戳的那次重放：同样的事件、同样的顺序，后面再接上两个时间戳之间的事件。所以 `GPUCreditLedgerFast` 保留上一次重放的状态，在它的基础上继续往后应用。
 
-- **增量维护有序日志**：沿用 Part 2 的日志元组格式，使用 `bisect.insort` 在插入时保持重放顺序，避免每次查询重新排序。
-- **维护前推*游标*（cursor）**：缓存将所有不晚于“迄今已查询最大时间戳”的事件应用完之后的 `_LedgerState`。当新查询的时间戳不早于游标时，只需增量应用两者之间的事件。
-- **历史查询兜底**：时间戳早于游标的查询是在查询过去。由于游标状态已混入更晚的事件且无法回滚，这类查询退回到与 Part 2 相同的一次完整重放，且不改动游标。
-- **迟到事件失效机制**：若新到达的 `add_credit`/`subtract` 时间戳不晚于游标，说明游标状态在构建时漏掉了这条事件，因此直接丢弃游标并在下次查询时按需重建。
-- **按时间戳缓存结果**：所有已缓存的时间戳均不晚于游标，因此晚于游标的新事件不会影响已缓存的答案，重复查询同一时间戳只需 $O(1)$ 字典查找；而迟到事件会同时清空缓存与游标。
+**日志**：日志在增长时始终保持重放顺序：`bisect.insort` 把每条新日志项（格式同 Part 2）插到它该在的位置，不必每次查询都排序。
+
+**游标**：*游标*（cursor）是上一次重放的状态：`_state` 是把不晚于 `_cursor_ts` 的所有已存事件应用完之后的 `_LedgerState`，`_cursor_ts` 是自上次迟到事件以来查询过的最大时间戳；`_cursor_idx` 是下一条待应用事件在 `_log` 中的下标。每次调用属于以下四种情况之一：
+
+- `t >= _cursor_ts` 的 `get_balance(t)`：从 `_cursor_idx` 开始，一直应用到最后一条不晚于 `t` 的事件，把游标移到 `t`，再从 `_state` 读出余额。`balance` 会从游标状态中丢弃在 `t` 时已过期的额度包；这是安全的，因为之后应用的每条事件时间戳都更大，那时这些额度包同样已经过期。
+- `t < _cursor_ts` 的 `get_balance(t)` 查询的是过去。游标状态已经包含更晚的事件，无法回退，所以这次查询退回到 Part 2 的做法，把 `_log` 中不晚于 `t` 的部分完整重放一遍，并且不改动游标。
+- 落在游标之后（`timestamp > _cursor_ts`）的 `add_credit`/`subtract` 只需存入日志，其他都不变。`_cursor_idx` 之前的日志项时间戳都更小，所以 `insort` 会把新日志项插在 `_cursor_idx` 处或其后，由下一次查询应用。
+- 落在游标处或之前的 `add_credit`/`subtract` 是迟到事件：游标状态在构建时漏掉了它。恰好落在 `_cursor_ts` 上的也算迟到，因为对 `_cursor_ts` 的那次查询本该看到它。此时游标重置为空状态，由下一次查询重新构建。
+
+**缓存**：答案按时间戳存进 `_cache`，重复查询同一时间戳只需一次字典查找。所有已缓存的时间戳都不晚于游标，所以游标之后的新事件不会改变已缓存的答案；迟到事件则会连同游标一起清空缓存。
+
+在 Part 2 的例子里，每个 `add_credit`/`subtract` 都落在游标之后，所以每次查询只应用上一次查询之后存入的事件，八条事件合计各应用一次：
+
+```text
+查询              应用的事件                      之后的 _cursor_ts 返回
+get_balance(8)    无                              8                 0
+get_balance(35)   add s1                          35                7
+get_balance(42)   42 时刻的 subtract 5            42                2
+get_balance(48)   48 时刻的 subtract 10           48                None
+get_balance(52)   add s2                          52                None
+get_balance(57)   add s3                          57                0
+get_balance(70)   无                              70                0
+get_balance(80)   add s4、add s5、subtract 5      80                5
+get_balance(86)   无                              86                5
+```
 
 ```python
 import bisect
@@ -462,33 +601,64 @@ class GPUCreditLedgerFast:
         return self._cache[timestamp]
 ```
 
-只要游标持续向前推进（查询非降序且没有迟到事件），在账本的整个生命周期中，每条已存事件只会被应用一次，每笔额度包最多入堆、出堆各一次，累计代价为 $O(U \log U)$；除此之外，每次查询只需一次字典查找加一次减法，总耗时 $O(U \log U + Q)$。
+**代价**：题目针对的模式是：查询的时间戳非降序，并且每次查询都发生在所有时间戳不晚于它的事件之后，所以既没有迟到事件，也没有落在游标之前的查询，游标只会前进。于是在账本的整个生命周期中，每条已存事件只被应用一次，每笔额度包最多入堆、出堆各一次，合计 $O(U \log U)$；除此之外，每次查询只需一次字典查找加一次减法，总耗时 $O(U \log U + Q)$。
 
 需要注意的是，`bisect.insort` 每次插入仍需 $O(n)$ 时间移动列表元素；如果 `add_credit`/`subtract` 同样非常频繁，可将列表替换为按时间戳组织的平衡树（例如[内存分配器](../re/p1-re-memory-allocator/README.zh.md)中的树堆（treap））。实测先乱序调用 2000 次 `add_credit`/`subtract`，再执行 20000 次非降序查询时，该实现比 Part 2 快两个数量级以上。
 
 <details>
 <summary>English Original</summary>
 
-Two things make Part 2 slow under many queries: it sorts the log again on every call, and it replays
-every event from the start even when the previous query's timestamp was almost the same.
-`GPUCreditLedgerFast` fixes both, and is fast only on the pattern the statement targets:
+**The idea.** Part 2 is slow under many queries for two reasons: it sorts the log again on every call, and it
+replays every event from the start even when the previous query's timestamp was almost the same. Since the replay
+goes in timestamp order, the replay for a later timestamp begins with exactly the replay for an earlier one: the
+same events in the same order, followed by the events in between. So `GPUCreditLedgerFast` keeps the state of the
+last replay and extends it.
 
-- Keep the log in replay order incrementally with `bisect.insort`, using the entries of Part 2, instead of
-  sorting from scratch on every query.
-- Keep a *cursor*: the `_LedgerState` left after applying every stored event up to the highest timestamp
-  queried so far. A query at or past the cursor only has to apply the events between the two.
-- A query behind the cursor asks about the past. The cursor's state already contains later events and
-  cannot be rewound, so such a query falls back to one full replay, as in Part 2, and leaves the cursor
-  alone.
-- An `add_credit`/`subtract` that lands at or behind the cursor invalidates it: the state was built
-  without this event, so the cursor is dropped and rebuilt lazily by the next query.
-- Answers are cached by timestamp, so asking the same timestamp again is a dictionary lookup. Every
-  cached timestamp is at or behind the cursor, so an event past the cursor cannot change a cached answer,
-  and a late event clears the cache together with the cursor.
+**The log** stays in replay order as it grows: `bisect.insort` puts each new entry, in the format of Part 2, in its
+place, instead of a sort on every query.
 
-While the cursor only ever advances — non-decreasing queries, no late event — every stored event is
-applied exactly once over the life of the ledger and every grant is pushed and popped at most once,
-$O(U \log U)$ in total; beyond that a query is a dictionary lookup and one subtraction, for
+**The cursor** is the state of the last replay: `_state` is the `_LedgerState` after applying every stored event
+up to `_cursor_ts`, the highest timestamp queried since the last late event, and `_cursor_idx` is the index in
+`_log` of the next event to apply. Each call is one of four cases:
+
+- `get_balance(t)` with `t >= _cursor_ts` applies the events from `_cursor_idx` up to the last one at or before
+  `t`, moves the cursor to `t` and reads the balance from `_state`. `balance` drops the grants that have expired at
+  `t` from the cursor's state; that is safe, since every event applied later has a larger timestamp, at which they
+  have expired too.
+- `get_balance(t)` with `t < _cursor_ts` asks about the past. The cursor's state already contains later events and
+  cannot be rewound, so the query falls back to one full replay of `_log` up to `t`, as in Part 2, and leaves the
+  cursor alone.
+- An `add_credit`/`subtract` past the cursor (`timestamp > _cursor_ts`) is stored, and nothing else changes. Every
+  entry before `_cursor_idx` has a smaller timestamp, so `insort` puts the new entry at or after `_cursor_idx`, and
+  the next query applies it.
+- An `add_credit`/`subtract` at or behind the cursor is late: the cursor's state was built without it. One exactly
+  at `_cursor_ts` is late too, since the query at `_cursor_ts` should have seen it. The cursor is reset to an empty
+  state, and the next query rebuilds it.
+
+**The cache.** Answers are stored by timestamp in `_cache`, so asking the same timestamp again is a dictionary
+lookup. Every cached timestamp is at or behind the cursor, so an event past the cursor cannot change a cached
+answer, and a late event clears the cache together with the cursor.
+
+On the example of Part 2, every `add_credit`/`subtract` lands past the cursor, so each query applies only the
+events stored since the previous one, and the eight events are applied once in all:
+
+```text
+query             events it applies               _cursor_ts after  returns
+get_balance(8)    none                            8                 0
+get_balance(35)   add s1                          35                7
+get_balance(42)   subtract 5 at 42                42                2
+get_balance(48)   subtract 10 at 48               48                None
+get_balance(52)   add s2                          52                None
+get_balance(57)   add s3                          57                0
+get_balance(70)   none                            70                0
+get_balance(80)   add s4, add s5, subtract 5      80                5
+get_balance(86)   none                            86                5
+```
+
+**Cost.** In the pattern the statement targets, the queries have non-decreasing timestamps and each comes after
+every event at or before its timestamp, so no event is late and no query is behind the cursor: the cursor only
+advances. Every stored event is then applied exactly once over the life of the ledger and every grant is pushed and
+popped at most once, $O(U \log U)$ in total; beyond that a query is a dictionary lookup and one subtraction, for
 $O(U \log U + Q)$ altogether. `bisect.insort` still costs $O(n)$ per call to shift the list; if
 `add_credit`/`subtract` calls are frequent too, replace the list with a balanced tree keyed by
 timestamp, such as the treap in [Memory Allocator](../re/p1-re-memory-allocator/README.md). On 2,000

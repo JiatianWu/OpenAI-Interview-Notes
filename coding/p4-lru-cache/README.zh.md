@@ -208,7 +208,11 @@ what happens to a value that can never fit (here `ValueError`; a cache could als
 
 ### Part 1
 
-`dict` 平均 $`O(1)`$ 就能找到一个键的节点；节点已知时，双向链表能在 $`O(1)`$ 内把它摘下，再接到末尾。所以每次调用都是一次 `dict` 访问，加上常数次链接更新。链表从最久未使用的节点排到最近使用的节点。一个不存条目的*哨兵节点*（sentinel）把链表首尾相接成环：它的 `next` 是最久未使用的节点，`prev` 是最近使用的节点。这样没有任何链接是 `None`，在末尾接入节点和摘下第一个节点时，都不用为空缓存写特殊情况。每个节点除了值还存着自己的键，因为淘汰第一个节点时，还要从 `dict` 里删掉它的键。
+**两个结构**：`_nodes` 是从键到节点的 `dict`，平均 $`O(1)`$ 就能找到一个键的节点；节点已知时，双向链表能在 $`O(1)`$ 内把它摘下，再接到末尾。所以每次调用都是一次 `dict` 访问，加上常数次链接更新。链表从最久未使用的节点排到最近使用的节点，这也正是 `keys()` 返回的顺序。
+
+**哨兵节点**：一个不存条目的*哨兵节点*（sentinel）`_sentinel` 把链表首尾相接成环：它的 `next` 是最久未使用的节点，`prev` 是最近使用的节点；缓存为空时，两者都指回哨兵自己。这样没有任何链接是 `None`，`_push_back`（把节点接在哨兵之前）和 `_unlink` 都不用为空缓存或首尾节点写特殊情况。
+
+**`get` 与 `put`**：一次使用就是 `_touch`：先摘下节点，再把它接到末尾。`get` 命中时对节点做 `_touch`；它判断的是节点是否存在，而不是值是否为 `None`，因为 `None` 也是合法的缓存值。`put` 遇到已缓存的键时覆盖值并 `_touch` 节点，从不淘汰。对缓存已满时的新键，`put` 先摘下最久未使用的节点 `_sentinel.next`，从 `_nodes` 里删掉它的键，再把新节点接到末尾。这就是每个节点除了值还要存自己的键的原因：淘汰一个节点时，还要从 `_nodes` 里删掉它的键。
 
 ```python
 from typing import Any, Hashable
@@ -294,21 +298,39 @@ class LRUCache:
 <details>
 <summary>English Original</summary>
 
-The `dict` finds the node of a key in $O(1)$ on average, and a doubly linked list unlinks a known node and links
-it in at the end in $O(1)$, so every call is one `dict` access plus a constant number of link updates. The list
-runs from the least recently used node to the most recently used one. One *sentinel* node, which holds no entry,
-closes the list into a ring: its `next` is the least recently used node and its `prev` the most recently used one.
-No link is ever `None`, so linking in at the end and unlinking the first node need no special case for an empty
-cache. Every node stores its key as well as its value, because evicting the first node must also delete its key
-from the `dict`.
+**Two structures.** `_nodes`, a `dict` from each key to its node, finds the node of a key in $O(1)$ on average, and
+a doubly linked list unlinks a known node and links it in at the end in $O(1)$, so every call is one `dict` access
+plus a constant number of link updates. The list runs from the least recently used node to the most recently used
+one, which is the order `keys()` returns.
+
+**The sentinel.** One *sentinel* node, `_sentinel`, which holds no entry, closes the list into a ring: its `next`
+is the least recently used node and its `prev` the most recently used one, and in an empty cache both point back
+at the sentinel itself. No link is ever `None`, so `_push_back`, which links a node in just before the sentinel,
+and `_unlink` need no special case for an empty cache or for the first and the last node.
+
+**`get` and `put`.** A use is `_touch`: unlink the node, then push it back. `get` touches the node on a hit; it
+tests whether there is a node, not whether the value is `None`, because `None` is a valid cached value. `put` on a
+cached key overwrites the value and touches the node, and never evicts. For a new key in a full cache, `put` first
+unlinks `_sentinel.next`, the least recently used node, and deletes its key from `_nodes`, then pushes the new node
+back. This is why every node stores its key as well as its value: evicting a node must also delete its key from
+`_nodes`.
 
 </details>
 
 ### Part 2
 
-环和 `dict` 都保留；每个节点再记下自己的大小，缓存另外维护大小的总和。`put` 在改动任何东西之前先校验 `size`，所以被拒绝的调用不改变缓存。然后先存入、后淘汰：存入的键成为最近使用的节点，循环从另一端淘汰，直到总和不超过 `max_size`。循环不会碰到刚存入的键，因为其他条目都被淘汰之后，总和就是这个键的大小，而它不超过 `max_size`。
+**大小**：环和 `dict` 都保留；每个节点再记下自己的大小，缓存在 `_total` 里维护大小的总和。新键的节点以大小 0 创建，所以同一句 `_total += size - node.size` 对新键和覆盖都成立：覆盖是替换旧的大小，而不是加在上面。
 
-一次 `put` 可能淘汰很多条目，但一个条目每被 `put` 存入一次，最多只会被淘汰一次。所以 `m` 次调用总共最多淘汰 `m` 个条目，总耗时平均为 $`O(m)`$，也就是每次调用*均摊*（amortised）$`O(1)`$。
+**`put`** 在改动任何东西之前先校验 `size`，所以被拒绝的调用不改变缓存。然后先存入、后淘汰：存入的键成为最近使用的节点，循环从另一端淘汰，直到总和不超过 `max_size`。循环不会碰到刚存入的键，因为其他条目都被淘汰之后，总和就是这个键的大小，而它不超过 `max_size`。例子中发生淘汰的两次调用：
+
+```text
+put("d.svg", "D", 5)    存入后：  b.css c.js a.png d.svg   总和 9 + 5 = 14
+                        淘汰：    b.css (3)，总和 11；c.js (2)，总和 9 <= 10
+put("a.png", "A2", 6)   存入后：  d.svg a.png              总和 9 - 4 + 6 = 11
+                        淘汰：    d.svg (5)，总和 6 <= 10
+```
+
+**代价**：一次 `put` 可能淘汰很多条目，但每次淘汰移除的都是之前某次 `put` 创建的条目，而一次 `put` 最多创建一个条目。所以 `m` 次调用总共最多淘汰 `m` 个条目，总耗时平均为 $`O(m)`$，也就是每次调用*均摊*（amortised）$`O(1)`$。
 
 ```python
 class SizedNode:
@@ -396,14 +418,25 @@ class SizedLRUCache:
 <details>
 <summary>English Original</summary>
 
-The ring and the `dict` stay; every node also carries its size, and the cache keeps the running total. `put`
-validates `size` before it touches anything, so a rejected call changes nothing. Then it stores first and evicts
-afterwards: the stored key becomes the most recently used node, and the loop evicts from the other end while the
-total is above `max_size`. The loop never reaches the stored key, because once every other entry is gone the total
-is that key's size, which is at most `max_size`.
+**Sizes.** The ring and the `dict` stay; every node also carries its size, and the cache keeps the running total in
+`_total`. A new key gets a node of size 0, so the one update `_total += size - node.size` is right both for a new
+key and for an overwrite, which replaces the old size instead of adding to it.
 
-A single `put` can evict many entries, but an entry is evicted at most once for each `put` that stored it. So
-`m` calls evict at most `m` entries in total and take $O(m)$ time on average altogether: $O(1)$ amortised per call.
+**`put`** validates `size` before it touches anything, so a rejected call changes nothing. Then it stores first and
+evicts afterwards: the stored key becomes the most recently used node, and the loop evicts from the other end while
+the total is above `max_size`. The loop never reaches the stored key, because once every other entry is gone the
+total is that key's size, which is at most `max_size`. The two calls of the example that evict:
+
+```text
+put("d.svg", "D", 5)    stored:   b.css c.js a.png d.svg   total 9 + 5 = 14
+                        evicted:  b.css (3), total 11; c.js (2), total 9 <= 10
+put("a.png", "A2", 6)   stored:   d.svg a.png              total 9 - 4 + 6 = 11
+                        evicted:  d.svg (5), total 6 <= 10
+```
+
+**Cost.** A single `put` can evict many entries, but every eviction removes an entry that an earlier `put` created,
+and a `put` creates at most one entry. So `m` calls evict at most `m` entries in total and take $O(m)$ time on
+average altogether: $O(1)$ amortised per call.
 
 </details>
 

@@ -339,7 +339,27 @@ smart targeting, add `Team.best_attacker_against` and pass a `choose_attacker` s
 
 ### Part 1
 
-一个回合等价于调用两次同一个辅助函数 `hit`：先手攻击一次，角色对调后反击一次。唯一需要判断的是反击是否触发，条件为 `defender.is_alive() or is_final_pair`。注意，“是否为最后一对”必须在先手攻击之前判断，因为先手攻击可能淘汰防御者。
+**一个回合**等价于调用两次同一个辅助函数 `hit`：先手攻击一次，角色对调后反击一次。`while` 循环一直进行回合，直到有一支队伍落败；每个回合：
+
+1. 防御者是 `team_b.first_alive()`，攻击者是 `team_a.first_alive()`，每回合重新选取，所以即使队伍 `A` 的攻击者在上一回合被反击淘汰，这一回合仍由队伍 `A` 先手。
+2. 读取 `is_final_pair`：两支队伍都恰好只剩一只存活的怪兽。
+3. 先手攻击：`hit(attacker, defender, log)`。
+4. 如果 `defender.is_alive() or is_final_pair` 成立，就反击：`hit(defender, attacker, log)`。
+
+**为什么 `is_final_pair` 要在先手攻击之前读取**：先手攻击可能淘汰防御者，这时 `team_b.n_alive()` 变成 0；如果在攻击之后才判断，就永远看不到“最后一对”，规则唯一一次允许被淘汰的防御者反击的机会也就丢了。
+
+**`hit`** 先扣减伤害，再读取防御者的 HP，所以日志行里是挨打之后剩下的 HP。HP 从不截断，可以变成负数；`is_alive` 判断的是 `hp > 0`。
+
+**例子**：逐回合来看：
+
+```text
+回合   攻击者    防御者     is_final_pair  先手攻击之后的防御者       反击
+1      Talonis   Sable      False          -4 HP，被淘汰              否
+2      Talonis   Thornback  True           6 HP                       是
+3      Talonis   Thornback  True           -8 HP，被淘汰              是，作为最后一对
+```
+
+第 3 回合的先手攻击让队伍 `Marsh` 一只存活的怪兽都不剩，所以如果在攻击之后才判断，条件就不成立了。
 
 ```py
 class Monster:
@@ -404,15 +424,45 @@ def run_battle(team_a: Team, team_b: Team) -> list[str]:
 <details>
 <summary>English Original</summary>
 
-A round is two calls of one helper, `hit`: the strike, and the counterattack with the two roles swapped.
-The only decision is whether the reply happens, `defender.is_alive() or is_final_pair`, and the final pair
-has to be read before the strike, because the strike can eliminate the defender.
+**A round** is two calls of one helper, `hit`: the strike, and the counterattack with the two roles swapped. The
+`while` loop runs rounds until a team is defeated, and each round goes:
+
+1. The defender is `team_b.first_alive()` and the attacker `team_a.first_alive()`, picked afresh every round, so
+   Team `A` strikes first also after its attacker fell to a counterattack.
+2. Read `is_final_pair`: each team has exactly one alive monster.
+3. The strike, `hit(attacker, defender, log)`.
+4. The counterattack, `hit(defender, attacker, log)`, if `defender.is_alive() or is_final_pair`.
+
+**Why `is_final_pair` is read before the strike.** The strike can eliminate the defender, and then
+`team_b.n_alive()` is 0, so the same test after the strike would never see the final pair, and the one reply the
+rules grant an eliminated defender would be lost.
+
+**`hit`** subtracts the damage first and only then reads the defender's HP, so the line shows the HP left after the
+hit. HP is never clamped and can go negative; `is_alive` tests `hp > 0`.
+
+**The example**, round by round:
+
+```text
+round  attacker  defender   is_final_pair  defender after the strike  reply
+1      Talonis   Sable      False          -4 HP, eliminated          no
+2      Talonis   Thornback  True           6 HP                       yes
+3      Talonis   Thornback  True           -8 HP, eliminated          yes, as the final pair
+```
+
+In round 3 the strike leaves Team `Marsh` with no alive monster, so the test would fail if it were read after the
+strike.
 
 </details>
 
 ### Part 2
 
-四种元素构成单一克制环，因此 `TYPE_CHART` 只需保存四条“克制”关系及其反向的四条关系；表中未列出的组合（同种元素，或互不克制的两种元素）均默认返回 `1.0`。我们在原位扩展 `Monster`，为其加上 `element` 和 `calculate_damage`，并更新 `hit` 以计算属性克制后的伤害并拼上 `type_effect_tag`。`Team` 和 `run_battle` 与 Part 1 相比完全不变：反击本质上是角色对调后再次调用 `hit`，因此倍率表和倍率标签无需任何额外代码即可自动作用于反击。
+**倍率表**：四种元素构成单一克制环，因此 `TYPE_CHART` 只需保存四条“克制”关系及其反向的四条关系；表中未列出的组合（同种元素，或互不克制的两种元素）在 `type_multiplier` 里均默认返回 `1.0`。
+
+**伤害**：`calculate_damage` 对 `attack * multiplier` 向下取整，再把结果抬到至少 1，因为弱小的攻击在 `0.5x` 下会取整成 0：攻击力 1 得到 $`\lfloor 0.5 \rfloor = 0`$。在例子里，Cinder 对 Mossken 造成 $`9 \times 2 = 18`$ 点伤害，Mossken 对 Cinder 造成 $`\lfloor 7 \times 0.5 \rfloor = \lfloor 3.5 \rfloor = 3`$ 点。
+
+**倍率标签**：`type_effect_tag` 用 `format_multiplier` 写出倍率，它会去掉末尾的 `.0`：`2.0` 写成 `2x`，`1.0` 写成 `1x`，而 `0.5` 仍是 `0.5x`。
+
+**不变的部分**：我们在原位扩展 `Monster`，为其加上 `element` 和 `calculate_damage`；`hit` 现在从 `calculate_damage` 取得伤害，并拼上倍率标签。`Team` 和 `run_battle` 与 Part 1 相比完全不变：反击本质上是角色对调后再次调用 `hit`，因此倍率表和倍率标签无需任何额外代码即可自动作用于反击。
 
 ```py
 from enum import Enum
@@ -485,12 +535,21 @@ def hit(attacker: Monster, defender: Monster, log: list[str]) -> None:
 <details>
 <summary>English Original</summary>
 
-The four elements form a single cycle of advantage, so the table only needs the four "strong against"
-entries plus their four reverses; a pair that is not in `TYPE_CHART` (same element, or the two elements
-that are neither strong nor weak against each other) defaults to `1.0`. We extend `Monster` in place with
-`element` and `calculate_damage`, and update `hit` to compute type-adjusted damage and append
-`type_effect_tag`. `Team` and `run_battle` stay unchanged from Part 1: the counterattack calls the same
-`hit` with the roles swapped, so the type chart and multiplier tag apply to the reply with no extra code.
+**The type chart.** The four elements form a single cycle of advantage, so `TYPE_CHART` only needs the four "strong
+against" entries plus their four reverses; a pair that is not in it (same element, or the two elements that are
+neither strong nor weak against each other) defaults to `1.0` in `type_multiplier`.
+
+**Damage.** `calculate_damage` floors `attack * multiplier` and raises the result to at least 1, since a weak
+attack at `0.5x` would otherwise floor to 0: attack 1 gives $\lfloor 0.5 \rfloor = 0$. In the example, Cinder
+deals $9 \times 2 = 18$ to Mossken, and Mossken deals $\lfloor 7 \times 0.5 \rfloor = \lfloor 3.5 \rfloor = 3$ to
+Cinder.
+
+**The tag.** `type_effect_tag` writes the multiplier with `format_multiplier`, which drops a trailing `.0`: `2.0`
+becomes `2x` and `1.0` becomes `1x`, while `0.5` stays `0.5x`.
+
+**What stays.** We extend `Monster` in place with `element` and `calculate_damage`, and `hit` now takes the damage
+from `calculate_damage` and appends the tag. `Team` and `run_battle` stay unchanged from Part 1: the counterattack
+calls the same `hit` with the roles swapped, so the type chart and the tag apply to the reply with no extra code.
 
 Calling `run_battle(wildfire, thicket)` reproduces the Part 2 example.
 
@@ -498,7 +557,11 @@ Calling `run_battle(wildfire, thicket)` reproduces the Part 2 example.
 
 ### Part 3
 
-在 `Team` 上增加 `best_attacker_against`。当多个元素的排序键并列最大时，Python 内置的 `max` 会返回最先出现的元素，恰好符合题目的并列打破规则（tie-break）。此时我们真正有了两种攻击者选择策略（Part 1–2 的首位存活怪兽与 Part 3 的最高伤害怪兽，以及后续可能扩展的自定义策略），因此顺理成章地为 `run_battle` 增加可选参数 `choose_attacker`（默认使用 `smart_choose_attacker`）。反击的目标本来就是本回合出手的 `attacker` 而非 `team_a.first_alive()`，因此反击逻辑无需改动。
+**`best_attacker_against`** 对存活的怪兽按列表顺序调用 `max`，排序键是 `calculate_damage(defender)`。当多个元素的排序键并列最大时，Python 内置的 `max` 会返回最先出现的元素，恰好符合题目的并列打破规则（tie-break）。
+
+**`choose_attacker`**：此时我们真正有了两种攻击者选择策略（Part 1–2 的首位存活怪兽与 Part 3 的最高伤害怪兽，以及后续可能扩展的自定义策略），因此顺理成章地为 `run_battle` 增加可选参数 `choose_attacker`（默认使用 `smart_choose_attacker`）。反击的目标本来就是本回合出手的 `attacker` 而非 `team_a.first_alive()`，因此反击逻辑无需改动。
+
+**例子**：对上 Coraline（`Tide`），Talos（`Spark`）只能造成 $`\lfloor 10 \times 0.5 \rfloor = 5`$ 点伤害，Draketh（`Ember`）能造成 $`12 \times 1 = 12`$ 点，所以虽然 Talos 排在前面，出手的仍是 Draketh。Coraline 的反击打在 Draketh 身上，造成 8 点伤害；如果打向第一只存活的怪兽 Talos，就会造成 16 点。
 
 下面是合并了 Parts 1–3 的完整可运行实现。将 `element` 设为可选参数（`ElementType | None = None`），既可以让 Part 1 的三参数 `Monster(name, hp, attack)` 直接按无倍率标签规则运行，又可以让 Part 2–3 的四参数 `Monster` 自动套用属性倍率表并输出 `({multiplier})`。
 
@@ -631,12 +694,18 @@ def run_battle(team_a: Team, team_b: Team, choose_attacker=smart_choose_attacker
 <details>
 <summary>English Original</summary>
 
-Add `best_attacker_against` to `Team`: Python's `max` returns the first element that reaches the maximum
-key when several tie, which is exactly the required tie-break. Because we now have two attacker-selection
-strategies (Part 1–2's first-alive and Part 3's highest-damage, plus any custom strategy), this is the
-natural point to parameterize `run_battle` with an optional `choose_attacker` callback defaulting to
-`smart_choose_attacker`. The reply already goes to `attacker`, not `team_a.first_alive()`, so the
-counterattack hits whoever struck.
+**`best_attacker_against`** runs `max` over the living monsters, in list order, with `calculate_damage(defender)`
+as the key. Python's `max` returns the first element that reaches the maximum key when several tie, which is
+exactly the required tie-break.
+
+**`choose_attacker`.** Because we now have two attacker-selection strategies (Part 1–2's first-alive and Part 3's
+highest-damage, plus any custom strategy), this is the natural point to parameterize `run_battle` with an optional
+`choose_attacker` callback defaulting to `smart_choose_attacker`. The reply already goes to `attacker`, not
+`team_a.first_alive()`, so the counterattack hits whoever struck.
+
+**The example.** Against Coraline (`Tide`), Talos (`Spark`) would deal $\lfloor 10 \times 0.5 \rfloor = 5$ and
+Draketh (`Ember`) $12 \times 1 = 12$, so Draketh strikes although Talos comes first. Coraline's reply hits Draketh
+for 8; aimed at Talos, the first alive monster, it would have dealt 16.
 
 Below is the complete, runnable implementation combining Parts 1–3. Making `element` optional
 (`ElementType | None = None`) lets Part 1's 3-argument `Monster(name, hp, attack)` run without a

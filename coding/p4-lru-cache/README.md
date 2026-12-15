@@ -139,13 +139,22 @@ what happens to a value that can never fit (here `ValueError`; a cache could als
 
 ### Part 1
 
-The `dict` finds the node of a key in $O(1)$ on average, and a doubly linked list unlinks a known node and links
-it in at the end in $O(1)$, so every call is one `dict` access plus a constant number of link updates. The list
-runs from the least recently used node to the most recently used one. One *sentinel* node, which holds no entry,
-closes the list into a ring: its `next` is the least recently used node and its `prev` the most recently used one.
-No link is ever `None`, so linking in at the end and unlinking the first node need no special case for an empty
-cache. Every node stores its key as well as its value, because evicting the first node must also delete its key
-from the `dict`.
+**Two structures.** `_nodes`, a `dict` from each key to its node, finds the node of a key in $O(1)$ on average, and
+a doubly linked list unlinks a known node and links it in at the end in $O(1)$, so every call is one `dict` access
+plus a constant number of link updates. The list runs from the least recently used node to the most recently used
+one, which is the order `keys()` returns.
+
+**The sentinel.** One *sentinel* node, `_sentinel`, which holds no entry, closes the list into a ring: its `next`
+is the least recently used node and its `prev` the most recently used one, and in an empty cache both point back
+at the sentinel itself. No link is ever `None`, so `_push_back`, which links a node in just before the sentinel,
+and `_unlink` need no special case for an empty cache or for the first and the last node.
+
+**`get` and `put`.** A use is `_touch`: unlink the node, then push it back. `get` touches the node on a hit; it
+tests whether there is a node, not whether the value is `None`, because `None` is a valid cached value. `put` on a
+cached key overwrites the value and touches the node, and never evicts. For a new key in a full cache, `put` first
+unlinks `_sentinel.next`, the least recently used node, and deletes its key from `_nodes`, then pushes the new node
+back. This is why every node stores its key as well as its value: evicting a node must also delete its key from
+`_nodes`.
 
 ```python
 from typing import Any, Hashable
@@ -230,14 +239,25 @@ class LRUCache:
 
 ### Part 2
 
-The ring and the `dict` stay; every node also carries its size, and the cache keeps the running total. `put`
-validates `size` before it touches anything, so a rejected call changes nothing. Then it stores first and evicts
-afterwards: the stored key becomes the most recently used node, and the loop evicts from the other end while the
-total is above `max_size`. The loop never reaches the stored key, because once every other entry is gone the total
-is that key's size, which is at most `max_size`.
+**Sizes.** The ring and the `dict` stay; every node also carries its size, and the cache keeps the running total in
+`_total`. A new key gets a node of size 0, so the one update `_total += size - node.size` is right both for a new
+key and for an overwrite, which replaces the old size instead of adding to it.
 
-A single `put` can evict many entries, but an entry is evicted at most once for each `put` that stored it. So
-`m` calls evict at most `m` entries in total and take $O(m)$ time on average altogether: $O(1)$ amortised per call.
+**`put`** validates `size` before it touches anything, so a rejected call changes nothing. Then it stores first and
+evicts afterwards: the stored key becomes the most recently used node, and the loop evicts from the other end while
+the total is above `max_size`. The loop never reaches the stored key, because once every other entry is gone the
+total is that key's size, which is at most `max_size`. The two calls of the example that evict:
+
+```text
+put("d.svg", "D", 5)    stored:   b.css c.js a.png d.svg   total 9 + 5 = 14
+                        evicted:  b.css (3), total 11; c.js (2), total 9 <= 10
+put("a.png", "A2", 6)   stored:   d.svg a.png              total 9 - 4 + 6 = 11
+                        evicted:  d.svg (5), total 6 <= 10
+```
+
+**Cost.** A single `put` can evict many entries, but every eviction removes an entry that an earlier `put` created,
+and a `put` creates at most one entry. So `m` calls evict at most `m` entries in total and take $O(m)$ time on
+average altogether: $O(1)$ amortised per call.
 
 ```python
 class SizedNode:

@@ -249,18 +249,34 @@ def crawl(start_url: str, web: dict[str, Page], scope: str) -> list[str]:
 
 ### Part 2
 
-This is a *discrete-event simulation*. Between two times at which fetches end nothing changes, since workers start
-fetches only at time 0 and right after fetches end, so the clock jumps from one end time to the next. Two heaps
-hold the state. The running fetches are keyed by `(end, worker)`: the top is the next fetch to end, and fetches
-that end together come off in increasing worker id. The free workers are a heap of ids, whose top is the
-smallest free id. One round of the loop is one time: the finishes of step 1, then the hand-out of step 2.
+**Discrete-event simulation.** Workers start fetches only at time 0 and right after fetches end, so between two
+times at which fetches end nothing changes, and the clock `now` jumps from one end time to the next.
 
-The hand-out has to wait until every fetch that ends at that time has finished. Handing out pages after each
-finish gives another schedule: a worker freed by a later finish can have a smaller id than a worker that was
-already free, and it must come first (worker 1 at time 3 in the example). Appending each fetch when it starts
-gives the result in the required order, since the clock only moves forward and free workers leave their heap
-smallest first. With one worker the loop is the BFS of Part 1. A fetch costs $O(\log W)$ heap work for $W$
-workers, so the crawl takes $O(P \log W + L)$ time.
+**Two heaps** hold the state:
+
+- `running` holds the running fetches as `(end, worker, url)`: its top is the next fetch to end, and fetches that
+  end together come off in increasing worker id, the order step 1 needs;
+- `free` holds the ids of the free workers: its top is the smallest free id, the worker step 2 serves first.
+
+**The loop.** Each pass does three things:
+
+1. Step 2 at `now`: while the queue is not empty and a worker is free, the smallest free id takes the page at the
+   front of the queue, and the fetch goes into the result and onto `running`.
+2. If no fetch runs, the crawl is over. The queue is then empty too, since a page left in it would have found a
+   free worker; an empty queue alone is not the end, because a running fetch can still add pages.
+3. The clock moves to the top of `running`, and step 1 finishes every fetch that ends at that time: it frees the
+   worker and reads the links.
+
+Time 0 has nothing to finish, so every time gets step 1 before step 2.
+
+**Why the hand-out waits.** Step 2 must wait until every fetch that ends at this time has finished, because a
+worker freed by a later finish can have a smaller id than a worker that was already free, and it must come first.
+At time 3 in the example, handing out right after worker 0's finish would give `/faq` to worker 2; waiting for
+worker 1's finish gives it to worker 1, as required.
+
+**Order and cost.** Appending each fetch when it starts gives the result in the required order, since the clock
+only moves forward and free workers leave their heap smallest first. With one worker the loop is the BFS of
+Part 1. A fetch costs $O(\log W)$ heap work for $W$ workers, so the crawl takes $O(P \log W + L)$ time.
 
 ```python
 import heapq
@@ -306,14 +322,28 @@ def crawl_concurrent(start_url: str, web: dict[str, Page], scope: str, n_workers
 
 ### Part 3
 
-A failed fetch brings a second kind of event, the end of a wait. It can fall at a time at which no fetch ends,
-even while every worker is free (from time 9 to 11 in the example), so the clock now jumps to the earlier of two
-heap tops, and the crawl ends only when both heaps and the queue are empty. The waiting heap is keyed by
-`(end of the wait, end of the failed fetch, worker)`, which is the order in which the statement appends pages
-whose waits end at the same time. A page's `k`-th fetch comes after `k - 1` failures, so it fails exactly when
-`k <= failures`; the outcome is fixed when the fetch starts, and a failure that ends is the page's `k`-th. A
-waiting or given-up page stays in `discovered`, which is what makes later links to it ignored. With $A$ fetches
-in all, at most `max_attempts` per page, the crawl takes $O(A \log(W + P) + L)$ time.
+**A second kind of event.** A failed fetch makes its page wait, and the end of a wait is a new kind of event. It
+can fall at a time at which no fetch ends, even while every worker is free (from time 9 to 11 in the example), so
+a third heap, `waiting`, holds the waiting pages, and the clock now jumps to the earlier of the tops of `running`
+and `waiting`. The crawl ends only when no fetch runs and no page waits; the queue is then empty, as in Part 2.
+
+**The order within a time.** Step 1 first finishes the fetches that end at this time, and only then moves the
+pages whose wait ends at this time to the queue. They come off `waiting` in the order of its key,
+`(end of the wait, end of the failed fetch, worker)`, which for equal wait ends is the order in which the
+statement appends them. Step 2 is the one of Part 2.
+
+**Which fetches fail.** `n_attempts[url]` counts the fetches of a page started so far. A page is fetched again only
+after its previous fetch failed, so the `k`-th fetch comes after `k - 1` failures, and it fails exactly when
+`k <= failures`: the outcome is fixed when the fetch starts. While a fetch runs, its page is neither in the queue
+nor waiting, so `n_attempts[url]` is still `k` when the fetch ends; a failure then waits `backoff * 2**(k - 1)`
+if `k < max_attempts`, and otherwise the page is given up.
+
+**Discovered stays discovered.** A waiting or given-up page stays in `discovered`, which is what makes later links
+to it ignored, such as the link from `/api` to the waiting `/faq` at time 7 in the example.
+
+**Cost.** Every fetch costs a constant number of pushes and pops, on heaps that hold at most $W$ workers or $P$
+pages, and the links of a page are read only once, after its successful fetch. With $A$ fetches in all, at most
+`max_attempts` per page, the crawl takes $O(A \log(W + P) + L)$ time.
 
 ```python
 import heapq
@@ -374,15 +404,19 @@ def crawl_with_retries(start_url: str, web: dict[str, Page], scope: str, n_worke
 
 ### Real threads
 
-With real threads the clock is real, and only the set of pages is fixed. The code below keeps the shape of Part 2.
-The calling thread is a *coordinator* that alone owns `discovered`, the queue and the result, and a
-`ThreadPoolExecutor` with `n_workers` threads runs nothing but `fetch`; since one thread touches the shared state,
-no lock is needed. `concurrent.futures.wait(..., return_when=FIRST_COMPLETED)` takes the place of the heap: it
-blocks until at least one fetch is done, and the coordinator reads the links and submits more fetches, never more
-than `n_workers` at once. The crawl is over when the queue is empty *and* no fetch is running; leaving the `with`
-block then shuts the pool down and joins its threads. An exception raised by `fetch` comes out of
-`future.result()`, and the `with` block waits for the fetches still running before it passes the exception on;
-the retries of Part 3 would catch it there and submit the page again after its wait.
+**The coordinator.** With real threads the clock is real, and only the set of pages is fixed. The code below keeps
+the shape of Part 2. The calling thread is a *coordinator* that alone owns `discovered`, the queue and the result,
+and a `ThreadPoolExecutor` with `n_workers` threads runs nothing but `fetch`; since one thread touches the shared
+state, no lock is needed.
+
+**Waiting for fetches.** `concurrent.futures.wait(..., return_when=FIRST_COMPLETED)` takes the place of the heap:
+it blocks until at least one fetch is done. The coordinator then reads the links of every finished fetch and
+submits more fetches, never more than `n_workers` at once; `running` maps each submitted future to its URL.
+
+**Ending and errors.** The crawl is over when the queue is empty *and* no fetch is running, since a running fetch
+can still add pages; leaving the `with` block then shuts the pool down and joins its threads. An exception raised
+by `fetch` comes out of `future.result()`, and the `with` block waits for the fetches still running before it
+passes the exception on; the retries of Part 3 would catch it there and submit the page again after its wait.
 
 ```python
 from collections import deque
@@ -421,15 +455,19 @@ def crawl_threaded(start_url: str, fetch: Callable[[str], list[str]], scope: str
     return ans
 ```
 
-The other common design gives each of `n_workers` long-lived threads the whole loop over a shared `queue.Queue`:
-take a URL, fetch it, add its new links. The test `link not in discovered` and the `add` must then sit under one
-`threading.Lock`, or two threads can both find a page new and fetch it twice. Stopping is the subtle part: a
-thread that finds the queue empty cannot stop, because a fetch running on another thread may still add pages.
-The usual answer counts unfinished pages instead of looking at the queue. Each thread calls `task_done()` once it
-has put a page's new links in the queue; the main thread blocks in `queue.join()`, which returns when every page
-ever put in the queue is done, then puts one sentinel `None` per thread and joins them, and a thread exits when
-it takes a sentinel. `task_done()` belongs in a `finally` block, or a fetch that raises leaves `join()` waiting
-forever.
+**The other common design** gives each of `n_workers` long-lived threads the whole loop over a shared
+`queue.Queue`: take a URL, fetch it, add its new links. The test `link not in discovered` and the `add` must then
+sit under one `threading.Lock`, or two threads can both find a page new and fetch it twice.
+
+**Stopping** is the subtle part of that design: a thread that finds the queue empty cannot stop, because a fetch
+running on another thread may still add pages. The usual answer counts unfinished pages instead of looking at the
+queue:
+
+- each thread calls `task_done()` once it has put a page's new links in the queue, so the count of unfinished
+  pages cannot reach zero while a page may still add links;
+- the main thread blocks in `queue.join()`, which returns when every page ever put in the queue is done, then puts
+  one sentinel `None` per thread and joins them, and a thread exits when it takes a sentinel;
+- `task_done()` belongs in a `finally` block, or a fetch that raises leaves `join()` waiting forever.
 
 ### Follow-ups
 

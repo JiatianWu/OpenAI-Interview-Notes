@@ -359,7 +359,9 @@ recorded, so a client that keeps retrying cannot exhaust its own quota.
 
 ### Part 1
 
-每日限额是每个用户一个滑动窗口。把每个用户的发送时间按从早到晚存进一个 deque。时间戳不会变小，所以已经离开一天窗口的通知都在左端：每次调用先把它们弹出，再计数。每条通知最多被弹出一次，所以每次调用的均摊代价是 $`O(1)`$。deque 里剩下的正好是历史，`get` 复制一份返回。推广限额没有窗口，每个（用户，推广）对记一个计数就够了。
+**每日限额**：它是每个用户一个滑动窗口。`_history` 把每个用户的 `(send time, notification_id)` 二元组按从早到晚存进一个 deque。时间戳不会变小，所以已经离开一天窗口的通知都在左端。`_history_at` 先检查时间戳，比上一次调用的小就抛出 `ValueError`（`_last_time` 的初值是 0，所以负的时间戳也会抛出），再弹出这些通知，即比 `timestamp` 早 `DAY` 秒以上发出的那些，所以恰好 `DAY` 秒之前发出的通知仍留在里面。每条通知最多被弹出一次，所以每次调用的均摊代价是 $`O(1)`$。deque 里剩下的正好是历史，`get` 复制一份返回。
+
+**推广限额**：它没有窗口，所以 `_n_sent` 为每个（用户，推广）对记一个计数。`send` 在记录任何东西之前先检查两个限额，只要有一个已满就返回 `False`，所以被拒绝的通知不会在任何地方留下记录。
 
 ```python
 from collections import deque
@@ -409,19 +411,36 @@ class NotificationLimiter:
 <details>
 <summary>English Original</summary>
 
-The daily limit is a sliding window per user. Keep each user's send times in a deque, oldest first. Timestamps
-never decrease, so the notifications that have left the day sit at the left end: each call pops them before it
-counts, and each notification is popped at most once, so a call costs amortised $O(1)$. What is left in the deque
-is exactly the history, which `get` copies. The promotion limit has no window, so a count per (user, promotion)
-pair is all it needs.
+**Daily limit.** It is a sliding window per user: `_history` keeps each user's `(send time, notification_id)` pairs
+in a deque, oldest first. Timestamps never decrease, so the notifications that have left the day sit at the left
+end. `_history_at` first raises `ValueError` for a timestamp below the previous call's (`_last_time` starts at 0,
+so a negative one raises too), then pops them, those sent more than `DAY` seconds before `timestamp`, so a
+notification exactly `DAY` old stays. Each notification is popped at most once, so a call costs amortised $O(1)$.
+What is left in the deque is exactly the history, which `get` copies.
+
+**Promotion limit.** It has no window, so `_n_sent` keeps a count per (user, promotion) pair. `send` checks both
+limits before it records anything and returns `False` if either is full, so a refused notification is recorded
+nowhere.
 
 </details>
 
 ### Part 2
 
-所有限额的形状都一样：一个键（用户，或者用户加推广）、一个上限、一个窗口或者没有窗口。有窗口的限额为每个键保存一个发送时间的 deque，像 Part 1 一样从左端淘汰；没有窗口的限额为每个键保存一个计数。历史单独用一个 deque，因为不管限额怎么设，它的窗口都是一天。
+**思路**：每个限额的形状都一样：一个键（用户，或者用户加推广）、一个上限、一个窗口或者没有窗口。所以用一个循环遍历所有限额就能处理全部情况，只有存储方式取决于有没有窗口。
 
-`send` 分两个阶段，顺序很重要：所有限额都有余量之后，才能把通知记进任何一个限额。否则，一次被第三个限额拒绝的发送已经记进了前两个限额，占用了本不该给它的额度。有 $`L`$ 个限额时，一次 `send` 的均摊代价是 $`O(L)`$。
+**状态**：`_counted[i]` 属于第 `i` 个限额，把每个键（由 `_key` 生成）映射到这个限额需要的东西：有窗口的限额存一个 deque，按从早到晚放着可能仍然计入的发送时间；没有窗口的限额只存一个计数。历史在 `_history` 里为每个用户另存一个 deque，因为不管限额怎么设，历史的窗口都是一天。
+
+**`_n_counting(i, key, timestamp)`**：返回 `key` 在第 `i` 个限额里计入的通知数。没有窗口的限额直接返回计数；有窗口的限额先从 deque 左端弹出比 `timestamp` 早 `window` 秒以上的发送时间（和 Part 1 一样），再返回长度。弹出会改动存储的 deque，但删掉的只是再也不会计入的时间，因为时间戳不会变小。
+
+**`send`** 分两个阶段，顺序很重要：
+
+1. `_tick` 在改动任何东西之前检查时间戳，比上一次的小就抛出 `ValueError`。
+2. 每个限额都做判断：只要有一个限额的 `_n_counting` 已达到 `max_count`，`send` 就返回 `False`。
+3. 这之后才把通知记进每个限额（发送时间追加到 deque，或者计数加一），并记进历史。
+
+如果每个限额一同意就立即记录，一次被第三个限额拒绝的发送就已经留在前两个限额里，占着从未批给它的额度。一个限额都没有时，第 2 步没有东西要检查，所以每次发送都会被接受。
+
+**代价**：对每个限额，一次发送生成一个键，均摊弹出 $`O(1)`$ 次（每个发送时间只追加一次、最多弹出一次），再记录一次，所以有 $`L`$ 个限额时，一次发送的均摊代价是 $`O(L)`$。
 
 ```python
 from collections import deque
@@ -504,12 +523,32 @@ class ConfigurableLimiter:
 <details>
 <summary>English Original</summary>
 
-Every limit has the same shape: a key (the user, or the user and the promotion), a cap, and a window or none. A
-limit with a window keeps the send times of each key in a deque and evicts from the left as in Part 1; a limit
-without one keeps a count per key. The history keeps its own deque, because its window is one day whatever the
-limits are. `send` has two phases, and their order matters: every limit must have room before the notification is
-recorded in any of them, or a send refused by the third limit would already sit in the first two and take room it
-was never given. A send costs amortised $O(L)$ for $L$ limits.
+**The idea.** Every limit has the same shape: a key (the user, or the user and the promotion), a cap, and a window
+or none. So one loop over the limits handles them all, and only the storage depends on the window.
+
+**State.** `_counted[i]` belongs to limit `i` and maps each key, as `_key` builds it, to what that limit needs: for
+a limit with a window, a deque of the send times that may still count, oldest first; for a limit without one, a
+plain count. The history keeps its own deque per user in `_history`, because its window is one day whatever the
+limits are.
+
+**`_n_counting(i, key, timestamp)`** is the number of notifications that count towards limit `i` for `key`. For a
+limit without a window it is the count. For a limit with one, it pops from the left of the deque the send times
+more than `window` seconds before `timestamp`, as in Part 1, and returns the length. The pops change the stored
+deque, but they only remove times that can never count again, since timestamps never decrease.
+
+**`send`** works in two phases, and their order matters:
+
+1. `_tick` raises `ValueError` for a timestamp below the previous one, before anything changes.
+2. Every limit decides: if `_n_counting` has reached `max_count` for any of them, `send` returns `False`.
+3. Only then is the notification recorded in every limit, its send time appended to the deque or the count raised
+   by one, and in the history.
+
+If each limit recorded the notification as soon as it said yes, a send refused by the third limit would already sit
+in the first two and take room it was never given. With no limits at all, step 2 has nothing to check, so every
+send is accepted.
+
+**Cost.** For each limit a send builds one key, pops amortised $O(1)$ times (every send time is appended once and
+popped at most once) and records once, so a send costs amortised $O(L)$ for $L$ limits.
 
 </details>
 
@@ -630,9 +669,17 @@ and the answer is the latest of these times (and at least `timestamp`), or `None
 
 ### Part 4
 
-撤回要从窗口中间删掉一条通知，在 deque 里这要 $`O(n)`$。以通知 id 为键的 `OrderedDict` 保持发送顺序，用 `popitem(last=False)` 在 $`O(1)`$ 内删掉最早的条目，也能在 $`O(1)`$ 内按键删除任意条目，所以每个窗口和历史都改用 `OrderedDict`。历史还要记下每条通知的推广，`withdraw` 靠它找到按推广统计的限额的键。
+**为什么 deque 不再够用**：撤回要从窗口中间删掉一条通知，在 deque 里这要 $`O(n)`$。
 
-通知可能先离开较短的窗口，后离开历史，所以撤回只从还存着它的窗口里删除它。没有窗口的限额不存条目，撤回时把它的计数减一。
+**用 `OrderedDict` 做窗口**：以通知 id 为键的 `OrderedDict` 保持发送顺序，用 `popitem(last=False)` 在 $`O(1)`$ 内删掉最早的条目，也能在 $`O(1)`$ 内按键删除任意条目。所以每个窗口 `_counted[i][key]` 都改成从通知 id 到发送时间的 `OrderedDict`，每个历史 `_history[user_id]` 都改成从通知 id 到 `(send time, promotion_id)` 的 `OrderedDict`。最早的条目就是第一个条目，用 `next(iter(...))` 在 $`O(1)`$ 内就能读到，所以淘汰和 `next_send_time` 的做法都不变。历史要记下推广，因为 `withdraw` 靠它找到按推广统计的限额的键。
+
+**`withdraw(user_id, notification_id, timestamp)`**：
+
+1. `_tick` 之后，`_history_at` 把用户的历史更新到 `timestamp`。如果 `notification_id` 不在历史里，`withdraw` 返回 `False`。这一个判断就涵盖了题目要求返回 `False` 的所有情况（没发给这个用户、被拒绝过、已经撤回、已超过一天），因为这些情况下通知都不在历史里。
+2. 从历史中弹出这条通知，得到它的推广。
+3. 对每个限额，用用户和这个推广生成键。没有窗口的限额把计数减一，同样退还额度。有窗口的限额如果还存着这个条目，就把它删掉：通知可能先离开比一天短的窗口、后离开历史，这时它的条目可能已经不在了。
+
+每一步对每个限额都是 $`O(1)`$，历史的淘汰均摊 $`O(1)`$，所以 `withdraw` 的均摊代价是 $`O(L)`$。
 
 ```python
 from collections import OrderedDict
@@ -748,12 +795,30 @@ class WithdrawableLimiter:
 <details>
 <summary>English Original</summary>
 
-A withdrawal removes a notification from the middle of a window, which costs $O(n)$ in a deque. An `OrderedDict`
-keyed by notification id keeps the send order, drops its oldest entry in $O(1)$ with `popitem(last=False)`, and
-deletes any entry by key in $O(1)$, so every window and the history become `OrderedDict`s. The history also
-remembers the promotion of each notification, which `withdraw` needs to find the keys of the per-promotion limits.
-A notification can leave a short window before it leaves the history, so a withdrawal removes it only from the
-windows that still hold it; a limit without a window keeps no entries, and the withdrawal takes one off its count.
+**Why deques no longer work.** A withdrawal removes a notification from the middle of a window, which costs $O(n)$
+in a deque.
+
+**`OrderedDict` windows.** An `OrderedDict` keyed by notification id keeps the send order, drops its oldest entry
+in $O(1)$ with `popitem(last=False)`, and deletes any entry by key in $O(1)$. So every window `_counted[i][key]`
+becomes an `OrderedDict` from notification id to send time, and every history `_history[user_id]` one from
+notification id to `(send time, promotion_id)`. The oldest entry is the first one, which `next(iter(...))` reads in
+$O(1)$, so the evictions and `next_send_time` work as before. The history remembers the promotion because
+`withdraw` needs it to find the keys of the per-promotion limits.
+
+**`withdraw(user_id, notification_id, timestamp)`.**
+
+1. After `_tick`, `_history_at` brings the user's history up to `timestamp`. If `notification_id` is not in it,
+   `withdraw` returns `False`. This one test covers every case where the statement asks for `False` (never sent to
+   this user, refused, withdrawn already, more than a day old), since in none of them is the notification in the
+   history.
+2. Pop the notification from the history, which gives its promotion.
+3. For every limit, build the key from the user and that promotion. A limit without a window takes one off its
+   count, so it gives the room back too. A limit with a window removes the entry if it still holds it: a
+   notification can leave a window shorter than a day before it leaves the history, and then its entry may be gone
+   already.
+
+Each step is $O(1)$ per limit and the eviction of the history is amortised $O(1)$, so `withdraw` takes amortised
+$O(L)$.
 
 </details>
 

@@ -156,45 +156,54 @@ known distribution.
 
 ### Part 1
 
-因为 $T \ge 0$，对任意 $a > 0$ 都有 $a \cdot \mathbf{1}[T \ge a] \le T$。两边取期望得到*马尔可夫不等式*（Markov's inequality）$`P(T \ge a) \le E[T] / a`$，于是：
+**马尔可夫不等式。** 对任意 $`a > 0`$ 都有 $`a \cdot \mathbf{1}[T \ge a] \le T`$：若 $`T \ge a`$，左边等于 $`a`$，不超过 $`T`$；否则左边为 0，同样不超过 $`T`$，因为 $`T \ge 0`$。两边取期望得到*马尔可夫不等式*（Markov's inequality）$`P(T \ge a) \le E[T] / a`$，于是：
 
 $$P(T > 5) \le P(T \ge 5) \le \frac{1}{5}.$$
 
-关于等号能否取到，需要区分 $P(T \ge 5)$ 与 $P(T > 5)$：
+**能取到还是只能逼近。** 对 $`P(T \ge 5)`$，上界可以取到：令 $`T`$ 以概率 $`1/5`$ 取 5、其余概率取 0，该分布均值为 1。对 $`P(T > 5)`$，上界取不到：若 $`P(T > 5) = 1/5`$，则必有 $`E[T] \ge E\bigl[T \cdot \mathbf{1}[T > 5]\bigr] > 5 \cdot \frac{1}{5} = 1`$，产生矛盾。但它可以任意逼近：令 $`T`$ 以概率 $`1/(5 + \varepsilon)`$ 取 $`5 + \varepsilon`$、其余概率取 0，均值仍为 1，而尾概率 $`P(T > 5) = 1/(5 + \varepsilon)`$ 趋于 $`1/5`$。因此 $`1/5`$ 是最紧上界，不过它是上确界（supremum）而非最大值（maximum）。
 
-- **对 $P(T \ge 5)$ 可以取到**：令 $T$ 以概率 $1/5$ 取 5、其余概率取 0，该分布均值为 1 且 $P(T \ge 5) = 1/5$。
-- **对 $P(T > 5)$ 取不到，但可任意逼近**：若 $P(T > 5) = 1/5$，则必有 $E[T] \ge E\bigl[T \cdot \mathbf{1}[T > 5]\bigr] > 5 \cdot \frac{1}{5} = 1$，产生矛盾。但令 $T$ 以概率 $1/(5 + \varepsilon)$ 取 $5 + \varepsilon$、其余概率取 0，均值仍为 1，而尾概率 $P(T > 5) = 1/(5 + \varepsilon) \to 1/5$。因此 $1/5$ 是最紧上界，不过它是上确界（supremum）而非最大值（maximum）。
-- **一般推广**：记 $T$ 的*生存函数*（survival function）为 $S(t) = P(T > t)$，则对任意 $t \ge 1$ 均有 $\sup S(t) = 1/t$——只需把质量 $1/t$ 放在略大于 $t$ 的位置即可任意逼近。
+**生存函数。** 同样的结论对每个超时 $`t \ge 1`$ 都成立：记 $`T`$ 的*生存函数*（survival function）为 $`S(t) = P(T > t)`$，则 $`\sup S(t) = 1/t`$，把质量 $`1/t`$ 放在略大于 $`t`$ 的位置即可任意逼近。$`t < 1`$ 时上界 $`1/t`$ 大于 1，没有任何约束力：耗时恒为 $`T = 1`$ 的请求对每个 $`t < 1`$ 都有 $`S(t) = 1`$。
 
 <details>
 <summary>English Original</summary>
 
-Since $T \ge 0$, the inequality $a \cdot \mathbf{1}[T \ge a] \le T$ holds for every $a > 0$. Taking
-expectations gives Markov's inequality $P(T \ge a) \le E[T] / a$, hence
+**Markov's inequality.** For every $a > 0$, $a \cdot \mathbf{1}[T \ge a] \le T$: if $T \ge a$ the left side is
+$a \le T$, and otherwise it is $0 \le T$, since $T \ge 0$. Taking expectations gives Markov's inequality
+$P(T \ge a) \le E[T] / a$, hence
 
 $$P(T > 5) \le P(T \ge 5) \le \frac{1}{5}.$$
 
-For $P(T \ge 5)$ the bound is attained: $T = 5$ with probability $1/5$ and $T = 0$ otherwise has mean 1.
-For $P(T > 5)$ it is not, because $P(T > 5) = 1/5$ would force
+**Attained or only approached.** For $P(T \ge 5)$ the bound is attained: $T = 5$ with probability $1/5$ and
+$T = 0$ otherwise has mean 1. For $P(T > 5)$ it is not, because $P(T > 5) = 1/5$ would force
 $E[T] \ge E\bigl[T \cdot \mathbf{1}[T > 5]\bigr] > 5 \cdot \frac{1}{5} = 1$. It is approached, however:
-$T = 5 + \varepsilon$ with probability $1/(5 + \varepsilon)$ and $T = 0$ otherwise again has mean 1, and
-its tail $P(T > 5) = 1/(5 + \varepsilon)$ tends to $1/5$. So $1/5$ is the best bound, as a supremum and
-not as a maximum. In the same way $S(t) = P(T > t)$, the *survival function* of $T$, has
-$\sup S(t) = 1/t$ for every $t \ge 1$, approached by the mass $1/t$ just above $t$.
+$T = 5 + \varepsilon$ with probability $1/(5 + \varepsilon)$ and $T = 0$ otherwise again has mean 1, and its
+tail $P(T > 5) = 1/(5 + \varepsilon)$ tends to $1/5$. So $1/5$ is the best bound, as a supremum and not as a
+maximum.
+
+**The survival function.** The same holds at every timeout $t \ge 1$: $S(t) = P(T > t)$, the
+*survival function* of $T$, has $\sup S(t) = 1/t$, approached by the mass $1/t$ just above $t$. Below 1 the
+bound $1/t$ exceeds 1 and says nothing: a request that always takes $T = 1$ has $S(t) = 1$ for every $t < 1$.
 
 </details>
 
 ### Part 2
 
-两次尝试相互独立，因此方案失败的概率为 $S(5)^2 \le 1/25$。由于两次尝试的超时相同，Part 1 构造的分布能让两个因子同时任意逼近 $1/5$，所以保证值恰好为 $1 - 1/25 = 0.96$。相比之下，只尝试一次的方案 $(10)$ 的保证值为 $1 - 1/10 = 0.9$。
+**失败概率。** 只有两次尝试都被放弃，即两次抽到的完成时间都超过 5，方案才会失败。两次尝试相互独立，所以失败概率为 $`S(5)^2`$，由 Part 1 知它不超过 $`1/25`$。
+
+**保证值**等于 1 减去失败概率在所有满足 $`T \ge 0`$、$`E[T] = 1`$ 的分布上的上确界。Part 1 中在 $`5 + \varepsilon`$ 处放质量 $`1/(5 + \varepsilon)`$ 的分布能让两个因子同时接近 $`1/5`$，因为两次尝试的超时相同：它的失败概率为 $`1/(5 + \varepsilon)^2 \to 1/25`$。所以保证值恰好为 $`1 - 1/25 = 0.96`$。只尝试一次的方案 $`(10)`$ 的失败概率为 $`S(10) \le 1/10`$，把质量 $`1/10`$ 放在略大于 10 处即可任意逼近，所以它的保证值为 $`1 - 1/10 = 0.9`$。
 
 <details>
 <summary>English Original</summary>
 
-The two attempts are independent, so the schedule fails with probability $S(5)^2 \le 1/25$. The
-distribution of Part 1 brings both factors close to $1/5$ at once, because both attempts have the same
-timeout. The guarantee is therefore exactly $1 - 1/25 = 0.96$. The single attempt $(10)$ has
-$1 - 1/10 = 0.9$.
+**The failure probability.** The schedule fails only if both attempts are abandoned, that is, if both draws
+exceed 5. The attempts are independent, so this has probability $S(5)^2$, at most $1/25$ by Part 1.
+
+**The guarantee** is 1 minus the supremum of the failure probability over all distributions with $T \ge 0$ and
+$E[T] = 1$. The distribution of Part 1 with the mass $1/(5 + \varepsilon)$ at $5 + \varepsilon$ brings both
+factors close to $1/5$ at once, because both attempts have the same timeout: it fails with probability
+$1/(5 + \varepsilon)^2 \to 1/25$. The guarantee is therefore exactly $1 - 1/25 = 0.96$. The single attempt
+$(10)$ fails with probability $S(10) \le 1/10$, approached by the mass $1/10$ just above 10, so its guarantee
+is $1 - 1/10 = 0.9$.
 
 </details>
 
@@ -225,52 +234,81 @@ $(1 + \varepsilon)^{-10} \to 1$.
 
 ### Part 4
 
-要最小化失败概率 $(m/10)^m$，等价于最小化其对数 $f(m) = m \ln(m/10)$。先把 $m$ 视为实数求极值：
+**实数最优解。** 要最小化失败概率 $`(m/10)^m`$，等价于最小化其对数 $`f(m) = m \ln(m/10)`$。先把 $`m`$ 视为实数求极值：
 
 $$f'(m) = \ln\frac{m}{10} + 1 = 0 \quad\Longrightarrow\quad m = \frac{10}{e} \approx 3.68 .$$
 
-由于 $f''(m) = 1/m > 0$，$`f`$ 是严格凸函数，最优整数必为 3 或 4。比较两者的失败概率：$`0.3^3 = 0.027`$，而 $0.4^4 = 0.0256$，因此最优方案为 **4 次尝试、每次 2.5 分钟**，保证值为 $1 - 0.0256 = 0.9744$（作为对比，$`m = 2`$ 时保证值为 $0.96$，$`m = 5`$ 时为 $0.9688$）。由 Part 3 可知，这些数字是各方案确切的最坏情况，而不仅仅是下界。
+**最优整数。** 由于 $`f''(m) = 1/m > 0`$，$`f`$ 是凸函数：它在 $`10/e`$ 之前递减、之后递增，所以最优整数必为它两侧相邻的 3 或 4。比较两者的失败概率：$`0.3^3 = 0.027`$，而 $`0.4^4 = 0.0256`$，因此最优方案为 4 次尝试、每次 2.5 分钟，保证值为 $`1 - 0.0256 = 0.9744`$。由 Part 3 可知，这些数字是各方案确切的最坏情况，而不仅仅是界：
 
-这里的权衡非常直观：每增加一次尝试，乘积中就多出一个因子，但同时每个因子 $m/10$ 也更接近 1。实数最优解对应的单次超时恒为 $10/m = e$，与总预算无关；也就是说，在这一准则下，每次尝试运行到均值的约 $e \approx 2.7$ 倍时就应该放弃重启。
+```text
+m   超时      最坏情况失败概率 (m/10)^m     保证值
+1   10        0.1                           0.9
+2   5         0.04                          0.96
+3   3.33      0.027                         0.973
+4   2.5       0.0256                        0.9744
+5   2         0.03125                       0.96875
+6   1.67      0.046656                      0.953344
+```
+
+**权衡。** 每增加一次尝试，乘积中就多出一个因子，但同时每个因子 $`m/10`$ 也更接近 1。实数最优解对应的单次超时恒为 $`10/m = e`$，与总预算无关；也就是说，在这一准则下，每次尝试运行到均值的约 $`e \approx 2.7`$ 倍时就应该放弃重启。
 
 <details>
 <summary>English Original</summary>
 
-Minimise the failure probability $(m/10)^m$ through its logarithm $f(m) = m \ln(m/10)$, first over
-real $m$:
+**The real optimum.** Minimise the failure probability $(m/10)^m$ through its logarithm $f(m) = m \ln(m/10)$,
+first over real $m$:
 
 $$f'(m) = \ln\frac{m}{10} + 1 = 0 \quad\Longrightarrow\quad m = \frac{10}{e} \approx 3.68 .$$
 
-$f''(m) = 1/m > 0$, so $f$ is convex and the best integer is 3 or 4. Since $0.3^3 = 0.027$ and
-$0.4^4 = 0.0256$, four attempts of 2.5 minutes each are best, with the guarantee
-$1 - 0.0256 = 0.9744$. For comparison, $m = 2$ gives $0.96$ and $m = 5$ gives $0.9688$. By Part 3 these
-numbers are the exact worst case of each schedule, not only bounds. The trade-off: every additional
-attempt adds a factor to the product, but moves each factor $m/10$ closer to 1. The real-valued optimum
-has the timeout $10/m = e$ for every budget, so under this criterion an attempt is abandoned after
-about $e \approx 2.7$ times the mean.
+**The best integer.** $f''(m) = 1/m > 0$, so $f$ is convex: it falls up to $10/e$ and rises after it, and the
+best integer is one of its two neighbours, 3 or 4. Since $0.3^3 = 0.027$ and $0.4^4 = 0.0256$, four attempts
+of 2.5 minutes each are best, with the guarantee $1 - 0.0256 = 0.9744$. By Part 3 these numbers are the exact
+worst case of each schedule, not only bounds:
+
+```text
+m   timeout   worst-case failure (m/10)^m   guarantee
+1   10        0.1                           0.9
+2   5         0.04                          0.96
+3   3.33      0.027                         0.973
+4   2.5       0.0256                        0.9744
+5   2         0.03125                       0.96875
+6   1.67      0.046656                      0.953344
+```
+
+**The trade-off.** Every additional attempt adds a factor to the product, but moves each factor $m/10$ closer
+to 1. The real-valued optimum has the timeout $10/m = e$ for every budget, so under this criterion an attempt
+is abandoned after about $e \approx 2.7$ times the mean.
 
 </details>
 
 ### Part 5
 
-存在，即速率为 1 的*指数分布*（exponential distribution），其生存函数为 $S(t) = e^{-t}$，均值为 1。在此分布下，任何方案的失败概率均为：
+**指数分布。** 存在，即速率为 1 的*指数分布*（exponential distribution），其生存函数为 $`S(t) = e^{-t}`$，均值为 1。在此分布下，任何方案的失败概率均为：
 
 $`\displaystyle \prod_{i=1}^{m} S(t_i) = e^{-(t_1 + \dots + t_m)} = e^{-10} \approx 4.5 \times 10^{-5}.`$
 
-这源于指数分布的*无记忆性*（memoryless property）$`P(T > s + t \mid T > s) = P(T > t)`$：已经运行了 $s$ 分钟的尝试，在剩余完成时间上与一次全新的尝试完全等价。反过来，如果所有方案的失败概率都相同，那么只要 $s + t \le 10$，就必须满足 $S(s + t) = S(s) S(t)$；该柯西函数方程唯一的单调不增解是 $S(t) = e^{-\lambda t}$，因此在预算范围内分布只能是指数分布。
+这源于指数分布的*无记忆性*（memoryless property）$`P(T > s + t \mid T > s) = P(T > t)`$：已经运行了 $`s`$ 分钟的尝试，在剩余完成时间上与一次全新的尝试完全等价。
+
+**只有指数分布。** 反过来，假设所有方案的失败概率都相同。那么把一次尝试拆成两次不改变失败概率：对 $`s, t > 0`$ 且 $`r = 10 - s - t > 0`$，方案 $`(s + t, r)`$ 与 $`(s, t, r)`$ 给出 $`S(s + t) S(r) = S(s) S(t) S(r)`$，两边除以 $`S(r) \ge S(10) > 0`$ 得 $`S(s + t) = S(s) S(t)`$；方案 $`(10)`$ 与 $`(s, t)`$ 对 $`s + t = 10`$ 给出同样的等式。这里 $`S(10) > 0`$，否则 $`m`$ 次等长尝试的失败概率 $`S(10/m)^m`$ 对每个 $`m`$ 都为 0，即对每个 $`m`$ 都有 $`T \le 10/m`$，从而 $`T = 0`$，与 $`E[T] = 1`$ 矛盾。方程 $`S(s + t) = S(s) S(t)`$ 唯一的单调不增解是 $`S(t) = e^{-\lambda t}`$，因此在预算范围内分布只能是指数分布。
 
 <details>
 <summary>English Original</summary>
 
-Yes: the exponential distribution with rate 1, $S(t) = e^{-t}$, which has mean 1. Every schedule fails
-with probability
+**The exponential distribution.** Yes: the exponential distribution with rate 1, $S(t) = e^{-t}$, which has
+mean 1. Every schedule fails with probability
 
 $$\prod\_{i=1}^{m} S(t_i) = e^{-(t_1 + \dots + t_m)} = e^{-10} \approx 4.5 \times 10^{-5}.$$
 
 This is the *memoryless property* $P(T > s + t \mid T > s) = P(T > t)$: an attempt that has already run
-for $s$ minutes is exactly as good as a fresh one. Conversely, if all schedules fail with the same
-probability, then $S(s + t) = S(s) S(t)$ whenever $s + t \le 10$, whose only non-increasing solutions
-are $S(t) = e^{-\lambda t}$, so within the budget the distribution has to be exponential.
+for $s$ minutes is exactly as good as a fresh one.
+
+**The only such distribution.** Conversely, suppose all schedules fail with the same probability. Then
+splitting one attempt into two changes nothing: for $s, t > 0$ with $r = 10 - s - t > 0$, the schedules
+$(s + t, r)$ and $(s, t, r)$ give $S(s + t) S(r) = S(s) S(t) S(r)$, and dividing by $S(r) \ge S(10) > 0$ leaves
+$S(s + t) = S(s) S(t)$; the schedules $(10)$ and $(s, t)$ give the same for $s + t = 10$. Here $S(10) > 0$,
+since otherwise $m$ equal timeouts would fail with probability $S(10/m)^m = 0$ for every $m$, so $T \le 10/m$
+for every $m$ and $T = 0$, against $E[T] = 1$. The only non-increasing solutions of $S(s + t) = S(s) S(t)$ are
+$S(t) = e^{-\lambda t}$, so within the budget the distribution has to be exponential.
 
 </details>
 
@@ -280,9 +318,17 @@ are $S(t) = e^{-\lambda t}$, so within the budget the distribution has to be exp
 
 **按马尔可夫界的乘积评价。** 对每个因子分别套用马尔可夫不等式：当所有 $t_i \ge 1$ 时有 $\prod_i S(t_i) \le 1/(t_1 \cdots t_m)$（小于 1 的超时只贡献因子 1）。由算术-几何均值不等式（AM–GM），在和固定的条件下，所有因子相等时乘积最大。按这一松弛界评价，不等长超时永远不会带来好处，Part 4 就是最终结论：例如 $(2.5, 7.5)$ 的乘积界为 $1/(2.5 \cdot 7.5) \approx 0.053$，反而比 $(5, 5)$ 的 $0.04$ 更差。
 
-**按真正的最坏情况评价。** 当各次超时互不相等时，上述乘积界不再是紧的保证值。要让因子 $S(t_i)$ 逼近 $1/t_i$，必须把 $1/t_i$ 的质量放在略大于 $t_i$ 处，这会耗尽全部均值预算。所有尝试都服从同一个分布，单个分布不可能在两个不同的超时点上同时做到这一点。因此，可以把分布看作由一个已知方案的*对手*（adversary）来对抗性选择。
+**按真正的最坏情况评价。** 当各次超时互不相等时，上述乘积界不是保证值。可以把分布看作由一个*对手*（adversary）选择：它知道方案，手里有均值 1 可以花，目标是让方案失败。要让因子 $`S(t_i)`$ 接近 $`1/t_i`$，必须把质量 $`1/t_i`$ 放在略大于 $`t_i`$ 处，而单是这份质量对均值的贡献就有 $`t_i \cdot 1/t_i = 1`$，即全部均值。所有尝试都服从同一个分布，所以对手无法在两个不同的超时处同时做到这一点。对两个方案伤害最大的分布显示了两者的差别：
 
-*两次尝试。* 设两个超时为 $a \le b$ 且 $a + b = 10$，记 $s_1 = S(a)$、$`s_2 = S(b)`$，则 $s_1 \ge s_2$。因为 $`E[T] = \int_0^\infty S(t)\;dt`$ 且 $S$ 单调不增，有：
+```text
+均值为 1 的分布                           (5, 5) 的失败概率   (2.5, 7.5) 的失败概率
+略大于 5 处放质量 0.2，其余在 0           0.04                0
+略大于 2.5 和 7.5 处各放 0.1，其余在 0    0.01                0.02
+```
+
+对 $`(5, 5)`$，全部均值都放在唯一的超时之上；对 $`(2.5, 7.5)`$，均值必须由两个超时分摊，失败概率减半。
+
+*两次尝试。* 设两个超时为 $`a \le b`$ 且 $`a + b = 10`$，记 $`s_1 = S(a)`$、$`s_2 = S(b)`$，则 $`s_1 \ge s_2`$。均值等于生存函数曲线下的面积 $`E[T] = \int_0^\infty S(t)\;dt`$；又因为 $`S`$ 单调不增，它的图像位于一个阶梯之上，阶梯在 $`[0, a)`$ 上高 $`s_1`$，在 $`[a, b)`$ 上高 $`s_2`$：
 
 $`\displaystyle 1 = E[T] \ge \int_0^a S(t)\;dt + \int_a^b S(t)\;dt \ge a s_1 + (b - a) s_2 .`$
 
@@ -290,31 +336,31 @@ $`\displaystyle 1 = E[T] \ge \int_0^a S(t)\;dt + \int_a^b S(t)\;dt \ge a s_1 + (
 
 $$a s_1 \cdot (b - a) s_2 \le \left(\frac{a s_1 + (b - a) s_2}{2}\right)^{2} \le \frac{1}{4}, \qquad\text{所以}\qquad s_1 s_2 \le \frac{1}{4a(b - a)} = \frac{1}{4a(10 - 2a)},$$
 
-等号在 $s_1 = 1/(2a)$、$`s_2 = 1/(2(10 - 2a))`$ 时取到。这一对值满足可行域 $s_2 \le s_1 \le 1$ 当且仅当 $1/2 \le a \le 10/3$，此时最坏情况失败概率就是 $1/(4a(10 - 2a))$。该式在 $a(10 - 2a)$ 最大处（即 $a = 2.5$）取得最小值：
+等号在 $`s_1 = 1/(2a)`$、$`s_2 = 1/(2(10 - 2a))`$ 时取到，也就是对手把均值平分给阶梯的两级：$`a s_1 = (b - a) s_2 = 1/2`$。这一对值满足 $`s_2 \le s_1 \le 1`$ 当且仅当 $`1/2 \le a \le 10/3`$，此时最坏情况失败概率就是 $`1/(4a(10 - 2a))`$。该式在 $`a(10 - 2a)`$ 最大处取得最小值，即在导数 $`10 - 4a`$ 为零的 $`a = 2.5`$ 处：
 
 $`\displaystyle \text{方案 } (2.5,\; 7.5), \qquad \text{最坏情况的失败概率 } \frac{1}{4 \cdot 2.5 \cdot 5} = \frac{1}{50}, \qquad \text{保证值 } 0.98 .`$
 
-在这个区间之外，必有一条边界约束取紧（active）：
+在这个区间之外，这对值会违反某个约束，于是最大值处该约束取等号：
 
-- 当 $a > 10/3$ 时，最大值在 $s_1 = s_2 = 1/b$ 处取到，失败概率为 $1/(10 - a)^2 > 9/400$；
-- 当 $a < 1/2$ 时，最大值在 $s_1 = 1$ 处取到，失败概率为 $(1 - a)/(10 - 2a) > 1/18$。
+- 当 $`a > 10/3`$ 时，这对值会有 $`s_2 > s_1`$，最大值在 $`s_1 = s_2 = 1/b`$ 处取到，失败概率为 $`1/(10 - a)^2 > 9/400`$；
+- 当 $`a < 1/2`$ 时，这对值会有 $`s_1 > 1`$，最大值在 $`s_1 = 1`$ 处取到，失败概率为 $`(1 - a)/(10 - 2a) > 1/18`$。
 
-两者都严格大于 $1/50$，因此 $(2.5, 7.5)$ 是两次尝试时的最优方案。它的保证值 $0.98$ 不仅高于 $(5, 5)$ 的 $0.96$，也超过了四次等长尝试的 $0.9744$。对手针对它的最坏分布为：在略大于 $2.5$ 处放质量 $0.1$，在略大于 $7.5$ 处放质量 $0.1$，在 0 处放质量 $0.8$。
+两者都大于 $`1/50`$，因此 $`(2.5, 7.5)`$ 是两次尝试时的最优方案。它的保证值 $`0.98`$ 高于 $`(5, 5)`$ 的 $`0.96`$，也高于四次等长尝试的 $`0.9744`$。对手针对它的分布就是表中第二行：在略大于 $`2.5`$ 处放质量 $`0.1`$，在略大于 $`7.5`$ 处放质量 $`0.1`$，在 0 处放质量 $`0.8`$。
 
-*一般的 $`m`$ 次尝试。* 将超时升序排列为 $t_1 \le \dots \le t_m$，令间隔 $d_i = t_i - t_{i-1}$（$`t_0 = 0`$）且 $s_i = S(t_i)$。同样的积分论证给出 $\sum_i d_i s_i \le 1$ 对一切分布成立，而预算约束可改写为 $\sum_i (m - i + 1) d_i = \sum_i t_i = 10$。以下两点完全确定了 $m \le 10$ 时的精确答案：
+*一般的 $`m`$ 次尝试。* 将超时升序排列为 $`t_1 \le \dots \le t_m`$，令间隔 $`d_i = t_i - t_{i-1}`$（$`t_0 = 0`$）且 $`s_i = S(t_i)`$。同样的阶梯论证给出：对一切分布都有 $`\sum_i d_i s_i \le 1`$。间隔 $`d_i`$ 出现在 $`t_i, \dots, t_m`$ 这 $`m - i + 1`$ 个超时中，所以预算约束可改写为 $`\sum_i (m - i + 1) d_i = \sum_i t_i = 10`$。以下两点确定了 $`m \le 10`$ 时的答案：
 
-- **设计方上界**：取间隔 $d_i = \frac{10}{m (m - i + 1)}$，对 $d_i s_i$ 这 $m$ 项应用 AM–GM 不等式得 $\prod_i d_i s_i \le m^{-m}$，从而对任何分布都有 $\prod_i s_i \le 1 / (m^m \prod_i d_i) = m!/10^m$。
-- **对手方下界**：无论方案如何选择，对手都可以在略大于每个超时的位置各放质量 $1/10$、其余放于 0。此时均值为 $\sum_i t_i / 10 = 1$ 且 $S(t_i) \ge (m - i + 1)/10$，使失败概率任意逼近不小于 $m!/10^m$ 的值。
+- **设计方能保证什么**：对任何分布，对 $`d_i s_i`$ 这 $`m`$ 项应用 AM–GM 不等式得 $`\prod_i d_i s_i \le m^{-m}`$，所以 $`\prod_i s_i \le 1 / (m^m \prod_i d_i)`$。设计方要让这个上界最小，就要在预算约束下最大化 $`\prod_i d_i`$；再用一次 AM–GM 不等式可知，这在预算的 $`m`$ 项 $`(m - i + 1) d_i`$ 全都相等、各为 $`10/m`$ 时取到。这组间隔 $`d_i = \frac{10}{m (m - i + 1)}`$ 满足 $`\prod_i d_i = 10^m / (m^m \cdot m!)`$，所以对任何分布都有 $`\prod_i s_i \le m!/10^m`$。
+- **对手能逼出什么**：无论方案如何选择，对手都可以在略大于每个超时的位置各放质量 $`1/10`$、其余放在 0，这要求 $`m \le 10`$。此时均值为 $`\sum_i t_i / 10 = 1`$，而 $`t_i`$ 之上的质量包括略大于 $`t_i, \dots, t_m`$ 的那几份，所以 $`S(t_i) \ge (m - i + 1)/10`$，失败概率可以任意逼近一个不小于 $`m!/10^m`$ 的值。
 
-因此，$`m \le 10`$ 次尝试时的最优保证值恰好为 $1 - m!/10^m$：$`m = 2`$ 时为 $0.98$；$`m = 3`$ 时为 $0.994$，对应超时为 $`(10/9,\; 25/9,\; 55/9) \approx (1.11,\; 2.78,\; 6.11)`$；$`m = 4`$ 时为 $0.9976$。每增加一次尝试，失败概率乘以 $(m + 1)/10$，因此一路下降直到 $m = 9$（此时 $9!/10^9 = 10!/10^{10} \approx 3.6 \times 10^{-4}$）。
+因此，$`m \le 10`$ 次尝试时的最优保证值恰好为 $`1 - m!/10^m`$：$`m = 2`$ 时为 $`0.98`$，$`m = 3`$ 时为 $`0.994`$，$`m = 4`$ 时为 $`0.9976`$。$`m = 3`$ 时间隔为 $`10/9`$、$`15/9`$、$`30/9`$，所以超时为 $`(10/9,\; 25/9,\; 55/9) \approx (1.11,\; 2.78,\; 6.11)`$；对手针对它的分布给出 $`S(t_i) = 0.3`$、$`0.2`$、$`0.1`$，乘积为 $`0.006`$。每增加一次尝试，失败概率乘以 $`(m + 1)/10`$，因此一路下降直到 $`m = 9`$，此时 $`9!/10^9 = 10!/10^{10} \approx 3.6 \times 10^{-4}`$。尝试次数超过 10 时，对手只需对最大的 10 个超时采用相同构造，因此无论方案包含多少次尝试，保证值都不可能超过 $`1 - 9!/10^9 \approx 0.9996`$。
 
-当尝试次数超过 10 时，对手只需对最大的 10 个超时采用相同构造，因此无论方案包含多少次尝试，保证值都不可能超过 $1 - 9!/10^9 \approx 0.9996$。
+*分布已知时。* 此时失败概率 $`\prod_i S(t_i)`$ 是精确值，起决定作用的是*风险率*（hazard rate）：$`h(t) = f(t)/S(t)`$（$`f`$ 是 $`T`$ 的概率密度函数）是一次已经运行了 $`t`$ 分钟的尝试结束的速率。由 $`\ln S(t) = -\int_0^t h(u)\;du`$，已经运行了 $`s`$ 分钟的尝试在接下来 $`t`$ 分钟内仍未结束的概率是 $`S(s + t)/S(s) = \exp\bigl(-\int_s^{s+t} h(u)\;du\bigr)`$，而一次全新的尝试是 $`S(t) = \exp\bigl(-\int_0^t h(u)\;du\bigr)`$。
 
-*分布已知时。* 此时失败概率 $\prod_i S(t_i)$ 是精确值，起决定作用的是*风险率*（hazard rate）$`h(t) = f(t)/S(t)`$，其中 $f$ 是 $T$ 的概率密度函数（PDF）。由 $`\ln S(t) = -\int_0^t h(u)\;du`$ 可知：
+- **$`h`$ 递减**：第一个积分较小，所以 $`S(s + t) \ge S(s) S(t)`$。把一次 $`s + t`$ 分钟的尝试拆成 $`s`$ 分钟和 $`t`$ 分钟两次，因子 $`S(s + t)`$ 就换成了更小的 $`S(s) S(t)`$，失败概率降低；
+- **$`h`$ 递增**：不等号反向，合并尝试会降低失败概率，只尝试一次的方案 $`(10)`$ 最优；
+- **$`h`$ 为常数**：即 Part 5 的指数分布，拆分与合并都不改变结果。
 
-- **$`h`$ 递减**（重尾 / 越拖越慢）：$`S(s + t) \ge S(s) S(t)`$，把一次尝试拆分为多次会降低失败概率；
-- **$`h`$ 递增**（越久越快完成）：不等号反向，只尝试一次的方案 $(10)$ 最优；
-- **$`h`$ 为常数**：即 Part 5 的指数分布，拆不拆分结果完全相同。
+例如，均值缩放为 1 的 Weibull 分布在形状参数为 0.5 时 $`h`$ 递减，$`(5, 5)`$ 的失败概率为 0.0018，而 $`(10)`$ 为 0.0114；形状参数为 2 时 $`h`$ 递增，$`(10)`$ 的失败概率为 $`7.8 \times 10^{-35}`$，而 $`(5, 5)`$ 为 $`8.8 \times 10^{-18}`$。
 
 <details>
 <summary>English Original</summary>
@@ -327,13 +373,25 @@ factor 1), and by the AM–GM inequality a product with a fixed sum is largest w
 equal. Judged by this bound, unequal timeouts never help and Part 4 is final: $(2.5, 7.5)$ scores
 $1/(2.5 \cdot 7.5) \approx 0.053$, worse than the $0.04$ of $(5, 5)$.
 
-**By the true worst case.** For unequal timeouts the product bound is not the guarantee. The factor
-$S(t_i)$ comes close to $1/t_i$ only if the mass $1/t_i$ sits just above $t_i$, which uses up the
-whole mean. All attempts draw from the same distribution, and one distribution cannot do this at two
-different timeouts. Think of the distribution as chosen by an *adversary* who knows the schedule.
+**By the true worst case.** For unequal timeouts the product bound is not the guarantee. Think of the
+distribution as chosen by an *adversary* who knows the schedule and has a mean of 1 to spend on making it fail.
+The factor $S(t_i)$ comes close to $1/t_i$ only if the mass $1/t_i$ sits just above $t_i$, and that mass alone
+contributes $t_i \cdot 1/t_i = 1$, the whole mean. All attempts draw from the same distribution, so the
+adversary cannot do this at two different timeouts. The distributions that hurt each schedule most show the
+difference:
+
+```text
+distribution with mean 1                         fails (5, 5)   fails (2.5, 7.5)
+mass 0.2 just above 5, the rest at 0             0.04           0
+mass 0.1 just above 2.5 and 7.5, the rest at 0   0.01           0.02
+```
+
+Against $(5, 5)$ the whole mean sits just above the one timeout; against $(2.5, 7.5)$ it must be shared by two
+timeouts, and the failure probability halves.
 
 *Two attempts.* Let the timeouts be $a \le b$ with $a + b = 10$, and write $s_1 = S(a)$, $s_2 = S(b)$,
-so $s_1 \ge s_2$. Since $`E[T] = \int_0^\infty S(t)\;dt`$ and $S$ is non-increasing,
+so $s_1 \ge s_2$. The mean is the area under the survival function, $`E[T] = \int_0^\infty S(t)\;dt`$, and as
+$S$ is non-increasing, its graph lies above the staircase of height $s_1$ on $[0, a)$ and $s_2$ on $[a, b)$:
 
 $$1 = E[T] \ge \int_0^a S(t)\\;dt + \int_a^b S(t)\\;dt \ge a s_1 + (b - a) s_2 .$$
 
@@ -344,41 +402,63 @@ maximises $s_1 s_2$ under these constraints. By AM–GM,
 
 $$a s_1 \cdot (b - a) s_2 \le \left(\frac{a s_1 + (b - a) s_2}{2}\right)^{2} \le \frac{1}{4}, \qquad\text{so}\qquad s_1 s_2 \le \frac{1}{4a(b - a)} = \frac{1}{4a(10 - 2a)},$$
 
-with equality for $s_1 = 1/(2a)$ and $s_2 = 1/(2(10 - 2a))$. This pair satisfies $s_2 \le s_1 \le 1$
-exactly when $1/2 \le a \le 10/3$, and the worst-case failure probability is then $1/(4a(10 - 2a))$.
-It is smallest where $a(10 - 2a)$ is largest, at $a = 2.5$:
+with equality for $s_1 = 1/(2a)$ and $s_2 = 1/(2(10 - 2a))$, that is when the adversary spends half of the
+mean on each step of the staircase, $a s_1 = (b - a) s_2 = 1/2$. This pair satisfies $s_2 \le s_1 \le 1$ exactly
+when $1/2 \le a \le 10/3$, and the worst-case failure probability is then $1/(4a(10 - 2a))$. It is smallest
+where $a(10 - 2a)$ is largest, at $a = 2.5$, where its derivative $10 - 4a$ vanishes:
 
 $$\text{schedule } (2.5,\\; 7.5), \qquad \text{worst-case failure probability } \frac{1}{4 \cdot 2.5 \cdot 5} = \frac{1}{50}, \qquad \text{guarantee } 0.98 .$$
 
-Outside that range a constraint is active: for $a > 10/3$ the maximum is at $s_1 = s_2 = 1/b$, with
-failure probability $1/(10 - a)^2 > 9/400$, and for $a < 1/2$ it is at $s_1 = 1$, with failure
-probability $(1 - a)/(10 - 2a) > 1/18$. Both exceed $1/50$, so $(2.5, 7.5)$ is the best schedule with
-two attempts. Its guarantee $0.98$ beats the $0.96$ of $(5, 5)$ and the $0.9744$ of four equal attempts.
-The adversary's distribution against it has mass $0.1$ just above $2.5$, mass $0.1$ just above $7.5$ and
-mass $0.8$ at 0.
+Outside that range this pair breaks a constraint, which then holds with equality at the maximum:
+
+- for $a > 10/3$ it would have $s_2 > s_1$, and the maximum is at $s_1 = s_2 = 1/b$, with failure probability
+  $1/(10 - a)^2 > 9/400$;
+- for $a < 1/2$ it would have $s_1 > 1$, and the maximum is at $s_1 = 1$, with failure probability
+  $(1 - a)/(10 - 2a) > 1/18$.
+
+Both exceed $1/50$, so $(2.5, 7.5)$ is the best schedule with two attempts. Its guarantee $0.98$ beats the
+$0.96$ of $(5, 5)$ and the $0.9744$ of four equal attempts. The adversary's distribution against it is the
+second row of the table: mass $0.1$ just above $2.5$, mass $0.1$ just above $7.5$ and mass $0.8$ at 0.
 
 *With $`m`$ attempts.* Sort the timeouts, $t_1 \le \dots \le t_m$, and let $d_i = t_i - t_{i-1}$ with
-$t_0 = 0$, and $s_i = S(t_i)$. The integral argument gives $\sum_i d_i s_i \le 1$ for every distribution,
-and the budget reads $\sum_i (m - i + 1) d_i = \sum_i t_i = 10$. Two observations settle $m \le 10$:
+$t_0 = 0$, and $s_i = S(t_i)$. The same staircase gives $\sum_i d_i s_i \le 1$ for every distribution. The gap
+$d_i$ is part of the $m - i + 1$ timeouts $t_i, \dots, t_m$, so the budget reads
+$\sum_i (m - i + 1) d_i = \sum_i t_i = 10$. Two observations settle $m \le 10$:
 
-- With the gaps $d_i = \frac{10}{m (m - i + 1)}$, AM–GM over the $m$ terms $d_i s_i$ gives
-  $\prod_i d_i s_i \le m^{-m}$, so $\prod_i s_i \le 1 / (m^m \prod_i d_i) = m!/10^m$ for every distribution.
-- Against any schedule the adversary can put mass $1/10$ just above every timeout and the rest at 0.
-  The mean is $\sum_i t_i / 10 = 1$ and $S(t_i) \ge (m - i + 1)/10$, so the failure probability comes
-  arbitrarily close to a value of at least $m!/10^m$.
+- *What the designer can guarantee.* For every distribution, AM–GM over the $m$ terms $d_i s_i$ gives
+  $\prod_i d_i s_i \le m^{-m}$, so $\prod_i s_i \le 1 / (m^m \prod_i d_i)$. The designer makes this bound
+  smallest by maximising $\prod_i d_i$ under the budget; by AM–GM again, that happens when the $m$ terms
+  $(m - i + 1) d_i$ of the budget are equal, each $10/m$. These gaps, $d_i = \frac{10}{m (m - i + 1)}$, have
+  $\prod_i d_i = 10^m / (m^m \cdot m!)$, so $\prod_i s_i \le m!/10^m$ for every distribution.
+- *What the adversary can force.* Against any schedule the adversary can put mass $1/10$ just above every
+  timeout and the rest at 0, which needs $m \le 10$. The mean is $\sum_i t_i / 10 = 1$, and the mass above
+  $t_i$ includes the masses just above $t_i, \dots, t_m$, so $S(t_i) \ge (m - i + 1)/10$ and the failure
+  probability comes arbitrarily close to a value of at least $m!/10^m$.
 
-The best guarantee with $m \le 10$ attempts is therefore exactly $1 - m!/10^m$: $0.98$ for $m = 2$,
-$0.994$ for $m = 3$ with the timeouts $`(10/9,\; 25/9,\; 55/9) \approx (1.11,\; 2.78,\; 6.11)`$, and $0.9976$
-for $m = 4$. One more attempt multiplies the failure probability by $(m + 1)/10$, so it falls until
-$m = 9$, where $9!/10^9 = 10!/10^{10} \approx 3.6 \times 10^{-4}$. With more than 10 attempts the
-adversary treats the 10 largest timeouts in the same way, so no schedule of any length has a guarantee
-above $1 - 9!/10^9 \approx 0.9996$.
+The best guarantee with $m \le 10$ attempts is therefore exactly $1 - m!/10^m$: $0.98$ for $m = 2$, $0.994$ for
+$m = 3$ and $0.9976$ for $m = 4$. For $m = 3$ the gaps are $10/9$, $15/9$ and $30/9$, so the timeouts are
+$`(10/9,\; 25/9,\; 55/9) \approx (1.11,\; 2.78,\; 6.11)`$, and against them the adversary's distribution has
+$S(t_i) = 0.3$, $0.2$ and $0.1$, with the product $0.006$. One more attempt multiplies the failure probability
+by $(m + 1)/10$, so it falls until $m = 9$, where $9!/10^9 = 10!/10^{10} \approx 3.6 \times 10^{-4}$. With more
+than 10 attempts the adversary treats the 10 largest timeouts in the same way, so no schedule of any length has
+a guarantee above $1 - 9!/10^9 \approx 0.9996$.
 
-*Known distribution.* The failure probability $\prod_i S(t_i)$ is then exact, and the *hazard rate*
-$h(t) = f(t)/S(t)$, with $f$ the density of $T$, decides. From $`\ln S(t) = -\int_0^t h(u)\;du`$, a
-decreasing $h$ gives $S(s + t) \ge S(s) S(t)$, so splitting an attempt lowers the failure probability.
-An increasing $h$ reverses the inequality and the single attempt $(10)$ is best, and a constant $h$ is
-the exponential distribution of Part 5.
+*Known distribution.* The failure probability $\prod_i S(t_i)$ is then exact, and the *hazard rate* decides:
+$h(t) = f(t)/S(t)$, with $f$ the density of $T$, is the rate at which an attempt that has run for $t$ minutes
+finishes. From $`\ln S(t) = -\int_0^t h(u)\;du`$, an attempt that has run for $s$ minutes survives $t$ more
+minutes with probability $`S(s + t)/S(s) = \exp\bigl(-\int_s^{s+t} h(u)\;du\bigr)`$, and a fresh one with
+probability $`S(t) = \exp\bigl(-\int_0^t h(u)\;du\bigr)`$.
+
+- A decreasing $h$ makes the first integral the smaller one, so $S(s + t) \ge S(s) S(t)$: splitting an attempt
+  of $s + t$ minutes into two of $s$ and $t$ replaces the factor $S(s + t)$ by the smaller $S(s) S(t)$ and
+  lowers the failure probability.
+- An increasing $h$ reverses the inequality, so merging attempts lowers the failure probability and the single
+  attempt $(10)$ is best.
+- A constant $h$ is the exponential distribution of Part 5, where neither changes anything.
+
+Scaled to mean 1, the Weibull distribution with shape 0.5 has a decreasing $h$, and $(5, 5)$ fails with
+probability 0.0018 against 0.0114 for $(10)$; with shape 2, $h$ increases and $(10)$ fails with probability
+$7.8 \times 10^{-35}$ against $8.8 \times 10^{-18}$ for $(5, 5)$.
 
 </details>
 

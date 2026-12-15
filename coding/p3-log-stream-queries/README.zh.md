@@ -257,7 +257,7 @@ range `[a, b]` is `[a, b + 1)`), and how `top` breaks a tie (here by the smaller
 
 ### Part 1
 
-时间按顺序到达，所以每次把新时间追加到列表末尾，已存时间的列表始终有序。于是 `[start, end)` 内的记录是列表中连续的一段切片：它从第一个 `>= start` 的时间开始，位置是 `bisect_left(times, start)`；在第一个 `>= end` 的时间之前结束，位置是 `bisect_left(times, end)`。两个位置之差就是条数：两次二分查找，$`O(\log n)`$。计数只需要时间，所以不保存字段。
+时间按顺序到达，所以每次把新时间追加到列表末尾，已存时间的列表始终有序。于是 `[start, end)` 内的记录是列表中连续的一段切片：它从第一个 `>= start` 的时间开始，位置是 `bisect_left(times, start)`；在第一个 `>= end` 的时间之前结束，位置是 `bisect_left(times, end)`。两个位置之差就是条数：两次二分查找，$`O(\log n)`$。`start > end` 时这个差可能是负数，所以对空区间，`count` 在二分查找之前就返回 0。计数只需要时间，所以不保存字段。
 
 ```python
 import bisect
@@ -287,18 +287,24 @@ class LogStore:
 The times arrive sorted, so the list of stored times stays sorted when each new time goes at its end. The records
 of `[start, end)` are then one slice of the list: it starts at the first time `>= start`, at position
 `bisect_left(times, start)`, and stops before the first time `>= end`, at position `bisect_left(times, end)`. The
-difference of the two positions is the count: two binary searches, $O(\log n)$. Counting needs only the times, so
-the fields are not kept.
+difference of the two positions is the count: two binary searches, $O(\log n)$. For `start > end` that difference
+could be negative, so `count` returns 0 for an empty range before it bisects. Counting needs only the times, so the
+fields are not kept.
 
 </details>
 
 ### Part 2
 
-**每个字段值一个有序列表**：除了所有记录的时间列表，再为出现过的每个 `(field, value)` 对维护一个列表，存放带有这个字段和值的记录的时间，每个时间旁边记上记录 id（记录按到达顺序的位置）。记录按时间顺序到达，所以追加之后每个列表仍然有序；列表中时间落在 `[start, end)` 内的项仍是一段切片，两次二分查找就能找到。一个条件的代价是 $`O(\log n)`$：答案就是它的列表中那段切片的长度。
+**每个字段值一个有序列表**：除了所有记录的时间列表 `_all`，再为出现过的每个 `(field, value)` 对维护一个列表 `_index[field][value]`，存放带有这个字段和值的记录的时间。每个时间旁边记上记录 id，即记录按到达顺序的位置，用它可以在 `_fields` 中查到记录的字段。记录按时间顺序到达，所以追加之后每个列表仍然有序；列表中时间落在 `[start, end)` 内的项仍是一段切片，`_span` 用两次二分查找就能找到。一个条件的代价是 $`O(\log n)`$：答案就是它的列表中那段切片的长度；如果这个对从未出现过，直接返回 0。
 
 **多个条件**：匹配的记录一定落在每个条件的切片里，所以取最短的切片，对其中每条记录检查其他条件。找 `c` 个切片需要 $`O(c \log n)`$，最短切片里的每条记录再花 $`O(c)`$。
 
-**高频值**：统计区间内 `field` 的各个值有两种办法。对 `field` 的每个值 `v`，`(field, v)` 列表的切片长度就是 `v` 的次数，共 $`O(d \log n)`$。也可以逐条查看区间内的 `r` 条记录，统计它们的值，$`O(r)`$。两种办法得到的次数相同，所以取代价小的那种：总代价不超过 $`O(d \log n)`$，而且字段的取值很多时，窄区间也很便宜。最后用 `heapq.nsmallest` 按键 `(-count, value)` 选出 `k` 对，顺序正好符合要求。
+**高频值**：统计区间内 `field` 的各个值有两种办法：
+
+- 对 `field` 的每个值 `v`，`(field, v)` 列表的切片长度就是 `v` 的次数，每个值 $`O(\log n)`$，共 $`O(d \log n)`$；切片为空的值要跳过，否则它会以次数 0 出现在结果里；
+- 也可以逐条查看区间内的 `r` 条记录，统计它们的值，$`O(r)`$。
+
+两种办法得到的次数相同，所以取代价小的那种。`_all` 的切片给出 `r`；当 `r` 不超过 `d` 乘以 `n` 的二进制位数（约为 $`d \log n`$）时，`top` 逐条查看记录，否则对每个值做二分查找。无论哪种，总代价都不超过 $`O(d \log n)`$，而且字段的取值很多时，窄区间也很便宜。在例子中，`top("svc", 3, 12, 21)` 的区间里有 `r = 4` 条记录，`d = 2` 个值，`n = 6` 的二进制位数是 3，所以它逐条查看记录。最后用 `heapq.nsmallest` 按键 `(-count, value)` 选出 `k` 对，顺序正好符合要求。
 
 ```python
 import bisect
@@ -377,21 +383,28 @@ class FieldLogStore:
 <details>
 <summary>English Original</summary>
 
-**One sorted list per field value.** Next to the list of all times, keep a list for every pair `(field, value)`
-that has occurred, with the times of the records that have this field and value, each next to its record id (the
-record's position in arrival order). Records arrive in time order, so appending keeps every list sorted, and the
-entries of a list with a time in `[start, end)` are again one slice found by two binary searches. One condition
-costs $O(\log n)$: the answer is the length of the slice of its list.
+**One sorted list per field value.** Next to `_all`, the list of all times, keep a list for every pair
+`(field, value)` that has occurred, `_index[field][value]`, with the times of the records that have this field and
+value. Each time sits next to its record id, the record's position in arrival order, which indexes `_fields`.
+Records arrive in time order, so appending keeps every list sorted, and the entries of a list with a time in
+`[start, end)` are again one slice, which `_span` finds by two binary searches. One condition costs $O(\log n)$:
+the answer is the length of the slice of its list, and 0 at once if the pair has never occurred.
 
 **Several conditions.** A matching record lies in the slice of every condition, so take the shortest slice and
 check the other conditions on each of its records: $O(c \log n)$ for the `c` slices, plus $O(c)$ per record of the
 shortest one.
 
-**Top values.** There are two ways to count the values of `field` in a range. The slice of the list of
-`(field, v)` gives the count of each value `v`: $O(d \log n)$. Or walk the `r` records of the range and count their
-values: $O(r)$. Both give the same counts, so take the cheaper one; the cost stays within $O(d \log n)$, and a
-narrow range is cheap even for a field with many values. `heapq.nsmallest` with the key `(-count, value)` then picks
-the `k` pairs in the required order.
+**Top values.** There are two ways to count the values of `field` in a range:
+
+- the slice of each list `(field, v)` gives the count of `v`, $O(\log n)$ per value and $O(d \log n)$ in all; a
+  value whose slice is empty is left out, or it would come out with a count of 0;
+- or walk the `r` records of the range and count their values, $O(r)$.
+
+Both give the same counts, so take the cheaper one. The slice of `_all` gives `r`, and `top` walks the records when
+`r` is at most `d` times the bit length of `n` (about $d \log n$), and bisects otherwise. Either way the cost stays
+within $O(d \log n)$, and a narrow range is cheap even for a field with many values. In the example,
+`top("svc", 3, 12, 21)` has `r = 4` records against `d = 2` values and `n = 6`, whose bit length is 3, so it walks
+the records. `heapq.nsmallest` with the key `(-count, value)` then picks the `k` pairs in the required order.
 
 </details>
 

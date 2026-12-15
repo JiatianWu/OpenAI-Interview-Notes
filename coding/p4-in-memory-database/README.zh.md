@@ -336,9 +336,19 @@ once here and reused later for `where`, `order_by` and `create_index`.
 
 ### Part 2-3
 
-直接在 `Database.select` 中就地演进，新增 `where` 与 `order_by` 参数。`_sort_key` 将任意值映射为编码完整序关系的元组：`None` 最小，其次是所有 `int`，最后是所有 `str`。元组中的 `isinstance` 标志位先将 `int` 与 `str` 区分开，因此底层不会直接比较 `int` 和 `str`，避免了 `TypeError`。`_matches` 在任一侧为 `None` 时直接返回 `False`，否则对两个排序键应用对应运算符，从而使 `5 = "5"` 为假、`5 != "5"` 为真。
+**统一的值序**：直接在 `Database.select` 中就地演进，新增 `where` 与 `order_by` 参数。`_sort_key` 把一个值映射成编码题目完整序关系的元组：`None` 映射为 `(0,)`，`int` 映射为 `(1, False, value)`，`str` 映射为 `(1, True, value)`。元组逐个元素比较，所以 `None` 最小，其次是所有 `int`，最后是所有 `str`。只有类型相同的两个值才会真正互相比较：`int` 与 `str` 的键在 `isinstance` 标志位上就已分出大小，因此不会抛出 `TypeError`。
 
-多列排序通过 $o$ 轮稳定排序实现：按每个 `order_by` 列从**最不重要**到**最重要**依次调用 `sorted`。由于 Python 的 Timsort 是稳定排序，后一轮不会破坏前一轮已经确定的次级顺序，而在所有排序列上都相同的行也自然保留了原始插入顺序。
+**`_matches`** 在任一侧为 `None` 时返回 `False`，对每个运算符都如此，`"!="` 也不例外。否则它对两个键应用运算符，于是 `5 = "5"` 为假，`5 != "5"` 为真，`5 < "5"` 也为真。
+
+**多列排序**：多列排序通过 $o$ 轮稳定排序实现，每个 `order_by` 列一轮，从**最不重要**的列到**最重要**的列依次进行。每一轮按本轮的列给行排序，又因为 `sorted` 是稳定的，在本列上取值相同的行保持前几轮排出的顺序。所以最后一轮之后，行先按最重要的列排序，相同时按次重要的列，依此类推；在所有排序列上都相同的行保持插入顺序。降序列用 `reverse=True` 而不是取负的键，因为 `str` 没有 `-x`；`reverse=True` 仍保持排序稳定，相同的行不会被倒过来。题目的 `order_by=[("dept", True), ("salary", False)]` 分两轮完成：
+
+```text
+初始                 Ana  Bo   Cy   Dee  Eli  Fo   Gia  Hu    插入顺序
+salary 降序          Ana  Cy   Eli  Bo   Fo   Dee  Gia  Hu    95000、88000、88000、71000、71000、60000、None、None
+dept 升序            Ana  Cy   Eli  Dee  Gia  Hu   Bo   Fo    eng、eng、eng、ops、ops、ops、sales、sales
+```
+
+**先过滤，再排序，最后投影**：`select` 先过滤、再排序、最后做列投影，因为 `where` 和 `order_by` 可能用到 `columns` 里没有的列。
 
 ```py
 import operator
@@ -391,14 +401,31 @@ class Database:
 <details>
 <summary>English Original</summary>
 
-We evolve `Database.select` in place to accept `where` and `order_by`. `_sort_key` maps a value to a tuple
-that encodes the statement's whole order: `None` first, then every `int`, then every `str`. The `isinstance`
-flag separates an `int` from a `str`, so the two values themselves are never compared and nothing raises
-`TypeError`. `_matches` answers `False` when either side is `None` and otherwise applies the operator to
-the two keys, which makes `5 = "5"` false and `5 != "5"` true. Sorting by several columns is $o$ stable
-sorts, one per `order_by` column, run from the **least** significant column to the **most** significant
-one: `sorted` is stable, so a later pass never disturbs the relative order an earlier pass decided, and
-rows that tie on every column keep insertion order.
+**One order for all values.** We evolve `Database.select` in place to accept `where` and `order_by`. `_sort_key`
+maps a value to a tuple that encodes the statement's whole order: `(0,)` for `None`, `(1, False, value)` for an
+`int` and `(1, True, value)` for a `str`. Tuples compare element by element, so `None` comes first, then every
+`int`, then every `str`. Two values are compared themselves only when they have the same type: the keys of an `int`
+and a `str` already differ at the `isinstance` flag, so nothing raises `TypeError`.
+
+**`_matches`** answers `False` when either side is `None`, for every operator, `"!="` included. Otherwise it
+applies the operator to the two keys, which makes `5 = "5"` false, `5 != "5"` true and `5 < "5"` true.
+
+**Several sort columns.** Sorting by several columns is $o$ stable sorts, one per `order_by` column, run from the
+**least** significant column to the **most** significant one. Each pass orders the rows by its own column, and
+because `sorted` is stable, rows that tie on that column keep the order the earlier passes gave them. After the
+last pass the rows are therefore ordered by the most significant column, ties by the next one, and so on, and rows
+that tie on every column keep insertion order. A descending column uses `reverse=True` rather than a negated key,
+since a `str` has no `-x`; `reverse=True` keeps the sort stable, so tied rows are not reversed. The statement's
+`order_by=[("dept", True), ("salary", False)]` runs two passes:
+
+```text
+start                Ana  Bo   Cy   Dee  Eli  Fo   Gia  Hu    insertion order
+salary, descending   Ana  Cy   Eli  Bo   Fo   Dee  Gia  Hu    95000, 88000, 88000, 71000, 71000, 60000, None, None
+dept, ascending      Ana  Cy   Eli  Dee  Gia  Hu   Bo   Fo    eng, eng, eng, ops, ops, ops, sales, sales
+```
+
+**Filter, sort, project.** `select` filters first, sorts second and projects last, because `where` and `order_by`
+may name columns that `columns` leaves out.
 
 Without an index, filtering is $O(n \cdot w)$ for $w$ conditions, and each of the $o$ sorting passes is
 $O(m \log m)$ on the $m$ surviving rows: $O(n \cdot w + m \log m \cdot o)$ altogether.
@@ -407,12 +434,42 @@ $O(m \log m)$ on the $m$ surviving rows: $O(n \cdot w + m \log m \cdot o)$ altog
 
 ### Part 4
 
-在 `__init__` 中新增 `self._indexes`（由 `create_table` 为每张表初始化空字典），由 `create_index` 构建索引，并在 `insert` 中同步更新该表的所有索引：
+**两种索引**：在 `__init__` 中新增 `self._indexes`，为每张表保存一个从 `(column, kind)` 到索引的字典，由 `create_table` 初始化。`"hash"` 索引是一个 `dict`，把每个值映射到取该值的行的位置列表，按插入顺序排列。`"sorted"` 索引是由 `(_sort_key(value), position)` 二元组组成的列表，用 `bisect.insort` 保持有序（Python 标准库没有平衡树）；`insort` 要移动其后的所有元素，所以单次插入是 $O(n)$。存入键而不是原值，使同一个索引能同时存放 `int` 和 `str`；`None` 永远不满足范围比较，所以不进入索引。`create_index` 用表中已有的行构建索引，`insert` 则通过 `_add_to_index` 把每个新行加入该表的每个索引。例子中的表：
 
-- **`"hash"` 索引**：`dict`，将每个值映射到包含该值的行号列表（天然按插入顺序排列）。
-- **`"sorted"` 索引**：由 `(_sort_key(value), pos)` 二元组组成的有序列表，通过 `bisect.insort` 维护（Python 标准库无平衡树；`insort` 需要移动后续所有元素，因此单次插入为 $O(n)$）。存入 `_sort_key` 而非原值，使同一索引可以混存 `int` 和 `str`；`None` 永不满足任何范围比较，直接跳过不入索引。
+```text
+("dept", "hash")      {"eng": [0, 2, 4], "sales": [1, 5], "ops": [3, 6, 7]}
+("salary", "sorted")  [((1, False, 60000), 3), ((1, False, 71000), 1), ((1, False, 71000), 5),
+                       ((1, False, 88000), 2), ((1, False, 88000), 4), ((1, False, 95000), 0)]
+```
 
-过滤逻辑拆入辅助方法 `_filtered_rows` 供 `select` 调用：若任一条件与 `None` 比较，直接短路返回 `[]`；否则选取 `where` 中第一个能命中索引的条件，从索引取出候选行号并重新排序以恢复插入顺序（有序索引的切片是按值排列的），最后仅在这些候选行上逐行校验剩余条件。下面是合并 Part 1–4 的完整可运行 `Database` 实现。
+**`_filtered_rows`**：`select` 现在调用它来过滤，分四步：
+
+1. 若任一条件与 `None` 比较，立即返回 `[]`：这个条件对每一行都为假。`"hash"` 索引会把值为 `None` 的行登记在键 `None` 下，没有这一步就会把它们返回。
+2. 否则找出 `where` 中第一个能走索引的条件：列上有 `"hash"` 索引的 `"="`，或列上有 `"sorted"` 索引的范围运算符。没有这样的条件时，每一行都是候选，与 Part 2-3 相同。
+3. 从这个条件的索引中读出满足它的行的位置，这些行就是候选行。
+4. 留下同时满足其余所有条件的候选行。
+
+答案中的每一行都满足走索引的那个条件，所以必定在候选行之中；在候选行上检查其余条件，得到的正是全表扫描会得到的行。
+
+**取切口的哪一侧**：对范围条件，`cut` 是 `_sort_key(value)` 在有序索引的键中所处的位置。用 `bisect_left` 时，`cut` 之前的条目键更小，其余条目的键不小于它；用 `bisect_right` 时，`cut` 之前的条目键不大于它，其余条目的键更大。所以匹配的条目是：
+
+- `"<"`：`bisect_left` 切口之前的条目；
+- `"<="`：`bisect_right` 切口之前的条目；
+- `">"`：从 `bisect_right` 切口开始的条目；
+- `">="`：从 `bisect_left` 切口开始的条目。
+
+索引的切片按值排列，所以要把其中的位置重新排回插入顺序，`select` 对 `order_by` 区分不开的行正是按插入顺序返回的。例子中：
+
+```text
+where=[("dept", "=", "eng"), ("salary", ">=", 90000)]
+    dept 上的哈希索引：位置 0、2、4（Ana、Cy、Eli）；再检查 salary >= 90000，只留下 Ana
+where=[("salary", "<=", 71000)]
+    bisect_right：cut = 3，它之前的条目位于位置 3、1、5，排序后为 1、3、5（Bo、Dee、Fo）
+where=[("salary", ">=", 88000)]
+    bisect_left：cut = 3，从它开始的条目位于位置 2、4、0，排序后为 0、2、4（Ana、Cy、Eli）
+```
+
+下面是合并 Part 1–4 的完整可运行 `Database` 实现。
 
 ```python
 import bisect
@@ -546,17 +603,56 @@ class Database:
 <details>
 <summary>English Original</summary>
 
-We add `self._indexes` to `__init__` (initialized per table in `create_table`), build indexes in
-`create_index`, and update every index of the table inside `insert`. A `"hash"` index is a `dict` from
-value to the row positions with that value, in insertion order; a `"sorted"` index is a list of
-`(_sort_key(value), position)` pairs kept sorted by `bisect.insort` (the standard library has no balanced
-tree), which shifts every later element and so costs $O(n)$ per insert. Storing the key instead of the raw
-value lets one index hold `int`s and `str`s side by side; `None` never satisfies a range operator and is
-left out. Filtering moves into `_filtered_rows`, called by `select`: it returns `[]` at once if any
-condition compares against `None`; otherwise it takes the first condition in `where` that an index can
-serve, reads the matching positions from the index, sorts them back into insertion order (a slice of the
-sorted index is ordered by value), and checks the other conditions on just those rows. Below is the
-complete, runnable `Database` combining Parts 1–4.
+**Two kinds of index.** We add `self._indexes` to `__init__`, for each table a dict from `(column, kind)` to the
+index, initialized in `create_table`. A `"hash"` index is a `dict` from a value to the positions of the rows with
+that value, in insertion order. A `"sorted"` index is a list of `(_sort_key(value), position)` pairs kept sorted by
+`bisect.insort` (the standard library has no balanced tree), which shifts every later element and so costs $O(n)$
+per insert. Storing the key instead of the raw value lets one index hold `int`s and `str`s side by side, and `None`
+is left out, since it never satisfies a range operator. `create_index` builds an index from the rows already in the
+table, and `insert` adds every new row to each index of its table through `_add_to_index`. On the example table:
+
+```text
+("dept", "hash")      {"eng": [0, 2, 4], "sales": [1, 5], "ops": [3, 6, 7]}
+("salary", "sorted")  [((1, False, 60000), 3), ((1, False, 71000), 1), ((1, False, 71000), 5),
+                       ((1, False, 88000), 2), ((1, False, 88000), 4), ((1, False, 95000), 0)]
+```
+
+**`_filtered_rows`**, which `select` now calls to filter, works in four steps:
+
+1. If any condition compares against `None`, return `[]` at once: that condition is false on every row. A
+   `"hash"` index files the rows whose value is `None` under `None`, and would otherwise return them.
+2. Otherwise find the first condition in `where` that an index can serve: an `"="` on a column with a `"hash"`
+   index, or a range operator on a column with a `"sorted"` one. Without such a condition, every row is a
+   candidate, as in Part 2-3.
+3. Read the positions of the rows that satisfy that condition from its index; these rows are the candidates.
+4. Keep the candidates that satisfy all the other conditions.
+
+Every row of the answer satisfies the indexed condition, so it is among the candidates, and checking the other
+conditions on them gives exactly the rows a full scan would.
+
+**Which side of the cut.** For a range, `cut` is where `_sort_key(value)` falls among the keys of the sorted index.
+After `bisect_left`, the entries before `cut` have smaller keys and the rest have keys at least as large; after
+`bisect_right`, the entries before `cut` have keys at most as large and the rest larger keys. So the matching
+entries are:
+
+- for `"<"`, those before the `bisect_left` cut;
+- for `"<="`, those before the `bisect_right` cut;
+- for `">"`, those from the `bisect_right` cut on;
+- for `">="`, those from the `bisect_left` cut on.
+
+A slice of the index is ordered by value, so its positions are sorted back into insertion order, the order in which
+`select` returns rows that `order_by` does not separate. On the example:
+
+```text
+where=[("dept", "=", "eng"), ("salary", ">=", 90000)]
+    hash index on dept: positions 0, 2, 4 (Ana, Cy, Eli); salary >= 90000 then keeps Ana
+where=[("salary", "<=", 71000)]
+    bisect_right: cut = 3, entries before it at positions 3, 1, 5, sorted 1, 3, 5 (Bo, Dee, Fo)
+where=[("salary", ">=", 88000)]
+    bisect_left: cut = 3, entries from it on at positions 2, 4, 0, sorted 0, 2, 4 (Ana, Cy, Eli)
+```
+
+Below is the complete, runnable `Database` combining Parts 1–4.
 
 A `"="` served by a `"hash"` index costs $O(1)$ average plus $O(k)$ for the $k$ matches, instead of
 $O(n)$; a range served by a `"sorted"` index costs $O(\log n)$ plus $O(k \log k)$ to gather and re-sort

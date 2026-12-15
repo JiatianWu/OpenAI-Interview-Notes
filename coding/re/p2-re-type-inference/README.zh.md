@@ -230,6 +230,8 @@ functions — merging them invites a bug where a still-unbound generic leaks int
 
 `Node` 的两个字段只用其中一个：原子节点存 `name`，元组节点存 `children`，另一个字段为 `None`。所以只要检查一个字段是不是 `None`，就能区分两种情况，空元组也不例外（它的 `children == []`，不是 `None`）。`__str__` 在 `children` 不是 `None` 时对 `children` 递归，否则直接返回 `name`；`Function.__str__` 用同样的方式拼接 `parameters`，再接上返回类型。
 
+**`__eq__`**：比较 `name` 和 `children`；比较两个列表时会对子节点逐对调用 `__eq__`，所以相等是结构上的相等。只要名字里不含方括号和逗号，这就等同于比较字符串，而且不用构造字符串。
+
 ```python
 from typing import List, Union
 
@@ -286,13 +288,33 @@ field left `None`. That single check is enough to tell the two cases apart, incl
 (`children == []`, not `None`). `__str__` recurses over `children` when it is not `None`, otherwise
 returns `name`; `Function.__str__` joins `parameters` the same way and appends the return type.
 
+**`__eq__`** compares `name` and `children`, and comparing the two lists calls `__eq__` on the children pair by
+pair, so equality is structural. As long as names contain no brackets or commas, that is the same as comparing the
+strings, without building them.
+
 </details>
 
 ### Part 2
 
-`get_return_type` 在树上走两遍。第一遍由 `bind_generics` 同时遍历 `function.parameters` 和 `parameters`，每次处理一对节点，把绑定填进字典 `bindings`（泛型名 → 具体的 `Node`）。第二遍由 `substitute_generics` 遍历一次 `function.return_type`，把遇到的每个泛型替换成它绑定的类型。
+**思路**：`get_return_type` 先检查参数个数（`ArityError`），再在树上走两遍。匹配这一遍由 `bind_generics` 把每个声明的参数和对应的实参一起遍历，每次处理一对节点，把绑定填进字典 `bindings`（泛型名 → 具体的 `Node`）；代入这一遍由 `substitute_generics` 遍历一次 `function.return_type`，把遇到的每个泛型替换成它绑定的类型。
 
-`bind_generics` 必须最先判断声明一侧是不是泛型，而且 `node.is_generic` 只问“这个节点本身是不是泛型”，绝不问“它内部某处有没有泛型”。像 `[T1,int]` 这样的元组本身不是泛型，尽管 `T1` 在它*内部*是泛型；它必须进入元组分支，把两个子节点分别匹配。排除泛型情况后，元组对元组按位置递归，基本类型对基本类型比较名字是否相等；剩下的情况都是不匹配：
+**`bind_generics(expected, actual, bindings)`**：看声明一侧的节点 `expected`：
+
+1. 如果它是泛型：还没有绑定时，把它绑定到 `actual` 的一份拷贝；已有绑定时，把绑定与 `actual` 比较，不同就抛出 `GenericConflictError`。这一判断放在最前面，而且 `is_generic` 只问“这个节点本身是不是泛型”，绝不问“它内部某处有没有泛型”：像 `[T1,int]` 这样的元组本身不是泛型，尽管 `T1` 在它*内部*是泛型，所以它进入元组分支，两个子节点分别匹配。
+2. 如果两边都是元组，长度必须相同（否则抛出 `TypeMismatchError`），然后逐对匹配子节点。
+3. 如果两边是同名的基本类型，就匹配成功。其余情况，即基本类型不同，或基本类型对元组，都是 `TypeMismatchError`。
+
+题目的第二个例子，`(T1,[T1,bool],T2) -> [T2,[T1,T1]]` 以 `char, [char,bool], int` 调用：
+
+```text
+T1 对 char                  T1 尚未绑定：绑定它                {T1: char}
+[T1,bool] 对 [char,bool]    两个长度为 2 的元组：递归
+  T1 对 char                T1 已绑定为 char：一致
+  bool 对 bool              相同的基本类型
+T2 对 int                   T2 尚未绑定：绑定它                {T1: char, T2: int}
+```
+
+再代入 `[T2,[T1,T1]]`，得到 `[int,[char,char]]`。最后一个例子里，第二个实参把 `T3` 绑定为 `bool`，第三个实参 `char` 与这个绑定冲突。
 
 ```python
 class TypeInferenceError(Exception):
@@ -334,12 +356,14 @@ def bind_generics(expected: Node, actual: Node, bindings: dict) -> None:
     raise TypeMismatchError(f"expected {expected} but received {actual}")
 ```
 
-代入只需单遍 $O(S)$ 遍历返回类型：元组节点用代入后的子节点重新构造，泛型节点换成它绑定的类型（若未绑定则抛出 `TypeInferenceError`），基本类型则新建一个 `Node`。
+**`substitute_generics`**：遍历一次返回类型：元组用代入后的子节点重新构造，泛型换成它所绑定类型的一份拷贝（绑定的可能是一整个元组），基本类型则新建一个 `Node`。没有任何参数绑定的泛型，例如 `(int) -> T1` 中的 `T1`，没有可以替换的类型，抛出 `TypeInferenceError`。
 
-每个分支返回的都是一份*拷贝*，绝不直接返回取自 `function.return_type` 或 `bindings` 的节点，原因有两个：
+**为什么每个分支都返回拷贝**：没有一个分支直接返回取自 `function.return_type` 或 `bindings` 的节点，原因有两个：
 
 - **跨调用隔离**：`function` 会在多次调用之间复用，写进某次调用结果的节点不能属于下一次调用要读取的对象图（object graph）。
 - **同次调用内的独立性**：即使在同一次调用里，同一个泛型在返回类型中出现多次，也必须产生各自独立的 `Node` 对象，否则修改其中一份会悄悄改到另一份。
+
+**代价**：结果的每个节点只创建一次，所以对于有 $`S`$ 个节点的结果，代入需要 $`O(S)`$ 时间。匹配时，声明的参数类型的每个节点只访问一次，每个泛型拷贝或比较的是它所在位置上的实参子树；泛型都是叶子，这些子树互不重叠，所以匹配的时间与声明类型和实参类型的总大小成线性关系。
 
 ```python
 def substitute_generics(node: Node, bindings: dict) -> Node:
@@ -366,25 +390,49 @@ def get_return_type(parameters: List[Node], function: Function) -> Node:
 <details>
 <summary>English Original</summary>
 
-`get_return_type` runs two passes over the trees. `bind_generics` walks `function.parameters` and
-`parameters` two nodes at a time and fills one dict `bindings` (generic name → concrete `Node`); then
-`substitute_generics` walks `function.return_type` once and replaces every generic it finds with its
-binding.
+**The idea.** `get_return_type` checks the arity first (`ArityError`) and then runs two passes over the trees. In
+the matching pass, `bind_generics` walks each declared parameter together with its argument, two nodes at a time,
+and fills one dict `bindings` (generic name → concrete `Node`); in the substitution pass, `substitute_generics`
+walks `function.return_type` once and replaces every generic it finds with its binding.
 
-`bind_generics` must check whether the declared side is a generic *before* anything else, and that
-check (`node.is_generic`) asks about the node itself, never about whether a generic appears somewhere
-inside it — a tuple such as `[T1,int]` is not a generic (it falls through to the tuple branch and
-matches its two children separately), even though `T1` is generic *inside* it. Once the generic case is
-ruled out, tuple-vs-tuple recurses pairwise and primitive-vs-primitive checks equal names; anything
-left over is a mismatch.
+**`bind_generics(expected, actual, bindings)`** looks at the declared node `expected`:
 
-Substitution walks the return type in a single $O(S)$ pass: a tuple is rebuilt from its substituted
-children, a generic is replaced by its binding (raising `TypeInferenceError` if unbound), and a
-primitive is copied as a fresh `Node`. Every branch returns a *clone*, never a node taken from
-`function.return_type` or from `bindings` directly: `function` is reused across many calls, so a node
-written into one call's result must not be part of the object graph that the next call reads from; and
-within a single call, a generic that appears twice in the return type must produce two independent
-`Node` objects, or mutating one copy would silently mutate the other.
+1. If it is a generic, bind it to a clone of `actual` when it has no binding yet; otherwise compare its binding with
+   `actual`, and raise `GenericConflictError` if they differ. This check comes first, and `is_generic` asks about
+   the node itself, never whether a generic appears somewhere inside it: a tuple such as `[T1,int]` is not a
+   generic, even though `T1` is generic *inside* it, so it falls through to the tuple branch, and its two children
+   are matched separately.
+2. If both nodes are tuples, they must have the same length (otherwise `TypeMismatchError`), and their children
+   are matched pairwise.
+3. If both are primitives with the same name, they match. Anything else, a different primitive or a primitive
+   against a tuple, is a `TypeMismatchError`.
+
+The second example of the statement, `(T1,[T1,bool],T2) -> [T2,[T1,T1]]` called with `char, [char,bool], int`:
+
+```text
+T1 vs char                  T1 has no binding: bind it         {T1: char}
+[T1,bool] vs [char,bool]    two tuples of length 2: recurse
+  T1 vs char                T1 is bound to char: consistent
+  bool vs bool              the same primitive
+T2 vs int                   T2 has no binding: bind it         {T1: char, T2: int}
+```
+
+Substituting into `[T2,[T1,T1]]` then gives `[int,[char,char]]`. In the last example, the second argument binds
+`T3` to `bool`, and the third, `char`, conflicts with that binding.
+
+**`substitute_generics`** walks the return type once: a tuple is rebuilt from its substituted children, a generic is
+replaced by a clone of its binding, which may be a whole tuple, and a primitive is copied as a fresh `Node`. A
+generic that no parameter binds, as in `(int) -> T1`, has nothing to be replaced by and raises `TypeInferenceError`.
+
+**Why every branch returns a clone.** No branch returns a node taken from `function.return_type` or from `bindings`
+directly: `function` is reused across many calls, so a node written into one call's result must not be part of the
+object graph that the next call reads from; and within a single call, a generic that appears twice in the return
+type must produce two independent `Node` objects, or mutating one copy would silently mutate the other.
+
+**Cost.** Each node of the result is created once, so substitution takes $O(S)$ time for a result of $S$ nodes.
+Matching visits each node of the declared parameter types once, and each generic clones or compares the argument
+subtree at its own position; a generic is a leaf, so these subtrees do not overlap, and matching takes time linear
+in the total size of the declared and argument types.
 
 </details>
 

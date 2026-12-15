@@ -204,9 +204,23 @@ while no result depends on them).
 
 ### Part 1
 
-三个操作共用一次查找。查找在每一层上，只要下一个键比 `key` 小就向右走，并记下停下的节点 `update[i]`，也就是第 `i` 层上最后一个键比 `key` 小的节点。下降一层时位置不变，所以下一层从这里接着走。到了第 0 层，`update[0]` 后面的节点是第一个键不小于 `key` 的节点；`key` 存在时，它就是存着 `key` 的节点。`get` 读这个节点。`put` 要么替换它的值，要么在新节点的每一层上把新节点接在 `update[i]` 后面。`remove` 在被删节点的每一层上让 `update[i]` 跳过它，再去掉变空的层。
+**查找**：三个操作共用一次查找 `_predecessors(key)`。它从头节点出发，从正在使用的最高层 `n_levels - 1` 开始。在每一层上，只要下一个键比 `key` 小就向右走，并把停下的节点记为 `update[i]`，也就是第 `i` 层上最后一个键比 `key` 小的节点；然后从这个节点下降一层，所以下一层从这里接着走。到了第 0 层，`update[0]` 后面的节点是第一个键不小于 `key` 的节点；它存着 `key` 当且仅当 `key` 存在。
 
-代价可以把查找路径倒过来读得到：从第 0 层的终点往回走，如果当前节点在上一层也有，路径就是从上面下来的，这个概率是 1/2；否则路径是从左边过来的。所以平均每两步上升一层，走到第 $\log_2 n$ 层大约需要 $2 \log_2 n$ 步。更高的层上期望只有常数个节点，只再增加 $O(1)$ 步。
+**`get`** 读这个节点。**`put`** 在这个节点存着 `key` 时替换它的值；否则用 `random_height` 抽一个高度，在新节点的每一层上把新节点接在 `update[i]` 后面。`update` 一开始在每一层上都是头节点，所以在 `n_levels` 以上的层上（这些层是空的，查找也没有走过），新节点直接接在头节点后面；随后 `n_levels` 增长到新高度。**`remove`** 在被删节点的每一层上让 `update[i]` 跳过它，然后只要最高层空了就把 `n_levels` 减一，免得之后的查找还要走这些空层。
+
+用题目里的例子，高度取图中的值：
+
+```text
+level 2:  head ------------------------------> 30
+level 1:  head ----------------> 17 ---------> 30
+level 0:  head --> 5 --> 12 --> 17 --> 23 --> 30
+
+_predecessors(23)    update = [17, 17, head]；update[0].forward[0] 存着 23，所以 23 存在
+put(20)，高度 2      update = [17, 17, head]：20 在第 0、1 层都接在 17 后面
+接着 remove(30)      update = [23, 20, head]：各自跳过 30；第 2 层空了，n_levels 降到 2
+```
+
+**代价**：把查找路径倒过来读，从第 0 层的终点往回走。如果当前节点在上一层也有，路径就是从上面下来的，这个概率是 1/2；否则路径是从左边过来的。所以路径平均每两步上升一层。第 `i` 层上大约有 $n/2^i$ 个节点，所以大约只有一个节点能到达第 $\log_2 n$ 层，爬到那里大约需要 $2 \log_2 n$ 步。更高的层上期望只有常数个节点，只再增加 $O(1)$ 步。
 
 ```python
 import random
@@ -299,30 +313,61 @@ class SkipList:
 <details>
 <summary>English Original</summary>
 
-One search serves all three operations. On each level it moves right while the next key is smaller than `key`, and
-records the node where it stops, `update[i]`: the last node on level `i` with a smaller key. Going down keeps the
-place, so the next level continues from there. On level 0 the node after `update[0]` is the first one whose key is
-at least `key`, and it holds `key` exactly when `key` is present. `get` reads it; `put` either replaces its value
-or links a new node in after `update[i]` on each level of the new node; `remove` links `update[i]` past the node on
-each of its levels and drops the levels that became empty.
+**The search.** One search, `_predecessors(key)`, serves all three operations. It starts at the head on the top
+level in use, `n_levels - 1`. On each level it moves right while the next key is smaller than `key`, records the
+node where it stops as `update[i]`, the last node on level `i` with a smaller key, and goes down one level from that
+node, so the next level continues from there. On level 0 the node after `update[0]` is the first one whose key is at
+least `key`, and it holds `key` exactly when `key` is present.
 
-The cost comes from reading the search path backward, from where it ends on level 0. At each node the path came
-from above if the node also stands one level higher, which happens with probability 1/2, and from the left
-otherwise, so it climbs one level per two steps on average: about $2 \log_2 n$ steps up to level $\log_2 n$. The
-levels above hold a constant number of nodes in expectation and add $O(1)$ steps.
+**`get`** reads that node. **`put`** replaces its value if it holds `key`; otherwise it draws a height with
+`random_height` and links a new node in after `update[i]` on each of the new node's levels. `update` starts as the
+head on every level, so on a level above `n_levels`, which is empty and which the search never visited, the new node
+is linked in right after the head; `n_levels` then grows to the new height. **`remove`** links `update[i]` past the
+node on each of the node's levels, then lowers `n_levels` while the top level is empty, so that searches do not keep
+walking empty levels.
+
+On the example of the statement, with the heights of its figure:
+
+```text
+level 2:  head ------------------------------> 30
+level 1:  head ----------------> 17 ---------> 30
+level 0:  head --> 5 --> 12 --> 17 --> 23 --> 30
+
+_predecessors(23)    update = [17, 17, head]; update[0].forward[0] holds 23, so 23 is present
+put(20), height 2    update = [17, 17, head]: 20 is linked in after 17 on levels 0 and 1
+then remove(30)      update = [23, 20, head]: each links past 30; level 2 is left empty, n_levels drops to 2
+```
+
+**Cost.** Read the search path backward, from where it ends on level 0. At each node the path came from above if
+the node also stands one level higher, which happens with probability 1/2, and from the left otherwise, so the path
+climbs one level per two steps on average. Level `i` holds about $n/2^i$ nodes, so about one node reaches level
+$\log_2 n$, and climbing there takes about $2 \log_2 n$ steps. The levels above hold a constant number of nodes in
+expectation and add $O(1)$ steps.
 
 </details>
 
 ### Part 2
 
-把头节点编号为 0，节点按键的顺序编号为 1 到 `n`，并规定指向 `None` 的链接到达 `n + 1`。每条链接保存它的*跨度*（span），也就是它到达的位置减去它出发的位置。于是：
+**位置与跨度**：把头节点编号为 0，节点按键的顺序编号为 1 到 `n`，并规定指向 `None` 的链接到达 `n + 1`。每条链接保存它的*跨度*（span），也就是它到达的位置减去它出发的位置，存在 `forward[i]` 旁边的 `span[i]` 里。于是：
 
-- 查找沿途经过的链接的跨度之和，就是它停下的位置。查找 `key` 时停在最后一个键比 `key` 小的节点上，它的位置就是比 `key` 小的键的个数，即 `rank(key)`。
-- `at(index)` 寻找位置 `index + 1`。在每一层上，只走不越过这个位置的链接，所以到第 0 层时恰好停在这个位置上。
-- `put` 让新节点占据位置 `p = pos[0] + 1`，它后面的每个节点都后移一位。在新节点所在的层上，从 `update[i]`（位置为 `pos[i]`）出发的链接原来覆盖 `span` 个位置，现在多覆盖一个，并在新节点处分成两段：前一段是 `p - pos[i]`，后一段是 `span - (p - 1 - pos[i])`。在新节点以上的层上，从 `update[i]` 出发的链接多跳过一个节点，跨度变成 `span + 1`。一层刚开始使用时，头节点直接链接到终点，跨度为 `n + 1`。
+- 查找沿途经过的链接的跨度之和，就是它停下的位置；`_predecessors` 现在把每一层的这个位置作为 `pos[i]` 一起返回。查找 `key` 时停在最后一个键比 `key` 小的节点上，它的位置就是比 `key` 小的键的个数，所以 `rank(key)` 就是 `pos[0]`。
+- `at(index)` 寻找位置 `index + 1`。在每一层上，只走不越过这个位置的链接；第 0 层的链接跨度都是 1，所以到第 0 层时恰好停在这个位置上。
+- `put` 让新节点占据位置 `p = pos[0] + 1`，从 `p` 起的每个节点都后移一位。在新节点所在的层上，从 `update[i]`（位置为 `pos[i]`）出发的旧链接原来到达 `pos[i] + span`，现在这个位置又远了一位；新节点把它分成两段：前一段是 `p - pos[i]`，后一段是 `span - (p - 1 - pos[i])`，两段之和是 `span + 1`。在新节点以上的层上，从 `update[i]` 出发的链接多跳过一个节点，跨度变成 `span + 1`。一层刚开始使用时，头节点直接链接到终点，跨度为 `n + 1`，然后和其他层一样被分成两段。
 - `remove` 做相反的事：在被删节点所在的层上，`update[i]` 接管它的链接，跨度是两段之和减 1；在它以上的层上，跨度减 1。
 
 这些更新在每层只改一条链接，所以期望代价仍是 $O(\log n)$。
+
+题目的例子里，高度由 `random.Random(2)` 抽出。最后一次 put 是 `put(30)`：它抽到高度 1，得到 `pos[0] = 2`，所以 `p = 3`。在第 0 层，链接 `20 -(1)-> 40` 变成 `20 -(1)-> 30 -(1)-> 40`；在第 1、2 层（新节点以上），`head -(3)-> 40` 变成 `head -(4)-> 40`。五次 put 之后的链接，以及其中三次调用：
+
+```text
+level 2:  head -(4)-> 40 -(2)-> end
+level 1:  head -(4)-> 40 -(2)-> end
+level 0:  head -(1)-> 10 -(1)-> 20 -(1)-> 30 -(1)-> 40 -(1)-> 50 -(1)-> end
+
+rank(35)     第 2、1 层：40 不比 35 小，停在 head；第 0 层：经过 10、20、30，1 + 1 + 1   →  3
+at(4)        找位置 5：第 2 层走 head -(4)-> 40；第 0 层走 40 -(1)-> 50                 →  (50, "50")
+remove(20)   第 1、2 层：head -> 40 不再跳过 20，跨度 4 → 3
+```
 
 ```python
 class SpanNode:
@@ -428,22 +473,40 @@ class IndexedSkipList:
 <details>
 <summary>English Original</summary>
 
-Number the head 0 and the nodes 1 to `n` in key order, and let a link to `None` end at `n + 1`. Every link stores
-its *span*, the position it reaches minus the position it starts from. Then:
+**Positions and spans.** Number the head 0 and the nodes 1 to `n` in key order, and let a link to `None` end at
+`n + 1`. Every link stores its *span*, the position it reaches minus the position it starts from, in `span[i]` next
+to `forward[i]`. Then:
 
-- The spans of the links a search follows add up to the position where it stops. A search for `key` stops at the
-  last node with a smaller key, whose position is the number of smaller keys: `rank(key)`.
+- The spans of the links a search follows add up to the position where it stops, which `_predecessors` now returns
+  for each level as `pos[i]`. A search for `key` stops at the last node with a smaller key, whose position is the
+  number of smaller keys: `rank(key)` is `pos[0]`.
 - `at(index)` looks for position `index + 1`. On each level it follows a link only if the link does not pass that
-  position, so on level 0 it stops exactly there.
-- `put` gives the new node the position `p = pos[0] + 1` and moves every later node up by one. On a level of the new
-  node, the link from `update[i]`, at position `pos[i]`, used to cover `span` positions and now covers one more,
-  split at the new node into `p - pos[i]` before it and `span - (p - 1 - pos[i])` after it. On a level above the new
-  node, the link from `update[i]` jumps over one more node: `span + 1`. A level that comes into use starts with the
-  head linked to the end, span `n + 1`.
+  position; the links of level 0 have span 1, so on level 0 it stops exactly there.
+- `put` gives the new node the position `p = pos[0] + 1`, and every node from `p` on moves up by one. On a level of
+  the new node, the old link from `update[i]`, at position `pos[i]`, reached `pos[i] + span`, which is now one
+  further; the new node splits it into `p - pos[i]` before the new node and `span - (p - 1 - pos[i])` after it,
+  which add up to `span + 1`. On a level above the new node, the link from `update[i]` jumps over one more node:
+  `span + 1`. A level that comes into use starts with the head linked to the end, span `n + 1`, and is then split
+  like the others.
 - `remove` undoes this: on a level of the node, `update[i]` takes over the node's link with the two spans added
   minus one, and above the node the span shrinks by one.
 
 Each of these touches one link per level, so the expected costs stay $O(\log n)$.
+
+In the example of the statement, the heights come from `random.Random(2)`. The last put, `put(30)`, draws height 1
+and finds `pos[0] = 2`, so `p = 3`: on level 0 the link `20 -(1)-> 40` becomes `20 -(1)-> 30 -(1)-> 40`, and on
+levels 1 and 2, above the new node, `head -(3)-> 40` becomes `head -(4)-> 40`. The links after the five puts, and
+three of the calls:
+
+```text
+level 2:  head -(4)-> 40 -(2)-> end
+level 1:  head -(4)-> 40 -(2)-> end
+level 0:  head -(1)-> 10 -(1)-> 20 -(1)-> 30 -(1)-> 40 -(1)-> 50 -(1)-> end
+
+rank(35)     levels 2 and 1: 40 is not smaller, stay at head; level 0: 10, 20, 30, 1 + 1 + 1   ->  3
+at(4)        position 5: level 2 takes head -(4)-> 40; level 0 takes 40 -(1)-> 50              ->  (50, "50")
+remove(20)   levels 1 and 2: head -> 40 no longer jumps over 20, span 4 -> 3
+```
 
 </details>
 

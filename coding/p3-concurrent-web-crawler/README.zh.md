@@ -391,14 +391,24 @@ and dictionary operations for $P$ pages and $L$ links, each on one URL.
 
 ### Part 2
 
-这是一个*离散事件模拟*（discrete-event simulation）。worker 只在时刻 0 和有抓取刚结束时开始新的抓取，所以在两个相邻的结束时刻之间什么都不会变，时钟可以直接从一个结束时刻跳到下一个。状态由两个堆保存：
+**离散事件模拟**（discrete-event simulation）：worker 只在时刻 0 和有抓取刚结束时开始新的抓取，所以在两个相邻的结束时刻之间什么都不会变，时钟 `now` 可以直接从一个结束时刻跳到下一个。
 
-- 正在运行的抓取以 `(end, worker)` 为键：堆顶是下一个结束的抓取，同时结束的抓取按 worker id 从小到大出堆。
-- 空闲的 worker 放在一个 id 的堆里，堆顶是最小的空闲 id。
+**两个堆**保存状态：
 
-循环每转一圈处理一个时刻：先是第 1 步的完成，再是第 2 步的分配。
+- `running` 以 `(end, worker, url)` 的形式保存正在运行的抓取：堆顶是下一个结束的抓取，同时结束的抓取按 worker id 从小到大出堆，这正是第 1 步需要的顺序；
+- `free` 保存空闲 worker 的 id：堆顶是最小的空闲 id，也就是第 2 步最先分配的 worker。
 
-分配必须等到这一时刻结束的所有抓取都完成之后才进行。如果每完成一次抓取就分配一次，得到的时间表会不同：由稍后完成的抓取释放出来的 worker，id 可能比早已空闲的 worker 更小，它应当排在前面（例如示例中时刻 3 的 worker 1）。每次抓取开始时就把它追加到结果里，结果自然满足要求的顺序，因为时钟只会向前走，而空闲 worker 总是按 id 从小到大出堆。只有一个 worker 时，这个循环就是 Part 1 的 BFS。每次抓取需要 $`O(\log W)`$ 的堆操作（$`W`$ 是 worker 数），所以爬取共需 $`O(P \log W + L)`$ 的时间。
+**循环**：每转一圈做三件事：
+
+1. 在 `now` 执行第 2 步：只要队列不空、还有空闲的 worker，最小的空闲 id 就取走队首的页面，这次抓取被追加到结果里，并压入 `running`。
+2. 如果没有正在运行的抓取，爬取结束。这时队列一定也是空的：如果队列里还有页面，第 2 步就会把它交给空闲的 worker。只有队列为空还不算结束，因为正在运行的抓取还可能加入新页面。
+3. 时钟移到 `running` 的堆顶时刻，第 1 步完成在这一时刻结束的所有抓取：释放 worker，读取链接。
+
+时刻 0 没有要完成的抓取，所以每个时刻都是先第 1 步、后第 2 步。
+
+**分配为什么要等**：第 2 步必须等到这一时刻结束的所有抓取都完成之后才进行，因为由稍后完成的抓取释放出来的 worker，id 可能比早已空闲的 worker 更小，它应当排在前面。在示例的时刻 3，如果 worker 0 一完成就分配，`/faq` 会交给 worker 2；等 worker 1 也完成之后再分配，`/faq` 才会按要求交给 worker 1。
+
+**顺序与代价**：每次抓取开始时就把它追加到结果里，结果自然满足要求的顺序，因为时钟只会向前走，而空闲 worker 总是按 id 从小到大出堆。只有一个 worker 时，这个循环就是 Part 1 的 BFS。每次抓取需要 $`O(\log W)`$ 的堆操作（$`W`$ 是 worker 数），所以爬取共需 $`O(P \log W + L)`$ 的时间。
 
 ```python
 import heapq
@@ -445,24 +455,48 @@ def crawl_concurrent(start_url: str, web: dict[str, Page], scope: str, n_workers
 <details>
 <summary>English Original</summary>
 
-This is a *discrete-event simulation*. Between two times at which fetches end nothing changes, since workers start
-fetches only at time 0 and right after fetches end, so the clock jumps from one end time to the next. Two heaps
-hold the state. The running fetches are keyed by `(end, worker)`: the top is the next fetch to end, and fetches
-that end together come off in increasing worker id. The free workers are a heap of ids, whose top is the
-smallest free id. One round of the loop is one time: the finishes of step 1, then the hand-out of step 2.
+**Discrete-event simulation.** Workers start fetches only at time 0 and right after fetches end, so between two
+times at which fetches end nothing changes, and the clock `now` jumps from one end time to the next.
 
-The hand-out has to wait until every fetch that ends at that time has finished. Handing out pages after each
-finish gives another schedule: a worker freed by a later finish can have a smaller id than a worker that was
-already free, and it must come first (worker 1 at time 3 in the example). Appending each fetch when it starts
-gives the result in the required order, since the clock only moves forward and free workers leave their heap
-smallest first. With one worker the loop is the BFS of Part 1. A fetch costs $O(\log W)$ heap work for $W$
-workers, so the crawl takes $O(P \log W + L)$ time.
+**Two heaps** hold the state:
+
+- `running` holds the running fetches as `(end, worker, url)`: its top is the next fetch to end, and fetches that
+  end together come off in increasing worker id, the order step 1 needs;
+- `free` holds the ids of the free workers: its top is the smallest free id, the worker step 2 serves first.
+
+**The loop.** Each pass does three things:
+
+1. Step 2 at `now`: while the queue is not empty and a worker is free, the smallest free id takes the page at the
+   front of the queue, and the fetch goes into the result and onto `running`.
+2. If no fetch runs, the crawl is over. The queue is then empty too, since a page left in it would have found a
+   free worker; an empty queue alone is not the end, because a running fetch can still add pages.
+3. The clock moves to the top of `running`, and step 1 finishes every fetch that ends at that time: it frees the
+   worker and reads the links.
+
+Time 0 has nothing to finish, so every time gets step 1 before step 2.
+
+**Why the hand-out waits.** Step 2 must wait until every fetch that ends at this time has finished, because a
+worker freed by a later finish can have a smaller id than a worker that was already free, and it must come first.
+At time 3 in the example, handing out right after worker 0's finish would give `/faq` to worker 2; waiting for
+worker 1's finish gives it to worker 1, as required.
+
+**Order and cost.** Appending each fetch when it starts gives the result in the required order, since the clock
+only moves forward and free workers leave their heap smallest first. With one worker the loop is the BFS of
+Part 1. A fetch costs $O(\log W)$ heap work for $W$ workers, so the crawl takes $O(P \log W + L)$ time.
 
 </details>
 
 ### Part 3
 
-抓取失败带来了第二种事件：等待结束。等待可能在没有任何抓取结束的时刻结束，甚至可能发生在所有 worker 都空闲的时候（示例中从时刻 9 到 11），所以时钟现在跳到两个堆顶中较早的那个时刻；只有两个堆和队列都为空时，爬取才结束。等待堆的键依次是等待的结束时刻、失败那次抓取的结束时刻和 worker；题目正是按这个顺序，把等待同时结束的页面放进队列。页面的第 `k` 次抓取之前已经失败了 `k - 1` 次，所以它失败当且仅当 `k <= failures`；抓取的成败在开始时就已确定，结束时的失败就是该页面的第 `k` 次失败。正在等待或已经放弃的页面留在 `discovered` 里，正因为这样，爬虫才会忽略之后指向它的链接。设总共有 $`A`$ 次抓取，每个页面最多 `max_attempts` 次，爬取共需 $`O(A \log(W + P) + L)`$ 的时间。
+**第二种事件**：抓取失败会让页面进入等待，等待结束是一种新的事件。它可能落在没有任何抓取结束的时刻，甚至可能发生在所有 worker 都空闲的时候（示例中从时刻 9 到 11），所以用第三个堆 `waiting` 保存等待中的页面，时钟现在跳到 `running` 和 `waiting` 两个堆顶中较早的那个时刻。只有没有抓取在运行、也没有页面在等待时，爬取才结束；和 Part 2 一样，这时队列也是空的。
+
+**同一时刻内的顺序**：第 1 步先完成在这一时刻结束的抓取，然后才把等待在这一时刻结束的页面放进队列。它们按 `waiting` 的键出堆，键依次是等待的结束时刻、失败那次抓取的结束时刻和 worker；等待同时结束时，这正是题目规定的放入顺序。第 2 步和 Part 2 一样。
+
+**哪些抓取会失败**：`n_attempts[url]` 记录一个页面已经开始过几次抓取。页面只有在上一次抓取失败之后才会再被抓取，所以第 `k` 次抓取之前已经失败了 `k - 1` 次，它失败当且仅当 `k <= failures`：抓取的成败在开始时就已确定。抓取运行期间，它的页面既不在队列里，也不在等待，所以抓取结束时 `n_attempts[url]` 仍是 `k`；如果这次抓取失败，`k < max_attempts` 时页面等待 `backoff * 2**(k - 1)`，否则放弃这个页面。
+
+**已发现的页面一直是已发现的**：正在等待或已经放弃的页面留在 `discovered` 里，正因为这样，爬虫才会忽略之后指向它的链接，例如示例中时刻 7 从 `/api` 指向正在等待的 `/faq` 的链接。
+
+**代价**：每次抓取只做常数次压堆和出堆，堆里最多有 $`W`$ 个 worker 或 $`P`$ 个页面；一个页面的链接只在它成功抓取之后读一次。设总共有 $`A`$ 次抓取，每个页面最多 `max_attempts` 次，爬取共需 $`O(A \log(W + P) + L)`$ 的时间。
 
 ```python
 import heapq
@@ -524,25 +558,38 @@ def crawl_with_retries(start_url: str, web: dict[str, Page], scope: str, n_worke
 <details>
 <summary>English Original</summary>
 
-A failed fetch brings a second kind of event, the end of a wait. It can fall at a time at which no fetch ends,
-even while every worker is free (from time 9 to 11 in the example), so the clock now jumps to the earlier of two
-heap tops, and the crawl ends only when both heaps and the queue are empty. The waiting heap is keyed by
-`(end of the wait, end of the failed fetch, worker)`, which is the order in which the statement appends pages
-whose waits end at the same time. A page's `k`-th fetch comes after `k - 1` failures, so it fails exactly when
-`k <= failures`; the outcome is fixed when the fetch starts, and a failure that ends is the page's `k`-th. A
-waiting or given-up page stays in `discovered`, which is what makes later links to it ignored. With $A$ fetches
-in all, at most `max_attempts` per page, the crawl takes $O(A \log(W + P) + L)$ time.
+**A second kind of event.** A failed fetch makes its page wait, and the end of a wait is a new kind of event. It
+can fall at a time at which no fetch ends, even while every worker is free (from time 9 to 11 in the example), so
+a third heap, `waiting`, holds the waiting pages, and the clock now jumps to the earlier of the tops of `running`
+and `waiting`. The crawl ends only when no fetch runs and no page waits; the queue is then empty, as in Part 2.
+
+**The order within a time.** Step 1 first finishes the fetches that end at this time, and only then moves the
+pages whose wait ends at this time to the queue. They come off `waiting` in the order of its key,
+`(end of the wait, end of the failed fetch, worker)`, which for equal wait ends is the order in which the
+statement appends them. Step 2 is the one of Part 2.
+
+**Which fetches fail.** `n_attempts[url]` counts the fetches of a page started so far. A page is fetched again only
+after its previous fetch failed, so the `k`-th fetch comes after `k - 1` failures, and it fails exactly when
+`k <= failures`: the outcome is fixed when the fetch starts. While a fetch runs, its page is neither in the queue
+nor waiting, so `n_attempts[url]` is still `k` when the fetch ends; a failure then waits `backoff * 2**(k - 1)`
+if `k < max_attempts`, and otherwise the page is given up.
+
+**Discovered stays discovered.** A waiting or given-up page stays in `discovered`, which is what makes later links
+to it ignored, such as the link from `/api` to the waiting `/faq` at time 7 in the example.
+
+**Cost.** Every fetch costs a constant number of pushes and pops, on heaps that hold at most $W$ workers or $P$
+pages, and the links of a page are read only once, after its successful fetch. With $A$ fetches in all, at most
+`max_attempts` per page, the crawl takes $O(A \log(W + P) + L)$ time.
 
 </details>
 
 ### 真实线程
 
-使用真实线程时，时钟就是真实的时钟，只有页面的集合是确定的。下面的代码保留了 Part 2 的结构：
+**协调线程**：使用真实线程时，时钟就是真实的时钟，只有页面的集合是确定的。下面的代码保留了 Part 2 的结构。调用 `crawl_threaded` 的线程是*协调线程*（coordinator），只有它读写 `discovered`、队列和结果；一个有 `n_workers` 个线程的 `ThreadPoolExecutor` 只负责运行 `fetch`。共享状态只由一个线程访问，所以不需要锁。
 
-- 调用 `crawl_threaded` 的线程是*协调线程*（coordinator），只有它读写 `discovered`、队列和结果；一个有 `n_workers` 个线程的 `ThreadPoolExecutor` 只负责运行 `fetch`。共享状态只由一个线程访问，所以不需要锁。
-- `concurrent.futures.wait(..., return_when=FIRST_COMPLETED)` 取代了堆：它一直阻塞到至少有一次抓取完成；随后协调线程读取链接、提交新的抓取，同时运行的抓取永远不超过 `n_workers` 个。
-- 队列为空、而且没有抓取在运行时，爬取才结束；接着离开 `with` 块，线程池关闭，并等待其中的线程退出。
-- `fetch` 抛出的异常会从 `future.result()` 中重新抛出。`with` 块会先等仍在运行的抓取结束，再把异常继续向外传播。Part 3 的重试可以在这里捕获异常，等待结束后重新提交这个页面。
+**等待抓取完成**：`concurrent.futures.wait(..., return_when=FIRST_COMPLETED)` 取代了堆：它一直阻塞到至少有一次抓取完成。随后协调线程读取每个已完成抓取的链接，再提交新的抓取，同时运行的抓取永远不超过 `n_workers` 个；`running` 把每个已提交的 future 映射到它的 URL。
+
+**结束与异常**：队列为空、而且没有抓取在运行时，爬取才结束，因为正在运行的抓取还可能加入新页面；接着离开 `with` 块，线程池关闭，并等待其中的线程退出。`fetch` 抛出的异常会从 `future.result()` 中重新抛出，`with` 块会先等仍在运行的抓取结束，再把异常继续向外传播；Part 3 的重试可以在这里捕获异常，等待结束后重新提交这个页面。
 
 ```python
 from collections import deque
@@ -581,35 +628,44 @@ def crawl_threaded(start_url: str, fetch: Callable[[str], list[str]], scope: str
     return ans
 ```
 
-另一种常见设计是让 `n_workers` 个长期运行的线程各自执行完整的循环：从共享的 `queue.Queue` 中取出 URL，抓取页面，再加入新链接。这时，判断 `link not in discovered` 和执行 `add` 必须放在同一把 `threading.Lock` 之下，否则两个线程可能都认为某个页面是新的，于是把它抓取两次。难点在于何时停止：一个线程看到队列为空时还不能退出，因为其他线程上正在运行的抓取可能还会加入新页面。常见做法是统计还没处理完的页面，而不是看队列空不空：
+**另一种常见设计**是让 `n_workers` 个长期运行的线程各自执行完整的循环：从共享的 `queue.Queue` 中取出 URL，抓取页面，再加入新链接。这时，判断 `link not in discovered` 和执行 `add` 必须放在同一把 `threading.Lock` 之下，否则两个线程可能都认为某个页面是新的，于是把它抓取两次。
 
-- 每个线程把一个页面的新链接放进队列之后，调用 `task_done()`。
-- 主线程阻塞在 `queue.join()` 上。放进过队列的每个页面都处理完之后，`join()` 才返回。
-- 然后主线程为每个线程放入一个*哨兵值*（sentinel）`None`，再等待这些线程结束；线程取到哨兵值时退出。
+**停止**是这种设计的难点：一个线程看到队列为空时还不能退出，因为其他线程上正在运行的抓取可能还会加入新页面。常见做法是统计还没处理完的页面，而不是看队列空不空：
+
+- 每个线程把一个页面的新链接放进队列之后，才调用 `task_done()`，所以只要还有页面可能加入链接，未处理完的页面数就不会降到零；
+- 主线程阻塞在 `queue.join()` 上，放进过队列的每个页面都处理完之后它才返回；然后主线程为每个线程放入一个*哨兵值*（sentinel）`None`，再等待这些线程结束，线程取到哨兵值时退出；
 - `task_done()` 要放在 `finally` 块里，否则一次抛出异常的抓取会让 `join()` 永远等下去。
 
 <details>
 <summary>English Original</summary>
 
-With real threads the clock is real, and only the set of pages is fixed. The code below keeps the shape of Part 2.
-The calling thread is a *coordinator* that alone owns `discovered`, the queue and the result, and a
-`ThreadPoolExecutor` with `n_workers` threads runs nothing but `fetch`; since one thread touches the shared state,
-no lock is needed. `concurrent.futures.wait(..., return_when=FIRST_COMPLETED)` takes the place of the heap: it
-blocks until at least one fetch is done, and the coordinator reads the links and submits more fetches, never more
-than `n_workers` at once. The crawl is over when the queue is empty *and* no fetch is running; leaving the `with`
-block then shuts the pool down and joins its threads. An exception raised by `fetch` comes out of
-`future.result()`, and the `with` block waits for the fetches still running before it passes the exception on;
-the retries of Part 3 would catch it there and submit the page again after its wait.
+**The coordinator.** With real threads the clock is real, and only the set of pages is fixed. The code below keeps
+the shape of Part 2. The calling thread is a *coordinator* that alone owns `discovered`, the queue and the result,
+and a `ThreadPoolExecutor` with `n_workers` threads runs nothing but `fetch`; since one thread touches the shared
+state, no lock is needed.
 
-The other common design gives each of `n_workers` long-lived threads the whole loop over a shared `queue.Queue`:
-take a URL, fetch it, add its new links. The test `link not in discovered` and the `add` must then sit under one
-`threading.Lock`, or two threads can both find a page new and fetch it twice. Stopping is the subtle part: a
-thread that finds the queue empty cannot stop, because a fetch running on another thread may still add pages.
-The usual answer counts unfinished pages instead of looking at the queue. Each thread calls `task_done()` once it
-has put a page's new links in the queue; the main thread blocks in `queue.join()`, which returns when every page
-ever put in the queue is done, then puts one sentinel `None` per thread and joins them, and a thread exits when
-it takes a sentinel. `task_done()` belongs in a `finally` block, or a fetch that raises leaves `join()` waiting
-forever.
+**Waiting for fetches.** `concurrent.futures.wait(..., return_when=FIRST_COMPLETED)` takes the place of the heap:
+it blocks until at least one fetch is done. The coordinator then reads the links of every finished fetch and
+submits more fetches, never more than `n_workers` at once; `running` maps each submitted future to its URL.
+
+**Ending and errors.** The crawl is over when the queue is empty *and* no fetch is running, since a running fetch
+can still add pages; leaving the `with` block then shuts the pool down and joins its threads. An exception raised
+by `fetch` comes out of `future.result()`, and the `with` block waits for the fetches still running before it
+passes the exception on; the retries of Part 3 would catch it there and submit the page again after its wait.
+
+**The other common design** gives each of `n_workers` long-lived threads the whole loop over a shared
+`queue.Queue`: take a URL, fetch it, add its new links. The test `link not in discovered` and the `add` must then
+sit under one `threading.Lock`, or two threads can both find a page new and fetch it twice.
+
+**Stopping** is the subtle part of that design: a thread that finds the queue empty cannot stop, because a fetch
+running on another thread may still add pages. The usual answer counts unfinished pages instead of looking at the
+queue:
+
+- each thread calls `task_done()` once it has put a page's new links in the queue, so the count of unfinished
+  pages cannot reach zero while a page may still add links;
+- the main thread blocks in `queue.join()`, which returns when every page ever put in the queue is done, then puts
+  one sentinel `None` per thread and joins them, and a thread exits when it takes a sentinel;
+- `task_done()` belongs in a `finally` block, or a fetch that raises leaves `join()` waiting forever.
 
 </details>
 

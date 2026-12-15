@@ -242,7 +242,13 @@ which is Part 3.
 
 ### Part 1
 
-请求在放行 `window` 秒后不再计入，而时间戳不会变小，所以请求不再计入的顺序就是它们被放行的顺序：窗口是一个队列。把放行时间存进一个 deque；每次调用先从左端弹出已不计入的时间，再把长度和 `global_limit` 比较。每个放行的请求只入队一次、最多出队一次，所以每次调用的均摊时间是常数，deque 里也从不超过 `global_limit` 个时间。
+请求在放行 `window` 秒后不再计入，而时间戳不会变小，所以请求不再计入的顺序就是它们被放行的顺序：窗口是一个队列。`_admitted` 是一个 deque，按从早到晚存放放行时间；`allow(timestamp)` 做三件事：
+
+1. `timestamp` 小于上一次调用的时间戳 `_last_time` 时，抛出 `ValueError`。`_last_time` 的初值是 0，所以第一次调用传入负的时间戳也会抛出。
+2. 从左端弹出已不再计入的时间，即比 `timestamp` 早 `window` 秒以上的那些；恰好 `window` 秒之前的时间仍然计入，会留下来。
+3. 如果剩下的时间已有 `global_limit` 个，返回 `False`，什么也不记录，所以被拒绝的请求不占额度；否则追加 `timestamp`，返回 `True`。
+
+每个放行的请求只入队一次、最多出队一次，所以每次调用的均摊时间是常数。只有剩下的时间少于 `global_limit` 个时才会追加，所以 deque 里从不超过 `global_limit` 个时间。
 
 ```python
 from collections import deque
@@ -279,18 +285,54 @@ class GlobalLimiter:
 <summary>English Original</summary>
 
 A request stops counting `window` seconds after it was admitted, and timestamps never decrease, so requests stop
-counting in the order in which they were admitted: the window is a queue. Keep the admission times in a deque;
-each call first pops from the left the times that no longer count, then compares the length with
-`global_limit`. Every admitted request is appended once and popped at most once, so a call takes amortised
-constant time, and the deque never holds more than `global_limit` times.
+counting in the order in which they were admitted: the window is a queue. `_admitted` keeps the admission times in
+a deque, oldest first, and `allow(timestamp)` does three things:
+
+1. It raises `ValueError` if `timestamp` is below `_last_time`, the timestamp of the previous call. `_last_time`
+   starts at 0, so a negative timestamp raises on the first call too.
+2. It pops from the left the times that no longer count, those more than `window` seconds before `timestamp`; a
+   time exactly `window` old still counts and stays.
+3. If `global_limit` times are left, it returns `False` and records nothing, so a rejected request takes no room.
+   Otherwise it appends `timestamp` and returns `True`.
+
+Every admitted request is appended once and popped at most once, so a call takes amortised constant time. A time is
+appended only when fewer than `global_limit` are left, so the deque never holds more than `global_limit` times.
 
 </details>
 
 ### Part 2
 
-最先想到的做法是给每个用户再加一个 deque。这样答案是对的，但一个用户的 deque 只在这个用户再次调用时才会清理。只发过一个请求就再也不来的用户会一直留着一项，内存随出现过的用户数增长。
+**思路**：两个限额回看的是同一个窗口，所以一个用户计入窗口的请求，正好是全局窗口里属于这个用户的那些项。于是我们沿用 Part 1 的全局 deque，在每个时间旁边记下用户，再给每个用户一个计数，由 deque 的淘汰负责更新：用户限额不需要自己的窗口。
 
-两个限额共用一个窗口，所以有更好的做法：一个用户计入窗口的请求，正好是全局窗口里属于这个用户的那些项。于是全局 deque 存 `(time, user)` 二元组，用户限额只需要每个用户一个计数。从全局 deque 弹出一项时，把它所属用户的计数减一；计数减到零就删掉这个用户。不管有多少用户，deque 里最多 `global_limit` 项，字典里最多 `global_limit` 个键。两个限额都判断完之后才记录，这保证了被拒绝的请求不占额度。
+**为什么不给每个用户一个 deque**：最先想到的做法是给每个用户再加一个 deque。这样答案是对的，但一个用户的 deque 只在这个用户再次调用时才会清理，只发过一个请求就再也不来的用户会一直留着一项，内存随出现过的用户数增长。
+
+**状态**：`_admitted` 是全局 deque，按从早到晚存放 `(time, user_id)` 二元组。`_n_counting` 把用户映射到他在 `_admitted` 里的二元组个数；没有二元组的用户不占键。
+
+**`allow(user_id, timestamp)`**：
+
+1. 和 Part 1 一样，时间戳小于 `_last_time` 时抛出 `ValueError`。
+2. 从左端弹出已不再计入的二元组。每弹出一个，就把它所属用户的计数减一；计数减到零就删掉这个键。
+3. 读出 `n_user = _n_counting.get(user_id, 0)`；如果 `len(_admitted) >= global_limit` 或 `n_user >= user_limit`，返回 `False`。`.get` 不会添加键，所以被拒绝的用户什么也不留下；换成 `defaultdict`，每个被查询过的用户都会多出一项。
+4. 否则追加 `(timestamp, user_id)`，把这个用户的计数设为 `n_user + 1`，返回 `True`。
+
+两个限额都在第 3 步做判断，第 4 步才记录，所以被任一限额拒绝的请求在哪个限额里都不占额度。用题目的例子走一遍，每次调用之后的状态如下：
+
+```text
+调用              结果    _admitted                               _n_counting
+allow("u1", 0)    True    (0, u1)                                 u1: 1
+allow("u1", 10)   True    (0, u1) (10, u1)                        u1: 2
+allow("u1", 20)   False   (0, u1) (10, u1)                        u1: 2
+allow("u2", 30)   True    (0, u1) (10, u1) (30, u2)               u1: 2, u2: 1
+allow("u3", 30)   True    (0, u1) (10, u1) (30, u2) (30, u3)      u1: 2, u2: 1, u3: 1
+allow("u4", 40)   False   (0, u1) (10, u1) (30, u2) (30, u3)      u1: 2, u2: 1, u3: 1
+allow("u1", 60)   False   (0, u1) (10, u1) (30, u2) (30, u3)      u1: 2, u2: 1, u3: 1
+allow("u1", 61)   True    (10, u1) (30, u2) (30, u3) (61, u1)     u1: 2, u2: 1, u3: 1
+allow("u4", 71)   True    (30, u2) (30, u3) (61, u1) (71, u4)     u1: 1, u2: 1, u3: 1, u4: 1
+```
+
+在 61 时，弹出 `(0, u1)` 先把 `u1` 的计数降到 1，然后才检查用户限额，所以 `u1` 又被放行。在 40 时的拒绝没有给 `u4` 留下键。
+
+**内存与时间**：只有 deque 里少于 `global_limit` 个二元组时才会追加，所以 deque 里从不超过 `global_limit` 项。`_n_counting` 的每个键计数至少为 1，所有计数之和等于 `len(_admitted)`，所以不管有多少用户，键最多 `global_limit` 个。每个放行的请求只入队一次、最多出队一次，所以每次调用的均摊时间是常数。
 
 ```python
 from collections import deque
@@ -336,14 +378,50 @@ class GlobalUserLimiter:
 <details>
 <summary>English Original</summary>
 
-The first design that comes to mind adds a deque per user. It gives the right answers, but a user's deque is
-pruned only when that user calls again, so a user who sends one request and never returns keeps an entry for
-good, and memory grows with the number of users ever seen. Since both limits share one window, there is a better
-way: the requests of a user that count are exactly that user's entries in the global window. So the global deque
-stores `(time, user)` pairs, and a count per user is all the user limit needs. Popping an entry from the global
-deque lowers its user's count, and a count that reaches zero is deleted. The deque never holds more than
-`global_limit` entries and the dict never more than `global_limit` keys, however many users there are. Both limits
-decide before anything is recorded, which is what keeps a rejected request from taking room.
+**The idea.** Both limits look back over the same window, so the requests of a user that count are exactly that
+user's entries in the global window. So we keep Part 1's global deque with the user stored next to each time, plus
+a count per user that the evictions from the deque keep up to date: the user limit needs no window of its own.
+
+**Why not a deque per user.** The first design that comes to mind adds a deque per user. It gives the right
+answers, but a user's deque is pruned only when that user calls again, so a user who sends one request and never
+returns keeps an entry for good, and memory grows with the number of users ever seen.
+
+**State.** `_admitted` is the global deque of `(time, user_id)` pairs, oldest first. `_n_counting` maps a user to
+the number of their pairs in `_admitted` and has no key for a user without one.
+
+**`allow(user_id, timestamp)`.**
+
+1. As in Part 1, a timestamp below `_last_time` raises `ValueError`.
+2. Pop from the left the pairs that no longer count. Each pop lowers its user's count by one, and a count that
+   reaches zero is deleted.
+3. Read `n_user = _n_counting.get(user_id, 0)` and return `False` if `len(_admitted) >= global_limit` or
+   `n_user >= user_limit`. `.get` adds no key, so a rejected user leaves nothing behind, where a `defaultdict`
+   would create an entry for every user it is asked about.
+4. Otherwise append `(timestamp, user_id)`, set the user's count to `n_user + 1` and return `True`.
+
+Both limits decide in step 3, before anything is recorded in step 4, so a request rejected by either limit takes
+room in neither. The example, with the state after each call:
+
+```text
+call              result  _admitted                               _n_counting
+allow("u1", 0)    True    (0, u1)                                 u1: 1
+allow("u1", 10)   True    (0, u1) (10, u1)                        u1: 2
+allow("u1", 20)   False   (0, u1) (10, u1)                        u1: 2
+allow("u2", 30)   True    (0, u1) (10, u1) (30, u2)               u1: 2, u2: 1
+allow("u3", 30)   True    (0, u1) (10, u1) (30, u2) (30, u3)      u1: 2, u2: 1, u3: 1
+allow("u4", 40)   False   (0, u1) (10, u1) (30, u2) (30, u3)      u1: 2, u2: 1, u3: 1
+allow("u1", 60)   False   (0, u1) (10, u1) (30, u2) (30, u3)      u1: 2, u2: 1, u3: 1
+allow("u1", 61)   True    (10, u1) (30, u2) (30, u3) (61, u1)     u1: 2, u2: 1, u3: 1
+allow("u4", 71)   True    (30, u2) (30, u3) (61, u1) (71, u4)     u1: 1, u2: 1, u3: 1, u4: 1
+```
+
+At 61 the pop of `(0, u1)` lowers `u1`'s count to 1 before the user limit is checked, so `u1` is admitted again.
+The rejection at 40 leaves no key for `u4`.
+
+**Memory and time.** A pair is appended only when fewer than `global_limit` are in the deque, so it never holds
+more than `global_limit`. Every key of `_n_counting` has a count of at least 1 and the counts add up to
+`len(_admitted)`, so there are at most `global_limit` keys, however many users there are. Every admitted request is
+appended once and popped at most once, so a call takes amortised constant time.
 
 </details>
 

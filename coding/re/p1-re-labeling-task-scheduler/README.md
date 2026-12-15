@@ -122,16 +122,25 @@ different model.
 
 ### Part 1
 
-Uniqueness forbids two assignments with the same (task, human) pair, so a single human can appear in at
-most $t$ assignments, one per task. Coverage then forces $k \le t$; this bound is also sufficient. Given
-valid dimensions ($t, m, h > 0$), `build_basic_schedule` returns `[]` when $k = 0$ and `None` when $k > t$;
-with an invalid dimension ($t \le 0$, $m \le 0$, or $h \le 0$) it returns `None` regardless of $k$.
+**Feasibility.** Uniqueness forbids two assignments with the same (task, human) pair, so a single human can appear
+in at most $t$ assignments, one per task. Coverage then forces $k \le t$, and the construction below shows that
+this bound is also sufficient. Given valid dimensions ($t, m, h > 0$), `build_basic_schedule` returns `[]` when
+$k = 0$ and `None` when $k > t$; with an invalid dimension ($t \le 0$, $m \le 0$, or $h \le 0$) it returns `None`
+regardless of $k$.
 
-Every assignment raises exactly one human's total by 1, so meeting coverage for all $h$ humans needs at
-least $h \cdot k$ assignments; a schedule that gives every human exactly $k$, no more, is therefore
-minimal. Round $r = 0, \dots, k-1$ gives human $u$ the task $(u + r) \bmod t$: since $r$ ranges over
-$k \le t$ consecutive residues, the $k$ tasks assigned to one human are pairwise distinct, so uniqueness
-holds, and every human ends up with exactly $k$ tasks over the $k$ rounds.
+**Lower bound.** Every assignment raises exactly one human's total by 1, so meeting coverage for all $h$ humans
+needs at least $h \cdot k$ assignments; a schedule that gives every human exactly $k$, no more, is therefore
+minimal.
+
+**Construction.** Round $r = 0, \dots, k-1$ gives human $u$ the task $(u + r) \bmod t$: since $r$ ranges over
+$k \le t$ consecutive residues, the $k$ tasks assigned to one human are pairwise distinct, so uniqueness holds, and
+every human ends up with exactly $k$ tasks over the $k$ rounds. The model is always 0, which this part allows. On
+the example ($t = 2$, $h = 3$, $k = 2$) this produces exactly the schedule of the statement, round by round:
+
+```text
+round 0:  human 0 -> task 0,  human 1 -> task 1,  human 2 -> task 0
+round 1:  human 0 -> task 1,  human 1 -> task 0,  human 2 -> task 1
+```
 
 ```python
 from typing import List, Optional, Tuple
@@ -163,12 +172,16 @@ def build_basic_schedule(t: int, m: int, h: int, k: int) -> Optional[List[Assign
 
 ### Part 2
 
-Keep Part 1's round order — task $(u + r) \bmod t$ for human $u$ in round $r$ — and track how many times
-each task has been scheduled so far in `task_seen[x]`. Fix a task $x$ and look only at its own
-occurrences, in schedule order: giving its $c$-th occurrence ($c = 0, 1, 2, \dots$) the model $c \bmod m$
-is a round-robin. Writing $c = qm + s$ with $0 \le s < m$, models $0, \dots, s-1$ have each been used
-$q + 1$ times and models $s, \dots, m-1$ have each been used $q$ times, so the counts differ by at most
-1 — for every $c$, i.e. at every prefix, not only when $c$ is a multiple of $m$.
+**Round-robin per task.** Keep Part 1's round order — task $(u + r) \bmod t$ for human $u$ in round $r$ — and
+track in `task_seen[x]` how many times task $x$ has been scheduled so far. Fix a task $x$ and look only at its own
+occurrences, in schedule order: giving its $c$-th occurrence ($c = 0, 1, 2, \dots$) the model $c \bmod m$, which is
+`task_seen[task] % m` in the code, is a round-robin.
+
+**Why every prefix is balanced.** A prefix of the schedule holds the first $c$ occurrences of task $x$, for some
+$c$. Writing $c = qm + s$ with $0 \le s < m$, models $0, \dots, s-1$ have each been used $q + 1$ times on $x$ and
+models $s, \dots, m-1$ have each been used $q$ times, so the counts differ by at most 1, for every $c$ and not only
+when $c$ is a multiple of $m$. On the example, task 0 occurs at positions 0, 2 and 4 and gets the models 0, 1 and
+0, and the whole schedule is exactly the one of the statement.
 
 ```python
 def build_balanced_schedule(t: int, m: int, h: int, k: int) -> Optional[List[Assignment]]:
@@ -234,13 +247,37 @@ def build_doubly_balanced_schedule(t: int, m: int, h: int, k: int) -> Optional[L
     return schedule
 ```
 
-Balance by human is not guaranteed, and not only because of a bad tie-break. With $t = 2$, $m = 3$,
-$h = 6$, $k = 2$, human 4's two assignments both land on model 2. The first is on task 0, whose counts
-are $(1, 1, 0)$ at that point, so the argmin is uniquely model 2; the second, a round later, is on task
-1, whose counts are then $(2, 2, 1)$, so the argmin is again uniquely model 2. Neither step has a tie to
-break, so no tie-break rule could have sent human 4 to a different model either time; its final counts
-are $(0, 0, 2)$, a difference of 2. The failure belongs to this greedy rule, not to the task: for the same
-parameters a schedule that is balanced by task and by human does exist (it is checked in the code below).
+**Balance by human is not guaranteed**, and not only because of a bad tie-break. With $t = 2$, $m = 3$, $h = 6$,
+$k = 2$, the greedy runs as follows:
+
+```text
+step  round  human  task  task counts before  model  human counts after
+0     0      0      0     (0, 0, 0)           0      (1, 0, 0)
+1     0      1      1     (0, 0, 0)           0      (1, 0, 0)
+2     0      2      0     (1, 0, 0)           1      (0, 1, 0)
+3     0      3      1     (1, 0, 0)           1      (0, 1, 0)
+4     0      4      0     (1, 1, 0)           2      (0, 0, 1)  unique argmin
+5     0      5      1     (1, 1, 0)           2      (0, 0, 1)  unique argmin
+6     1      0      1     (1, 1, 1)           1      (1, 1, 0)
+7     1      1      0     (1, 1, 1)           1      (1, 1, 0)
+8     1      2      1     (1, 2, 1)           0      (1, 1, 0)
+9     1      3      0     (1, 2, 1)           0      (1, 1, 0)
+10    1      4      1     (2, 2, 1)           2      (0, 0, 2)  unique argmin; human 4 out of balance
+11    1      5      0     (2, 2, 1)           2      (0, 0, 2)  unique argmin; human 5 out of balance
+```
+
+**No tie-break could avoid it.** Human 4's first assignment, at step 4, is on task 0, whose counts are $(1, 1, 0)$
+at that point, so the argmin is uniquely model 2; its second, at step 10, is on task 1, whose counts are then
+$(2, 2, 1)$, so the argmin is again uniquely model 2. Neither step has a tie to break, so no tie-break rule could
+have sent human 4 to a different model either time. Its counts become $(0, 0, 2)$, a difference of 2, so balance by
+human first fails in the prefix of length 11, $S[:11]$; human 5 follows one step later.
+
+**Smallest.** A search over all $t, m, k \le 12$ with $h \cdot k \le 30$ finds no failing parameters with a
+shorter schedule than these 12 assignments, nor with a smaller $t + m + h + k$.
+
+**The rule fails, not the problem.** For the same parameters a schedule that is balanced by task and by human does
+exist: giving human $u$ in round $r$ the task $(u + r) \bmod 2$ and the model $(\lfloor u / 2 \rfloor + r) \bmod 3$
+works, and the code below checks it.
 
 ### Follow-ups
 

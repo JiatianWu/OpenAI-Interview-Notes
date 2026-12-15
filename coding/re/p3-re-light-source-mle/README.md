@@ -130,15 +130,27 @@ local maxima.
 
 ### Part 1
 
-A photon at angle $\varphi$ from straight down covers $d$ vertically and $d\tan\varphi$ horizontally before it lands,
-so it hits $x_0 + d\tan\varphi$ whenever $|\varphi| < \pi/2$. A uniform angle conditioned on lying in
-$(-\pi/2, \pi/2)$ is uniform there, so the hits are independent draws from the distribution derived in
-[Lighthouse Beams and Heavy Tails, Part 1](../../math/p4-re-cauchy-lighthouse/README.md#part-1--where-one-flash-lands):
-$F(x) = \frac12 + \frac1\pi \arctan\frac{x - x_0}{d}$. Since $F^{-1}(u) = x_0 + d\tan\bigl(\pi(u - \frac12)\bigr)$,
-the physical simulation is inverse-transform sampling with $u = \varphi/\pi + \frac12$. Drawing $\varphi$ from
-$(-\pi/2, \pi/2)$ directly would give the same law without wasted draws, but the statement counts emitted photons,
-so the code keeps the filter. The tail is heavy: the farthest of $n$ hits typically lies about
-$2nd/(\pi \ln 2)$ from $x_0$, which is about 46 000 for the roughly 100 000 hits of the example.
+**Where a photon lands.** A photon at angle $\varphi$ from straight down covers $d$ vertically and $d\tan\varphi$
+horizontally before it lands, so it hits $x_0 + d\tan\varphi$ whenever $|\varphi| < \pi/2$.
+
+**Why the hits are Cauchy.** A uniform angle conditioned on lying in $(-\pi/2, \pi/2)$ is uniform there, so
+$u = \varphi/\pi + \frac12$ is uniform on $(0, 1)$, independently for each photon. The distribution derived in
+[Lighthouse Beams and Heavy Tails, Part 1](../../math/p4-re-cauchy-lighthouse/README.md#part-1--where-one-flash-lands),
+$F(x) = \frac12 + \frac1\pi \arctan\frac{x - x_0}{d}$, has $F^{-1}(u) = x_0 + d\tan\bigl(\pi(u - \frac12)\bigr)$, and
+with this $u$ that is exactly $x_0 + d\tan\varphi$. So the physical simulation is inverse-transform sampling of $F$,
+and the hits are independent draws from $F$.
+
+**Keep the filter.** Drawing $\varphi$ from $(-\pi/2, \pi/2)$ directly would give the same law without wasted draws,
+but the statement counts emitted photons, so the code draws from the whole circle and keeps only the photons with
+`np.abs(phi) < math.pi / 2`. Leaving the filter out is a silent bug: since $\tan$ has period $\pi$, the formula
+$x_0 + d\tan\varphi$ gives an upward photon the position of the downward photon at $\varphi \mp \pi$. The positions
+then follow exactly the right law, and the only symptom is twice as many hits.
+
+**A heavy tail.** For $r$ much larger than $d$, a hit lands more than $r$ from $x_0$ with probability
+$\frac2\pi\arctan\frac{d}{r} \approx \frac{2d}{\pi r}$, so all $n$ hits stay within $r$ with probability about
+$e^{-2nd/(\pi r)}$, which is one half at $r = 2nd/(\pi \ln 2)$. Half the time, then, the farthest of $n$ hits lies
+beyond that distance: about 46 000 for the roughly 100 000 hits of the example, where $d = 0.5$ (with the seed of
+the example, the farthest hit is 47 256 from $x_0$).
 
 ```python
 import math
@@ -167,29 +179,38 @@ def emit_photons(x0: float, d: float, n_photons: int, rng: np.random.Generator) 
 
 ### Part 2
 
-$F_n$ is a step function that jumps from $(i - 1)/n$ to $i/n$ at the $i$-th smallest hit $x_{(i)}$, and $F$ is
-continuous and increasing. Between two hits $F_n$ stays constant while $F$ moves monotonically, so $|F_n - F|$ is
-largest at an end of the gap: just after a hit, where it is $i/n - F(x_{(i)})$, or just before one, where it is
-$F(x_{(i)}) - (i - 1)/n$. Hence
+**Where the largest gap is.** $F_n$ is a step function that jumps from $(i - 1)/n$ to $i/n$ at the $i$-th smallest
+hit $x_{(i)}$, and $F$ is continuous and increasing. Between two consecutive hits, and before the first or after
+the last, $F_n$ stays constant while $F$ rises, so $F_n - F$ falls and $F - F_n$ rises. The largest value of
+$F_n - F$ is therefore at the left end of such a stretch, just after a hit, where it is $i/n - F(x_{(i)})$, and the
+largest value of $F - F_n$ is approached at the right end, just before a hit, where it is $F(x_{(i)}) - (i - 1)/n$.
+Hence
 
 $$D_n = \max\_{1 \le i \le n} \max\left(\frac{i}{n} - F(x\_{(i)}),\\; F(x\_{(i)}) - \frac{i - 1}{n}\right),$$
 
-one sort and one pass. Equal hits need no special care: in a run of equal values the last index gives the value
-of $F_n$ at the hit and the first index the value just below it. A histogram is a poor alternative for Cauchy hits:
-about 6% of them land more than $10d$ from $x_0$, so any window leaves hits out, the counts must be divided by $n$
-times the bin width with the far hits still counted in $n$, and the picture depends on the window and the bin width.
-$D_n$ needs neither choice.
+one sort and one pass: `cdf` holds $F$ at the sorted hits and `i` their ranks $1, \dots, n$. The two terms compare
+$F$ at each hit with the last two columns of the statement's table; the largest is $0.8 - 0.5 = 0.3$ at the hit
+$-1$, so $D = 0.3$.
 
-For the p-value, the alternating series converges for every $t > 0$ but needs about $4.4/t$ terms to reach double
+**Ties.** Equal hits need no special care. In a run of equal values the last index gives the value of $F_n$ at the
+hit and the first index the value just below it, and the other indices of the run give smaller terms, so the
+formula still gives $D_n$.
+
+**Why not a histogram.** A histogram is a poor alternative for Cauchy hits. About 6% of them land more than $10d$
+from $x_0$, so any window leaves hits out, and the counts must be divided by $n$ times the bin width with the far
+hits still counted in $n$. The picture also depends on the window and the bin width; $D_n$ needs neither choice.
+
+**The p-value.** The alternating series converges for every $t > 0$ but needs about $4.4/t$ terms to reach double
 precision; five terms give 1.08 at $t = 0.2$. Poisson summation (the Jacobi theta identity) rewrites it as
 
 $$P(K \le t) = \frac{\sqrt{2\pi}}{t}\sum\_{j=1}^{\infty} e^{-(2j-1)^{2}\pi^{2}/(8t^{2})},$$
 
-whose terms shrink fastest exactly where the first series is slow. At $t = 1$ five terms of either series are
-accurate to below $10^{-16}$, so the code switches there; the result agrees with `scipy.stats.kstwobign.sf` to
+whose exponents grow like $1/t^2$, so its terms shrink fastest exactly where the first series is slow. At $t = 1$
+five terms of either series are accurate to below $10^{-16}$, so `kolmogorov_sf` switches there: the theta form
+below $t = 1$, the alternating form from $t = 1$ on. The result agrees with `scipy.stats.kstwobign.sf` to
 $5 \times 10^{-15}$.
 
-Does the sampler match the density? Under the model the p-value is close to uniform on $(0, 1)$: in the checks,
+**Does the sampler match the density?** Under the model the p-value is close to uniform on $(0, 1)$: in the checks,
 4.1% of 2000 runs of about 1000 hits fall below 0.05 and the mean p-value is 0.51, since at finite $n$ the asymptotic
 test is slightly conservative. Over 50 samples of about 10 000 hits, a scale 20% too large gives a median p-value of
 $5 \times 10^{-11}$ and never more than $2 \times 10^{-6}$, and a location shifted by $0.15d$ a median of
@@ -236,12 +257,21 @@ def ks_test(hits: np.ndarray, x0: float, d: float) -> tuple[float, float]:
 ### Part 3
 
 **Existence and uniqueness.** If every value is shared by fewer than $n/2$ hits, $\ell$ tends to $-\infty$ at the
-edges of the parameter space: with $k < n/2$ hits at the point $x_0$ approaches, $\ell \le (n - 2k)\log d + C$ as
-$d \to 0$; $\ell \le -n \log d + C$ as $d \to \infty$; and $\ell \to -\infty$ as $|x_0| \to \infty$. So the maximum is
-attained. For $n \ge 3$ it is also the only stationary point (Copas, 1975), unlike the location-only likelihood.
+edges of the parameter space. Every term has $D_i = d^2 + (x_i - x_0)^2 \ge d^2$, so $-\log D_i \le -2\log d$,
+while a term whose hit stays away from $x_0$ has $-\log D_i$ bounded above. So, with $C$ a constant:
+
+- as $d \to 0$ and $x_0$ approaches a point where $k < n/2$ hits lie (possibly none), those $k$ terms give at most
+  $-2k\log d$ and the others stay bounded, so $\ell \le (n - 2k)\log d + C \to -\infty$;
+- as $d \to \infty$, every term gives at most $-2\log d$, so
+  $\ell \le n\log d - 2n\log d + C = -n\log d + C \to -\infty$;
+- and $\ell \to -\infty$ as $|x_0| \to \infty$.
+
+So the maximum is attained. For $n \ge 3$ it is also the only stationary point (Copas, 1975), unlike the
+location-only likelihood.
 
 **Score.** Write $r_i = x_i - x_0$, $D_i = d^2 + r_i^2$ and $s = \log d$, so that $d = e^s$ stays positive whatever
-the iteration does. Then
+the iteration does. Then $\ell = ns - n\log\pi - \sum_i \log D_i$, with $\partial D_i / \partial x_0 = -2r_i$ and
+$\partial D_i / \partial s = 2d^2$, so the score, `g_x` and `g_s` in the code, is
 
 $$\frac{\partial \ell}{\partial x_0} = \sum\_{i=1}^{n} \frac{2 r_i}{D_i}, \qquad \frac{\partial \ell}{\partial s} = n - \sum\_{i=1}^{n} \frac{2 d^{2}}{D_i} = \sum\_{i=1}^{n} \frac{r_i^{2} - d^{2}}{D_i},$$
 
@@ -252,32 +282,62 @@ $$x_0 = \frac{\sum_i x_i / D_i}{\sum_i 1 / D_i}, \qquad d^{2} = \frac{n}{2 \sum_
 a weighted mean whose weights fall off like $1/r_i^2$, the redescending influence met in Lighthouse Beams and Heavy
 Tails.
 
-**A step that never goes downhill.** The tangent bound $\log u \le \log u_0 + u/u_0 - 1$ at $u_0 = D_i$ gives, for any
-$(x_0', d')$,
+**A step that never goes downhill.** The logarithm is concave, so it lies below its tangents:
+$\log u \le \log u_0 + u/u_0 - 1$. Apply this to every term $-\log\bigl(d'^2 + (x_i - x_0')^2\bigr)$ of
+$\ell(x_0', d')$, with $u_0 = D_i$ taken at the current point. For any $(x_0', d')$ it gives
 
-$$\ell(x_0', d') \ge n \log d' - \sum\_{i=1}^{n} \frac{d'^{2} + (x_i - x_0')^{2}}{D_i} + \mathrm{const},$$
+$$\ell(x_0', d') \ge B(x_0', d') = n \log d' - \sum\_{i=1}^{n} \frac{d'^{2} + (x_i - x_0')^{2}}{D_i} + \mathrm{const},$$
 
-with equality at the current $(x_0, d)$. The right side separates into a quadratic in $x_0'$ and a function of $d'$
-alone, and the fixed-point formulas above maximize it exactly. One update by them therefore never decreases $\ell$
-(a minorize-maximize, or MM, step), but it converges only linearly and crawls on flat likelihoods, such as two
-far-apart clusters of hits.
+with equality at the current $(x_0, d)$. $B$ separates into a downward parabola in $x_0'$, highest at the weighted
+mean $x_0' = \sum_i (x_i/D_i) / \sum_i (1/D_i)$, and the concave $n \log d' - d'^2 \sum_i 1/D_i$, highest where its
+slope $n/d' - 2d' \sum_i 1/D_i$ vanishes, at $d'^2 = n / (2\sum_i 1/D_i)$. These are the fixed-point formulas above
+with $D_i$ frozen at the current point, and an update by them never decreases $\ell$:
+
+$$\ell(x_0', d') \ge B(x_0', d') \ge B(x_0, d) = \ell(x_0, d),$$
+
+the first step because $B$ is a lower bound, the second because the update maximizes $B$, the last by the equality
+at the current point. This is a minorize-maximize, or MM, step. It converges only linearly and crawls on flat
+likelihoods, such as two far-apart clusters of hits.
 
 **Newton.** With the Hessian in $(x_0, s)$,
 
 $$\frac{\partial^{2} \ell}{\partial x_0^{2}} = \sum\_{i} \frac{2(r_i^{2} - d^{2})}{D_i^{2}}, \qquad \frac{\partial^{2} \ell}{\partial x_0\\, \partial s} = -\sum\_{i} \frac{4 r_i d^{2}}{D_i^{2}}, \qquad \frac{\partial^{2} \ell}{\partial s^{2}} = -\sum\_{i} \frac{4 d^{2} r_i^{2}}{D_i^{2}}.$$
 
-Newton's method converges quadratically near the maximum but can jump anywhere from far away. The two combine:
-where the Hessian is negative definite, the Newton step points uphill, so it is capped (at most $d$ in $x_0$ and 1
-in $s$) and halved until $\ell$ stops decreasing; elsewhere the MM step is taken. The start is the median and half
-the interquartile range, since the model's quartiles are $x_0 \pm d$. The loop ends when the full Newton step is
-below $10^{-10}$, after a handful of iterations on typical samples.
+Newton's method converges quadratically near the maximum but can jump anywhere from far away. A symmetric
+$2 \times 2$ matrix is negative definite exactly when `h_xx < 0` and `det > 0`. Then $H^{-1}$ is negative definite
+too, and the Newton step $\delta = -H^{-1}g$ has $g^{\top}\delta = -g^{\top}H^{-1}g > 0$: it points uphill.
 
-For the example, reflecting the hits about 1 maps the sample to itself, so the unique maximum has $x_0 = 1$, and
-the offsets are $\pm 8$ and $\pm 2$. The second score equation becomes
+**The iteration.** `fit_source` starts from the median and half the interquartile range, since the model's
+quartiles are $x_0 \pm d$: $F(x_0 \pm d) = \frac12 \pm \frac1\pi \arctan 1 = \frac12 \pm \frac14$. Each iteration
+then:
+
+1. computes the score `g_x`, `g_s` and the Hessian `h_xx`, `h_xs`, `h_ss` at the current point;
+2. if the Hessian is negative definite, computes the Newton step `(dx, ds)`. If its size `max(abs(dx) / d, abs(ds))`
+   is at most $10^{-10}$, `fit_source` returns the point after this full step: near the maximum Newton's method
+   converges quadratically, so the error left after the step is far smaller than the step, well within the
+   required $10^{-9}$ relative to $d$. Otherwise the step is cut to move $x_0$ by at most $d$ and $s$ by at most 1,
+   then halved until $\ell$ drops by no more than rounding, $10^{-12} n$, or until the fraction `t` of the step
+   taken falls below $10^{-6}$. The tolerance matters: near the maximum the gain is below rounding, and a strict
+   increase test would stall;
+3. if the Hessian is not negative definite, or no step length passed, takes the MM step instead.
+
+The loop ends after a handful of iterations on typical samples.
+
+**The example.** Reflecting the hits about 1 maps the sample to itself, so the reflection of the maximum is a
+maximum too; as there is only one, it has $x_0 = 1$, and the offsets are $\pm 8$ and $\pm 2$. The second score
+equation becomes
 
 $$\sum\_{i} \frac{r_i^{2} - d^{2}}{r_i^{2} + d^{2}} = 2\\,\frac{64 - d^{2}}{64 + d^{2}} + 2\\,\frac{4 - d^{2}}{4 + d^{2}} = \frac{4\\,(256 - d^{4})}{(64 + d^{2})(4 + d^{2})},$$
 
-which vanishes at $d = 4$.
+which vanishes at $d = 4$. `fit_source` gets there in three iterations, all of them full Newton steps; $x_0$ stays
+at 1 (up to rounding) because `g_x` is 0 by symmetry:
+
+```text
+start    x0 = 1, d = 3.5 (the quartiles are -2.5 and 4.5)            l = -13.81208832
+step 1   Newton, ds = 0.1334, taken in full   ->  d = 3.999558       l = -13.78925993
+step 2   Newton, ds = 1.1e-4, taken in full   ->  d = 4 - 2.9e-13    l = -13.78925992
+step 3   Newton, size 7.2e-14 <= 1e-10        ->  return (1.0, 4.0)
+```
 
 ```python
 def _log_likelihood(hits, x0, d):

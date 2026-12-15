@@ -345,7 +345,9 @@ nothing is no step).
 
 ### Part 1
 
-`count` 不能去查看矩形，所以答案必须事先存在格子里：用一张 `rows` × `cols` 的整数表 `counts`，`counts[r][c]` 就是格子 `(r, c)` 的覆盖数。`add` 给矩形的每个格子加 1，步数等于矩形的面积；`count` 只读一个表项。一个从 id 到矩形的字典负责 `get`，从 Part 2 开始还用来查出某个 id 覆盖了哪些格子。内存是每个格子一个整数，再加上每个矩形一个字典项。如果用 NumPy，这张表就是一个整数数组，`add` 就是切片更新 `counts[r1:r2, c1:c2] += 1`：代价仍与面积成正比，但是向量化的。
+`count` 不能去查看矩形，所以答案必须事先存在格子里：用一张 `rows` × `cols` 的整数表 `_counts`，`_counts[r][c]` 就是格子 `(r, c)` 的覆盖数。`add` 给矩形的每个格子加 1，步数等于矩形的面积；`count` 只读一个表项。一个从 id 到矩形的字典 `_rects` 负责 `get`，从 Part 2 开始还用来查出某个 id 覆盖了哪些格子。内存是每个格子一个整数，再加上每个矩形一个字典项。如果用 NumPy，这张表就是一个整数数组，`add` 就是切片更新 `_counts[r1:r2, c1:c2] += 1`：代价仍与面积成正比，但是向量化的。
+
+**两个 Python 陷阱**：`count` 先检查格子，虽然不检查也能从表里读出一个数：Python 会把负下标当作从列表末尾倒数，所以 `count(-1, 0)` 会悄悄返回格子 `(rows - 1, 0)` 的覆盖数，而不是抛出 `ValueError`。这张表要逐行新建，写成 `[[0] * cols for _ in range(rows)]`；写成 `[[0] * cols] * rows` 会让每一行都是同一个列表，每次 `add` 都会出现在所有行上。
 
 ```python
 class CoverageGrid:
@@ -386,12 +388,17 @@ class CoverageGrid:
 <details>
 <summary>English Original</summary>
 
-`count` may not look at the rectangles, so the answer has to be waiting in the cell: a table `counts` of `rows` ×
-`cols` integers, `counts[r][c]` being the coverage of cell `(r, c)`. `add` adds 1 to every cell of the rectangle,
-as many steps as its area, and `count` reads one entry. A dict from id to rectangle serves `get` and, from Part 2
-on, tells which cells an id covers. Memory is one integer per cell plus one entry per rectangle. With NumPy the
-table is an integer array and `add` is the slice update `counts[r1:r2, c1:c2] += 1`, still proportional to the
+`count` may not look at the rectangles, so the answer has to be waiting in the cell: a table `_counts` of `rows` ×
+`cols` integers, `_counts[r][c]` being the coverage of cell `(r, c)`. `add` adds 1 to every cell of the rectangle,
+as many steps as its area, and `count` reads one entry. A dict `_rects` from id to rectangle serves `get` and, from
+Part 2 on, tells which cells an id covers. Memory is one integer per cell plus one entry per rectangle. With NumPy
+the table is an integer array and `add` is the slice update `_counts[r1:r2, c1:c2] += 1`, still proportional to the
 area but vectorised.
+
+**Two Python traps.** `count` checks the cell first, although the table could answer without it: Python reads a
+negative index from the end of a list, so `count(-1, 0)` would silently return the coverage of cell `(rows - 1, 0)`
+instead of raising `ValueError`. The table is built row by row, `[[0] * cols for _ in range(rows)]`;
+`[[0] * cols] * rows` would repeat one list, and every add would show up in all rows.
 
 </details>
 
@@ -526,9 +533,37 @@ is the only place that changes the grid, which Part 4 relies on.
 
 ### Part 4
 
-一次修改只涉及一个 id（Part 5 里是几个），所以撤销不需要复制网格；每次修改都复制一份网格，代价是 `rows` × `cols`。只要对修改涉及的每个 id，记下它在修改之前对应的矩形（之前没有就记 `None`）就够了：把这些二元组交还给 `_set`，就能把网格连同覆盖数原样恢复，因为 `_set` 是唯一改变网格的地方。
+**思路**：一次修改只涉及一个 id（Part 5 里是几个），所以撤销不需要复制网格；每次修改都复制一份网格，代价是 `rows` × `cols`。只要对修改涉及的每个 id，记下它在修改之前对应的矩形（之前没有就记 `None`）就够了。
 
-`_commit(edits)` 先做记录，再通过 `_set` 执行这些编辑，最后把记录压入 `_history`。`undo` 弹出最新的一条记录，直接交给 `_set`，所以撤销本身从不被记录，也没有可以重做的东西。替换不需要专门的代码：它的记录里存着旧矩形，撤销时就把旧矩形放回去。用同一个 id 再放一次相同矩形的 `add` 在调用 `_commit` 之前就返回，不留下记录。一次撤销的代价与那次修改相同，历史里每次修改只占一个小元组。
+**为什么这份记录就够了**：一次修改只改变它编辑的那些 id，所以把这些 id 设回记录下的矩形，就能把 id 到矩形的整个映射恢复成修改之前的样子。覆盖数也随之恢复，因为 `_set` 是唯一改变网格的地方，并且它让覆盖数始终与映射一致：不管 id 原来对应什么矩形，`_set` 都先把它拿掉，再放上新的。
+
+**`_commit(edits)`** 是修改的唯一入口：
+
+1. 记下每个被编辑的 id 现在对应什么：`before`，一个由 `(id, 矩形或 None)` 二元组组成的元组。
+2. 通过 `_set` 执行这些编辑。
+3. 把 `before` 压入 `_history`。
+
+**`undo`** 弹出最新的一条记录，把其中的二元组直接交给 `_set`，而不是交给 `_commit`，所以撤销本身从不被记录，也没有可以重做的东西。撤销之后，网格和被撤销的修改之前完全一样，也就是刚做完再前一次修改时的样子，所以下一次撤销可以接着撤销那一次修改：连续撤销会按相反的顺序撤销各次修改。替换不需要专门的代码：它的记录里存着旧矩形，撤销时就把旧矩形放回去。
+
+**不算修改的调用**根本走不到 `_commit`，所以不留下记录：抛出异常的调用在检查时就失败了；用同一个 id 再放一次它已经对应的矩形的 `add` 会提前返回。如果给它们留下记录，就会用掉一次撤销，而这次撤销什么也不会恢复。
+
+**例子**：题目里的例子，每次调用压入的记录和每次撤销弹出的记录如下：
+
+```text
+add("p", 0, 0, 3, 3)   压入 (("p", None),)
+add("q", 0, 0, 1, 1)   压入 (("q", None),)
+add("p", 1, 1, 2, 2)   压入 (("p", (0, 0, 3, 3)),)
+remove("q")            压入 (("q", (0, 0, 1, 1)),)
+add("p", 1, 1, 2, 2)   没有记录："p" 已经对应这个矩形
+remove("q")            KeyError，没有记录
+undo()                 弹出 (("q", (0, 0, 1, 1)),)："q" 回来了
+undo()                 弹出 (("p", (0, 0, 3, 3)),)："p" 又是 (0, 0, 3, 3)
+undo()                 弹出 (("q", None),)："q" 没了
+undo()                 弹出 (("p", None),)："p" 没了，网格变空
+undo()                 _history 为空：返回 False
+```
+
+**代价**：一次撤销的代价与那次修改相同，因为 `_set` 涂改的是同样的矩形；历史里每次修改只占一个小元组。
 
 ```python
 class CoverageGrid:
@@ -609,22 +644,66 @@ class CoverageGrid:
 <details>
 <summary>English Original</summary>
 
-A change touches one id, or a few in Part 5, so undo needs no copy of the grid, which would cost `rows` × `cols`
-per change. It is enough to note, for each id a change touches, the rectangle that id named before (`None` if it
-named none): handing these pairs back to `_set` restores the grid exactly, coverage included, because `_set` is
-the only place that changes it. `_commit(edits)` takes the note, applies the edits through `_set` and pushes the
-note onto `_history`. `undo` pops the newest note and hands it to `_set` directly, so an undo is never recorded
-and there is nothing to redo. A replacement needs no code of its own: its note holds the old rectangle, which its
-undo puts back. An `add` of the same rectangle under the same id returns before `_commit`, so it leaves no note.
-An undo costs what the change cost, and the history holds one small tuple per change.
+**The idea.** A change touches one id, or a few in Part 5, so undo needs no copy of the grid, which would cost
+`rows` × `cols` per change. It is enough to note, for each id a change touches, the rectangle that id named
+before, `None` if it named none.
+
+**Why the note is enough.** A change alters only the ids it edits, so setting those ids back to their noted
+rectangles restores the whole mapping from ids to rectangles as it was just before the change. The coverage comes
+back with it, because `_set` is the only place that changes the grid and it keeps the counts in step with the
+mapping: whatever an id named, `_set` takes that rectangle off and puts the new one on.
+
+**`_commit(edits)`** is the one way in for a change:
+
+1. Note what every edited id names now: `before`, a tuple of `(id, rectangle or None)` pairs.
+2. Apply the edits through `_set`.
+3. Push `before` onto `_history`.
+
+**`undo`** pops the newest note and hands its pairs to `_set` directly, not to `_commit`, so an undo is never
+recorded and there is nothing to redo. After an undo the grid is exactly as it was just before the reverted change,
+that is, just after the change before it, so the next undo can revert that one in turn: successive undos revert the
+changes in reverse order. A replacement needs no code of its own: its note holds the old rectangle, which its undo
+puts back.
+
+**What is not a change** never reaches `_commit`, so it leaves no note: a call that raises fails its check first,
+and an `add` that gives an id the rectangle it names already returns early. A note for it would use up an undo that
+reverts nothing.
+
+**The example** of the statement, with the note each call pushes and each undo pops:
+
+```text
+add("p", 0, 0, 3, 3)   push (("p", None),)
+add("q", 0, 0, 1, 1)   push (("q", None),)
+add("p", 1, 1, 2, 2)   push (("p", (0, 0, 3, 3)),)
+remove("q")            push (("q", (0, 0, 1, 1)),)
+add("p", 1, 1, 2, 2)   no note: "p" names this rectangle already
+remove("q")            KeyError, no note
+undo()                 pop (("q", (0, 0, 1, 1)),): "q" is back
+undo()                 pop (("p", (0, 0, 3, 3)),): "p" is (0, 0, 3, 3) again
+undo()                 pop (("q", None),): "q" is gone
+undo()                 pop (("p", None),): "p" is gone, the grid is empty
+undo()                 _history is empty: False
+```
+
+**Cost.** An undo costs what the change cost, since `_set` paints the same rectangles, and the history holds one
+small tuple per change.
 
 </details>
 
 ### Part 5
 
-覆盖数只说明有几个矩形覆盖一个格子，不说明是哪几个。所以沿用 Part 4 的数据时，`remove_all_at` 只能扫描全部 $`n`$ 个矩形：即使只有一个矩形覆盖这个格子，甚至一个都没有，代价也是 $`O(n)`$。因此每个格子改为保存覆盖它的 id 集合，而不是 id 的个数。`count` 是集合的大小，仍是 $`O(1)`$；`_paint` 原来加 1 或减 1 的地方，改为加入或丢弃一个 id，每个格子仍是 $`O(1)`$。只有 `_paint` 和 `count` 需要改，`_set`、`_commit` 和 `undo` 与 Part 4 相同。
+**思路**：覆盖数只说明有几个矩形覆盖一个格子，不说明是哪几个。所以沿用 Part 4 的数据时，`remove_all_at` 只能扫描全部 $`n`$ 个矩形：即使只有一个矩形覆盖这个格子，甚至一个都没有，代价也是 $`O(n)`$。因此每个格子改为保存覆盖它的 id 集合，而不是 id 的个数，这些集合放在以格子为键的字典 `_cover` 里。
 
-`remove_all_at` 把这个格子的集合复制成一个排好序的列表，然后提交一次修改，为其中 $`k`$ 个 id 各写一条编辑 `(id, None)`，代价是 $`O(A + k \log k)`$。一次撤销把记下的 $`k`$ 个二元组全部交还给 `_set`，不需要专门的代码。这些集合存放在以格子为键的字典里，集合一变空就删掉，所以内存随网格上矩形的总面积增长，而不是 `rows` × `cols`。
+**改动了什么**：`count` 是格子的集合的大小，仍是 $`O(1)`$；`_paint` 原来加 1 或减 1 的地方，改为加入或丢弃一个 id，每个格子仍是 $`O(1)`$。`_set`、`_commit` 和 `undo` 与 Part 4 相同。集合一变空就删掉，所以内存随网格上矩形的总面积增长，而不是 `rows` × `cols`。没有矩形的格子在字典里没有表项，所以 `count` 要自己检查格子（`_check_cell`）：否则对网格外的格子，查字典会得到 0，而不是抛出 `ValueError`。
+
+**`remove_all_at(r, c)`** 分四步：
+
+1. 检查格子。
+2. 把这个格子的集合复制成一个排好序的列表 `ids`：结果必须有序，而集合的遍历顺序不固定；而且后面的删除会把这个集合本身清空，所以不能直接返回它。
+3. 如果 `ids` 为空，不提交，直接返回：这次调用不算修改，一条空记录会用掉一次撤销，而这次撤销什么也不会恢复。
+4. 否则提交一次修改，为其中 $`k`$ 个 id 各写一条编辑 `(id, None)`。
+
+代价是排序的 $`O(k \log k)`$，加上把 $`k`$ 个矩形从网格上拿掉的 $`O(A)`$。一次撤销把记下的 $`k`$ 个二元组全部交还给 `_set`，不需要专门的代码。在例子里，`remove_all_at(2, 1)` 返回 `["blue", "red"]`，并压入记录 `(("blue", (2, 0, 5, 2)), ("red", (0, 1, 3, 3)))`；接下来的 `undo` 把它交还给 `_set`，两个矩形一起回到网格上。
 
 ```python
 class CoverageGrid:
@@ -725,15 +804,29 @@ class CoverageGrid:
 <details>
 <summary>English Original</summary>
 
-The counts say how many rectangles cover a cell but not which ones, so with the data of Part 4 `remove_all_at`
-would scan all $n$ rectangles: $O(n)$ even when one rectangle, or none, covers the cell. So each cell keeps the
-set of ids that cover it instead of their number. `count` is the size of that set, still $O(1)$, and painting adds
-or discards an id where it added or subtracted 1, still $O(1)$ per cell. Only `_paint` and `count` change;
-`_set`, `_commit` and `undo` are those of Part 4. `remove_all_at` copies the set of the cell into a sorted list
-and commits one change with an edit `(id, None)` for each of its $k$ ids, which costs $O(A + k \log k)$. One undo
-hands all $k$ noted pairs back to `_set` and needs no code of its own. The sets live in a dict keyed by cell, and
-a set that becomes empty is dropped, so memory follows the total area of the rectangles on the grid instead of
-`rows` × `cols`.
+**The idea.** The counts say how many rectangles cover a cell but not which ones, so with the data of Part 4
+`remove_all_at` would scan all $n$ rectangles: $O(n)$ even when one rectangle, or none, covers the cell. So each
+cell keeps the set of ids that cover it instead of their number, in a dict `_cover` keyed by cell.
+
+**What changes.** `count` is the size of the cell's set, still $O(1)$, and `_paint` adds or discards an id where it
+added or subtracted 1, still $O(1)$ per cell. `_set`, `_commit` and `undo` are those of Part 4. A set that becomes
+empty is dropped, so memory follows the total area of the rectangles on the grid instead of `rows` × `cols`. Since
+a cell without rectangles has no entry, `count` checks the cell itself (`_check_cell`): the dict would answer 0 for
+a cell off the grid instead of raising `ValueError`.
+
+**`remove_all_at(r, c)`** works in four steps:
+
+1. Check the cell.
+2. Copy the cell's set into a sorted list `ids`: the result must be sorted and a set has no fixed order, and the
+   removals below empty this very set, so it cannot be returned itself.
+3. If `ids` is empty, return it without committing: the call is not a change, and an empty note would use up an
+   undo that reverts nothing.
+4. Otherwise commit one change with an edit `(id, None)` for each of the $k$ ids.
+
+The cost is $O(k \log k)$ for the sort plus $O(A)$ for painting the $k$ rectangles off. One undo hands all $k$
+noted pairs back to `_set` and needs no code of its own. In the example, `remove_all_at(2, 1)` returns
+`["blue", "red"]` and pushes the note `(("blue", (2, 0, 5, 2)), ("red", (0, 1, 3, 3)))`, and the next `undo`
+hands it back to `_set`, which puts both rectangles back at once.
 
 </details>
 

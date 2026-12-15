@@ -260,7 +260,7 @@ timeout, so a failing test fails instead of freezing.
 | 提交两个 `run_at` 相同的任务 | 第二次 `submit` 抛出 `TypeError` | Bug 2：堆元素元组可比性问题 |
 | 一个已到期任务和一个未到期任务；两个线程在 `run_due` 中停在“检查到期”与“弹出堆顶”之间 | 两个任务全部执行，包括未到期的未来任务 | Bug 3：缺少互斥锁 |
 
-**Bug 1：`_run` 假定任务函数一定会正常返回。** 当 `job.func(...)` 抛出异常时，异常直接中止 `_run` 的执行，`job.status = Status.COMPLETED` 永远不会运行，也没有任何代码记录失败状态；线程异常退出后，traceback 被交给 `threading.excepthook` 打印到 stderr。于是该任务的 `PENDING` 状态与“尚未到期”完全无法区分。修复方法是用 `try / except Exception` 包裹调用，记录 `job.error` 并设置终态 `FAILED`（其余任务因各自运行在独立线程中而不受影响）。
+**Bug 1：`_run` 假定任务函数一定会正常返回。** 当 `job.func(...)` 抛出异常时，异常直接中止 `_run` 的执行，`job.status = Status.COMPLETED` 永远不会运行，也没有任何代码记录失败状态；线程异常退出后，traceback 被交给 `threading.excepthook` 打印到 stderr。于是该任务的 `PENDING` 状态与“尚未到期”完全无法区分。修复方法是用 `try / except Exception` 包裹调用，把异常存入 `job.error`，最后才设置终态：这样其他线程一旦读到终态，就一定能看到已经写好的 `result` 或 `error`。其余任务因各自运行在独立线程中而不受影响。
 
 ```py
 try:
@@ -274,7 +274,7 @@ else:
 
 **Bug 2：堆元素是 `(run_at, job)`。** `heapq` 使用 `<` 比较堆元素，而 Python 元组按位依次比较：只有第一位 `run_at` 相等时才会去比较第二位。由于 `Job` 未定义大小比较，两个 `run_at` 相同的任务在 `heappush`（或后续 `heappop`）时会抛出 `TypeError`。只要任务时间按分钟等粒度对齐，这个平时隐藏的 bug 就会立刻暴露。
 
-仅给 `Job` 实现 `__lt__` 虽能避免崩溃，却无法保证同 `run_at` 任务的顺序（堆排序本身不稳定）。在元组第二位加入单调递增的提交序号 `seq` 后，所有元素都严格互异，比较永远不会落到 `Job` 对象上，同时也天然保证了同到期时间任务的先进先出（FIFO）顺序。
+仅给 `Job` 实现 `__lt__` 虽能避免崩溃，却无法保证同 `run_at` 任务的顺序（堆排序本身不稳定）。在元组第二位加入单调递增的提交序号 `seq` 后，任意两个元素的前两位都不会完全相同，所以比较总在到达 `Job` 之前就分出大小，同时 `run_at` 相同的任务按先进先出（FIFO）的顺序排列。
 
 ```py
 heapq.heappush(self._heap, (job.run_at, next(self._seq), job))   # warning: seq is unique, so the Job is never compared
@@ -282,7 +282,7 @@ heapq.heappush(self._heap, (job.run_at, next(self._seq), job))   # warning: seq 
 
 **Bug 3：检查堆顶（peek）与弹出（pop）分为两步。** 循环先判断 `self._heap[0][0] <= now`，几行之后才调用 `heappop`，中间存在明显的检查-使用（TOCTOU）竞态窗口：假设堆里有一个已到期任务 A 和一个未到期任务 B，两个线程同时看到堆顶 A 到期；第一个线程弹出 A 后，第二个线程基于过时的判断继续执行 `heappop`，把此时升到堆顶的未来任务 B 弹出并提前执行。
 
-没有 `checkpoint` 钩子时这种交错靠运气触发，有了它测试就能确定性地复现。修复方法是用同一把互斥锁保护整个“查看并弹出”循环以及 `submit`（`heappush` 会修改循环正在读取的底层列表）；同时在释放锁**之后**再启动工作线程，避免任务函数内部递归调用 `submit` 时造成死锁。
+没有 `checkpoint` 钩子时这种交错靠运气触发，有了它测试就能确定性地复现。修复方法是用同一把互斥锁保护整个“查看并弹出”循环以及 `submit`（`heappush` 会修改循环正在读取的底层列表）；同时在释放锁**之后**再启动工作线程，让锁只保护堆：任务函数本身可能调用 `submit`，如果在锁内启动线程，它就得等到所有到期任务都启动完、锁被释放之后才能拿到锁。
 
 ```py
 with self._lock:                       # warning: peek and pop are one step, or two callers share one peek
@@ -306,16 +306,17 @@ Each row is a test against the public interface, run before and after the fix.
 **Bug 1: `_run` assumes the function returns.** When `job.func(...)` raises, the exception unwinds `_run`,
 so the line `job.status = Status.COMPLETED` never executes and nothing else records the outcome. The thread
 ends with its traceback sent to `threading.excepthook`, which prints it. The `PENDING` status is then
-indistinguishable from "not due yet". The fix catches `Exception` around the call, stores it, and sets the
-terminal status. The other jobs are unaffected, since each job has its own thread.
+indistinguishable from "not due yet". The fix catches `Exception` around the call and stores it in `error`; it sets
+the terminal status last, so that a thread that reads a final status also finds `result` or `error` filled in. The
+other jobs are unaffected, since each job has its own thread.
 
 **Bug 2: heap entries are `(run_at, job)`.** `heapq` orders entries with `<`, and tuples compare element by
-element: only when the first elements are equal does Python compare the second ones, and `Job` defines no
-ordering, so two jobs with the same `run_at` raise `TypeError` in `heappush` (or later in `heappop`). The bug
-hides until two jobs share a time, which is common once times are rounded to the minute. Giving `Job` an
-`__lt__` would stop the crash but leave the order of ties to chance, because a heap is not stable. A
-monotonically increasing submission number as the second element makes every entry distinct, never reaches
-the `Job`, and orders ties first-in first-out.
+element: only when the first elements are equal does Python compare the second ones, and `Job` defines no ordering,
+so two jobs with the same `run_at` raise `TypeError` in `heappush` (or later in `heappop`). The bug hides until two
+jobs share a time, which is common once times are rounded to the minute. Giving `Job` an `__lt__` would stop the
+crash but leave the order of ties to chance, because a heap is not stable. With a monotonically increasing
+submission number as the second element, no two entries agree on their first two elements, so a comparison is
+always settled before it reaches the `Job`, and ties on `run_at` go first-in first-out.
 
 **Bug 3: peeking and removing are two steps.** The loop tests `self._heap[0][0] <= now` and, a few lines
 later, calls `heappop`. Between the two, another thread can take the same job. With one due job A and one
@@ -323,7 +324,8 @@ future job B, two threads both see A at the top; one pops A, and the other, havi
 pops whatever is on top now, which is B, and starts it early. Without the `checkpoint` hook this would
 need luck to happen, with it the interleaving is forced. One lock around the whole peek-and-pop loop fixes it,
 and `submit` takes the same lock because `heappush` modifies the list that the loop is reading. The threads
-are started after the lock is released, since a job's function may itself call `submit`.
+are started after the lock is released, so that the lock covers only the heap: a job's function may itself call
+`submit`, and it would otherwise wait for the lock until every due job had been started.
 
 </details>
 
@@ -343,7 +345,7 @@ are started after the lock is released, since a job's function may itself call `
 task = asyncio.create_task(self._execute(job))   # warning: calling a coroutine function only builds it
 ```
 
-**Bug 2：在协程中使用阻塞的 `time.sleep`。** 事件循环运行在单线程上，`time.sleep(poll)` 会直接阻塞整个线程，睡眠期间所有其他 task 都无法推进——新派发的 task 无法启动，运行中的任务也无法从自身的 `await` 恢复。修好 Bug 1 后，症状表现为任务启动延迟、整体以 `poll` 为步长卡顿。改用 `await asyncio.sleep(poll)` 仅挂起 `run()` 本身并将控制权交还事件循环。该测试无需依赖耗时测量，直接通过拦截并计数 `time.sleep` 调用来检测问题——正确的调度器调用次数必须为 0。
+**Bug 2：在协程中使用阻塞的 `time.sleep`。** 事件循环运行在单线程上，协程只有在 `await` 处才把控制权交还给它。`run()` 的循环里一个 `await` 也没有：`time.sleep(poll)` 阻塞整个线程，醒来后又回到 `run()`，所以 `run()` 循环期间其他 task 都无法推进。修好 Bug 1 后，派发出去的 task 也要等 `run()` 返回才一起开始，不管它们的任务已经等了多久；如果连 Bug 3 也修好，`run()` 就会永远等待这些根本无法开始的 task。改用 `await asyncio.sleep(poll)` 只挂起 `run()` 本身，把控制权交还事件循环。该测试不依赖耗时测量，而是拦截并记录每一次 `time.sleep` 调用，正确的调度器一次也不会调用。
 
 ```py
 await asyncio.sleep(self.poll)         # warning: time.sleep would freeze every task on the loop
@@ -380,11 +382,12 @@ body; it returns a coroutine object, and the body runs only when something await
 bare call statement discards the object, and CPython then warns that it "was never awaited". The dispatch
 has to turn the coroutine into a task, which is what makes the event loop run it.
 
-**Bug 2: `time.sleep` in a coroutine.** The event loop runs on one thread. `time.sleep(poll)` blocks that
-thread, so no other task makes progress while it sleeps: dispatched tasks do not start, running jobs do not
-resume from their own `await`. With bug 1 repaired, the symptom becomes jobs that start late and stall in
-lockstep with `poll`. The replacement `await asyncio.sleep(poll)` suspends only `run()` and hands control back
-to the loop. The test detects the bug without measuring time: it records every call to `time.sleep`, and a
+**Bug 2: `time.sleep` in a coroutine.** The event loop runs on one thread, and a coroutine hands it control only at
+an `await`. The loop of `run()` has none: `time.sleep(poll)` blocks the thread and then returns to `run()`, so no
+other task makes progress while `run()` loops. With bug 1 repaired, the dispatched tasks therefore all start only
+when `run()` returns, however long their jobs have waited; with bug 3 repaired as well, `run()` would wait forever
+for tasks that cannot start. The replacement `await asyncio.sleep(poll)` suspends only `run()` and hands control
+back to the loop. The test detects the bug without measuring time: it records every call to `time.sleep`, and a
 correct scheduler makes none.
 
 **Bug 3: `run()` stops looking at its tasks.** The loop `while self._heap` ends the moment the last job is
