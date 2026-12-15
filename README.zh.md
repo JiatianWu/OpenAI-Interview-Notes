@@ -8,7 +8,7 @@
 [English](README.md) · 中文
 
 [![Check](https://github.com/Schuture/OpenAI-Interview-Notes/actions/workflows/check.yml/badge.svg)](https://github.com/Schuture/OpenAI-Interview-Notes/actions/workflows/check.yml)
-![Problems](https://img.shields.io/badge/problems-69-blue)
+![Problems](https://img.shields.io/badge/problems-100-blue)
 ![Languages](https://img.shields.io/badge/languages-English%20%7C%20%E4%B8%AD%E6%96%87-blue)
 [![Text: CC BY-NC 4.0](https://img.shields.io/badge/text-CC%20BY--NC%204.0-lightgrey)](LICENSE)
 [![Code: MIT](https://img.shields.io/badge/code-MIT-green)](LICENSE-CODE)
@@ -25,9 +25,10 @@
 
 | 分类 | 题数 | 覆盖内容 |
 | --- | ---: | --- |
-| [编程](#题目) | 42 | 数据结构、模拟、并发、解析、面向对象设计与重构；另有 12 道 ML 与数学题：从零写 NumPy 和 PyTorch、数学推导、调试、强化学习和概率 |
+| [编程](#题目) | 65 | 电话面和现场面的数据结构、模拟、并发、解析、面向对象设计与重构；另有 17 道 ML 与数学题：从零写 NumPy 和 PyTorch、数学推导、调试、强化学习和概率 |
 | [系统设计](#题目) | 23 | 产品与基础设施系统（支付、即时通讯、CI/CD、Webhook、设备集群），以及 4 道 AI 系统：推理服务、视频生成、检索、Agent 评测 |
 | [行为面与其他](#题目) | 4 | HR 初筛、用人经理面、带幻灯片的技术深挖、工程管理 |
+| [在线测评](online-assessment/README.zh.md) | 8 | 系统自动评分的题组，主要面向应届生岗位：图与 BFS、动态规划、双指针、前缀和、网格模拟 |
 
 除了题目，[面试流程](INTERVIEW-PROCESS.zh.md)汇总了公开反馈里一致的部分：怎么拿到面试、流程的形状、一轮里题目是怎么给的、
 以及什么决定结果。
@@ -100,7 +101,7 @@ python scripts/run_snippets.py --all                # 全部页面
 每个分类内按优先级排序。难度一栏为 — 表示未评定。
 
 <!-- index:begin -->
-### 编程 (73)
+### 编程 (65)
 
 | # | 题目 | 优先级 | 难度 | 岗位 | 考点 |
 | ---: | --- | --- | --- | --- | --- |
@@ -128,55 +129,47 @@ python scripts/run_snippets.py --all                # 全部页面
 | 22 | [版本依赖](coding/re/p2-re-version-dependency/README.zh.md) | ★★★☆☆ | 中等 | SWE · RE | binary-search, backtracking, topological-sort |
 | 23 | [滑动窗口事件聚合](coding/p2-event-window-aggregation/README.zh.md) | ★★★☆☆ | 中等 | SWE · Infra Eng | sliding-window, streaming, hashmap, heap |
 | 24 | [文本编辑器：缓冲区、撤销、补全](coding/re/p2-re-text-editor/README.zh.md) | ★★★☆☆ | 中等 | SWE · RE | data-structure, stack, trie, collaboration |
-| 25 | [应届生在线测评（OA）](coding/p2-new-grad-online-assessment/README.zh.md) | ★★★☆☆ | 简单 | SWE | graph, counting, simulation, dp |
-| 26 | [五张牌扑克：发牌、比牌与日志](coding/p2-five-card-poker/README.zh.md) | ★★★☆☆ | 困难 | SWE | simulation, sorting, hash-table, logging |
-| 27 | [在线测评（OA）4](coding/p2-online-assessment-4/README.zh.md) | ★★★☆☆ | 中等 | SWE | bfs, two-pointers, dp, grid, parsing |
-| 28 | [国际象棋走子校验](coding/p2-chess-move-validation/README.zh.md) | ★★★☆☆ | 困难 | SWE | simulation, grid, game-rules, move-generation |
-| 29 | [电梯调度](coding/p2-elevator-scheduling/README.zh.md) | ★★★☆☆ | 中等 | SWE | simulation, scheduling, queue |
-| 30 | [朋友圈](coding/p2-friend-circles/README.zh.md) | ★★★☆☆ | 中等 | SWE | graph, union-find, dfs, connected-components |
-| 31 | [通知发送限流器](coding/p2-notification-send-limiter/README.zh.md) | ★★★☆☆ | 中等 | SWE | sliding-window, rate-limiting, hash-table, data-structure |
-| 32 | [ModalLock 与 FairModalLock](coding/p3-modal-lock/README.zh.md) | ★★☆☆☆ | 困难 | SWE · MLE | concurrency, threading, fairness |
-| 33 | [可恢复迭代器（一维、二维到任意深度）](coding/p3-resumable-iterator/README.zh.md) | ★★☆☆☆ | 中等 | SWE | iterator, oop-design, state |
-| 34 | [agent 工具调用的并发调度器](coding/re/p3-re-agent-tool-scheduler/README.zh.md) | ★★☆☆☆ | 中等 | SWE · RE · Infra Eng | concurrency, threading, futures, dag |
-| 35 | [反馈延迟一轮的二分查找](coding/re/p3-re-guess-number-delayed/README.zh.md) | ★★☆☆☆ | 中等 | SWE · RE | binary-search, interaction, algorithm-design |
-| 36 | [带撤销的矩形画板](coding/p3-rectangle-board/README.zh.md) | ★★☆☆☆ | 中等 | SWE | data-structure, state-management, undo, spatial-index |
-| 37 | [应届生在线测评（OA）2](coding/p3-new-grad-online-assessment-2/README.zh.md) | ★★☆☆☆ | 中等 | SWE | counting, parsing, bfs, dp |
-| 38 | [应届生在线测评（OA）3](coding/p3-new-grad-online-assessment-3/README.zh.md) | ★★☆☆☆ | 中等 | SWE | matrix, simulation, dp, game |
-| 39 | [自适应校准误差](coding/re/p3-re-adaptive-calibration-error/README.zh.md) | ★★☆☆☆ | 中等 | RS · RE · MLE | calibration, metrics, sorting, temperature-scaling |
-| 40 | [预算有限的隐藏状态搜索](coding/p3-budgeted-hidden-state-search/README.zh.md) | ★★☆☆☆ | 困难 | SWE | hash-table, minimax, async-events, simulation |
-| 41 | [全局与单用户限流器](coding/p3-global-and-user-rate-limiter/README.zh.md) | ★★☆☆☆ | 中等 | SWE | sliding-window, rate-limiting, concurrency, queue |
-| 42 | [点光源：采样、检验与拟合](coding/re/p3-re-light-source-mle/README.zh.md) | ★★☆☆☆ | 困难 | RS · RE · MLE | sampling, goodness-of-fit, maximum-likelihood, newton-method, heavy-tails |
-| 43 | [日志流查询](coding/p3-log-stream-queries/README.zh.md) | ★★☆☆☆ | 中等 | SWE | binary-search, hashmap, indexing, streaming |
-| 44 | [值班告警路由](coding/p3-on-call-routing/README.zh.md) | ★★☆☆☆ | 中等 | SWE | intervals, binary-search, heap, simulation |
-| 45 | [并发网页爬虫](coding/p3-concurrent-web-crawler/README.zh.md) | ★★☆☆☆ | 困难 | SWE | bfs, simulation, heap, concurrency, threading |
-| 46 | [从零实现交叉熵损失](coding/re/p4-re-cross-entropy-loss/README.zh.md) | ★☆☆☆☆ | 中等 | MLE · RE | numpy, numerical-stability, loss-functions, kl-divergence |
-| 47 | [最多跳过 K 行的网格最优路径](coding/p4-grid-path-limited-jumps/README.zh.md) | ★☆☆☆☆ | 困难 | SWE | dp, grid, counting |
-| 48 | [cd 命令 / 路径解析](coding/p4-cd-command/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | string-processing, stack, symlinks |
-| 49 | [带单元格依赖的电子表格（OpenSheet）](coding/p4-spreadsheet-dependencies/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | graph, dfs, topological-sort, recursion |
-| 50 | [分片矩阵乘法：前向、反向与找 bug](coding/re/p4-re-sharded-matmul-backprop/README.zh.md) | ★☆☆☆☆ | 困难 | MLE · RE | linear-algebra, parallelism, autograd, numpy, pytorch, debugging |
-| 51 | [PyTorch 读代码与扩展](coding/re/p4-re-pytorch-code-reading/README.zh.md) | ★☆☆☆☆ | — | RE · MLE | code-reading, pytorch, complexity |
-| 52 | [类 SQL 的内存数据库](coding/p4-in-memory-database/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | data-structure, oop-design, sql |
-| 53 | [按时间点查询的 KV 存储](coding/p4-time-based-kv-store/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | binary-search, testing, concurrency |
-| 54 | [灯塔光束与重尾分布](coding/math/p4-re-cauchy-lighthouse/README.zh.md) | ★☆☆☆☆ | 困难 | RS · RE | probability, heavy-tails, simulation, estimation |
-| 55 | [强化学习训练循环找 bug](coding/re/p4-re-rl-training-debug/README.zh.md) | ★☆☆☆☆ | 困难 | RS · RE · MLE | reinforcement-learning, policy-gradient, debugging, pytorch |
-| 56 | [限流器找 bug](coding/p4-rate-limiter-debug/README.zh.md) | ★☆☆☆☆ | 中等 | SWE · Infra Eng | debugging, concurrency, sliding-window, testing |
-| 57 | [任务调度器找 bug](coding/p4-job-scheduler-debug/README.zh.md) | ★☆☆☆☆ | 中等 | SWE · Infra Eng | debugging, concurrency, asyncio, heap, testing |
-| 58 | [带检查点的链表](coding/p4-checkpointed-linked-list/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | linked-list, data-structure, indexing |
-| 59 | [机器消息路由](coding/p4-machine-message-router/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | hash-table, queue, parsing, design |
-| 60 | [按标注质量给标注者排名](coding/re/p4-re-mislabeling-annotator/README.zh.md) | ★☆☆☆☆ | 中等 | MLE · RE | pandas, data-cleaning, groupby, label-noise, ranking |
-| 61 | [跳表](coding/p4-skip-list/README.zh.md) | ★☆☆☆☆ | 困难 | SWE | skip-list, linked-list, randomized, data-structure |
-| 62 | [带快照的集合](coding/p4-versioned-snapshot-set/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | data-structure, hashmap, snapshot, binary-search |
-| 63 | [外星词典](coding/p4-alien-dictionary/README.zh.md) | ★☆☆☆☆ | 困难 | SWE | graph, topological-sort, string |
-| 64 | [有序矩阵中第 k 小的元素](coding/p4-kth-smallest-sorted-matrix/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | heap, binary-search, matrix |
-| 65 | [小批量数据加载器](coding/re/p4-re-mini-batch-data-loader/README.zh.md) | ★☆☆☆☆ | 简单 | RE · MLE | data-loading, shuffling, reproducibility, testing, numpy |
-| 66 | [用 NumPy 实现多头自注意力](coding/re/p4-re-multi-head-attention/README.zh.md) | ★☆☆☆☆ | 中等 | RE · MLE · RS | attention, transformer, numpy, numerical-stability, masking |
-| 67 | [从运行时间样本求重启截断阈值](coding/re/p4-re-restart-cutoff-from-samples/README.zh.md) | ★☆☆☆☆ | 中等 | RS · RE | probability, sorting, prefix-sum, restart-strategy |
-| 68 | [按请求顺序显示流式响应](coding/p4-streamed-responses-in-order/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | streaming, ordering, buffering, state-machine |
-| 69 | [LRU 缓存](coding/p4-lru-cache/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | hash-table, linked-list, cache, design |
-| 70 | [在线测评（OA）5](coding/p4-online-assessment-5/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | bfs, grid, connected-components, sliding-window |
-| 71 | [在线测评（OA）6](coding/p4-online-assessment-6/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | simulation, geometry, prefix-sum |
-| 72 | [数轴上的最多撞墙次数](coding/p4-maximize-wall-hits/README.zh.md) | ★☆☆☆☆ | 困难 | SWE | greedy, sorting, two-pointers |
-| 73 | [任一正方形的和都不超过上限的最大边长](coding/p4-largest-square-under-sum-limit/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | matrix, prefix-sum, binary-search |
+| 25 | [五张牌扑克：发牌、比牌与日志](coding/p2-five-card-poker/README.zh.md) | ★★★☆☆ | 困难 | SWE | simulation, sorting, hash-table, logging |
+| 26 | [国际象棋走子校验](coding/p2-chess-move-validation/README.zh.md) | ★★★☆☆ | 困难 | SWE | simulation, grid, game-rules, move-generation |
+| 27 | [电梯调度](coding/p2-elevator-scheduling/README.zh.md) | ★★★☆☆ | 中等 | SWE | simulation, scheduling, queue |
+| 28 | [朋友圈](coding/p2-friend-circles/README.zh.md) | ★★★☆☆ | 中等 | SWE | graph, union-find, dfs, connected-components |
+| 29 | [通知发送限流器](coding/p2-notification-send-limiter/README.zh.md) | ★★★☆☆ | 中等 | SWE | sliding-window, rate-limiting, hash-table, data-structure |
+| 30 | [ModalLock 与 FairModalLock](coding/p3-modal-lock/README.zh.md) | ★★☆☆☆ | 困难 | SWE · MLE | concurrency, threading, fairness |
+| 31 | [可恢复迭代器（一维、二维到任意深度）](coding/p3-resumable-iterator/README.zh.md) | ★★☆☆☆ | 中等 | SWE | iterator, oop-design, state |
+| 32 | [agent 工具调用的并发调度器](coding/re/p3-re-agent-tool-scheduler/README.zh.md) | ★★☆☆☆ | 中等 | SWE · RE · Infra Eng | concurrency, threading, futures, dag |
+| 33 | [反馈延迟一轮的二分查找](coding/re/p3-re-guess-number-delayed/README.zh.md) | ★★☆☆☆ | 中等 | SWE · RE | binary-search, interaction, algorithm-design |
+| 34 | [带撤销的矩形画板](coding/p3-rectangle-board/README.zh.md) | ★★☆☆☆ | 中等 | SWE | data-structure, state-management, undo, spatial-index |
+| 35 | [自适应校准误差](coding/re/p3-re-adaptive-calibration-error/README.zh.md) | ★★☆☆☆ | 中等 | RS · RE · MLE | calibration, metrics, sorting, temperature-scaling |
+| 36 | [预算有限的隐藏状态搜索](coding/p3-budgeted-hidden-state-search/README.zh.md) | ★★☆☆☆ | 困难 | SWE | hash-table, minimax, async-events, simulation |
+| 37 | [全局与单用户限流器](coding/p3-global-and-user-rate-limiter/README.zh.md) | ★★☆☆☆ | 中等 | SWE | sliding-window, rate-limiting, concurrency, queue |
+| 38 | [点光源：采样、检验与拟合](coding/re/p3-re-light-source-mle/README.zh.md) | ★★☆☆☆ | 困难 | RS · RE · MLE | sampling, goodness-of-fit, maximum-likelihood, newton-method, heavy-tails |
+| 39 | [日志流查询](coding/p3-log-stream-queries/README.zh.md) | ★★☆☆☆ | 中等 | SWE | binary-search, hashmap, indexing, streaming |
+| 40 | [值班告警路由](coding/p3-on-call-routing/README.zh.md) | ★★☆☆☆ | 中等 | SWE | intervals, binary-search, heap, simulation |
+| 41 | [并发网页爬虫](coding/p3-concurrent-web-crawler/README.zh.md) | ★★☆☆☆ | 困难 | SWE | bfs, simulation, heap, concurrency, threading |
+| 42 | [从零实现交叉熵损失](coding/re/p4-re-cross-entropy-loss/README.zh.md) | ★☆☆☆☆ | 中等 | MLE · RE | numpy, numerical-stability, loss-functions, kl-divergence |
+| 43 | [最多跳过 K 行的网格最优路径](coding/p4-grid-path-limited-jumps/README.zh.md) | ★☆☆☆☆ | 困难 | SWE | dp, grid, counting |
+| 44 | [cd 命令 / 路径解析](coding/p4-cd-command/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | string-processing, stack, symlinks |
+| 45 | [带单元格依赖的电子表格（OpenSheet）](coding/p4-spreadsheet-dependencies/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | graph, dfs, topological-sort, recursion |
+| 46 | [分片矩阵乘法：前向、反向与找 bug](coding/re/p4-re-sharded-matmul-backprop/README.zh.md) | ★☆☆☆☆ | 困难 | MLE · RE | linear-algebra, parallelism, autograd, numpy, pytorch, debugging |
+| 47 | [PyTorch 读代码与扩展](coding/re/p4-re-pytorch-code-reading/README.zh.md) | ★☆☆☆☆ | — | RE · MLE | code-reading, pytorch, complexity |
+| 48 | [类 SQL 的内存数据库](coding/p4-in-memory-database/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | data-structure, oop-design, sql |
+| 49 | [按时间点查询的 KV 存储](coding/p4-time-based-kv-store/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | binary-search, testing, concurrency |
+| 50 | [灯塔光束与重尾分布](coding/math/p4-re-cauchy-lighthouse/README.zh.md) | ★☆☆☆☆ | 困难 | RS · RE | probability, heavy-tails, simulation, estimation |
+| 51 | [强化学习训练循环找 bug](coding/re/p4-re-rl-training-debug/README.zh.md) | ★☆☆☆☆ | 困难 | RS · RE · MLE | reinforcement-learning, policy-gradient, debugging, pytorch |
+| 52 | [限流器找 bug](coding/p4-rate-limiter-debug/README.zh.md) | ★☆☆☆☆ | 中等 | SWE · Infra Eng | debugging, concurrency, sliding-window, testing |
+| 53 | [任务调度器找 bug](coding/p4-job-scheduler-debug/README.zh.md) | ★☆☆☆☆ | 中等 | SWE · Infra Eng | debugging, concurrency, asyncio, heap, testing |
+| 54 | [带检查点的链表](coding/p4-checkpointed-linked-list/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | linked-list, data-structure, indexing |
+| 55 | [机器消息路由](coding/p4-machine-message-router/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | hash-table, queue, parsing, design |
+| 56 | [按标注质量给标注者排名](coding/re/p4-re-mislabeling-annotator/README.zh.md) | ★☆☆☆☆ | 中等 | MLE · RE | pandas, data-cleaning, groupby, label-noise, ranking |
+| 57 | [跳表](coding/p4-skip-list/README.zh.md) | ★☆☆☆☆ | 困难 | SWE | skip-list, linked-list, randomized, data-structure |
+| 58 | [带快照的集合](coding/p4-versioned-snapshot-set/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | data-structure, hashmap, snapshot, binary-search |
+| 59 | [外星词典](coding/p4-alien-dictionary/README.zh.md) | ★☆☆☆☆ | 困难 | SWE | graph, topological-sort, string |
+| 60 | [有序矩阵中第 k 小的元素](coding/p4-kth-smallest-sorted-matrix/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | heap, binary-search, matrix |
+| 61 | [小批量数据加载器](coding/re/p4-re-mini-batch-data-loader/README.zh.md) | ★☆☆☆☆ | 简单 | RE · MLE | data-loading, shuffling, reproducibility, testing, numpy |
+| 62 | [用 NumPy 实现多头自注意力](coding/re/p4-re-multi-head-attention/README.zh.md) | ★☆☆☆☆ | 中等 | RE · MLE · RS | attention, transformer, numpy, numerical-stability, masking |
+| 63 | [从运行时间样本求重启截断阈值](coding/re/p4-re-restart-cutoff-from-samples/README.zh.md) | ★☆☆☆☆ | 中等 | RS · RE | probability, sorting, prefix-sum, restart-strategy |
+| 64 | [按请求顺序显示流式响应](coding/p4-streamed-responses-in-order/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | streaming, ordering, buffering, state-machine |
+| 65 | [LRU 缓存](coding/p4-lru-cache/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | hash-table, linked-list, cache, design |
 
 ### 系统设计 (23)
 
@@ -214,6 +207,19 @@ python scripts/run_snippets.py --all                # 全部页面
 | 2 | [技术深挖（带幻灯片）](behavioral/technical-deep-dive/README.zh.md) | ★★★★★ | — | SWE · MLE · RE · Infra Eng | presentation, project-deep-dive |
 | 3 | [Recruiter / HR 初筛](behavioral/recruiter-screen/README.zh.md) | ★★★★☆ | — | 全部 | behavioral, process, compensation, ai-safety |
 | 4 | [工程管理轮](behavioral/engineering-management/README.zh.md) | ★☆☆☆☆ | — | EM | leadership, hiring, mentorship, performance-management, team-composition |
+
+### 在线测评 (8)
+
+| # | 题目 | 优先级 | 难度 | 岗位 | 考点 |
+| ---: | --- | --- | --- | --- | --- |
+| 1 | [应届生在线测评（OA）](online-assessment/p2-new-grad-online-assessment/README.zh.md) | ★★★☆☆ | 简单 | SWE | graph, counting, simulation, dp |
+| 2 | [在线测评（OA）4](online-assessment/p2-online-assessment-4/README.zh.md) | ★★★☆☆ | 中等 | SWE | bfs, two-pointers, dp, grid, parsing |
+| 3 | [应届生在线测评（OA）2](online-assessment/p3-new-grad-online-assessment-2/README.zh.md) | ★★☆☆☆ | 中等 | SWE | counting, parsing, bfs, dp |
+| 4 | [应届生在线测评（OA）3](online-assessment/p3-new-grad-online-assessment-3/README.zh.md) | ★★☆☆☆ | 中等 | SWE | matrix, simulation, dp, game |
+| 5 | [在线测评（OA）5](online-assessment/p4-online-assessment-5/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | bfs, grid, connected-components, sliding-window |
+| 6 | [在线测评（OA）6](online-assessment/p4-online-assessment-6/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | simulation, geometry, prefix-sum |
+| 7 | [数轴上的最多撞墙次数](online-assessment/p4-maximize-wall-hits/README.zh.md) | ★☆☆☆☆ | 困难 | SWE | greedy, sorting, two-pointers |
+| 8 | [任一正方形的和都不超过上限的最大边长](online-assessment/p4-largest-square-under-sum-limit/README.zh.md) | ★☆☆☆☆ | 中等 | SWE | matrix, prefix-sum, binary-search |
 <!-- index:end -->
 
 ## 参与贡献

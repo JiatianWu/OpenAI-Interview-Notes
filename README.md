@@ -8,7 +8,7 @@ Full problem statements, worked solutions, and code that CI runs on every push.*
 English · [中文](README.zh.md)
 
 [![Check](https://github.com/Schuture/OpenAI-Interview-Notes/actions/workflows/check.yml/badge.svg)](https://github.com/Schuture/OpenAI-Interview-Notes/actions/workflows/check.yml)
-![Problems](https://img.shields.io/badge/problems-69-blue)
+![Problems](https://img.shields.io/badge/problems-100-blue)
 ![Languages](https://img.shields.io/badge/languages-English%20%7C%20%E4%B8%AD%E6%96%87-blue)
 [![Text: CC BY-NC 4.0](https://img.shields.io/badge/text-CC%20BY--NC%204.0-lightgrey)](LICENSE)
 [![Code: MIT](https://img.shields.io/badge/code-MIT-green)](LICENSE-CODE)
@@ -27,9 +27,10 @@ English · [中文](README.zh.md)
 
 | Section | Problems | What they cover |
 | --- | ---: | --- |
-| [Coding](#problems) | 42 | Data structures, simulation, concurrency, parsing, object-oriented design and refactoring, plus twelve ML and maths problems: NumPy and PyTorch from scratch, derivations, debugging, reinforcement learning and probability |
+| [Coding](#problems) | 65 | Data structures, simulation, concurrency, parsing, object-oriented design and refactoring from the phone screens and onsites, plus seventeen ML and maths problems: NumPy and PyTorch from scratch, derivations, debugging, reinforcement learning and probability |
 | [System design](#problems) | 23 | Product and infrastructure systems (payments, chat, CI/CD, webhooks, device fleets) and four AI systems: inference serving, video generation, retrieval and agent evaluation |
 | [Behavioral & other](#problems) | 4 | Recruiter screen, hiring-manager round, technical deep dive with slides, engineering management |
+| [Online assessment](online-assessment/README.md) | 8 | Automatically graded problem sets, mostly for new-grad roles: graphs and BFS, dynamic programming, two pointers, prefix sums, grid simulation |
 
 Alongside the problems, [How the loop runs](INTERVIEW-PROCESS.md) collects what community reports agree on
 about the process itself: how people get an interview, the shape of the loop, how problems are handed out in a
@@ -115,7 +116,7 @@ A page's ```` ```python ```` blocks run top to bottom as one script; ```` ```py 
 Sorted by priority within each section. A dash under Difficulty means it has not been rated.
 
 <!-- index:begin -->
-### Coding (73)
+### Coding (65)
 
 | # | Problem | Priority | Difficulty | Roles | Topics |
 | ---: | --- | --- | --- | --- | --- |
@@ -143,55 +144,47 @@ Sorted by priority within each section. A dash under Difficulty means it has not
 | 22 | [Version Dependency](coding/re/p2-re-version-dependency/README.md) | ★★★☆☆ | Medium | SWE · RE | binary-search, backtracking, topological-sort |
 | 23 | [Sliding-Window Event Aggregation](coding/p2-event-window-aggregation/README.md) | ★★★☆☆ | Medium | SWE · Infra Eng | sliding-window, streaming, hashmap, heap |
 | 24 | [Text Editor: Buffer, Undo, Autocomplete](coding/re/p2-re-text-editor/README.md) | ★★★☆☆ | Medium | SWE · RE | data-structure, stack, trie, collaboration |
-| 25 | [New-Grad Online Assessment](coding/p2-new-grad-online-assessment/README.md) | ★★★☆☆ | Easy | SWE | graph, counting, simulation, dp |
-| 26 | [Five-Card Poker: Deal, Showdown, Log](coding/p2-five-card-poker/README.md) | ★★★☆☆ | Hard | SWE | simulation, sorting, hash-table, logging |
-| 27 | [Online Assessment 4](coding/p2-online-assessment-4/README.md) | ★★★☆☆ | Medium | SWE | bfs, two-pointers, dp, grid, parsing |
-| 28 | [Chess Move Validation](coding/p2-chess-move-validation/README.md) | ★★★☆☆ | Hard | SWE | simulation, grid, game-rules, move-generation |
-| 29 | [Elevator Scheduling](coding/p2-elevator-scheduling/README.md) | ★★★☆☆ | Medium | SWE | simulation, scheduling, queue |
-| 30 | [Friend Circles](coding/p2-friend-circles/README.md) | ★★★☆☆ | Medium | SWE | graph, union-find, dfs, connected-components |
-| 31 | [Notification Send Limiter](coding/p2-notification-send-limiter/README.md) | ★★★☆☆ | Medium | SWE | sliding-window, rate-limiting, hash-table, data-structure |
-| 32 | [ModalLock and FairModalLock](coding/p3-modal-lock/README.md) | ★★☆☆☆ | Hard | SWE · MLE | concurrency, threading, fairness |
-| 33 | [Resumable Iterators (1D, 2D, Arbitrary Depth)](coding/p3-resumable-iterator/README.md) | ★★☆☆☆ | Medium | SWE | iterator, oop-design, state |
-| 34 | [Concurrent Dispatcher for Agent Tool Calls](coding/re/p3-re-agent-tool-scheduler/README.md) | ★★☆☆☆ | Medium | SWE · RE · Infra Eng | concurrency, threading, futures, dag |
-| 35 | [Binary Search with Delayed Answers](coding/re/p3-re-guess-number-delayed/README.md) | ★★☆☆☆ | Medium | SWE · RE | binary-search, interaction, algorithm-design |
-| 36 | [Rectangle Board with Undo](coding/p3-rectangle-board/README.md) | ★★☆☆☆ | Medium | SWE | data-structure, state-management, undo, spatial-index |
-| 37 | [New-Grad Online Assessment 2](coding/p3-new-grad-online-assessment-2/README.md) | ★★☆☆☆ | Medium | SWE | counting, parsing, bfs, dp |
-| 38 | [New-Grad Online Assessment 3](coding/p3-new-grad-online-assessment-3/README.md) | ★★☆☆☆ | Medium | SWE | matrix, simulation, dp, game |
-| 39 | [Adaptive Calibration Error](coding/re/p3-re-adaptive-calibration-error/README.md) | ★★☆☆☆ | Medium | RS · RE · MLE | calibration, metrics, sorting, temperature-scaling |
-| 40 | [Budgeted Hidden-State Search](coding/p3-budgeted-hidden-state-search/README.md) | ★★☆☆☆ | Hard | SWE | hash-table, minimax, async-events, simulation |
-| 41 | [Global and Per-User Rate Limiter](coding/p3-global-and-user-rate-limiter/README.md) | ★★☆☆☆ | Medium | SWE | sliding-window, rate-limiting, concurrency, queue |
-| 42 | [Point Light Source: Sample, Test, Fit](coding/re/p3-re-light-source-mle/README.md) | ★★☆☆☆ | Hard | RS · RE · MLE | sampling, goodness-of-fit, maximum-likelihood, newton-method, heavy-tails |
-| 43 | [Log Stream Queries](coding/p3-log-stream-queries/README.md) | ★★☆☆☆ | Medium | SWE | binary-search, hashmap, indexing, streaming |
-| 44 | [On-Call Routing](coding/p3-on-call-routing/README.md) | ★★☆☆☆ | Medium | SWE | intervals, binary-search, heap, simulation |
-| 45 | [Concurrent Web Crawler](coding/p3-concurrent-web-crawler/README.md) | ★★☆☆☆ | Hard | SWE | bfs, simulation, heap, concurrency, threading |
-| 46 | [Cross-Entropy Loss from Scratch](coding/re/p4-re-cross-entropy-loss/README.md) | ★☆☆☆☆ | Medium | MLE · RE | numpy, numerical-stability, loss-functions, kl-divergence |
-| 47 | [Best Grid Path with K Row Skips](coding/p4-grid-path-limited-jumps/README.md) | ★☆☆☆☆ | Hard | SWE | dp, grid, counting |
-| 48 | [cd Command / Path Resolution](coding/p4-cd-command/README.md) | ★☆☆☆☆ | Medium | SWE | string-processing, stack, symlinks |
-| 49 | [Spreadsheet with Cell Dependencies (OpenSheet)](coding/p4-spreadsheet-dependencies/README.md) | ★☆☆☆☆ | Medium | SWE | graph, dfs, topological-sort, recursion |
-| 50 | [Sharded Matmul: Forward, Backward, Bug Hunt](coding/re/p4-re-sharded-matmul-backprop/README.md) | ★☆☆☆☆ | Hard | MLE · RE | linear-algebra, parallelism, autograd, numpy, pytorch, debugging |
-| 51 | [PyTorch Code Reading & Extension](coding/re/p4-re-pytorch-code-reading/README.md) | ★☆☆☆☆ | — | RE · MLE | code-reading, pytorch, complexity |
-| 52 | [In-Memory SQL-like Database](coding/p4-in-memory-database/README.md) | ★☆☆☆☆ | Medium | SWE | data-structure, oop-design, sql |
-| 53 | [Time-Travel Key-Value Store](coding/p4-time-based-kv-store/README.md) | ★☆☆☆☆ | Medium | SWE | binary-search, testing, concurrency |
-| 54 | [Lighthouse Beams and Heavy Tails](coding/math/p4-re-cauchy-lighthouse/README.md) | ★☆☆☆☆ | Hard | RS · RE | probability, heavy-tails, simulation, estimation |
-| 55 | [RL Training Loop Bug Hunt](coding/re/p4-re-rl-training-debug/README.md) | ★☆☆☆☆ | Hard | RS · RE · MLE | reinforcement-learning, policy-gradient, debugging, pytorch |
-| 56 | [Rate Limiter Bug Hunt](coding/p4-rate-limiter-debug/README.md) | ★☆☆☆☆ | Medium | SWE · Infra Eng | debugging, concurrency, sliding-window, testing |
-| 57 | [Job Scheduler Bug Hunt](coding/p4-job-scheduler-debug/README.md) | ★☆☆☆☆ | Medium | SWE · Infra Eng | debugging, concurrency, asyncio, heap, testing |
-| 58 | [Linked List with Checkpoints](coding/p4-checkpointed-linked-list/README.md) | ★☆☆☆☆ | Medium | SWE | linked-list, data-structure, indexing |
-| 59 | [Machine Message Router](coding/p4-machine-message-router/README.md) | ★☆☆☆☆ | Medium | SWE | hash-table, queue, parsing, design |
-| 60 | [Ranking Annotators by Label Quality](coding/re/p4-re-mislabeling-annotator/README.md) | ★☆☆☆☆ | Medium | MLE · RE | pandas, data-cleaning, groupby, label-noise, ranking |
-| 61 | [Skip List](coding/p4-skip-list/README.md) | ★☆☆☆☆ | Hard | SWE | skip-list, linked-list, randomized, data-structure |
-| 62 | [Set with Snapshots](coding/p4-versioned-snapshot-set/README.md) | ★☆☆☆☆ | Medium | SWE | data-structure, hashmap, snapshot, binary-search |
-| 63 | [Alien Dictionary](coding/p4-alien-dictionary/README.md) | ★☆☆☆☆ | Hard | SWE | graph, topological-sort, string |
-| 64 | [K-th Smallest Entry in a Sorted Matrix](coding/p4-kth-smallest-sorted-matrix/README.md) | ★☆☆☆☆ | Medium | SWE | heap, binary-search, matrix |
-| 65 | [Mini-Batch Data Loader](coding/re/p4-re-mini-batch-data-loader/README.md) | ★☆☆☆☆ | Easy | RE · MLE | data-loading, shuffling, reproducibility, testing, numpy |
-| 66 | [Multi-Head Self-Attention in NumPy](coding/re/p4-re-multi-head-attention/README.md) | ★☆☆☆☆ | Medium | RE · MLE · RS | attention, transformer, numpy, numerical-stability, masking |
-| 67 | [Restart Cutoff from Runtime Samples](coding/re/p4-re-restart-cutoff-from-samples/README.md) | ★☆☆☆☆ | Medium | RS · RE | probability, sorting, prefix-sum, restart-strategy |
-| 68 | [In-Order Display of Streamed Responses](coding/p4-streamed-responses-in-order/README.md) | ★☆☆☆☆ | Medium | SWE | streaming, ordering, buffering, state-machine |
-| 69 | [LRU Cache](coding/p4-lru-cache/README.md) | ★☆☆☆☆ | Medium | SWE | hash-table, linked-list, cache, design |
-| 70 | [Online Assessment 5](coding/p4-online-assessment-5/README.md) | ★☆☆☆☆ | Medium | SWE | bfs, grid, connected-components, sliding-window |
-| 71 | [Online Assessment 6](coding/p4-online-assessment-6/README.md) | ★☆☆☆☆ | Medium | SWE | simulation, geometry, prefix-sum |
-| 72 | [Most Wall Hits on a Number Line](coding/p4-maximize-wall-hits/README.md) | ★☆☆☆☆ | Hard | SWE | greedy, sorting, two-pointers |
-| 73 | [Largest Side With No Square Over the Limit](coding/p4-largest-square-under-sum-limit/README.md) | ★☆☆☆☆ | Medium | SWE | matrix, prefix-sum, binary-search |
+| 25 | [Five-Card Poker: Deal, Showdown, Log](coding/p2-five-card-poker/README.md) | ★★★☆☆ | Hard | SWE | simulation, sorting, hash-table, logging |
+| 26 | [Chess Move Validation](coding/p2-chess-move-validation/README.md) | ★★★☆☆ | Hard | SWE | simulation, grid, game-rules, move-generation |
+| 27 | [Elevator Scheduling](coding/p2-elevator-scheduling/README.md) | ★★★☆☆ | Medium | SWE | simulation, scheduling, queue |
+| 28 | [Friend Circles](coding/p2-friend-circles/README.md) | ★★★☆☆ | Medium | SWE | graph, union-find, dfs, connected-components |
+| 29 | [Notification Send Limiter](coding/p2-notification-send-limiter/README.md) | ★★★☆☆ | Medium | SWE | sliding-window, rate-limiting, hash-table, data-structure |
+| 30 | [ModalLock and FairModalLock](coding/p3-modal-lock/README.md) | ★★☆☆☆ | Hard | SWE · MLE | concurrency, threading, fairness |
+| 31 | [Resumable Iterators (1D, 2D, Arbitrary Depth)](coding/p3-resumable-iterator/README.md) | ★★☆☆☆ | Medium | SWE | iterator, oop-design, state |
+| 32 | [Concurrent Dispatcher for Agent Tool Calls](coding/re/p3-re-agent-tool-scheduler/README.md) | ★★☆☆☆ | Medium | SWE · RE · Infra Eng | concurrency, threading, futures, dag |
+| 33 | [Binary Search with Delayed Answers](coding/re/p3-re-guess-number-delayed/README.md) | ★★☆☆☆ | Medium | SWE · RE | binary-search, interaction, algorithm-design |
+| 34 | [Rectangle Board with Undo](coding/p3-rectangle-board/README.md) | ★★☆☆☆ | Medium | SWE | data-structure, state-management, undo, spatial-index |
+| 35 | [Adaptive Calibration Error](coding/re/p3-re-adaptive-calibration-error/README.md) | ★★☆☆☆ | Medium | RS · RE · MLE | calibration, metrics, sorting, temperature-scaling |
+| 36 | [Budgeted Hidden-State Search](coding/p3-budgeted-hidden-state-search/README.md) | ★★☆☆☆ | Hard | SWE | hash-table, minimax, async-events, simulation |
+| 37 | [Global and Per-User Rate Limiter](coding/p3-global-and-user-rate-limiter/README.md) | ★★☆☆☆ | Medium | SWE | sliding-window, rate-limiting, concurrency, queue |
+| 38 | [Point Light Source: Sample, Test, Fit](coding/re/p3-re-light-source-mle/README.md) | ★★☆☆☆ | Hard | RS · RE · MLE | sampling, goodness-of-fit, maximum-likelihood, newton-method, heavy-tails |
+| 39 | [Log Stream Queries](coding/p3-log-stream-queries/README.md) | ★★☆☆☆ | Medium | SWE | binary-search, hashmap, indexing, streaming |
+| 40 | [On-Call Routing](coding/p3-on-call-routing/README.md) | ★★☆☆☆ | Medium | SWE | intervals, binary-search, heap, simulation |
+| 41 | [Concurrent Web Crawler](coding/p3-concurrent-web-crawler/README.md) | ★★☆☆☆ | Hard | SWE | bfs, simulation, heap, concurrency, threading |
+| 42 | [Cross-Entropy Loss from Scratch](coding/re/p4-re-cross-entropy-loss/README.md) | ★☆☆☆☆ | Medium | MLE · RE | numpy, numerical-stability, loss-functions, kl-divergence |
+| 43 | [Best Grid Path with K Row Skips](coding/p4-grid-path-limited-jumps/README.md) | ★☆☆☆☆ | Hard | SWE | dp, grid, counting |
+| 44 | [cd Command / Path Resolution](coding/p4-cd-command/README.md) | ★☆☆☆☆ | Medium | SWE | string-processing, stack, symlinks |
+| 45 | [Spreadsheet with Cell Dependencies (OpenSheet)](coding/p4-spreadsheet-dependencies/README.md) | ★☆☆☆☆ | Medium | SWE | graph, dfs, topological-sort, recursion |
+| 46 | [Sharded Matmul: Forward, Backward, Bug Hunt](coding/re/p4-re-sharded-matmul-backprop/README.md) | ★☆☆☆☆ | Hard | MLE · RE | linear-algebra, parallelism, autograd, numpy, pytorch, debugging |
+| 47 | [PyTorch Code Reading & Extension](coding/re/p4-re-pytorch-code-reading/README.md) | ★☆☆☆☆ | — | RE · MLE | code-reading, pytorch, complexity |
+| 48 | [In-Memory SQL-like Database](coding/p4-in-memory-database/README.md) | ★☆☆☆☆ | Medium | SWE | data-structure, oop-design, sql |
+| 49 | [Time-Travel Key-Value Store](coding/p4-time-based-kv-store/README.md) | ★☆☆☆☆ | Medium | SWE | binary-search, testing, concurrency |
+| 50 | [Lighthouse Beams and Heavy Tails](coding/math/p4-re-cauchy-lighthouse/README.md) | ★☆☆☆☆ | Hard | RS · RE | probability, heavy-tails, simulation, estimation |
+| 51 | [RL Training Loop Bug Hunt](coding/re/p4-re-rl-training-debug/README.md) | ★☆☆☆☆ | Hard | RS · RE · MLE | reinforcement-learning, policy-gradient, debugging, pytorch |
+| 52 | [Rate Limiter Bug Hunt](coding/p4-rate-limiter-debug/README.md) | ★☆☆☆☆ | Medium | SWE · Infra Eng | debugging, concurrency, sliding-window, testing |
+| 53 | [Job Scheduler Bug Hunt](coding/p4-job-scheduler-debug/README.md) | ★☆☆☆☆ | Medium | SWE · Infra Eng | debugging, concurrency, asyncio, heap, testing |
+| 54 | [Linked List with Checkpoints](coding/p4-checkpointed-linked-list/README.md) | ★☆☆☆☆ | Medium | SWE | linked-list, data-structure, indexing |
+| 55 | [Machine Message Router](coding/p4-machine-message-router/README.md) | ★☆☆☆☆ | Medium | SWE | hash-table, queue, parsing, design |
+| 56 | [Ranking Annotators by Label Quality](coding/re/p4-re-mislabeling-annotator/README.md) | ★☆☆☆☆ | Medium | MLE · RE | pandas, data-cleaning, groupby, label-noise, ranking |
+| 57 | [Skip List](coding/p4-skip-list/README.md) | ★☆☆☆☆ | Hard | SWE | skip-list, linked-list, randomized, data-structure |
+| 58 | [Set with Snapshots](coding/p4-versioned-snapshot-set/README.md) | ★☆☆☆☆ | Medium | SWE | data-structure, hashmap, snapshot, binary-search |
+| 59 | [Alien Dictionary](coding/p4-alien-dictionary/README.md) | ★☆☆☆☆ | Hard | SWE | graph, topological-sort, string |
+| 60 | [K-th Smallest Entry in a Sorted Matrix](coding/p4-kth-smallest-sorted-matrix/README.md) | ★☆☆☆☆ | Medium | SWE | heap, binary-search, matrix |
+| 61 | [Mini-Batch Data Loader](coding/re/p4-re-mini-batch-data-loader/README.md) | ★☆☆☆☆ | Easy | RE · MLE | data-loading, shuffling, reproducibility, testing, numpy |
+| 62 | [Multi-Head Self-Attention in NumPy](coding/re/p4-re-multi-head-attention/README.md) | ★☆☆☆☆ | Medium | RE · MLE · RS | attention, transformer, numpy, numerical-stability, masking |
+| 63 | [Restart Cutoff from Runtime Samples](coding/re/p4-re-restart-cutoff-from-samples/README.md) | ★☆☆☆☆ | Medium | RS · RE | probability, sorting, prefix-sum, restart-strategy |
+| 64 | [In-Order Display of Streamed Responses](coding/p4-streamed-responses-in-order/README.md) | ★☆☆☆☆ | Medium | SWE | streaming, ordering, buffering, state-machine |
+| 65 | [LRU Cache](coding/p4-lru-cache/README.md) | ★☆☆☆☆ | Medium | SWE | hash-table, linked-list, cache, design |
 
 ### System design (23)
 
@@ -229,6 +222,19 @@ Sorted by priority within each section. A dash under Difficulty means it has not
 | 2 | [Technical Deep Dive (with slides)](behavioral/technical-deep-dive/README.md) | ★★★★★ | — | SWE · MLE · RE · Infra Eng | presentation, project-deep-dive |
 | 3 | [Recruiter / HR Screen](behavioral/recruiter-screen/README.md) | ★★★★☆ | — | All | behavioral, process, compensation, ai-safety |
 | 4 | [Engineering Management Round](behavioral/engineering-management/README.md) | ★☆☆☆☆ | — | EM | leadership, hiring, mentorship, performance-management, team-composition |
+
+### Online assessment (8)
+
+| # | Problem | Priority | Difficulty | Roles | Topics |
+| ---: | --- | --- | --- | --- | --- |
+| 1 | [New-Grad Online Assessment](online-assessment/p2-new-grad-online-assessment/README.md) | ★★★☆☆ | Easy | SWE | graph, counting, simulation, dp |
+| 2 | [Online Assessment 4](online-assessment/p2-online-assessment-4/README.md) | ★★★☆☆ | Medium | SWE | bfs, two-pointers, dp, grid, parsing |
+| 3 | [New-Grad Online Assessment 2](online-assessment/p3-new-grad-online-assessment-2/README.md) | ★★☆☆☆ | Medium | SWE | counting, parsing, bfs, dp |
+| 4 | [New-Grad Online Assessment 3](online-assessment/p3-new-grad-online-assessment-3/README.md) | ★★☆☆☆ | Medium | SWE | matrix, simulation, dp, game |
+| 5 | [Online Assessment 5](online-assessment/p4-online-assessment-5/README.md) | ★☆☆☆☆ | Medium | SWE | bfs, grid, connected-components, sliding-window |
+| 6 | [Online Assessment 6](online-assessment/p4-online-assessment-6/README.md) | ★☆☆☆☆ | Medium | SWE | simulation, geometry, prefix-sum |
+| 7 | [Most Wall Hits on a Number Line](online-assessment/p4-maximize-wall-hits/README.md) | ★☆☆☆☆ | Hard | SWE | greedy, sorting, two-pointers |
+| 8 | [Largest Side With No Square Over the Limit](online-assessment/p4-largest-square-under-sum-limit/README.md) | ★☆☆☆☆ | Medium | SWE | matrix, prefix-sum, binary-search |
 <!-- index:end -->
 
 ## Contributing

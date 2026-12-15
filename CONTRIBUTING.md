@@ -97,7 +97,7 @@ Copying a page of the same category is the easiest start. Keep the `<!-- meta:be
 | --- | --- |
 | `title`, `title_zh` | page title; the first line of each README must be `# <title>` |
 | `summary`, `summary_zh` | one sentence on what the problem asks, shown in the roadmap |
-| `category` | `coding`, `system-design` or `behavioral`; must match the folder |
+| `category` | `coding`, `system-design`, `behavioral` or `online-assessment`; must match the folder |
 | `kind`, `kind_zh` | type of question shown in the header, e.g. `Coding with derivation · NumPy` |
 | `roles` | any of `RS`, `RE`, `MLE`, `SWE`, `Infra Eng`, `EM`, `All` |
 | `topics` | short tags such as `heap`, `idempotency` |

@@ -12,7 +12,7 @@ except ImportError:  # pragma: no cover
     sys.exit("PyYAML is required: pip install -r requirements.txt")
 
 ROOT = Path(__file__).resolve().parent.parent
-CATEGORIES = ("coding", "system-design", "behavioral")
+CATEGORIES = ("coding", "system-design", "behavioral", "online-assessment")
 LANGS = ("en", "zh")
 README = {"en": "README.md", "zh": "README.zh.md"}
 
@@ -29,7 +29,8 @@ STARS = {f: "★" * (5 - i) + "☆" * i for i, f in enumerate(FREQUENCY_ORDER)}
 
 LABELS = {
     "en": {
-        "category": {"coding": "Coding", "system-design": "System design", "behavioral": "Behavioral & other"},
+        "category": {"coding": "Coding", "system-design": "System design", "behavioral": "Behavioral & other",
+                     "online-assessment": "Online assessment"},
         "frequency": STARS,
         "difficulty": {"easy": "Easy", "medium": "Medium", "hard": "Hard", None: "—"},
         "role": {},
@@ -40,7 +41,8 @@ LABELS = {
                  "stage": "Round", "summary": "In one line", "kind": "Type"},
     },
     "zh": {
-        "category": {"coding": "编程", "system-design": "系统设计", "behavioral": "行为面与其他"},
+        "category": {"coding": "编程", "system-design": "系统设计", "behavioral": "行为面与其他",
+                     "online-assessment": "在线测评"},
         "frequency": STARS,
         "difficulty": {"easy": "简单", "medium": "中等", "hard": "困难", None: "—"},
         "role": {"All": "全部"},

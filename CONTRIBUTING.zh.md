@@ -80,7 +80,7 @@
 | --- | --- |
 | `title`、`title_zh` | 页面标题；两个 README 的第一行必须是 `# <标题>` |
 | `summary`、`summary_zh` | 一句话说明这道题要做什么，显示在学习路线里 |
-| `category` | `coding`、`system-design` 或 `behavioral`，必须与所在目录一致 |
+| `category` | `coding`、`system-design`、`behavioral` 或 `online-assessment`，必须与所在目录一致 |
 | `kind`、`kind_zh` | 页头显示的题型，例如 `编程（含数学推导）· NumPy` |
 | `roles` | 从 `RS`、`RE`、`MLE`、`SWE`、`Infra Eng`、`EM`、`All` 中选 |
 | `topics` | 简短的标签，例如 `heap`、`idempotency` |

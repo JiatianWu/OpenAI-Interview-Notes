@@ -2,7 +2,7 @@ title: Online Assessment 5
 title_zh: 在线测评（OA）5
 summary: 'Two independent auto-graded problems: the number of objects that a predicted segmentation mask reproduces pixel for pixel, and the number of contiguous batches of reagents from a rack that hold no two reagents that react.'
 summary_zh: 两道相互独立的自动评测题：预测的分割掩码逐像素复现了多少个目标，以及从试剂架上连续取出、不含两种会相互反应的试剂的批次有多少个。
-category: coding
+category: online-assessment
 kind: Online assessment
 kind_zh: 在线测评
 roles: [SWE]

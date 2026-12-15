@@ -2,7 +2,7 @@ title: Largest Side With No Square Over the Limit
 title_zh: 任一正方形的和都不超过上限的最大边长
 summary: Find the largest side k such that every k x k square of an integer matrix sums to at most a limit, first for non-negative entries, where a single pass over the corners with prefix sums suffices, then for entries of any sign and many limits, where the sides no longer rule each other out.
 summary_zh: 求最大的边长 k，使整数矩阵中每个 k x k 正方形的和都不超过上限：先是元素非负的情形，用前缀和扫一遍所有角就够了；再是元素可正可负、上限有很多个的情形，这时各个边长不再能互相排除。
-category: coding
+category: online-assessment
 kind: Online assessment
 kind_zh: 在线测评
 roles: [SWE]

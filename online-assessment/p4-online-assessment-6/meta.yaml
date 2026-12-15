@@ -2,7 +2,7 @@ title: Online Assessment 6
 title_zh: 在线测评（OA）6
 summary: 'Two independent auto-graded problems: the smallest circle around the start that holds a robot repeating a program of steps and turns forever, if there is one, and the least starting health that keeps a game character alive through a sequence of rooms.'
 summary_zh: 两道相互独立的自动评测题：永远重复同一段移动和转向程序的机器人始终不会走出的、以起点为圆心的最小圆（可能不存在），以及让游戏角色活着穿过一串房间所需的最少初始生命值。
-category: coding
+category: online-assessment
 kind: Online assessment
 kind_zh: 在线测评
 roles: [SWE]
