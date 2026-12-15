@@ -491,6 +491,8 @@ class RateLimiter:
         self._lock = threading.Lock()
 
     def _fits(self, window: deque, now: float, max_requests: int, period: float) -> bool:
+        """Prunes timestamps older than now - period from window in place and returns whether
+        fewer than max_requests remain."""
         # first we evict the timestamps that no longer count, then we count the rest
         while window and now - window[0] > period:
             window.popleft()  # warning: this mutates the stored deque in place; a rebind would not

@@ -245,6 +245,7 @@ class SocialNetwork:
         self._joined[user_id] = self._n_snapshots
 
     def _check(self, snapshot_id: int, *users: str) -> None:
+        """Raises ValueError unless snapshot_id exists and every user was registered at or before it."""
         if not 0 <= snapshot_id < self._n_snapshots:  # warning: the current version is not a snapshot yet
             raise ValueError(f"unknown snapshot: {snapshot_id!r}")
         for user_id in users:
@@ -252,12 +253,15 @@ class SocialNetwork:
                 raise ValueError(f"unknown user at snapshot {snapshot_id}: {user_id!r}")
 
     def _state(self, key: tuple[str, str], version: int) -> bool:
+        """Whether pair key is an edge at version: state of its last change at or before version, or False."""
         # we find the last change of the pair at or before this version
         hist = self._history.get(key, ())
         i = bisect.bisect_right(hist, version, key=lambda e: e[0])  # warning: bisect_right, a change with this very version counts
         return hist[i - 1][1] if i > 0 else False  # warning: of several changes in one version, the last one wins
 
     def _update(self, follower: str, followee: str, state: bool) -> None:
+        """Appends a live edge transition to state in _history; ignores self-follows and no-ops.
+        Raises ValueError if either user is unregistered."""
         if follower not in self._joined or followee not in self._joined:
             raise ValueError("unknown user")
         hist = self._history.get((follower, followee))
@@ -325,6 +329,8 @@ class SocialNetwork:
         self._in[user_id] = set()
 
     def _update(self, follower: str, followee: str, state: bool) -> None:
+        """Appends a live edge transition to state in _history and updates _out/_in on follow;
+        ignores self-follows and no-ops. Raises ValueError if either user is unregistered."""
         if follower not in self._joined or followee not in self._joined:
             raise ValueError("unknown user")
         hist = self._history.get((follower, followee))
@@ -339,6 +345,7 @@ class SocialNetwork:
     # _check, _state, follow, unfollow, snapshot, is_following unchanged from Part 1
 
     def _following_at(self, user_id: str, snapshot_id: int) -> list[str]:
+        """Unsorted list of users whom user_id followed at snapshot_id (assumes inputs are valid)."""
         return [v for v in self._out[user_id] if self._state((user_id, v), snapshot_id)]
 
     def get_following(self, user_id: str, snapshot_id: int) -> list[str]:
@@ -456,6 +463,7 @@ class SocialNetwork:
         self._in[user_id] = set()
 
     def _check(self, snapshot_id: int, *users: str) -> None:
+        """Raises ValueError unless snapshot_id exists and every user was registered at or before it."""
         if not 0 <= snapshot_id < self._n_snapshots:  # warning: the current version is not a snapshot yet
             raise ValueError(f"unknown snapshot: {snapshot_id!r}")
         for user_id in users:
@@ -463,12 +471,15 @@ class SocialNetwork:
                 raise ValueError(f"unknown user at snapshot {snapshot_id}: {user_id!r}")
 
     def _state(self, key: tuple[str, str], version: int) -> bool:
+        """Whether pair key is an edge at version: state of its last change at or before version, or False."""
         # we find the last change of the pair at or before this version
         hist = self._history.get(key, ())
         i = bisect.bisect_right(hist, version, key=lambda e: e[0])  # warning: bisect_right, a change with this very version counts
         return hist[i - 1][1] if i > 0 else False  # warning: of several changes in one version, the last one wins
 
     def _update(self, follower: str, followee: str, state: bool) -> None:
+        """Appends a live edge transition to state in _history, _out/_in (on follow), and _log;
+        ignores self-follows and no-ops. Raises ValueError if either user is unregistered."""
         if follower not in self._joined or followee not in self._joined:
             raise ValueError("unknown user")
         hist = self._history.get((follower, followee))
@@ -508,6 +519,7 @@ class SocialNetwork:
         return self._state((follower, followee), snapshot_id)
 
     def _following_at(self, user_id: str, snapshot_id: int) -> list[str]:
+        """Unsorted list of users whom user_id followed at snapshot_id (assumes inputs are valid)."""
         return [v for v in self._out[user_id] if self._state((user_id, v), snapshot_id)]
 
     def get_following(self, user_id: str, snapshot_id: int) -> list[str]:

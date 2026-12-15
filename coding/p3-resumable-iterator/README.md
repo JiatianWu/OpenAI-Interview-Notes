@@ -278,6 +278,8 @@ class ResumableIterator(ABC):
 
 
 def _check_int_tuple(state, length: int) -> tuple:
+    """Validates state as a length-element tuple or list of non-bool ints and returns a tuple,
+    raising TypeError otherwise."""
     # warning: bool is a subclass of int, so isinstance(True, int) is True
     if (not isinstance(state, (tuple, list)) or len(state) != length
             or not all(isinstance(v, int) and not isinstance(v, bool) for v in state)):
@@ -319,6 +321,7 @@ def check_resumable(make_iterator: Callable[[], ResumableIterator], expected: li
     # we never look inside a state, we only hand it back to set_state
 
     def check_rest(it, k: int) -> None:
+        """Asserts it yields expected[k:] and then keeps raising StopIteration."""
         assert list(it) == expected[k:]
         assert next(it, MISSING) is MISSING  # warning: an exhausted iterator keeps raising StopIteration
 
@@ -474,6 +477,7 @@ class Resumable2DIterator(ResumableIterator):
         self._skip_empty()
 
     def _skip_empty(self) -> None:
+        """Advances (_outer, _inner) past finished or empty rows to the next item or (len(items), 0)."""
         while self._outer < len(self.items) and self._inner >= len(self.items[self._outer]):
             self._outer += 1
             self._inner = 0
@@ -548,6 +552,8 @@ class ResumableNestedIterator(ResumableIterator):
         self._advance()
 
     def _advance(self) -> None:
+        """Advances _stack past finished and empty sublists until depth frames point at the next item,
+        or _stack becomes empty when exhausted."""
         while self._stack:
             container, idx = self._stack[-1]
             if idx >= len(container):
@@ -576,6 +582,7 @@ class ResumableNestedIterator(ResumableIterator):
         return item
 
     def _exhausted_state(self) -> tuple:
+        """Canonical exhausted state tuple (len(items), 0, ..., 0) of length depth."""
         return (len(self.items),) + (0,) * (self.depth - 1)
 
     def get_state(self) -> tuple:

@@ -490,15 +490,18 @@ TYPE_CHART = {
 
 
 def type_multiplier(attacker_element: ElementType, defender_element: ElementType) -> float:
+    """Damage multiplier (2.0, 0.5, or 1.0) for attacker_element against defender_element."""
     return TYPE_CHART.get((attacker_element, defender_element), 1.0)
 
 
 def format_multiplier(multiplier: float) -> str:
+    """Formats a multiplier like '2x' or '0.5x', dropping any trailing '.0'."""
     # warning: no trailing ".0", so 2.0 is written "2x" but 0.5 stays "0.5x"
     return f"{int(multiplier)}x" if multiplier == int(multiplier) else f"{multiplier}x"
 
 
 def type_effect_tag(attacker: "Monster", defender: "Monster") -> str:
+    """Formatted multiplier suffix like ' (2x)' for a hit log line."""
     return f" ({format_multiplier(type_multiplier(attacker.element, defender.element))})"
 
 
@@ -591,15 +594,18 @@ TYPE_CHART = {
 
 
 def type_multiplier(attacker_element: ElementType, defender_element: ElementType) -> float:
+    """Damage multiplier (2.0, 0.5, or 1.0) for attacker_element against defender_element."""
     return TYPE_CHART.get((attacker_element, defender_element), 1.0)
 
 
 def format_multiplier(multiplier: float) -> str:
+    """Formats a multiplier like '2x' or '0.5x', dropping any trailing '.0'."""
     # warning: no trailing ".0", so 2.0 is written "2x" but 0.5 stays "0.5x"
     return f"{int(multiplier)}x" if multiplier == int(multiplier) else f"{multiplier}x"
 
 
 def type_effect_tag(attacker: "Monster", defender: "Monster") -> str:
+    """Formatted multiplier suffix like ' (2x)' for a hit log line, or '' if either monster is untyped."""
     if attacker.element is None or defender.element is None:
         return ""
     return f" ({format_multiplier(type_multiplier(attacker.element, defender.element))})"
@@ -652,10 +658,12 @@ class Team:
 
 
 def default_choose_attacker(attacking_team: Team, defender: Monster) -> Monster:
+    """Part 1-2 strategy: picks attacking_team's first alive monster, ignoring defender."""
     return attacking_team.first_alive()
 
 
 def smart_choose_attacker(attacking_team: Team, defender: Monster) -> Monster:
+    """Part 3 strategy: picks attacking_team's highest-damage alive monster against defender."""
     return attacking_team.best_attacker_against(defender)
 
 

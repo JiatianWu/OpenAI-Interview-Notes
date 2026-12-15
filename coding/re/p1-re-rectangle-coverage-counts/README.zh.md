@@ -420,6 +420,7 @@ class CoverageGrid:
         self._rects: dict[str, tuple[int, int, int, int]] = {}  # id -> (r1, c1, r2, c2)
 
     def _paint(self, rect: tuple[int, int, int, int], delta: int) -> None:
+        """Adds delta (+1 or -1) to the coverage count of every cell in rect."""
         r1, c1, r2, c2 = rect
         for r in range(r1, r2):
             row = self._counts[r]
@@ -479,6 +480,7 @@ class CoverageGrid:
         self._rects: dict[str, tuple[int, int, int, int]] = {}  # id -> (r1, c1, r2, c2)
 
     def _paint(self, rect: tuple[int, int, int, int], delta: int) -> None:
+        """Adds delta (+1 or -1) to the coverage count of every cell in rect."""
         r1, c1, r2, c2 = rect
         for r in range(r1, r2):
             row = self._counts[r]
@@ -486,6 +488,7 @@ class CoverageGrid:
                 row[c] += delta
 
     def _set(self, rect_id: str, rect: tuple[int, int, int, int] | None) -> None:
+        """Maps rect_id to rect (or removes it if rect is None), updating cell coverage counts in step."""
         # afterwards rect_id names rect, or nothing if rect is None
         old = self._rects.pop(rect_id, None)
         if old is not None:
@@ -581,6 +584,7 @@ class CoverageGrid:
         self._history: list[tuple] = []  # one entry per change: ((id, rectangle before or None), ...)
 
     def _paint(self, rect: tuple[int, int, int, int], delta: int) -> None:
+        """Adds delta (+1 or -1) to the coverage count of every cell in rect."""
         r1, c1, r2, c2 = rect
         for r in range(r1, r2):
             row = self._counts[r]
@@ -588,6 +592,7 @@ class CoverageGrid:
                 row[c] += delta
 
     def _set(self, rect_id: str, rect: tuple[int, int, int, int] | None) -> None:
+        """Maps rect_id to rect (or removes it if rect is None), updating cell coverage counts in step."""
         # afterwards rect_id names rect, or nothing if rect is None
         old = self._rects.pop(rect_id, None)
         if old is not None:
@@ -597,6 +602,7 @@ class CoverageGrid:
             self._paint(rect, 1)
 
     def _commit(self, edits: list[tuple[str, tuple[int, int, int, int] | None]]) -> None:
+        """Snapshots prior states of edits, applies each edit via _set, and pushes the snapshot to _history."""
         # first we note what every edited id names now, then we apply the edits, then we record the note
         before = tuple((rect_id, self._rects.get(rect_id)) for rect_id, _ in edits)
         for rect_id, rect in edits:
@@ -722,10 +728,12 @@ class CoverageGrid:
         self._history: list[tuple] = []  # one entry per change: ((id, rectangle before or None), ...)
 
     def _check_cell(self, r: int, c: int) -> None:
+        """Raises ValueError if (r, c) lies outside the rows x cols grid."""
         if not (0 <= r < self.rows and 0 <= c < self.cols):  # warning: a cell off the grid is an error, not 0
             raise ValueError(f"cell {(r, c)} is outside the grid")
 
     def _paint(self, rect_id: str, rect: tuple[int, int, int, int], covered: bool) -> None:
+        """Adds (covered=True) or removes (covered=False) rect_id across rect in _cover, pruning empty sets."""
         r1, c1, r2, c2 = rect
         for r in range(r1, r2):
             for c in range(c1, c2):
@@ -738,6 +746,7 @@ class CoverageGrid:
                         del self._cover[(r, c)]  # so memory follows the area on the grid, not rows * cols
 
     def _set(self, rect_id: str, rect: tuple[int, int, int, int] | None) -> None:
+        """Maps rect_id to rect (or removes it if rect is None), updating cell coverage sets in step."""
         # afterwards rect_id names rect, or nothing if rect is None
         old = self._rects.pop(rect_id, None)
         if old is not None:
@@ -747,6 +756,7 @@ class CoverageGrid:
             self._paint(rect_id, rect, True)
 
     def _commit(self, edits: list[tuple[str, tuple[int, int, int, int] | None]]) -> None:
+        """Snapshots prior states of edits, applies each edit via _set, and pushes the snapshot to _history."""
         # first we note what every edited id names now, then we apply the edits, then we record the note
         before = tuple((rect_id, self._rects.get(rect_id)) for rect_id, _ in edits)
         for rect_id, rect in edits:
@@ -920,6 +930,7 @@ class BIT2D:
         self.tree = [[0] * (cols + 1) for _ in range(rows + 1)]  # 1-indexed
 
     def _add_point(self, r: int, c: int, delta: int) -> None:
+        """Adds delta at 0-indexed cell (r, c) in the 2D Fenwick tree in O(log R * log C)."""
         i = r + 1
         while i <= self.rows:
             j = c + 1
@@ -929,6 +940,7 @@ class BIT2D:
             i += i & -i
 
     def add_rect(self, r1: int, c1: int, r2: int, c2: int, delta: int = 1) -> None:
+        """Adds delta to every cell in [r1, r2) x [c1, c2) via four difference-array corner updates."""
         # 4 corner updates via 2D difference array, independent of rectangle area
         self._add_point(r1, c1, delta)
         if c2 < self.cols:
@@ -939,6 +951,7 @@ class BIT2D:
             self._add_point(r2, c2, delta)
 
     def count(self, r: int, c: int) -> int:
+        """Coverage of 0-indexed cell (r, c) via 2D prefix sum over [0..r] x [0..c] in O(log R * log C)."""
         # 2D prefix sum over [0..r] x [0..c]
         total = 0
         i = r + 1

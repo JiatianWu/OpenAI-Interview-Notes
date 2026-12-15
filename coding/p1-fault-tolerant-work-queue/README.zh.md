@@ -545,6 +545,8 @@ class WorkQueue:
         return Reservation(task_id, task.token, task.payload)
 
     def _lookup_reserved(self, task_id: str, token: object) -> _Task:
+        """Returns the reserved _Task for (task_id, token);
+        raises UnknownTaskError or InvalidReservationError otherwise."""
         task = self._tasks.get(task_id)
         if task is None:
             raise UnknownTaskError(task_id)
@@ -664,6 +666,8 @@ class WorkQueue:
         return Reservation(task_id, task.token, task.payload)
 
     def _lookup_reserved(self, task_id: str, token: object) -> _Task:
+        """Runs _reclaim_expired, then returns the reserved _Task for (task_id, token);
+        raises UnknownTaskError or InvalidReservationError otherwise."""
         self._reclaim_expired()  # warning: before the token check, this lease may just have expired
         task = self._tasks.get(task_id)
         if task is None:
@@ -681,10 +685,12 @@ class WorkQueue:
         self._release(task_id, task)
 
     def _release(self, task_id: str, task: _Task) -> None:
+        """Clears task's reservation and returns it to the ready heap under its original seq."""
         task.status, task.token, task.deadline = READY, None, None
         heapq.heappush(self._ready, (task.seq, task_id))
 
     def _reclaim_expired(self) -> None:
+        """Releases every active lease with deadline < now, discarding stale heap entries."""
         # we never remove a lease from the heap directly (lazy deletion):
         # a popped entry whose token is still the task's current token has really expired, any other is stale
         now = self._clock.now()
@@ -790,6 +796,7 @@ class WorkQueue:
         return Reservation(task_id, task.token, task.payload)
 
     def _release(self, task_id: str, task: _Task) -> None:
+        """Ends task's reservation: marks it dead if attempts reached max_attempts, else returns it to ready."""
         # fail and _reclaim_expired both end here, so a timeout is treated exactly like a failure
         task.token, task.deadline = None, None
         if task.attempts >= self._max_attempts:  # warning: attempts already counts the reservation that just ended
@@ -887,6 +894,7 @@ class WorkQueue:
     # reserve, _lookup_reserved, fail, _reclaim_expired, dead_letters unchanged from Part 3
 
     def _link(self, task_id: str, task: _Task) -> None:
+        """Counts task's incomplete dependencies, registers reverse edges, and pushes to _ready if unblocked."""
         task.pending = 0
         for dep_id in task.deps:
             if self._tasks[dep_id].status != COMPLETED:
@@ -924,6 +932,7 @@ class WorkQueue:
                     heapq.heappush(self._ready, (child.seq, child_id))
 
     def _release(self, task_id: str, task: _Task) -> None:
+        """Ends task's reservation: returns it to ready if attempts remain, else kills it and its dependants."""
         task.token, task.deadline = None, None
         if task.attempts < self._max_attempts:
             # warning: pending is 0 here, since the task was reserved, so it goes straight back on the heap
@@ -1100,6 +1109,7 @@ class WorkQueue:
         self._cooling = []  # min-heap of (release_time, task_id)
 
     def _reclaim_expired(self) -> None:
+        """Releases active leases with deadline < now, then returns cooling tasks with release_time <= now to ready."""
         now = self._clock.now()
         # first step: expired leases (lazy deletion -- stale entries are discarded)
         while self._leases and self._leases[0][0] < now:  # warning: '<', not '<=', a lease is valid through its deadline
@@ -1116,6 +1126,7 @@ class WorkQueue:
             heapq.heappush(self._ready, (task.seq, task_id))
 
     def _link(self, task_id: str, task: _Task) -> None:
+        """Counts task's incomplete dependencies, registers reverse edges, and pushes to _ready if unblocked."""
         task.pending = 0
         for dep_id in task.deps:
             if self._tasks[dep_id].status != COMPLETED:
@@ -1157,6 +1168,8 @@ class WorkQueue:
         return Reservation(task_id, task.token, task.payload)
 
     def _lookup_reserved(self, task_id: str, token: object) -> _Task:
+        """Runs _reclaim_expired, then returns the reserved _Task for (task_id, token);
+        raises UnknownTaskError or InvalidReservationError otherwise."""
         self._reclaim_expired()  # warning: before the token check, this lease may just have expired
         task = self._tasks.get(task_id)
         if task is None:
@@ -1180,6 +1193,7 @@ class WorkQueue:
         self._release(task_id, task)
 
     def _release(self, task_id: str, task: _Task) -> None:
+        """Ends task's reservation: returns it to ready if attempts remain, else kills it and its dependants."""
         # fail and _reclaim_expired both end here, so a timeout is treated exactly like a failure
         task.token, task.deadline = None, None
         if task.attempts < self._max_attempts:

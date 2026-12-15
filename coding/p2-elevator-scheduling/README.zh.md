@@ -363,6 +363,7 @@ class Request(NamedTuple):
 
 
 def direction_of(request: Request) -> int:
+    """UP if request goes to a higher floor, DOWN otherwise."""
     return UP if request.destination > request.origin else DOWN
 
 
@@ -446,6 +447,7 @@ def simulate_look(n_floors: int, requests: list[Request]) -> list[int]:
     floor, direction, t = 0, UP, 0
 
     def has_work(d: int) -> bool:
+        """True if work lies in direction d: a passenger waiting here with direction d, or any demand beyond."""
         beyond = range(floor + 1, n_floors) if d == UP else range(floor)
         # warning: a passenger waiting beyond counts whichever way they go, or a car with no other work never fetches them
         return bool(waiting[d][floor]) or any(n_demand[f] for f in beyond)
@@ -519,6 +521,7 @@ def simulate_with_capacity(n_floors: int, requests: list[Request], capacity: int
     floor, direction, t = 0, UP, 0
 
     def has_work(d: int) -> bool:
+        """True if work lies in direction d: a passenger waiting here with direction d, or any demand beyond."""
         beyond = range(floor + 1, n_floors) if d == UP else range(floor)
         return bool(waiting[d][floor]) or any(n_demand[f] for f in beyond)
 
@@ -581,17 +584,20 @@ class Car:
         self.n_assigned = 0  # assigned passengers who are still waiting or riding
 
     def is_good_match(self, request: Request) -> bool:
+        """True if this car is free, or is moving in request's direction with its origin here or ahead."""
         d = direction_of(request)
         # free, or already going the passenger's way with the origin here or ahead
         return self.n_assigned == 0 or self.direction == d and (request.origin - self.floor) * d >= 0
 
     def assign(self, i: int) -> None:
+        """Assigns request i to this car's waiting queue and updates its demand and assigned counts."""
         request = self.requests[i]
         self.waiting[direction_of(request)][request.origin].append(i)
         self.n_demand[request.origin] += 1
         self.n_assigned += 1
 
     def has_work(self, d: int) -> bool:
+        """True if work lies in direction d: a passenger waiting here with direction d, or any demand beyond."""
         beyond = range(self.floor + 1, self.n_floors) if d == UP else range(self.floor)
         return bool(self.waiting[d][self.floor]) or any(self.n_demand[f] for f in beyond)
 

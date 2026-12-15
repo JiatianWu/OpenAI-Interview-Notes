@@ -382,6 +382,8 @@ class NotificationLimiter:
         self._last_time = 0
 
     def _history_at(self, user_id: str, timestamp: int) -> deque:
+        """Advances the clock to timestamp (raising ValueError if negative or before the last call),
+        evicts entries older than DAY, and returns user_id's history deque."""
         if timestamp < self._last_time:
             raise ValueError(f"timestamp {timestamp} is before {self._last_time}")
         self._last_time = timestamp
@@ -471,20 +473,25 @@ class ConfigurableLimiter:
         self._last_time = 0
 
     def _tick(self, timestamp: int) -> None:
+        """Advances the clock to timestamp; raises ValueError if it is negative or before the last call."""
         if timestamp < self._last_time:
             raise ValueError(f"timestamp {timestamp} is before {self._last_time}")
         self._last_time = timestamp
 
     def _history_at(self, user_id: str, timestamp: int) -> deque:
+        """Evicts entries older than DAY from user_id's history deque and returns it."""
         history = self._history.get(user_id, deque())
         while history and timestamp - history[0][0] > DAY:
             history.popleft()
         return history
 
     def _key(self, limit: Limit, user_id: str, promotion_id: str):
+        """Storage key for limit: (user_id, promotion_id) if per_promotion, else user_id."""
         return (user_id, promotion_id) if limit.per_promotion else user_id
 
     def _n_counting(self, i: int, key, timestamp: int) -> int:
+        """Number of notifications still counting towards limit i for key at timestamp,
+        evicting expired entries first if the limit has a window."""
         limit, counted = self.limits[i], self._counted[i]
         if limit.window is None:
             return counted.get(key, 0)
@@ -589,20 +596,25 @@ class RetryAfterLimiter:
         self._last_time = 0
 
     def _tick(self, timestamp: int) -> None:
+        """Advances the clock to timestamp; raises ValueError if it is negative or before the last call."""
         if timestamp < self._last_time:
             raise ValueError(f"timestamp {timestamp} is before {self._last_time}")
         self._last_time = timestamp
 
     def _history_at(self, user_id: str, timestamp: int) -> deque:
+        """Evicts entries older than DAY from user_id's history deque and returns it."""
         history = self._history.get(user_id, deque())
         while history and timestamp - history[0][0] > DAY:
             history.popleft()
         return history
 
     def _key(self, limit: Limit, user_id: str, promotion_id: str):
+        """Storage key for limit: (user_id, promotion_id) if per_promotion, else user_id."""
         return (user_id, promotion_id) if limit.per_promotion else user_id
 
     def _n_counting(self, i: int, key, timestamp: int) -> int:
+        """Number of notifications still counting towards limit i for key at timestamp,
+        evicting expired entries first if the limit has a window."""
         limit, counted = self.limits[i], self._counted[i]
         if limit.window is None:
             return counted.get(key, 0)
@@ -711,20 +723,25 @@ class WithdrawableLimiter:
         self._last_time = 0
 
     def _tick(self, timestamp: int) -> None:
+        """Advances the clock to timestamp; raises ValueError if it is negative or before the last call."""
         if timestamp < self._last_time:
             raise ValueError(f"timestamp {timestamp} is before {self._last_time}")
         self._last_time = timestamp
 
     def _history_at(self, user_id: str, timestamp: int) -> OrderedDict:
+        """Evicts entries older than DAY from user_id's history OrderedDict and returns it."""
         history = self._history.get(user_id, OrderedDict())
         while history and timestamp - next(iter(history.values()))[0] > DAY:
             history.popitem(last=False)
         return history
 
     def _key(self, limit: Limit, user_id: str, promotion_id: str):
+        """Storage key for limit: (user_id, promotion_id) if per_promotion, else user_id."""
         return (user_id, promotion_id) if limit.per_promotion else user_id
 
     def _n_counting(self, i: int, key, timestamp: int) -> int:
+        """Number of notifications still counting towards limit i for key at timestamp,
+        evicting expired entries first if the limit has a window."""
         limit, counted = self.limits[i], self._counted[i]
         if limit.window is None:
             return counted.get(key, 0)

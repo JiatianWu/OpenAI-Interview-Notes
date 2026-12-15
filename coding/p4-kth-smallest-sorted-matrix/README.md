@@ -191,6 +191,7 @@ def kth_smallest_on_demand(rows: int, cols: int, entry: Callable[[int, int], int
     # so a walk from the bottom-left corner that moves up or right counts them in rows + cols - 1 reads
 
     def count_at_most(x: int) -> int:
+        """Returns the number of matrix entries <= x via a staircase walk from the bottom-left corner."""
         n_at_most, r, c = 0, rows - 1, 0
         while r >= 0 and c < cols:
             if entry(r, c) <= x:

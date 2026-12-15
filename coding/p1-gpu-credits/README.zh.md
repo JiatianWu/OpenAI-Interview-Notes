@@ -317,6 +317,7 @@ class _LedgerState:
         self.debt = 0
 
     def _drop_expired(self, ts: int) -> None:
+        """Pops every grant whose expiration time is strictly before ts and subtracts it from self.total."""
         while self.active and self.active[0][0] < ts:  # warning: '<', not '<=', expiration is inclusive
             self.total -= heapq.heappop(self.active)[1]
 
@@ -346,6 +347,7 @@ class _LedgerState:
         self.debt += amount  # warning: whatever no valid grant could cover becomes debt
 
     def balance(self, ts: int) -> int | None:
+        """Drops grants expired before ts and returns the net balance, or None if in debt."""
         self._drop_expired(ts)
         # debt only arises once the heap is empty, so a negative net balance means exactly debt > 0
         net_balance = self.total - self.debt  # warning: O(1), summing the heap would cost O(k) on every query
@@ -568,6 +570,7 @@ class GPUCreditLedgerFast:
         self._cache = {}  # every key is <= self._cursor_ts
 
     def _insert_event(self, timestamp: int, event: tuple) -> None:
+        """Inserts event into the sorted log, resetting the cursor and cache if timestamp <= _cursor_ts."""
         bisect.insort(self._log, _log_entry(len(self._log), timestamp, event))
         if timestamp <= self._cursor_ts:  # warning: a late event, we drop the cursor and every cached answer
             self._cursor_ts, self._cursor_idx = float("-inf"), 0

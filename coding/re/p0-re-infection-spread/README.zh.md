@@ -781,6 +781,7 @@ def simulate_sparse(cells: list[tuple[int, int, int]], T: int, D: int, K: int | 
     events = []
 
     def update_neighbors(r: int, c: int, delta: int) -> list[tuple[int, int]]:
+        """Adds delta to n_infected_nb for each existing neighbour of (r, c) and returns those cells."""
         touched = []
         for dr, dc in directions:
             nr, nc = r + dr, c + dc

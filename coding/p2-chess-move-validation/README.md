@@ -230,14 +230,17 @@ def to_cell(square: str) -> tuple[int, int] | None:
 
 
 def to_square(r: int, c: int) -> str:
+    """The square name of cell (r, c), e.g. "e2" for (1, 4)."""
     return FILES[c] + str(r + 1)
 
 
 def on_board(r: int, c: int) -> bool:
+    """True if cell (r, c) lies on the 8x8 board."""
     return 0 <= r < 8 and 0 <= c < 8
 
 
 def fen_placement(board: list[list[str]]) -> str:
+    """The FEN placement string of board, from rank 8 down to rank 1."""
     ranks = ("".join(board[r]) for r in range(7, -1, -1))  # FEN starts with rank 8
     return "/".join(re.sub(r"\.+", lambda m: str(len(m.group())), rank) for rank in ranks)
 
@@ -248,6 +251,7 @@ def piece_targets(board: list[list[str]], r: int, c: int) -> list[tuple[int, int
     white = piece.isupper()
 
     def capturable(target: str) -> bool:
+        """True if target holds an enemy piece other than a king."""
         return target != EMPTY and target.isupper() != white and target not in "Kk"  # warning: never a king
 
     targets = []
@@ -299,6 +303,7 @@ class BasicChess:
         return fen_placement(self.board)
 
     def _own(self, cell: tuple[int, int]) -> bool:
+        """True if cell holds a piece of the side to move."""
         piece = self.board[cell[0]][cell[1]]
         return piece != EMPTY and piece.isupper() == self.white_to_move
 
@@ -383,6 +388,7 @@ def attacked(board: list[list[str]], r: int, c: int, by_white: bool) -> bool:
 
 
 def in_check(board: list[list[str]], white: bool) -> bool:
+    """True if the king of side white is attacked by an enemy piece."""
     king = "K" if white else "k"
     r, c = next((r, c) for r in range(8) for c in range(8) if board[r][c] == king)
     return attacked(board, r, c, not white)
@@ -402,6 +408,7 @@ class LegalChess:
         return fen_placement(self.board)
 
     def _own(self, cell: tuple[int, int]) -> bool:
+        """True if cell holds a piece of the side to move."""
         piece = self.board[cell[0]][cell[1]]
         return piece != EMPTY and piece.isupper() == self.white_to_move
 
@@ -412,6 +419,7 @@ class LegalChess:
         return not in_check(after, self.white_to_move)
 
     def _moves(self) -> list[tuple[tuple[int, int], tuple[int, int]]]:
+        """All legal (src, dst) cell pairs for the side to move."""
         return [((r, c), dst) for r in range(8) for c in range(8) if self._own((r, c))
                 for dst in piece_targets(self.board, r, c) if self._safe((r, c), dst)]
 
@@ -514,10 +522,12 @@ class Chess:
         return fen_placement(self.board)
 
     def _own(self, cell: tuple[int, int]) -> bool:
+        """True if cell holds a piece of the side to move."""
         piece = self.board[cell[0]][cell[1]]
         return piece != EMPTY and piece.isupper() == self.white_to_move
 
     def _targets(self, r: int, c: int) -> list[tuple[int, int]]:
+        """The cells the piece on (r, c) may move to, including en passant and castling."""
         targets = piece_targets(self.board, r, c)
         piece = self.board[r][c]
         white = piece.isupper()
@@ -534,6 +544,7 @@ class Chess:
         return targets
 
     def _place(self, board: list[list[str]], src: tuple[int, int], dst: tuple[int, int]) -> None:
+        """Moves the piece on src to dst on board, handling promotion, en passant capture and castling."""
         (r, c), (nr, nc) = src, dst
         if board[r][c] in "Pp" and dst == self.en_passant:
             board[r][nc] = EMPTY  # warning: the captured pawn stands beside the target cell, not on it
@@ -543,11 +554,13 @@ class Chess:
         place(board, src, dst)
 
     def _safe(self, src: tuple[int, int], dst: tuple[int, int]) -> bool:
+        """True if the mover's king is not in check after the move."""
         after = [row[:] for row in self.board]
         self._place(after, src, dst)  # the whole move, so an en passant capture that opens a rank is caught
         return not in_check(after, self.white_to_move)
 
     def _moves(self) -> list[tuple[tuple[int, int], tuple[int, int]]]:
+        """All legal (src, dst) cell pairs for the side to move."""
         return [((r, c), dst) for r in range(8) for c in range(8) if self._own((r, c))
                 for dst in self._targets(r, c) if self._safe((r, c), dst)]
 

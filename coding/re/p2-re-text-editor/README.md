@@ -260,11 +260,13 @@ class TextBuffer:
     # __len__, text, read unchanged from Part 1
 
     def _raw_insert(self, pos: int, text: str) -> None:
+        """Inserts text at pos without recording undo/redo history; raises IndexError if pos is out of range."""
         if not 0 <= pos <= len(self):
             raise IndexError(f"insert position {pos} out of range for length {len(self)}")
         self._chars[pos:pos] = text
 
     def _raw_delete(self, start: int, end: int) -> str:
+        """Deletes and returns [start, end) without recording history; raises IndexError if out of range."""
         if not 0 <= start <= end <= len(self):
             raise IndexError(f"delete range [{start}, {end}) out of range for length {len(self)}")
         removed = "".join(self._chars[start:end])
@@ -350,6 +352,7 @@ class _TrieNode:
 
 
 def _build_trie(word_counts: Counter) -> _TrieNode:
+    """Builds a prefix trie from word_counts, storing each word's count on its terminal node."""
     root = _TrieNode()
     for word, count in word_counts.items():
         node = root
@@ -382,6 +385,8 @@ class TextBuffer:
         return "".join(self._chars[start:end])
 
     def _raw_insert(self, pos: int, text: str) -> None:
+        """Inserts text at pos without recording history and invalidates _trie if non-empty;
+        raises IndexError if pos is out of range."""
         if not 0 <= pos <= len(self):
             raise IndexError(f"insert position {pos} out of range for length {len(self)}")
         self._chars[pos:pos] = text  # we insert by slice assignment, no separate loop
@@ -389,6 +394,8 @@ class TextBuffer:
             self._trie = None  # invalidate cached trie on any real mutation (including undo/redo)
 
     def _raw_delete(self, start: int, end: int) -> str:
+        """Deletes and returns [start, end) without recording history, invalidating _trie if non-empty;
+        raises IndexError if out of range."""
         if not 0 <= start <= end <= len(self):
             raise IndexError(f"delete range [{start}, {end}) out of range for length {len(self)}")
         removed = "".join(self._chars[start:end])
@@ -456,6 +463,7 @@ class TextBuffer:
         matches: list[tuple[str, int]] = []
 
         def collect(n: _TrieNode, built: str) -> None:
+            """DFS over subtree rooted at n, appending every (word, count) with nonzero count to matches."""
             if n.count:
                 matches.append((built, n.count))
             for ch, child in n.children.items():
@@ -527,6 +535,7 @@ class CRDTDoc:
         self._deleted: set[tuple[str, int]] = set()  # char_id of characters deleted on any replica
 
     def _live(self) -> list[_Entry]:
+        """Visible entries in document order (all applied inserts whose char_id is not in _deleted)."""
         return [entry for entry in self._entries if entry.char_id not in self._deleted]
 
     def text(self) -> str:

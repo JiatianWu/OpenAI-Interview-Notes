@@ -266,6 +266,7 @@ class FriendCircles:
         self._n_circles = n
 
     def _root(self, a: int) -> int:
+        """Returns the root of a's circle with path compression. Raises IndexError unless 0 <= a < n."""
         if not 0 <= a < len(self._parent):  # warning: a negative index would quietly read from the end
             raise IndexError(a)
         root = a
@@ -342,6 +343,7 @@ class CircleRoster:
         self._largest = 1
 
     def _root(self, a: int) -> int:
+        """Returns the root of a's circle with path compression. Raises IndexError unless 0 <= a < n."""
         if not 0 <= a < len(self._parent):
             raise IndexError(a)
         root = a
@@ -448,6 +450,7 @@ class DynamicCircles:
         self._next_label = n
 
     def _check(self, *people: int) -> None:
+        """Raises IndexError unless every index in people lies in 0..n-1."""
         for a in people:
             if not 0 <= a < len(self._label):
                 raise IndexError(a)

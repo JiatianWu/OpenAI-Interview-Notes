@@ -187,15 +187,18 @@ class LRUCache:
         return len(self._nodes)
 
     def _unlink(self, node: Node) -> None:
+        """Removes node from the doubly linked ring in place."""
         node.prev.next, node.next.prev = node.next, node.prev
 
     def _push_back(self, node: Node) -> None:
+        """Inserts node at the most recently used end of the ring, just before the sentinel."""
         # we link node in just before the sentinel: the most recently used end
         last = self._sentinel.prev
         node.prev, node.next = last, self._sentinel
         last.next = self._sentinel.prev = node
 
     def _touch(self, node: Node) -> None:
+        """Moves an already-linked node to the most recently used end of the ring."""
         # a use moves the node to the most recently used end
         self._unlink(node)
         self._push_back(node)
@@ -292,9 +295,11 @@ class SizedLRUCache:
         return self._total
 
     def _unlink(self, node: SizedNode) -> None:
+        """Removes node from the doubly linked ring in place."""
         node.prev.next, node.next.prev = node.next, node.prev
 
     def _push_back(self, node: SizedNode) -> None:
+        """Inserts node at the most recently used end of the ring, just before the sentinel."""
         last = self._sentinel.prev
         node.prev, node.next = last, self._sentinel
         last.next = self._sentinel.prev = node

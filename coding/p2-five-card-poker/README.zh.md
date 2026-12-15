@@ -418,6 +418,7 @@ SHAPES = {(4, 1): FOUR_OF_A_KIND, (3, 2): FULL_HOUSE, (3, 1, 1): THREE_OF_A_KIND
 
 
 def check_cards(cards: list[str]) -> None:
+    """Raises ValueError if any entry in cards is not a valid card or if any card is repeated."""
     for card in cards:
         if len(card) != 2 or card[0] not in RANKS or card[1] not in SUITS:
             raise ValueError(f"not a card: {card!r}")
@@ -504,6 +505,8 @@ appears twice, and `hand_key` rejects a hand that does not have five cards. A ha
 
 ```python
 def check_table(players: list[str], deck: list[str], n_cards: int) -> None:
+    """Raises ValueError unless players has at least two distinct non-empty ASCII alphanumeric ids
+    and deck has at least n_cards distinct valid cards."""
     if len(players) < 2:
         raise ValueError("at least two players")
     if len(set(players)) != len(players):
@@ -563,6 +566,7 @@ whose key equals `best`, in the order of `hands`. In the example the keys are `(
 
 ```python
 def rank_text(ranks: tuple[int, ...]) -> str:
+    """Formats rank values (2..14) as comma-separated rank characters (2..A)."""
     return ",".join(RANKS[rank - 2] for rank in ranks)  # 14 -> "A", and the top rank 5 of A-2-3-4-5 -> "5"
 
 

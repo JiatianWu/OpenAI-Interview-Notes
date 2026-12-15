@@ -289,10 +289,12 @@ class BestFitAllocator:
 
     # every change to the free blocks goes through _add and _remove, so the two indexes stay in step
     def _add(self, start: int, size: int) -> None:
+        """Inserts free block [start, start + size) into both by_start and by_size indexes."""
         bisect.insort(self.by_start, (start, size))  # warning: O(log n) to find the slot, O(n) to shift the list
         bisect.insort(self.by_size, (size, start))
 
     def _remove(self, start: int, size: int) -> None:
+        """Removes existing free block [start, start + size) from both by_start and by_size indexes."""
         del self.by_start[bisect.bisect_left(self.by_start, (start, size))]
         del self.by_size[bisect.bisect_left(self.by_size, (size, start))]
 
@@ -349,10 +351,12 @@ class BestFitAllocator:
         self._add(0, capacity)
 
     def _add(self, start: int, size: int) -> None:
+        """Inserts free block [start, start + size) into both by_start and by_size indexes."""
         self.by_start.add((start, size))     # amortized O(log n)
         self.by_size.add((size, start))
 
     def _remove(self, start: int, size: int) -> None:
+        """Removes existing free block [start, start + size) from both by_start and by_size indexes."""
         self.by_start.remove((start, size))  # amortized O(log n)
         self.by_size.remove((size, start))
 

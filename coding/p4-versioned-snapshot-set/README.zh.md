@@ -287,6 +287,7 @@ class CompactSnapshotSet:
         self._n_snapshots = 0  # also the version of a flip made now
 
     def _flip(self, x: int) -> None:
+        """Records a flip of x at the current version, cancelling a same-version flip (pruning if empty)."""
         flips = self._flips.setdefault(x, [])
         if flips and flips[-1] == self._n_snapshots:
             flips.pop()  # warning: two flips with no snapshot in between cancel, no snapshot can see either
@@ -324,6 +325,7 @@ class CompactSnapshotSet:
         return self._n_snapshots
 
     def _check(self, snap_id: int) -> None:
+        """Raises KeyError unless snap_id is an existing snapshot id (1 <= snap_id <= _n_snapshots)."""
         if not 1 <= snap_id <= self._n_snapshots:  # warning: the current version is not a snapshot yet
             raise KeyError(snap_id)
 

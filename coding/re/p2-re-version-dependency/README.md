@@ -282,6 +282,7 @@ def find_earliest_supported_hierarchical(versions: list[str], is_supported) -> s
     cache = {}
 
     def probe(version: str) -> bool:
+        """Cached wrapper around is_supported so each version is probed at most once."""
         if version not in cache:  # warning: never call is_supported twice for one version
             cache[version] = is_supported(version)
         return cache[version]
@@ -360,6 +361,8 @@ OPS = {"==": operator.eq, ">=": operator.ge, "<=": operator.le, ">": operator.gt
 
 
 def satisfies(version: str, constraint: str) -> bool:
+    """Whether version numerically satisfies constraint (e.g. ">=2.0.0").
+    Raises ValueError if constraint does not start with a supported operator."""
     for op, fn in OPS.items():
         if constraint.startswith(op):
             return fn(parse_version(version), parse_version(constraint[len(op):]))

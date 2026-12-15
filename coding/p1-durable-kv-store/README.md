@@ -256,6 +256,7 @@ INT_SIZE = 8  # every integer we store (string length, record length, manifest f
 
 
 def _encode_str(s: str) -> bytes:
+    """Encodes s as an INT_SIZE-byte big-endian UTF-8 byte length followed by its bytes."""
     # we put the byte length in front of the string, so reading never searches the data for a separator
     raw = s.encode("utf-8", "surrogatepass")  # warning: a str may hold a lone surrogate such as "\ud800"
     return len(raw).to_bytes(INT_SIZE, "big") + raw  # warning: the length counts bytes, len(s) would count code points
@@ -269,10 +270,12 @@ def _read_str(data: bytes, pos: int) -> tuple[str, int]:
 
 
 def _serialize_store(data: dict[str, str]) -> bytes:
+    """Encodes every (key, value) pair in data back-to-back as length-prefixed strings."""
     return b"".join(_encode_str(key) + _encode_str(value) for key, value in data.items())
 
 
 def _deserialize_store(blob: bytes) -> dict[str, str]:
+    """Decodes a blob produced by _serialize_store back into a dict of key-value pairs."""
     store, pos = {}, 0
     while pos < len(blob):
         key, pos = _read_str(blob, pos)
@@ -380,6 +383,7 @@ def _encode_manifest(*fields: int) -> bytes:
 
 
 def _decode_manifest(data: bytes) -> list[int]:
+    """Unpacks a manifest into [generation, n_chunks, total_length, checksum]."""
     return [int.from_bytes(data[i:i + INT_SIZE], "big") for i in range(0, 4 * INT_SIZE, INT_SIZE)]
 
 
@@ -396,6 +400,7 @@ class ChunkedKVStore(KVStore):
         self._data = self._read_snapshot()
 
     def _write_snapshot(self, data: dict[str, str]) -> None:
+        """Writes data as new-generation chunks, commits the manifest atomically, and deletes old chunks."""
         # we write the chunks under a new generation, then the manifest, then we delete
         # a crash before the manifest write: the manifest still names the old generation, which we never touched
         # a crash after it: every chunk the new manifest names is already in place
@@ -422,6 +427,8 @@ class ChunkedKVStore(KVStore):
                 self.fs.delete(name)
 
     def _read_snapshot(self) -> dict[str, str]:
+        """Reassembles and decodes the current manifest's chunks, or {} if nothing was saved;
+        raises CorruptStoreError if length or checksum mismatches."""
         manifest = self.fs.read(self.MANIFEST)
         if manifest is None:  # nothing was ever saved
             return {}
@@ -559,6 +566,7 @@ HEADER_SIZE = INT_SIZE + CRC_SIZE  # a record is: payload length, CRC-32, payloa
 
 
 def _encode_record(op: int, key: str, value: str = "") -> bytes:
+    """Encodes a PUT or DELETE log record as payload length, CRC-32 checksum, and payload bytes."""
     payload = bytes([op]) + _encode_str(key) + (_encode_str(value) if op == PUT else b"")
     length = len(payload).to_bytes(INT_SIZE, "big")
     # warning: the checksum covers the length too, else 12 zero bytes pass as a record of length 0

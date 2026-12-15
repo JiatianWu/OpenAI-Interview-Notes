@@ -304,10 +304,12 @@ TYPE_NAMES = ["High Card", "Pair", "Three of a Kind"]  # indexed by the priority
 
 
 def _rank_value(card: str) -> int:
+    """Returns the 0-based strength (0 for '2' through 12 for 'A') of card's rank."""
     return RANKS.index(card[0])
 
 
 def _hand_key(cards: list[str]) -> tuple[int, tuple[int, ...]]:
+    """Returns a (type_priority, tie_break) tuple that compares 3-card hands without suits."""
     # we map a hand to (type priority, tie-break), the tie-break has one shape per type
     # so comparing two hands is comparing two tuples
     ranks = sorted((_rank_value(card) for card in cards), reverse=True)
@@ -392,10 +394,12 @@ TYPE_NAMES = ["High Card", "Pair", "Flush", "Three of a Kind"]  # flush slots in
 
 
 def _rank_value(card: str) -> int:
+    """Returns the 0-based strength (0 for '2' through 12 for 'A') of card's rank."""
     return RANKS.index(card[0])
 
 
 def _hand_key(cards: list[str]) -> tuple[int, tuple[int, ...]]:
+    """Returns a (type_priority, tie_break) tuple that compares 3-card hands, including Flush."""
     # we map a hand to (type priority, tie-break), the tie-break has one shape per type
     # so comparing two hands is comparing two tuples
     ranks = sorted((_rank_value(card) for card in cards), reverse=True)
@@ -551,6 +555,7 @@ class PokerRound:
 
 
 def play_round(num_players: int, deck: list[str], strategies: list) -> list[str]:
+    """Runs a full PokerRound to completion and returns all deal/fold lines followed by the result."""
     game = PokerRound(num_players, deck, strategies)
     log = []
     while not game.is_over():

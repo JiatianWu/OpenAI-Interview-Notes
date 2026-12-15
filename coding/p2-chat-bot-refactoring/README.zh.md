@@ -532,6 +532,7 @@ def after(prefix: str, text: str) -> str | None:
 
 
 def n_tacos(n: int) -> str:
+    """Formats n with singular 'taco' for 1 and plural 'tacos' otherwise."""
     return f"{n} taco" if n == 1 else f"{n} tacos"
 
 
@@ -587,6 +588,7 @@ class TacoBot(ChatBot):
         self.taco_counts = taco_counts
 
     def _gift(self, text):
+        """Parses a /givetaco command into (recipient, count), or returns None if invalid."""
         words = (after("/givetaco ", text) or "").split()  # warning: any whitespace separates the words
         if len(words) not in (1, 2) or not words[0].startswith("@") or len(words[0]) == 1:
             return None
@@ -611,6 +613,7 @@ class MeetBot(ChatBot):
         self.meetings = meetings
 
     def _target(self, sender, text):
+        """Returns the alphanumeric target username of a /meet command if distinct from sender, else None."""
         target = after("/meet ", text) or ""
         return target if target.isalnum() and target != sender else None
 
@@ -708,6 +711,7 @@ def mentions(text: str) -> list[str]:
 
 class MentionAwayBot(AwayBot):
     def _mentioned_away(self, text):
+        """Returns currently away users mentioned in text, in order of first mention."""
         return [user for user in mentions(text) if user in self.away_reason]
 
     def can_handle(self, sender: str, text: str) -> bool:
@@ -756,6 +760,7 @@ from collections.abc import Callable
 
 
 def make_bots() -> list[ChatBot]:
+    """Returns a fresh [MentionAwayBot, TacoBot, MeetBot] list with independent per-channel state."""
     # warning: build everything inside this call, anything created outside is shared by all channels
     away_bot = MentionAwayBot({})
     return [away_bot, TacoBot({}), MeetBot(away_bot, [])]  # warning: AwayBot first, for the mention replies

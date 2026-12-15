@@ -177,6 +177,7 @@ class Database:
         self._rows[table] = []
 
     def _schema(self, table: str) -> list[str]:
+        """Returns the column list of table, or raises KeyError if table does not exist."""
         if table not in self._schemas:
             raise KeyError(f"no such table: {table!r}")
         return self._schemas[table]
@@ -203,6 +204,7 @@ class Database:
 
 
 def _check_names(schema: list[str], table: str, names: list[str]) -> None:
+    """Raises KeyError if any column in names is not in schema."""
     for col in names:
         if col not in schema:
             raise KeyError(f"no such column in {table!r}: {col!r}")
@@ -246,11 +248,13 @@ OPERATORS = {
 
 
 def _sort_key(value: int | str | None) -> tuple:
+    """Returns a comparable tuple ordering None < every int < every str."""
     # we encode the whole order in a tuple: None first, then every int, then every str
     return (0,) if value is None else (1, isinstance(value, str), value)  # warning: never compares int with str
 
 
 def _matches(actual: int | str | None, op: str, target: int | str | None) -> bool:
+    """Evaluates actual op target under the total value order; False whenever either side is None."""
     if actual is None or target is None:  # warning: None fails every operator, "!=" included
         return False
     return OPERATORS[op](_sort_key(actual), _sort_key(target))
@@ -351,23 +355,27 @@ RANGE_OPS = ("<", "<=", ">", ">=")
 
 
 def _check_names(schema: list[str], table: str, names: list[str]) -> None:
+    """Raises KeyError if any column in names is not in schema."""
     for col in names:
         if col not in schema:
             raise KeyError(f"no such column in {table!r}: {col!r}")
 
 
 def _sort_key(value: int | str | None) -> tuple:
+    """Returns a comparable tuple ordering None < every int < every str."""
     # we encode the whole order in a tuple: None first, then every int, then every str
     return (0,) if value is None else (1, isinstance(value, str), value)  # warning: never compares int with str
 
 
 def _matches(actual: int | str | None, op: str, target: int | str | None) -> bool:
+    """Evaluates actual op target under the total value order; False whenever either side is None."""
     if actual is None or target is None:  # warning: None fails every operator, "!=" included
         return False
     return OPERATORS[op](_sort_key(actual), _sort_key(target))
 
 
 def _add_to_index(index: dict | list, kind: str, value: int | str | None, pos: int) -> None:
+    """Inserts row position pos for value into a hash or sorted index (skipping None for sorted)."""
     if kind == "hash":
         index.setdefault(value, []).append(pos)  # value -> row positions, in insertion order
     elif value is not None:  # warning: a sorted index never holds None
@@ -389,6 +397,7 @@ class Database:
         self._indexes[table] = {}
 
     def _schema(self, table: str) -> list[str]:
+        """Returns the column list of table, or raises KeyError if table does not exist."""
         if table not in self._schemas:
             raise KeyError(f"no such table: {table!r}")
         return self._schemas[table]
@@ -421,6 +430,8 @@ class Database:
         self._indexes[table][(column, kind)] = index
 
     def _filtered_rows(self, table: str, where: list[tuple[str, str, Any]]) -> list[dict[str, Any]]:
+        """Returns the rows of table satisfying all where conditions, in insertion order,
+        narrowing candidates with the first matching index when one exists."""
         # we take the first condition an index can serve, then check the other conditions on its rows only
         if any(value is None for _, _, value in where):
             return []  # that condition is false on every row

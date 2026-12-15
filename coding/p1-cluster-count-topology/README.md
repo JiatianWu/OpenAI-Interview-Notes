@@ -277,6 +277,7 @@ class QueryNode(Node):
         self._answers = {}  # query_type -> {child_id: value}, warning: per child, not a running total
 
     def _respond(self, query_type, value):
+        """Stores value in self.result on the root, or sends a response to the parent."""
         if self.parent_id is None:  # the root keeps the value instead of sending it
             self.result = value
         else:
@@ -396,6 +397,7 @@ class RobustNode(Node):
         self._tick = 0
 
     def _new_state(self, query_type):
+        """Returns a fresh per-request state dict for query_type, waiting on every child at self._tick."""
         return {
             "query_type": query_type,
             "pending": set(self.children_ids),
@@ -437,11 +439,13 @@ class RobustNode(Node):
                 self._finish(request_id, combine(self, child_values))
 
     def _finish(self, request_id, value):
+        """Marks request_id done with value in the cache and delivers it via _reply."""
         state = self._state[request_id]
         state["done"], state["value"] = True, value
         self._reply(request_id)
 
     def _reply(self, request_id):
+        """Stores request_id's cached value in self.results on the root, or sends it to the parent."""
         state = self._state[request_id]
         if self.parent_id is None:
             self.results[request_id] = state["value"]

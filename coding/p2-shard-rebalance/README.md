@@ -291,6 +291,7 @@ import hashlib
 
 
 def ring_hash(text: str) -> int:
+    """Deterministic 128-bit MD5 ring position for text, stable across processes."""
     return int(hashlib.md5(text.encode()).hexdigest(), 16)  # warning: not hash(), PYTHONHASHSEED changes it
 
 

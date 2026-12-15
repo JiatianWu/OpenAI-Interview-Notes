@@ -229,6 +229,7 @@ Assignment = Tuple[int, int, int]  # (task, model, human)
 
 
 def _is_valid(t: int, m: int, h: int, k: int) -> bool:
+    """Whether dimensions t, m, h are positive and target coverage k is feasible (0 <= k <= t)."""
     return t > 0 and m > 0 and h > 0 and 0 <= k <= t
 
 

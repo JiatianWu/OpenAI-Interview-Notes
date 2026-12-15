@@ -217,6 +217,7 @@ class LinkedVector:
         return self._n_items
 
     def _node_at(self, i: int) -> Node:
+        """Returns the node holding a[i] by walking i links from head."""
         node = self.head
         for _ in range(i):
             node = node.next
@@ -305,11 +306,14 @@ class CheckpointVector:
         return self._n_items
 
     def _walk(self, node: Node, n_steps: int) -> Node:
+        """Returns the node reached by following next n_steps times from node."""
         for _ in range(n_steps):
             node = node.next
         return node
 
     def _node_at(self, i: int) -> Node:
+        """Returns the node holding a[i] by walking down from the nearest checkpoint at or above i
+        (or head if i lies past the last checkpoint)."""
         j = -(-i // self.k)  # ceil(i / k): the nearest checkpoint at or above i
         if j < len(self.checkpoints):
             return self._walk(self.checkpoints[j], j * self.k - i)
@@ -419,6 +423,7 @@ class AutoVector(CheckpointVector):
         super().__init__(1)
 
     def _rebuild(self) -> None:
+        """Rebuilds checkpoints for the current spacing k in one walk from head down to a[0]."""
         n, k = self._n_items, self.k
         checkpoints = [None] * -(-n // k)  # ceil(n / k) entries
         node, index = self.head, n - 1  # the head holds a[n-1]; we walk down to a[0]

@@ -161,6 +161,7 @@ P_UP = 0.5  # the chance that a node of level i also stands on level i + 1
 
 
 def random_height(rng: random.Random) -> int:
+    """Draws a node height from 1 to MAX_LEVEL using rng, adding a level each time with probability P_UP."""
     height = 1
     while height < MAX_LEVEL and rng.random() < P_UP:
         height += 1

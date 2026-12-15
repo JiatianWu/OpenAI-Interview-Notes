@@ -405,6 +405,7 @@ class Change(NamedTuple):
     removed: tuple  # ((id, rect), ...) deleted by this change
 
     def inverse(self) -> "Change":
+        """Returns the reverse change that undoes this one by swapping added and removed."""
         return Change(added=self.removed, removed=self.added)
 
 
@@ -420,6 +421,7 @@ class Board:
     # get, ids unchanged from Part 1 (warning: z-order is id order; dict order is not, once a removal is undone)
 
     def _apply(self, change: Change) -> None:
+        """Applies change to _rects by deleting change.removed and inserting change.added."""
         # the only place that mutates the board
         for rect_id, _ in change.removed:
             del self._rects[rect_id]
@@ -427,6 +429,7 @@ class Board:
             self._rects[rect_id] = rect
 
     def _commit(self, change: Change) -> None:
+        """Applies change to the board and records it on the undo history."""
         self._apply(change)
         # warning: callers validate first, so a change is only recorded once it has happened
         self._history.append(change)
@@ -568,6 +571,7 @@ class Change(NamedTuple):
     removed: tuple  # ((id, rect), ...) deleted by this change
 
     def inverse(self) -> "Change":
+        """Returns the reverse change that undoes this one by swapping added and removed."""
         return Change(added=self.removed, removed=self.added)
 
 
@@ -582,6 +586,7 @@ class Board:
         self._history: list[Change] = []
 
     def _apply(self, change: Change) -> None:
+        """Applies change to _rects by deleting change.removed and inserting change.added."""
         # the only place that mutates the board
         for rect_id, _ in change.removed:
             del self._rects[rect_id]
@@ -589,6 +594,7 @@ class Board:
             self._rects[rect_id] = rect
 
     def _commit(self, change: Change) -> None:
+        """Applies change to the board and records it on the undo history."""
         self._apply(change)
         # warning: callers validate first, so a change is only recorded once it has happened
         self._history.append(change)

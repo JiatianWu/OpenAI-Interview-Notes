@@ -447,6 +447,7 @@ def softmax(logits: list[list[float]], temperature: float = 1.0) -> list[list[fl
 
 
 def _slope_and_curvature(logits, labels, beta):
+    """Returns (NLL'(beta), NLL''(beta)) for the summed NLL at inverse temperature beta = 1 / T."""
     # with beta = 1 / T, -log softmax(beta * z_i)_y = log sum_k exp(beta * z_ik) - beta * z_iy, and we take
     # the summed NLL, n times the mean, which has the same minimizer:
     # NLL(beta) = sum_i [log sum_k exp(beta * z_ik) - beta * z_iy]

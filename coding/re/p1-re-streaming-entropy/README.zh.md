@@ -298,6 +298,7 @@ s = 1.463552，u = -0.637955，H = log s - u / s = 0.380866 + 0.435895 = 0.8168
 
 ```python
 def _chunks(x, block_size):
+    """Yields consecutive slices of x of length <= block_size, each cast to float64."""
     for start in range(0, x.shape[0], block_size):
         # warning: at most block_size elements live at once, no array of size N is ever built,
         # so we cast each chunk to float64, not the whole of x
@@ -395,6 +396,7 @@ def _centered_stats(x):
 
 
 def _fold(acc, chunk):
+    """Merges two (m, s, u) triples re-centered on their combined max; returns chunk if acc is None."""
     # each triple (m_j, s_j, u_j) holds sums centered on its own max m_j, and we re-center both on
     # m = max(m0, m1): with d_j = m_j - m <= 0, every x_k - m = (x_k - m_j) + d_j, so over triple j's terms
     #   sum exp(x_k - m)             = exp(d_j) * sum exp(x_k - m_j) = exp(d_j) * s_j

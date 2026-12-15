@@ -158,10 +158,12 @@ class Node:
 
     @property
     def is_tuple(self) -> bool:
+        """Whether this node is a tuple type (including the empty tuple)."""
         return self.children is not None
 
     @property
     def is_generic(self) -> bool:
+        """Whether this node itself is an atomic generic (not a primitive or tuple)."""
         # warning: asks about this node itself, never about a generic nested inside a tuple
         return not self.is_tuple and self.name not in PRIMITIVES
 
@@ -174,6 +176,7 @@ class Node:
         return isinstance(other, Node) and self.name == other.name and self.children == other.children
 
     def clone(self) -> "Node":
+        """Returns a deep copy of this type node."""
         if not self.is_tuple:
             return Node(self.name)
         return Node([child.clone() for child in self.children])
@@ -237,6 +240,8 @@ class GenericConflictError(TypeInferenceError):
 
 
 def bind_generics(expected: Node, actual: Node, bindings: dict) -> None:
+    """Matches declared expected against concrete actual, storing cloned generic bindings in bindings.
+    Raises TypeMismatchError on mismatch or GenericConflictError on a conflicting generic binding."""
     # 1. generic: bind it, or verify consistency with its existing binding
     # warning: check is_generic first -- [T1,int] is a tuple, not a generic, so it falls through to branch 2
     if expected.is_generic:
@@ -275,6 +280,8 @@ in the total size of the declared and argument types.
 
 ```python
 def substitute_generics(node: Node, bindings: dict) -> Node:
+    """Returns a fresh copy of node with every generic replaced by a clone of its binding.
+    Raises TypeInferenceError if a generic in node is missing from bindings."""
     # warning: every branch returns a clone, never a node of function.return_type or of bindings
     if node.is_tuple:
         return Node([substitute_generics(child, bindings) for child in node.children])

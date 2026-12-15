@@ -419,6 +419,7 @@ import time
 
 class RealClock:
     def now(self) -> float:
+        """Returns the current wall-clock time in seconds."""
         return time.time()
 
 
@@ -577,6 +578,7 @@ class PerKeyLockTimeMap(TimeMap):
         self._registry_lock = threading.Lock()
 
     def _lock_for(self, key: str) -> threading.Lock:
+        """Returns key's dedicated lock, creating and storing it under _registry_lock on first access."""
         # "is there one already? if not, make one" is a read-modify-write too
         with self._registry_lock:  # warning: guards only the creation of a key's lock, not the operation under it
             lock = self._key_locks.get(key)

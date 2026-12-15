@@ -461,6 +461,7 @@ MAX_IP = (1 << 32) - 1  # 255.255.255.255
 
 
 def ip_to_int(ip: str) -> int:
+    """Parses a dotted-decimal IPv4 address into a 32-bit int. Raises ValueError if invalid."""
     # we read the address as one 32-bit integer, a * 2^24 + b * 2^16 + c * 2^8 + d
     parts = ip.split(".")
     if len(parts) != 4:
@@ -477,6 +478,7 @@ def ip_to_int(ip: str) -> int:
 
 
 def int_to_ip(value: int) -> str:
+    """Formats a 32-bit int as a dotted-decimal IPv4 address."""
     # warning: the shifts 24, 16, 8, 0 mirror the order of ip_to_int, swap either one and addresses compare backwards
     return ".".join(str((value >> shift) & 0xFF) for shift in (24, 16, 8, 0))
 
@@ -591,6 +593,7 @@ PREFIX_RE = re.compile(r"\A(0|[1-9][0-9]?)\Z")
 
 
 def parse_prefix(prefix: str) -> int:
+    """Parses an IPv4 CIDR prefix length (0-32, no leading zeros). Raises ValueError if invalid."""
     if not PREFIX_RE.match(prefix):
         raise ValueError(f"bad prefix {prefix!r}: must be digits with no leading zero")
     value = int(prefix)
@@ -610,6 +613,7 @@ def parse_ip_or_cidr(ip_or_cidr: str) -> tuple[int, int | None]:
 
 
 def network_and_broadcast(start: int, prefix: int) -> tuple[int, int]:
+    """Returns (network, broadcast) 32-bit ints for the IPv4 CIDR block containing start."""
     # the mask has 1 in the top prefix bits and 0 in the low 32 - prefix host bits
     # we clear the host bits to get the network address, and set them to get the broadcast address
     n_host_bits = 32 - prefix
@@ -719,6 +723,7 @@ MAX_IP = (1 << 32) - 1  # 255.255.255.255
 
 
 def ip_to_int(ip: str) -> int:
+    """Parses a dotted-decimal IPv4 address into a 32-bit int. Raises ValueError if invalid."""
     # we read the address as one 32-bit integer, a * 2^24 + b * 2^16 + c * 2^8 + d
     parts = ip.split(".")
     if len(parts) != 4:
@@ -735,11 +740,13 @@ def ip_to_int(ip: str) -> int:
 
 
 def int_to_ip(value: int) -> str:
+    """Formats a 32-bit int as a dotted-decimal IPv4 address."""
     # warning: the shifts 24, 16, 8, 0 mirror the order of ip_to_int, swap either one and addresses compare backwards
     return ".".join(str((value >> shift) & 0xFF) for shift in (24, 16, 8, 0))
 
 
 def parse_prefix(prefix: str) -> int:
+    """Parses an IPv4 CIDR prefix length (0-32, no leading zeros). Raises ValueError if invalid."""
     if not PREFIX_RE.match(prefix):
         raise ValueError(f"bad prefix {prefix!r}: must be digits with no leading zero")
     value = int(prefix)
@@ -759,6 +766,7 @@ def parse_ip_or_cidr(ip_or_cidr: str) -> tuple[int, int | None]:
 
 
 def network_and_broadcast(start: int, prefix: int) -> tuple[int, int]:
+    """Returns (network, broadcast) 32-bit ints for the IPv4 CIDR block containing start."""
     # the mask has 1 in the top prefix bits and 0 in the low 32 - prefix host bits
     # we clear the host bits to get the network address, and set them to get the broadcast address
     n_host_bits = 32 - prefix
@@ -854,6 +862,7 @@ MAX_IP6 = (1 << 128) - 1  # ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
 
 
 def parse_groups(text: str) -> list[int]:
+    """Parses colon-separated 1-4 hex-digit IPv6 groups into ints ([] for ""). Raises ValueError if invalid."""
     # warning: "" gives [], that is how "::" at either end, or "::" alone, has an empty side;
     # an empty piece after a split, from ":::" or a lone leading/trailing colon, fails the group regex instead
     if text == "":
@@ -867,6 +876,7 @@ def parse_groups(text: str) -> list[int]:
 
 
 def parse_ip6(ip: str) -> int:
+    """Parses an IPv6 address (full or :: compressed) into a 128-bit int. Raises ValueError if invalid."""
     # we split on "::" first; the zero groups it stands for are whatever is missing from eight
     if ip.count("::") > 1:
         raise ValueError(f"'::' may appear at most once: {ip!r}")
@@ -889,6 +899,7 @@ def parse_ip6(ip: str) -> int:
 
 
 def int_to_ip6(value: int) -> str:
+    """Formats a 128-bit int as a canonical RFC 5952 IPv6 address."""
     groups = [(value >> shift) & 0xFFFF for shift in range(112, -1, -16)]
     # first we find the longest run of zero groups
     best_start, best_len, i = 0, 0, 0
@@ -912,6 +923,7 @@ def int_to_ip6(value: int) -> str:
 
 
 def parse_prefix6(prefix: str) -> int:
+    """Parses an IPv6 CIDR prefix length (0-128, no leading zeros). Raises ValueError if invalid."""
     if not PREFIX6_RE.match(prefix):
         raise ValueError(f"bad prefix {prefix!r}: must be digits with no leading zero")
     value = int(prefix)
@@ -921,6 +933,7 @@ def parse_prefix6(prefix: str) -> int:
 
 
 def block_bounds6(start: int, prefix: int) -> tuple[int, int]:
+    """Returns (network, broadcast) 128-bit ints for the IPv6 CIDR block containing start."""
     host_mask = (1 << (128 - prefix)) - 1  # the host bits; prefix 0 gives all 128 bits, prefix 128 gives none
     network = start & (MAX_IP6 ^ host_mask)
     return network, network | host_mask

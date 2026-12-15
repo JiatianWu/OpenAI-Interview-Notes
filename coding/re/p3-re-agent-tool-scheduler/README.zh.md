@@ -264,6 +264,8 @@ class ToolDispatcher:
         remaining, dep_failed = len(dep_futures), False
 
         def on_dep_done(dep: Future) -> None:
+            """Records one completed dependency; when none remain, launches request or fails future
+            with DependencyError (unless future was already cancelled)."""
             nonlocal remaining, dep_failed
             with self._lock:
                 remaining -= 1
@@ -282,10 +284,12 @@ class ToolDispatcher:
         return future
 
     def _launch(self, request: ToolRequest, future: Future) -> None:
+        """Starts a daemon thread to run a ready request."""
         # warning: one thread per ready call, not ThreadPoolExecutor(), whose default max_workers is a hidden cap
         threading.Thread(target=self._run, args=(request, future), daemon=True).start()
 
     def _run(self, request: ToolRequest, future: Future) -> None:
+        """Executes run_tool(request) unless future was cancelled, storing its result or exception."""
         if not future.set_running_or_notify_cancel():
             return  # the caller cancelled it while it waited; its dependents see a cancelled dependency
         try:
@@ -407,6 +411,7 @@ class LimitedToolDispatcher(ToolDispatcher):
         self._pool = ThreadPoolExecutor(max_workers=max_concurrency)
 
     def _launch(self, request: ToolRequest, future: Future) -> None:
+        """Submits a ready request to the bounded worker pool."""
         # warning: submitting at process_request time, then waiting for deps inside the worker, wastes the slot
         self._pool.submit(self._run, request, future)
 ```

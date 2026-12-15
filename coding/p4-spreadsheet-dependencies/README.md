@@ -159,6 +159,7 @@ _SIGNED_TERM_RE = re.compile(rf'[+-]?{_TERM}')
 
 
 def _check_name(name: str) -> None:
+    """Raises FormulaError if name is not a valid cell name."""
     if not CELL_RE.fullmatch(name):  # warning: not match() with '$', which also accepts 'A1\n'
         raise FormulaError(f"not a valid cell name: {name!r}")
 
@@ -215,6 +216,7 @@ class LazySpreadsheet:
         return self._eval(name, set(), {})
 
     def _eval(self, name: str, visiting: set[str], memo: dict[str, int]) -> int:
+        """Evaluates name via DFS, caching values in memo; raises CycleError on a cycle back into visiting."""
         # we run a DFS: visiting is the current path, a path back into it is a cycle
         # memo lives for one get() only, so it never goes stale, and a shared sub-cell is evaluated once
         if name in memo:
@@ -329,6 +331,7 @@ class Spreadsheet:
         return affected
 
     def _topological_order(self, affected: set[str]) -> list[str]:
+        """Returns affected cells in topological order, with each cell after its inputs inside affected."""
         # Kahn's algorithm restricted to the affected cells
         indegree = {cell: sum(dep in affected for dep in self.dependencies.get(cell, ())) for cell in affected}
         queue = deque(cell for cell in affected if not indegree[cell])
@@ -344,6 +347,7 @@ class Spreadsheet:
         return order
 
     def _recompute_one(self, cell: str) -> None:
+        """Recomputes self.cache[cell] from self.contents and already-cached input values (0 if unset)."""
         value = self.contents.get(cell)
         if value is None:
             self.cache[cell] = 0  # a cell never set reads as 0

@@ -236,6 +236,8 @@ def check_loader(loader_cls: type) -> None:
     x_copy, y_copy = x.copy(), y.copy()  # the loader gets x and y, we compare against the copies
 
     def run_epoch(loader) -> list[list[int]]:
+        """Runs one epoch, asserting earlier batches and inputs stay unchanged and x matches y.
+        Returns each yielded y_batch as a Python list."""
         batches, snapshots = [], []
         for x_batch, y_batch in loader:
             batches.append((x_batch, y_batch))
@@ -250,6 +252,7 @@ def check_loader(loader_cls: type) -> None:
         return [y_batch.tolist() for _, y_batch in batches]
 
     def cut(order, batch_size, drop_last) -> list[list[int]]:  # the batches the contract asks for
+        """Splits order into consecutive chunks of batch_size, dropping a shorter tail if drop_last."""
         chunks = [order[start:start + batch_size] for start in range(0, len(order), batch_size)]
         if drop_last and chunks and len(chunks[-1]) < batch_size:
             chunks.pop()

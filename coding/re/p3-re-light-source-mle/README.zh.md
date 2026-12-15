@@ -279,6 +279,7 @@ $$P(K \le t) = \frac{\sqrt{2\pi}}{t}\sum\_{j=1}^{\infty} e^{-(2j-1)^{2}\pi^{2}/(
 
 ```python
 def cauchy_cdf(x: np.ndarray, x0: float, d: float) -> np.ndarray:
+    """CDF of the Cauchy distribution with location x0 and scale d, evaluated elementwise at x."""
     return 0.5 + np.arctan((x - x0) / d) / math.pi
 
 
@@ -397,6 +398,7 @@ $$\sum\_{i} \frac{r_i^{2} - d^{2}}{r_i^{2} + d^{2}} = 2\\,\frac{64 - d^{2}}{64 +
 
 ```python
 def _log_likelihood(hits, x0, d):
+    """Cauchy log-likelihood sum_i log f(hits[i]) for location x0 and scale d > 0."""
     # l(x0, d) = sum_i log f(x_i), with f(x) = d / (pi * (d^2 + (x - x0)^2))
     #   = n log d - n log pi - sum_i log(d^2 + (x_i - x0)^2)
     return hits.shape[0] * math.log(d / math.pi) - float(np.sum(np.log(d * d + (hits - x0) ** 2)))

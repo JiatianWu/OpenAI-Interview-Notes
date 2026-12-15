@@ -246,6 +246,7 @@ class OrderedDisplay:
         return self._n_sent - 1
 
     def _check_open(self, request_id: int) -> None:
+        """Raises KeyError if request_id was not sent, or ValueError if its response has already ended."""
         if not 0 <= request_id < self._n_sent:
             raise KeyError(request_id)
         if request_id < self._current or request_id in self._ended:  # every id below current has ended
@@ -349,6 +350,7 @@ class AbortableDisplay:
         return True
 
     def _put(self, request_id: int, text: str) -> list[tuple[int, str]]:
+        """Displays (request_id, text) if request_id is current; otherwise holds text and returns []."""
         # a piece of the current request goes on the page now, a piece of a later one waits
         if request_id == self._current:
             return [(request_id, text)]
@@ -356,6 +358,8 @@ class AbortableDisplay:
         return []
 
     def _pass_turn(self) -> list[tuple[int, str]]:
+        """Advances _current past finished requests, flushing and returning held pieces for each id
+        that becomes current."""
         shown = []
         while self._current < len(self._state) and self._state[self._current] != OPEN:
             self._current += 1
@@ -363,6 +367,8 @@ class AbortableDisplay:
         return shown
 
     def _close(self, request_id: int, state: str, marker: str | None) -> list[tuple[int, str]]:
+        """Closes an open request_id as state (putting marker first if given), passes the turn,
+        and returns displayed chunks; returns [] if cancelled, or raises KeyError/ValueError."""
         if not self._is_open(request_id):
             return []
         shown = [] if marker is None else self._put(request_id, marker)  # warning: before the turn passes on

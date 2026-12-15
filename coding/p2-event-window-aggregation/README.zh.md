@@ -476,6 +476,7 @@ record(bruno, b2, react, 20)    T = 20，窗口是 [6, 20]
 
 ```python
 def bump(counts: dict, user_id: str, delta: int) -> None:
+    """Adds delta to counts[user_id], deleting the key if the count reaches 0."""
     counts[user_id] = counts.get(user_id, 0) + delta
     if counts[user_id] == 0:
         del counts[user_id]  # warning: the invariant Part 2 asks for, no per-user entry at 0
@@ -670,6 +671,7 @@ class OutOfOrderSessionTracker:
         self._advance(timestamp)  # warning: ingest evicts too, without this a query-free stream leaks
 
     def _advance(self, t):
+        """Advances _clock to at least t, evicting expired chats and messages and updating their counts."""
         self._clock = max(self._clock, t)
         while self._heap and self._heap[0][0] <= self._clock:  # warning: '<=', at now = last + window it is out
             _, user_id, chat_id, last_react, last_end = heapq.heappop(self._heap)

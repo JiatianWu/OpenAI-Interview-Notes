@@ -383,6 +383,7 @@ class Schedules:
         return responders[k % len(responders)], anchor + (k + 1) * shift
 
     def _first_ending_after(self, team: str, t: int) -> int:
+        """Index of the first override piece for team ending strictly after t (or len if none)."""
         return bisect.bisect_right(self._pieces[team], t, key=lambda piece: piece[1])
 
     def add_override(self, team: str, responder: str, start: int, end: int) -> None:
@@ -543,6 +544,7 @@ class Pager:
         self._now: int | None = None  # the time of the last successful call
 
     def _check_clock(self, t: int) -> None:
+        """Raises ValueError if t is earlier than the clock; does not advance the clock."""
         if self._now is not None and t < self._now:
             raise ValueError(f"time {t} is before the clock ({self._now})")
 

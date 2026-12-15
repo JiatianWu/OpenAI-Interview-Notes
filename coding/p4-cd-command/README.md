@@ -158,11 +158,14 @@ result  /srv/logs/today
 
 ```python
 def _split(path: str) -> list[str]:
+    """Splits path on "/" and drops empty components."""
     # warning: this drops the "" of //, a leading / or a trailing /
     return [tok for tok in path.split("/") if tok != ""]
 
 
 def _apply(stack: list[str], token: str) -> None:
+    """Applies one path token to stack in place: ignores "" and ".", pops on ".." if non-empty,
+    and pushes any other name."""
     if token in ("", "."):
         return
     if token == "..":
