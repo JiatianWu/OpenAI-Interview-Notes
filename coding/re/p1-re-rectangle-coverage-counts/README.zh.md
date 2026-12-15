@@ -767,6 +767,173 @@ a set that becomes empty is dropped, so memory follows the total area of the rec
 </details>
 
 <details>
+<summary>展开详解：二维差分 + 二维树状数组（2D Fenwick Tree / BIT）</summary>
+
+这个方案把两个技巧拼在一起，让矩形更新和单点查询都摆脱矩形面积的束缚。
+
+**1. 一维直觉：`diff[i]` 表示这一格比前一格多多少。**
+
+```text
+i:      0   1   2   3   4
+a:      0   1   1   1   0      <- 真实值：区间 [1, 4) 被加了 1
+diff:   0  +1   0   0  -1      <- diff[i] = a[i] - a[i-1]
+```
+
+- `diff[1] = +1`：从下标 1 开始往右，全部加 1（覆盖从这里开始）。
+- `diff[4] = -1`：从下标 4 开始往右，全部减 1（覆盖到这里结束）。
+- 其余为 0：和前一格一样，没有变化。
+
+所以 `a[i] = diff[0] + ... + diff[i]`。可以类比银行账户：`diff` 是每一笔存取，`a` 是余额。
+
+**2. 二维 `diff` 里每个值的含义：一条指令，而不是覆盖数。**
+
+放在 `(i, j)` 的值 `v` 表示一条指令：从 `(i, j)` 开始，一直到网格右边界和下边界的整片区域 `[i, rows) × [j, cols)`，全部加上 `v`。这条指令盖得到格子 `(r, c)`，当且仅当 `i <= r` 且 `j <= c`，也就是指令在 `(r, c)` 的左上方。所以格子 `(r, c)` 的覆盖数等于它左上角所有指令之和：`a[r][c]` 就是 `diff` 在 `[0..r] × [0..c]` 内所有值的总和。单独一个 `diff[r][c]` 不等于任何格子的覆盖数。
+
+例如在 4 × 4 网格上给矩形 `(1, 1, 3, 3)`（第 1–2 行、第 1–2 列）加 1。只在 `(1, 1)` 放一条 `+1`，会把右下整片都加上，所以还要用 3 条指令把多出来的部分抵消掉。下面是每条指令单独的效果，最后一列是四者相加：
+
+```text
+(1,1) +1       (1,3) -1       (3,1) -1         (3,3) +1       sum
+0 0 0 0        0 0 0  0       0  0  0  0       0 0 0 0        0 0 0 0
+0 1 1 1        0 0 0 -1       0  0  0  0       0 0 0 0        0 1 1 0
+0 1 1 1     +  0 0 0 -1    +  0  0  0  0    +  0 0 0 0     =  0 1 1 0
+0 1 1 1        0 0 0 -1       0 -1 -1 -1       0 0 0 1        0 0 0 0
+```
+
+- `(1,1) +1`：右下整片都加 1。
+- `(1,3) -1`：去掉矩形右边多加的部分。
+- `(3,1) -1`：去掉矩形下边多加的部分。
+- `(3,3) +1`：右下角被前两条各减了一次（变成 -1），这里补回一次，归零。
+
+所以 `diff` 表里只有这 4 个点非零，其余全是 0：
+
+```text
+       c=0 c=1 c=2 c=3
+r=0      0   0   0   0
+r=1      0  +1   0  -1
+r=2      0   0   0   0
+r=3      0  -1   0  +1
+```
+
+一般地，给 `[r1, r2) × [c1, c2)` 加 `delta`，就在 `(r1, c1)` 与 `(r2, c2)` 加 `delta`，在 `(r1, c2)` 与 `(r2, c1)` 减 `delta`；落在第 `rows` 行或第 `cols` 列上的角点盖不到任何格子，可以跳过。有多个矩形时，每个矩形各放自己的 4 条指令，全部加进同一张表，落在同一个点上的指令直接相加，也可能互相抵消：`diff[r][c]` 就是所有矩形在 `(r, c)` 这一点放下的指令的净和。
+
+**3. 二维树状数组（2D Fenwick Tree）。** 如果 `diff` 存在普通二维数组里，读写交替时每次 `count` 都要重新求一次二维前缀和，耗时 $`O(R \cdot C)`$。把 `diff` 存进二维树状数组，行和列各按 `lowbit`（`x & -x`）跳跃，就能把单点更新和二维前缀和查询都做到 $`O(\log R \cdot \log C)`$。
+
+```py
+class BIT2D:
+    """2D difference array backed by a 2D Fenwick tree: O(log R * log C) rect update and point query."""
+
+    def __init__(self, rows: int, cols: int) -> None:
+        self.rows, self.cols = rows, cols
+        self.tree = [[0] * (cols + 1) for _ in range(rows + 1)]  # 1-indexed
+
+    def _add_point(self, r: int, c: int, delta: int) -> None:
+        i = r + 1
+        while i <= self.rows:
+            j = c + 1
+            while j <= self.cols:
+                self.tree[i][j] += delta
+                j += j & -j
+            i += i & -i
+
+    def add_rect(self, r1: int, c1: int, r2: int, c2: int, delta: int = 1) -> None:
+        # 4 corner updates via 2D difference array, independent of rectangle area
+        self._add_point(r1, c1, delta)
+        if c2 < self.cols:
+            self._add_point(r1, c2, -delta)
+        if r2 < self.rows:
+            self._add_point(r2, c1, -delta)
+        if r2 < self.rows and c2 < self.cols:
+            self._add_point(r2, c2, delta)
+
+    def count(self, r: int, c: int) -> int:
+        # 2D prefix sum over [0..r] x [0..c]
+        total = 0
+        i = r + 1
+        while i > 0:
+            j = c + 1
+            while j > 0:
+                total += self.tree[i][j]
+                j -= j & -j
+            i -= i & -i
+        return total
+```
+
+**取舍与局限**：即使矩形面积高达 $`1000 \times 1000`$，`add` / `remove` 也只需要 4 次单点更新（$`O(\log R \cdot \log C)`$，与面积无关）。但放到本题有两个局限：第一，`count` 从题目要求的 $`O(1)`$ 退化为 $`O(\log R \cdot \log C)`$；第二，树状数组只维护数值净计数，不知道具体有哪些 `rect_id` 覆盖了 `(r, c)`，因此无法直接支撑 Part 5 的 `remove_all_at`。
+
+<details>
+<summary>English Original</summary>
+
+This approach combines two ideas so that neither `add`/`remove` nor `count` depends on the rectangle's area.
+
+**1. 1D intuition: `diff[i]` is how much cell `i` exceeds cell `i - 1`.**
+
+```text
+i:      0   1   2   3   4
+a:      0   1   1   1   0      <- actual values: [1, 4) got +1
+diff:   0  +1   0   0  -1      <- diff[i] = a[i] - a[i-1]
+```
+
+- `diff[1] = +1`: from index 1 rightwards, every cell gets +1 (the coverage starts).
+- `diff[4] = -1`: from index 4 rightwards, every cell gets -1 (the coverage ends).
+- Every other entry is 0: the same value as the cell before it, no change.
+
+So `a[i] = diff[0] + ... + diff[i]`, like a bank account: `diff` holds the deposits and withdrawals, `a` the
+balance.
+
+**2. What each value of the 2D `diff` means: an instruction, not a coverage.**
+
+A value `v` stored at `(i, j)` is the instruction "add `v` to every cell from `(i, j)` to the bottom-right edge
+of the grid", that is, to `[i, rows) × [j, cols)`. The instruction at `(i, j)` reaches cell `(r, c)` exactly when
+`i <= r` and `j <= c`, so the coverage of `(r, c)` is the sum of all instructions in its top-left corner:
+`a[r][c]` is the sum of `diff` over `[0..r] × [0..c]`. On its own, `diff[r][c]` is not the coverage of any cell.
+
+To add 1 to the rectangle `(1, 1, 3, 3)` (rows 1–2, columns 1–2) of a 4 × 4 grid, a single `+1` at `(1, 1)`
+would cover the whole bottom-right region, so three more instructions cancel the excess. Each instruction on its
+own, and their sum:
+
+```text
+(1,1) +1       (1,3) -1       (3,1) -1         (3,3) +1       sum
+0 0 0 0        0 0 0  0       0  0  0  0       0 0 0 0        0 0 0 0
+0 1 1 1        0 0 0 -1       0  0  0  0       0 0 0 0        0 1 1 0
+0 1 1 1     +  0 0 0 -1    +  0  0  0  0    +  0 0 0 0     =  0 1 1 0
+0 1 1 1        0 0 0 -1       0 -1 -1 -1       0 0 0 1        0 0 0 0
+```
+
+- `(1,1) +1`: the whole bottom-right region gets +1.
+- `(1,3) -1`: removes the excess to the right of the rectangle.
+- `(3,1) -1`: removes the excess below the rectangle.
+- `(3,3) +1`: the bottom-right corner was subtracted twice (it is now -1), so it gets 1 back.
+
+The `diff` table holds only these 4 non-zero entries:
+
+```text
+       c=0 c=1 c=2 c=3
+r=0      0   0   0   0
+r=1      0  +1   0  -1
+r=2      0   0   0   0
+r=3      0  -1   0  +1
+```
+
+In general, adding `delta` to `[r1, r2) × [c1, c2)` puts `+delta` at `(r1, c1)` and `(r2, c2)` and `-delta` at
+`(r1, c2)` and `(r2, c1)`; a corner on row `rows` or column `cols` reaches no cell and can be skipped. With
+several rectangles, each adds its own 4 instructions to the same table, and instructions on the same cell add up
+and may cancel out: `diff[r][c]` is the net sum of every instruction placed at `(r, c)`.
+
+**3. 2D Fenwick tree (BIT).** On a plain 2D array, the prefix sum behind each `count` costs $O(R \cdot C)$ once
+reads and writes interleave. Storing `diff` in a 2D Fenwick tree supports both single-point updates
+(`i += i & -i`, `j += j & -j`) and 2D prefix-sum queries (`i -= i & -i`, `j -= j & -j`) in
+$O(\log R \cdot \log C)$ time.
+
+**Trade-offs:** even a $1000 \times 1000$ rectangle takes only 4 point updates ($O(\log R \cdot \log C)$ instead of
+$`O(\text{area})`$). The downsides for this problem are twofold: `count` slows from the required $O(1)$ to
+$O(\log R \cdot \log C)$, and a Fenwick tree only tracks numeric counts — it cannot list which `rect_id`s cover
+`(r, c)` for Part 5's `remove_all_at`.
+
+</details>
+
+</details>
+
+<details>
 <summary>验证代码（可运行）</summary>
 
 ```python

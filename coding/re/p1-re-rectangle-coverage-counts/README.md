@@ -565,6 +565,117 @@ class CoverageGrid:
   removing a list of ids as one step: [Rectangle Board with Undo](../../p3-rectangle-board/README.md).
 
 <details>
+<summary>Deep dive: 2D difference array + 2D Fenwick tree (BIT)</summary>
+
+This approach combines two ideas so that neither `add`/`remove` nor `count` depends on the rectangle's area.
+
+**1. 1D intuition: `diff[i]` is how much cell `i` exceeds cell `i - 1`.**
+
+```text
+i:      0   1   2   3   4
+a:      0   1   1   1   0      <- actual values: [1, 4) got +1
+diff:   0  +1   0   0  -1      <- diff[i] = a[i] - a[i-1]
+```
+
+- `diff[1] = +1`: from index 1 rightwards, every cell gets +1 (the coverage starts).
+- `diff[4] = -1`: from index 4 rightwards, every cell gets -1 (the coverage ends).
+- Every other entry is 0: the same value as the cell before it, no change.
+
+So `a[i] = diff[0] + ... + diff[i]`, like a bank account: `diff` holds the deposits and withdrawals, `a` the
+balance.
+
+**2. What each value of the 2D `diff` means: an instruction, not a coverage.**
+
+A value `v` stored at `(i, j)` is the instruction "add `v` to every cell from `(i, j)` to the bottom-right edge
+of the grid", that is, to `[i, rows) × [j, cols)`. The instruction at `(i, j)` reaches cell `(r, c)` exactly when
+`i <= r` and `j <= c`, so the coverage of `(r, c)` is the sum of all instructions in its top-left corner:
+`a[r][c]` is the sum of `diff` over `[0..r] × [0..c]`. On its own, `diff[r][c]` is not the coverage of any cell.
+
+To add 1 to the rectangle `(1, 1, 3, 3)` (rows 1–2, columns 1–2) of a 4 × 4 grid, a single `+1` at `(1, 1)`
+would cover the whole bottom-right region, so three more instructions cancel the excess. Each instruction on its
+own, and their sum:
+
+```text
+(1,1) +1       (1,3) -1       (3,1) -1         (3,3) +1       sum
+0 0 0 0        0 0 0  0       0  0  0  0       0 0 0 0        0 0 0 0
+0 1 1 1        0 0 0 -1       0  0  0  0       0 0 0 0        0 1 1 0
+0 1 1 1     +  0 0 0 -1    +  0  0  0  0    +  0 0 0 0     =  0 1 1 0
+0 1 1 1        0 0 0 -1       0 -1 -1 -1       0 0 0 1        0 0 0 0
+```
+
+- `(1,1) +1`: the whole bottom-right region gets +1.
+- `(1,3) -1`: removes the excess to the right of the rectangle.
+- `(3,1) -1`: removes the excess below the rectangle.
+- `(3,3) +1`: the bottom-right corner was subtracted twice (it is now -1), so it gets 1 back.
+
+The `diff` table holds only these 4 non-zero entries:
+
+```text
+       c=0 c=1 c=2 c=3
+r=0      0   0   0   0
+r=1      0  +1   0  -1
+r=2      0   0   0   0
+r=3      0  -1   0  +1
+```
+
+In general, adding `delta` to `[r1, r2) × [c1, c2)` puts `+delta` at `(r1, c1)` and `(r2, c2)` and `-delta` at
+`(r1, c2)` and `(r2, c1)`; a corner on row `rows` or column `cols` reaches no cell and can be skipped. With
+several rectangles, each adds its own 4 instructions to the same table, and instructions on the same cell add up
+and may cancel out: `diff[r][c]` is the net sum of every instruction placed at `(r, c)`.
+
+**3. 2D Fenwick tree (BIT).** On a plain 2D array, the prefix sum behind each `count` costs $O(R \cdot C)$ once
+reads and writes interleave. Storing `diff` in a 2D Fenwick tree supports both single-point updates
+(`i += i & -i`, `j += j & -j`) and 2D prefix-sum queries (`i -= i & -i`, `j -= j & -j`) in
+$O(\log R \cdot \log C)$ time.
+
+```py
+class BIT2D:
+    """2D difference array backed by a 2D Fenwick tree: O(log R * log C) rect update and point query."""
+
+    def __init__(self, rows: int, cols: int) -> None:
+        self.rows, self.cols = rows, cols
+        self.tree = [[0] * (cols + 1) for _ in range(rows + 1)]  # 1-indexed
+
+    def _add_point(self, r: int, c: int, delta: int) -> None:
+        i = r + 1
+        while i <= self.rows:
+            j = c + 1
+            while j <= self.cols:
+                self.tree[i][j] += delta
+                j += j & -j
+            i += i & -i
+
+    def add_rect(self, r1: int, c1: int, r2: int, c2: int, delta: int = 1) -> None:
+        # 4 corner updates via 2D difference array, independent of rectangle area
+        self._add_point(r1, c1, delta)
+        if c2 < self.cols:
+            self._add_point(r1, c2, -delta)
+        if r2 < self.rows:
+            self._add_point(r2, c1, -delta)
+        if r2 < self.rows and c2 < self.cols:
+            self._add_point(r2, c2, delta)
+
+    def count(self, r: int, c: int) -> int:
+        # 2D prefix sum over [0..r] x [0..c]
+        total = 0
+        i = r + 1
+        while i > 0:
+            j = c + 1
+            while j > 0:
+                total += self.tree[i][j]
+                j -= j & -j
+            i -= i & -i
+        return total
+```
+
+**Trade-offs:** even a $1000 \times 1000$ rectangle takes only 4 point updates ($O(\log R \cdot \log C)$ instead of
+$`O(\text{area})`$). The downsides for this problem are twofold: `count` slows from the required $O(1)$ to
+$O(\log R \cdot \log C)$, and a Fenwick tree only tracks numeric counts — it cannot list which `rect_id`s cover
+`(r, c)` for Part 5's `remove_all_at`.
+
+</details>
+
+<details>
 <summary>Checks (runnable)</summary>
 
 ```python
