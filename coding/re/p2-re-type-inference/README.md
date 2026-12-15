@@ -293,6 +293,8 @@ def substitute_generics(node: Node, bindings: dict) -> Node:
 
 
 def get_return_type(parameters: List[Node], function: Function) -> Node:
+    """Infers function's concrete return type by unifying parameters and substituting generic bindings.
+    Raises ArityError, TypeMismatchError, GenericConflictError, or TypeInferenceError if unbound."""
     if len(parameters) != len(function.parameters):
         raise ArityError(f"expected {len(function.parameters)} arguments, got {len(parameters)}")
     # first we match the parameters and bind the generics, then we substitute them into the return type

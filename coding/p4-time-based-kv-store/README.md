@@ -234,6 +234,7 @@ class TimeMap:
         self._values: dict[str, list[Any]] = {}
 
     def set(self, key: str, value: Any, timestamp: float) -> None:
+        """Records value for key at timestamp in sorted order, overwriting any existing entry at the same timestamp."""
         timestamps = self._timestamps.setdefault(key, [])
         values = self._values.setdefault(key, [])
         pos = bisect.bisect_left(timestamps, timestamp)  # where timestamp belongs, also for a late arrival
@@ -244,6 +245,7 @@ class TimeMap:
         values.insert(pos, value)
 
     def get(self, key: str, timestamp: float) -> Any | None:
+        """Returns key's value at the largest recorded timestamp <= timestamp, or None if none exists."""
         timestamps = self._timestamps.get(key)
         if not timestamps:
             return None
@@ -292,6 +294,8 @@ class TimeMap:
         self._clock = clock if clock is not None else RealClock()
 
     def set(self, key: str, value: Any, timestamp: float | None = None) -> None:
+        """Records value for key at timestamp (clock.now() if None) in sorted order,
+        overwriting any existing entry at the same timestamp."""
         # warning: "is None", not a falsiness check, a timestamp of 0 is a real value
         if timestamp is None:
             timestamp = self._clock.now()
@@ -305,6 +309,7 @@ class TimeMap:
         values.insert(pos, value)
 
     def get(self, key: str, timestamp: float | None = None) -> Any | None:
+        """Returns key's value at the largest recorded timestamp <= timestamp (clock.now() if None), or None."""
         if timestamp is None:
             timestamp = self._clock.now()
         timestamps = self._timestamps.get(key)
@@ -360,6 +365,8 @@ class TimeMap:
         self._clock = clock if clock is not None else RealClock()
 
     def set(self, key: str, value: Any, timestamp: float | None = None) -> float:
+        """Appends value for key at timestamp (clock.now() if None), nudging to last + 1 if not
+        strictly greater than key's previous timestamp, and returns the recorded timestamp."""
         # we nudge every timestamp past the last one, so the new entry is always the last: append, O(1)
         if timestamp is None:
             timestamp = self._clock.now()
@@ -373,6 +380,7 @@ class TimeMap:
         return timestamp
 
     def get(self, key: str, timestamp: float | None = None) -> Any | None:
+        """Returns key's value at the largest recorded timestamp <= timestamp (clock.now() if None), or None."""
         if timestamp is None:
             timestamp = self._clock.now()
         timestamps = self._timestamps.get(key)

@@ -389,6 +389,8 @@ reads `dx`, so it is the only wrong output.
 
 ```python
 def backward(x, W1_shards, W2_shards, z1, h, dy):
+    """Backpropagates dy through the output-row-sharded 2-layer ReLU MLP using all_gather for
+    cross-device gradient sums; returns (dW1_shards, dW2_shards, dx)."""
     # each layer is y = W @ v with W sharded by output rows: device k holds the block of rows W_k and
     # computes y_k = W_k @ v; since y_a = sum_b W_ab * v_b, the chain rule gives
     #   dW_k = outer(dy_k, v)                       (dL/dW_ab = dy_a * v_b)

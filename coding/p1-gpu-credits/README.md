@@ -336,6 +336,7 @@ class GPUCreditLedgerAnyOrder:
         self._events.append(_log_entry(len(self._events), timestamp, ("sub", amount)))
 
     def get_balance(self, timestamp: int) -> int | None:
+        """Replays all logged events up to timestamp in replay order and returns the net balance, or None if in debt."""
         # we rebuild the state from scratch: replay every event at or before the query
         state = _LedgerState()
         for ts, _, _, event in sorted(e for e in self._events if e[0] <= timestamp):  # warning: by timestamp, not call order
@@ -422,6 +423,8 @@ class GPUCreditLedgerFast:
         self._insert_event(timestamp, ("sub", amount))
 
     def get_balance(self, timestamp: int) -> int | None:
+        """Returns and caches the net balance at timestamp (or None if in debt), advancing the cursor when
+        timestamp >= _cursor_ts or replaying _log from scratch for earlier timestamps."""
         if timestamp in self._cache:
             return self._cache[timestamp]
         if timestamp >= self._cursor_ts:

@@ -529,6 +529,7 @@ class WorkQueue:
         self._next_token = 0
 
     def submit(self, task_id: str, payload: Any) -> None:
+        """Adds a ready task with the next submission number; raises ValueError on duplicate task_id."""
         if task_id in self._tasks:
             raise ValueError(f"duplicate task_id {task_id!r}")
         seq = len(self._tasks)  # warning: a rejected submit adds nothing, so the numbers stay consecutive
@@ -536,6 +537,7 @@ class WorkQueue:
         heapq.heappush(self._ready, (seq, task_id))
 
     def reserve(self, worker_id: str) -> "Reservation | None":
+        """Reserves the earliest-submitted ready task with a fresh token and returns its Reservation, or None."""
         if not self._ready:
             return None
         _, task_id = heapq.heappop(self._ready)  # the smallest submission number
@@ -644,6 +646,7 @@ class WorkQueue:
         self._leases = []  # min-heap of (deadline, task_id, token)
 
     def submit(self, task_id: str, payload: Any) -> None:
+        """Reclaims expired leases, then adds a ready task; raises ValueError on duplicate task_id."""
         # warning: submit reclaims too, so expired tasks re-enter ready before this one is added
         self._reclaim_expired()
         if task_id in self._tasks:
@@ -653,6 +656,8 @@ class WorkQueue:
         heapq.heappush(self._ready, (seq, task_id))
 
     def reserve(self, worker_id: str) -> "Reservation | None":
+        """Reclaims expired leases, then reserves the earliest-submitted ready task with a fresh token
+        and lease; returns its Reservation, or None if no task is ready."""
         self._reclaim_expired()
         if not self._ready:
             return None
@@ -783,6 +788,8 @@ class WorkQueue:
     # submit, _lookup_reserved, complete, fail, _reclaim_expired unchanged from Part 2
 
     def reserve(self, worker_id: str) -> "Reservation | None":
+        """Reclaims expired leases, then reserves the earliest-submitted ready task (incrementing attempts)
+        with a fresh token and lease; returns its Reservation, or None if no task is ready."""
         self._reclaim_expired()
         if not self._ready:
             return None
@@ -811,6 +818,8 @@ class WorkQueue:
         return list(self._dead)  # we return a copy
 
     def requeue_dead(self, task_id: str) -> None:
+        """Reclaims expired leases, then returns a dead task to ready with attempts reset to 0 and its
+        original seq; raises UnknownTaskError if unknown or ValueError if not dead."""
         self._reclaim_expired()
         task = self._tasks.get(task_id)
         if task is None:
@@ -904,6 +913,8 @@ class WorkQueue:
             heapq.heappush(self._ready, (task.seq, task_id))
 
     def submit(self, task_id: str, payload: Any, depends_on: "Sequence[str]" = ()) -> None:
+        """Reclaims expired leases, validates task_id and depends_on, then adds and links the task;
+        raises ValueError on duplicate task_id or dead dependency, or UnknownTaskError on unknown dependency."""
         self._reclaim_expired()
         if task_id in self._tasks:
             raise ValueError(f"duplicate task_id {task_id!r}")
@@ -922,6 +933,8 @@ class WorkQueue:
         self._link(task_id, task)
 
     def complete(self, task_id: str, token: object) -> None:
+        """Marks a reserved task completed and unblocks ready dependants whose pending count hits 0;
+        raises UnknownTaskError or InvalidReservationError via _lookup_reserved."""
         task = self._lookup_reserved(task_id, token)
         task.status, task.token, task.deadline = COMPLETED, None, None
         for child_id in self._dependents.pop(task_id, ()):  # each edge is used once: its source is now final
@@ -958,6 +971,8 @@ class WorkQueue:
         self._dead.extend(doomed)
 
     def requeue_dead(self, task_id: str) -> None:
+        """Reclaims expired leases, then revives a dead task with attempts reset to 0 and re-links its
+        dependencies; raises UnknownTaskError if unknown, or ValueError if not dead or a dependency is dead."""
         self._reclaim_expired()
         task = self._tasks.get(task_id)
         if task is None:
@@ -1136,6 +1151,8 @@ class WorkQueue:
             heapq.heappush(self._ready, (task.seq, task_id))
 
     def submit(self, task_id: str, payload: Any, depends_on: Sequence[str] = ()) -> None:
+        """Runs _reclaim_expired, validates task_id and depends_on, then adds and links the task;
+        raises ValueError on duplicate task_id or dead dependency, or UnknownTaskError on unknown dependency."""
         # warning: submit reclaims too, so expired tasks re-enter ready before this one is added
         self._reclaim_expired()
         if task_id in self._tasks:
@@ -1155,6 +1172,8 @@ class WorkQueue:
         self._link(task_id, task)
 
     def reserve(self, worker_id: str) -> "Reservation | None":
+        """Runs _reclaim_expired, then reserves the earliest-submitted ready unblocked task (incrementing
+        attempts) with a fresh token and lease; returns its Reservation, or None if none qualifies."""
         self._reclaim_expired()
         if not self._ready:
             return None
@@ -1179,6 +1198,8 @@ class WorkQueue:
         return task
 
     def complete(self, task_id: str, token: object) -> None:
+        """Marks a reserved task completed and unblocks ready dependants whose pending count hits 0;
+        raises UnknownTaskError or InvalidReservationError via _lookup_reserved."""
         task = self._lookup_reserved(task_id, token)
         task.status, task.token, task.deadline = COMPLETED, None, None
         for child_id in self._dependents.pop(task_id, ()):  # each edge is used once: its source is now final
@@ -1224,6 +1245,8 @@ class WorkQueue:
         return list(self._dead)  # we return a copy
 
     def requeue_dead(self, task_id: str) -> None:
+        """Runs _reclaim_expired, then revives a dead task with attempts reset to 0 and re-links its
+        dependencies; raises UnknownTaskError if unknown, or ValueError if not dead or a dependency is dead."""
         self._reclaim_expired()
         task = self._tasks.get(task_id)
         if task is None:
@@ -1238,6 +1261,8 @@ class WorkQueue:
         self._link(task_id, task)
 
     def preempt(self, task_id: str, token: object, cooldown: int) -> None:
+        """Ends a reservation without counting an attempt and puts the task in cooling until now + cooldown;
+        raises UnknownTaskError or InvalidReservationError via _lookup_reserved."""
         task = self._lookup_reserved(task_id, token)  # the same check as complete and fail
         task.attempts -= 1  # warning: a preemption is not an attempt, or it would eat into the retry budget
         task.status, task.token, task.deadline = COOLING, None, None  # the lease heap entry goes stale by itself

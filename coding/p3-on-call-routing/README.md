@@ -186,11 +186,14 @@ class Rotations:
         self._rotations: dict[str, tuple[list[str], int, int]] = {}  # team -> (responders, anchor, shift)
 
     def set_rotation(self, team: str, responders: list[str], anchor: int, shift: int) -> None:
+        """Gives the team this rotation, replacing any earlier one. Raises ValueError if responders is
+        empty or names someone twice, or if shift < 1; nothing changes then."""
         if not responders or len(set(responders)) != len(responders) or shift < 1:
             raise ValueError("a rotation needs distinct responders and shift >= 1")
         self._rotations[team] = (list(responders), anchor, shift)  # we copy the list, the caller may reuse it
 
     def route(self, team: str, t: int) -> str:
+        """The responder on call for the team at time t. Raises KeyError if the team has no rotation."""
         responders, anchor, shift = self._rotations[team]  # KeyError for a team without a rotation
         k = (t - anchor) // shift  # warning: floor division; C++ and Java truncate toward 0, wrong for t < anchor
         return responders[k % len(responders)]  # with a positive divisor, Python's % is never negative
@@ -286,6 +289,8 @@ class Schedules:
         self._pieces: dict[str, list[tuple[int, int, str]]] = {}  # team -> [(start, end, responder)], by start
 
     def set_rotation(self, team: str, responders: list[str], anchor: int, shift: int) -> None:
+        """Sets or replaces the team's rotation while keeping its overrides. Raises ValueError without
+        changing state if responders is empty or has duplicates, or if shift < 1."""
         if not responders or len(set(responders)) != len(responders) or shift < 1:
             raise ValueError("a rotation needs distinct responders and shift >= 1")
         self._rotations[team] = (list(responders), anchor, shift)
@@ -302,6 +307,8 @@ class Schedules:
         return bisect.bisect_right(self._pieces[team], t, key=lambda piece: piece[1])
 
     def add_override(self, team: str, responder: str, start: int, end: int) -> None:
+        """Puts responder on call for team during [start, end), above the rotation and earlier overrides.
+        Raises KeyError if team has no rotation or ValueError if start >= end; nothing changes then."""
         if team not in self._rotations:
             raise KeyError(team)
         if start >= end:
@@ -319,6 +326,8 @@ class Schedules:
         pieces[lo:hi] = new
 
     def route(self, team: str, t: int) -> str:
+        """The responder of the last added override that covers t, else the rotation's responder.
+        Raises KeyError if the team has no rotation."""
         if team not in self._rotations:
             raise KeyError(team)
         pieces = self._pieces[team]
@@ -328,6 +337,8 @@ class Schedules:
         return self._rotation_at(team, t)[0]
 
     def timeline(self, team: str, start: int, end: int) -> list[tuple[int, int, str]]:
+        """Returns maximal (start, end, responder) runs for team over [start, end), or [] if
+        start >= end. Raises KeyError if the team has no rotation."""
         if team not in self._rotations:
             raise KeyError(team)
         pieces = self._pieces[team]
@@ -394,11 +405,15 @@ class Pager:
             raise ValueError(f"time {t} is before the clock ({self._now})")
 
     def set_policy(self, team: str, chain: list[str], timeout: int) -> None:
+        """Sets the team's escalation policy, replacing any earlier one. Raises ValueError if chain is
+        empty or timeout < 1; nothing changes then."""
         if not chain or timeout < 1:
             raise ValueError("a policy needs a non-empty chain and timeout >= 1")
         self._policies[team] = (list(chain), timeout)
 
     def trigger(self, team: str, t: int) -> int:
+        """Raises an alert for team at time t and returns its 1-based id. Raises ValueError if t is
+        before the clock or KeyError if any chain team has no rotation; nothing changes then."""
         self._check_clock(t)
         chain, timeout = self._policies.get(team, ([team], 1))  # no policy: the team alone, never escalated
         for name in chain:
@@ -410,6 +425,8 @@ class Pager:
         return alert_id
 
     def acknowledge(self, alert_id: int, t: int) -> bool:
+        """Records the first acknowledgement of alert_id at time t (True if newly acknowledged, else
+        False). Raises ValueError if t is before the clock or KeyError if alert_id is unknown."""
         self._check_clock(t)
         if not 1 <= alert_id <= len(self._alerts):
             raise KeyError(alert_id)
@@ -420,6 +437,8 @@ class Pager:
         return True
 
     def advance(self, t: int) -> list[Page]:
+        """Advances the clock to t and returns all unsent, uncancelled pages due <= t in (time, alert_id)
+        order, resolving responders now. Raises ValueError if t is before the clock."""
         self._check_clock(t)
         self._now = t
         ans = []

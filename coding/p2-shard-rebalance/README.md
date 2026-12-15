@@ -303,6 +303,7 @@ class ShardRouter:
         self.shards = set()
 
     def add_shard(self, shard_id: str) -> None:
+        """Inserts shard_id's virtual nodes onto the ring. Raises ValueError if already present."""
         if shard_id in self.shards:
             raise ValueError(f"shard already present: {shard_id}")
         self.shards.add(shard_id)
@@ -313,6 +314,7 @@ class ShardRouter:
             self.ring_owners.insert(i, shard_id)
 
     def remove_shard(self, shard_id: str) -> None:
+        """Removes shard_id and all its virtual nodes from the ring. Raises ValueError if absent."""
         if shard_id not in self.shards:
             raise ValueError(f"no such shard: {shard_id}")
         self.shards.discard(shard_id)
@@ -322,6 +324,7 @@ class ShardRouter:
         self.ring_owners = [owner for _, owner in kept_vnodes]
 
     def locate(self, key: int) -> str:
+        """Returns the shard id owning key on the ring. Raises LookupError if there are no shards."""
         if not self.ring_hashes:
             raise LookupError("locate() called with no shards")
         # the owner is the first vnode at or after the key's hash, clockwise

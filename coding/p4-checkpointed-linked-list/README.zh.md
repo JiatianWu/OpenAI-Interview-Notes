@@ -224,6 +224,8 @@ class LinkedVector:
         return node
 
     def add(self, index: int, value: str) -> None:
+        """Inserts value at index, shifting elements from index onward right.
+        Raises IndexError unless 0 <= index <= len(self)."""
         if not 0 <= index <= self._n_items:  # warning: index == n is allowed (append), index == -1 is not
             raise IndexError(index)
         if index == 0:  # warning: no predecessor, the new node becomes the head
@@ -326,6 +328,8 @@ class CheckpointVector:
         return self._node_at(index).value
 
     def add(self, index: int, value: str) -> None:
+        """Inserts value at index and updates checkpoints in O(n/k + k) time.
+        Raises IndexError unless 0 <= index <= len(self)."""
         n, k = self._n_items, self.k
         if not 0 <= index <= n:
             raise IndexError(index)
@@ -434,6 +438,8 @@ class AutoVector(CheckpointVector):
         self.checkpoints = checkpoints
 
     def add(self, index: int, value: str) -> None:
+        """Doubles k and rebuilds checkpoints when n == k*k, then inserts value at index.
+        Raises IndexError unless 0 <= index <= len(self)."""
         if self._n_items == self.k * self.k:
             self.k *= 2  # warning: double before the add, so that n + 1 <= k*k afterwards
             self._rebuild()  # O(n) once per doubling: amortised O(1) per add

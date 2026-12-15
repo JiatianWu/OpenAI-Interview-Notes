@@ -322,6 +322,7 @@ class SocialNetwork:
         self._in: dict[str, set[str]] = {}   # user -> users that have ever followed it
 
     def add_user(self, user_id: str) -> None:
+        """Registers a new user. Raises ValueError if user_id already exists."""
         if user_id in self._joined:
             raise ValueError(f"user already exists: {user_id!r}")
         self._joined[user_id] = self._n_snapshots

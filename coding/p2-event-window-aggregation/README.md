@@ -245,6 +245,7 @@ class RecentEventCounter:
         self._per_key = {}  # key -> deque of timestamps, only while one is still in the window
 
     def record_event(self, user_id: str, chat_id: str, timestamp: int) -> None:
+        """Records an event for (user_id, chat_id) at timestamp, evicting expired events and empty chats."""
         key = (user_id, chat_id)  # warning: chat_id is unique only within a user
         self._max_ts = max(self._max_ts, timestamp)
         self._order.append((timestamp, key))
@@ -334,6 +335,8 @@ class SessionActivityTracker:
         self._message_count = {}  # user_id -> number of messages in the window, absent means 0
 
     def record(self, user_id: str, chat_id: str, event_type: str, timestamp: int) -> None:
+        """Records an in-order react, end_chat, or message event for (user_id, chat_id) at timestamp,
+        updating per-user active and message counts and evicting expired entries."""
         self._max_ts = max(self._max_ts, timestamp)
         key = (user_id, chat_id)
         # first we apply the event itself
@@ -455,6 +458,8 @@ class OutOfOrderSessionTracker:
         self._message_count = {}  # user_id -> number of messages in the window, absent means 0
 
     def record(self, user_id: str, chat_id: str, event_type: str, timestamp: int) -> None:
+        """Records a possibly out-of-order event at timestamp, ignoring stale ones (<= _clock - window);
+        updates chat/message state and counts, schedules eviction, and advances _clock."""
         if timestamp <= self._clock - self.window:
             return  # warning: rule 3, drop it before it costs a heap push
         if event_type == 'message':

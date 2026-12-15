@@ -176,6 +176,7 @@ def _apply(stack: list[str], token: str) -> None:
 
 
 def cd_relative(cwd: str, destination: str) -> str:
+    """Resolves relative destination from normalized absolute cwd, clamping ".." at root."""
     # we keep the directories of the path in a stack: a name pushes, ".." pops, "" and "." do nothing
     stack = _split(cwd)
     for token in destination.split("/"):  # warning: split, not _split, the "" tokens must reach _apply
@@ -263,6 +264,8 @@ MAX_SYMLINK_HOPS = 20
 
 
 def cd(cwd: str, destination: str, home: str, symlinks: dict[str, str]) -> str:
+    """Resolves destination physically from cwd (expanding ~ via home and symlinks per component).
+    Raises ValueError for unsupported ~user syntax or SymlinkLoopError past MAX_SYMLINK_HOPS."""
     # we check for a link right after each name is pushed, before a later ".." can remove it lexically
     # a link puts the components of its target at the front of the queue, so they get the same check
     base, rest = _start(cwd, destination, home)

@@ -586,6 +586,7 @@ class ResumableListIterator(ResumableIterator):
         return self
 
     def __next__(self):
+        """Returns the next item and advances the position; raises StopIteration once exhausted."""
         if self._pos == len(self.items):  # the exhausted state; set_state never goes past it
             raise StopIteration
         item = self.items[self._pos]
@@ -596,6 +597,8 @@ class ResumableListIterator(ResumableIterator):
         return (self._pos,)
 
     def set_state(self, state) -> None:
+        """Moves to canonical state (pos,) in 0..len(items), leaving position unchanged on error.
+        Raises TypeError on bad type/length or ValueError if out of range."""
         (pos,) = _check_int_tuple(state, 1)
         if not 0 <= pos <= len(self.items):  # warning: '<=', pos == len(items) is exhausted
             raise ValueError(f"{state!r} is not a canonical position")
@@ -643,6 +646,7 @@ class ResumableFileIterator(ResumableIterator):
         return self
 
     def __next__(self) -> str:
+        """Reads and returns the next UTF-8 line (keeping any trailing newline); raises StopIteration at EOF."""
         line = self._file.readline()  # b"" only at the end of the file
         if not line:
             raise StopIteration
@@ -652,6 +656,8 @@ class ResumableFileIterator(ResumableIterator):
         return (self._file.tell(),)  # at the end of the file this is (size,), the exhausted state
 
     def set_state(self, state) -> None:
+        """Seeks to canonical byte offset (offset,) (0, EOF, or right after a newline).
+        Raises TypeError or ValueError on invalid state without changing the file position."""
         (offset,) = _check_int_tuple(state, 1)
         if 0 < offset < self._size:  # a line starts right after a newline byte
             here = self._file.tell()
@@ -716,6 +722,8 @@ class Resumable2DIterator(ResumableIterator):
         return self
 
     def __next__(self):
+        """Returns the next item and eagerly advances to the next canonical position.
+        Raises StopIteration once exhausted."""
         if self._outer >= len(self.items):
             raise StopIteration
         item = self.items[self._outer][self._inner]
@@ -727,6 +735,8 @@ class Resumable2DIterator(ResumableIterator):
         return (self._outer, self._inner)
 
     def set_state(self, state) -> None:
+        """Moves to canonical 2D position (outer, inner) or exhausted state (len(items), 0).
+        Raises TypeError or ValueError on invalid state without changing the current position."""
         outer, inner = _check_int_tuple(state, 2)
         exhausted = (outer, inner) == (len(self.items), 0)
         inside = 0 <= outer < len(self.items) and 0 <= inner < len(self.items[outer])
@@ -803,6 +813,8 @@ class ResumableNestedIterator(ResumableIterator):
         return self
 
     def __next__(self):
+        """Returns the next item and eagerly advances _stack to the next canonical position.
+        Raises StopIteration once exhausted."""
         if not self._stack:
             raise StopIteration
         container, idx = self._stack[-1]
@@ -816,11 +828,14 @@ class ResumableNestedIterator(ResumableIterator):
         return (len(self.items),) + (0,) * (self.depth - 1)
 
     def get_state(self) -> tuple:
+        """Returns the depth-tuple of current indices, or (len(items), 0, ..., 0) when exhausted."""
         if not self._stack:  # warning: the empty stack alone would give (), not a d-tuple
             return self._exhausted_state()
         return tuple(idx for _, idx in self._stack)
 
     def set_state(self, state) -> None:
+        """Rebuilds _stack for canonical depth-tuple state (or clears it for the exhausted state).
+        Raises TypeError or ValueError on invalid state without modifying the current position."""
         indices = _check_int_tuple(state, self.depth)
         if indices == self._exhausted_state():
             self._stack = []

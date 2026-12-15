@@ -355,6 +355,8 @@ class IPV4Iterator:
         return self
 
     def __next__(self) -> str:
+        """Returns the next address in the chosen direction within 0.0.0.0-255.255.255.255.
+        Raises StopIteration once the address space is left."""
         # we check both ends, so one __next__ stops either direction
         # warning: self._cursor is a plain Python int, so decrementing past 0 just makes it negative;
         # it does not wrap around the way a fixed-width unsigned counter would, and this comparison
@@ -470,6 +472,8 @@ class IPV4Iterator:
         return self
 
     def __next__(self) -> str:
+        """Returns the next address and advances by step in the chosen direction.
+        Raises StopIteration once the block (or the address space) is left."""
         # a jump past self._lo or self._hi is caught by the same comparison as a jump of 1
         if self._cursor < self._lo or self._cursor > self._hi:
             raise StopIteration
@@ -568,6 +572,8 @@ class IPV4Iterator:
         return self
 
     def __next__(self) -> str:
+        """Returns the next address and advances by step in the chosen direction.
+        Raises StopIteration once the block (or the address space) is left."""
         # warning: self._cursor is a plain Python int, so stepping past MAX_IP or below 0 does not wrap
         if self._cursor < self._lo or self._cursor > self._hi:
             raise StopIteration

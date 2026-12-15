@@ -220,6 +220,7 @@ class ModalLock:
         self._n_waiting = 0  # calls parked in wait(), across every mode
 
     def acquire(self, mode: str) -> None:
+        """Blocks until the lock is idle or held in mode, then enters as a holder of mode."""
         with self._cond:
             self._n_waiting += 1
             try:
@@ -233,6 +234,8 @@ class ModalLock:
             self._n_holders += 1
 
     def release(self, mode: str) -> None:
+        """Releases one hold on mode, making the lock idle and waking waiters when the last holder
+        leaves. Raises ModeMismatchError if the lock is idle or held in another mode."""
         with self._cond:
             # warning: we check before any state is touched, so a bad call leaves nothing to undo;
             # the with block still releases the underlying mutex on the way out either way
@@ -325,6 +328,8 @@ class FairModalLock:
         self._queue: deque[_Batch] = deque()  # index 0 is served first (or already running)
 
     def acquire(self, mode: str) -> None:
+        """Joins the tail batch if it matches mode (else queues a new one), blocks until that batch is
+        at the front of the FIFO queue, and enters as a holder."""
         with self._cond:
             # first we join the last batch if it asks for our mode, else we start a new batch
             # warning: only the tail is checked, an older same-mode batch is off limits
@@ -341,6 +346,8 @@ class FairModalLock:
             batch.n_active += 1
 
     def release(self, mode: str) -> None:
+        """Releases one hold on mode, popping the front batch and waking waiters once no members remain.
+        Raises ModeMismatchError if there are no active holders or the current mode differs."""
         with self._cond:
             batch = self._queue[0] if self._queue else None
             if batch is None or batch.mode != mode or batch.n_active == 0:

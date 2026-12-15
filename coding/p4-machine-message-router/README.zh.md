@@ -354,12 +354,16 @@ class TemplateRouter:
         return True
 
     def unregister(self, machine_id: str) -> bool:
+        """Removes the machine and discards its unread messages and fields, returning True;
+        returns False if the machine is not registered."""
         if machine_id not in self._inboxes:
             return False
         del self._inboxes[machine_id], self._fields[machine_id]
         return True
 
     def send(self, machine_id: str, message: str) -> bool:
+        """Appends message verbatim to the machine's inbox and returns True; returns False and drops
+        the message if the machine is not registered."""
         inbox = self._inboxes.get(machine_id)
         if inbox is None:  # warning: an empty inbox is falsy, so we test for None
             return False
@@ -367,6 +371,8 @@ class TemplateRouter:
         return True
 
     def read(self, machine_id: str) -> list[str]:
+        """Returns the machine's unread messages in send order and empties its inbox.
+        Raises KeyError if the machine is not registered."""
         if machine_id not in self._inboxes:
             raise KeyError(machine_id)
         messages, self._inboxes[machine_id] = self._inboxes[machine_id], []

@@ -465,6 +465,7 @@ class TacoBot(ChatBot):
         return self._gift(text) is not None
 
     def handle(self, sender: str, text: str) -> list[str]:
+        """Adds the gifted tacos to the recipient's total and returns TacoBot's announcement line."""
         recipient, count = self._gift(text)
         self.taco_counts[recipient] = self.taco_counts.get(recipient, 0) + count
         total = self.taco_counts[recipient]
@@ -485,6 +486,8 @@ class MeetBot(ChatBot):
         return self._target(sender, text) is not None
 
     def handle(self, sender: str, text: str) -> list[str]:
+        """Records the meeting in the next room, silently marks both users away, and returns the
+        target's prior AwayBot line (if any) followed by MeetBot's room announcement."""
         target = self._target(sender, text)
         # first the target's away status, warning: before the meeting overwrites it
         status = self.away_bot.status_line(target)
@@ -544,6 +547,8 @@ class MentionAwayBot(AwayBot):
         return super().can_handle(sender, text) or bool(self._mentioned_away(text))
 
     def handle(self, sender: str, text: str) -> list[str]:
+        """Returns AwayBot lines for mentioned away users (using prior state), then handles any
+        /away command in text and appends its announcement."""
         # first the replies, warning: before this message's own /away is recorded
         lines = [self.status_line(user) for user in self._mentioned_away(text)]
         # then the command, if there is one

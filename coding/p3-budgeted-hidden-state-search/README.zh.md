@@ -334,6 +334,8 @@ class Prober:
         self._calls = {}  # call id -> [probe, status]
 
     def next_call(self) -> tuple[int, str] | None:
+        """Issues the best probe splitting pending joint classes, spending 1 budget, as (call_id, probe);
+        returns None without spending budget if budget is 0 or no probe splits a joint class."""
         if self.budget == 0:
             return None
         candidates = self.candidates()
@@ -359,6 +361,8 @@ class Prober:
         return call_id, ans
 
     def on_response(self, call_id: int, response: int) -> bool:
+        """Filters candidates by response (even after timeout) and returns True, or False if already answered.
+        Raises KeyError for an unknown call_id, or ValueError (leaving state unchanged) if none match."""
         probe, status = self._calls[call_id]  # KeyError for an id never issued
         if status == ANSWERED:
             return False
@@ -370,6 +374,8 @@ class Prober:
         return True
 
     def on_timeout(self, call_id: int) -> bool:
+        """Marks an in-flight call timed out (without refunding budget) and returns True, or False if not
+        in flight. Raises KeyError for an unknown call_id."""
         _, status = self._calls[call_id]
         if status != IN_FLIGHT:
             return False

@@ -172,6 +172,8 @@ class MemoryAllocator:
         self.allocated = {}  # address -> size, which also validates free()
 
     def allocate(self, size: int) -> int:
+        """Allocates size bytes from the lowest-address free block that fits (first fit) and returns
+        its start address. Raises ValueError if size <= 0, or MemoryError if no block fits."""
         if size <= 0:
             raise ValueError("size must be positive")
         # we scan from the left, so the first block with enough room wins (first fit)
@@ -186,6 +188,8 @@ class MemoryAllocator:
         raise MemoryError(f"no free block of size >= {size}")
 
     def free(self, address: int) -> None:
+        """Releases the allocated block starting at address and merges it with any touching free
+        blocks. Raises ValueError if address is not the start of a currently allocated block."""
         # one check covers an unknown address and a double free
         if address not in self.allocated:
             raise ValueError(f"invalid free({address})")
@@ -299,6 +303,8 @@ class BestFitAllocator:
         del self.by_size[bisect.bisect_left(self.by_size, (size, start))]
 
     def allocate(self, size: int) -> int:
+        """Allocates size bytes from the smallest fitting free block (lowest address on ties) and
+        returns its start address. Raises ValueError if size <= 0, or MemoryError if none fits."""
         if size <= 0:
             raise ValueError("size must be positive")
         i = bisect.bisect_left(self.by_size, (size, 0))
@@ -312,6 +318,8 @@ class BestFitAllocator:
         return start
 
     def free(self, address: int) -> None:
+        """Releases the allocated block starting at address and merges it with any touching free
+        blocks. Raises ValueError if address is not the start of a currently allocated block."""
         if address not in self.allocated:
             raise ValueError(f"invalid free({address})")
         size = self.allocated.pop(address)
@@ -361,6 +369,8 @@ class BestFitAllocator:
         self.by_size.remove((size, start))
 
     def allocate(self, size: int) -> int:
+        """Allocates size bytes from the smallest fitting free block (lowest address on ties) and
+        returns its start address. Raises ValueError if size <= 0, or MemoryError if none fits."""
         if size <= 0:
             raise ValueError("size must be positive")
         i = self.by_size.bisect_left((size, 0))
@@ -374,6 +384,8 @@ class BestFitAllocator:
         return start
 
     def free(self, address: int) -> None:
+        """Releases the allocated block starting at address and merges it with any touching free
+        blocks. Raises ValueError if address is not the start of a currently allocated block."""
         if address not in self.allocated:
             raise ValueError(f"invalid free({address})")
         size = self.allocated.pop(address)

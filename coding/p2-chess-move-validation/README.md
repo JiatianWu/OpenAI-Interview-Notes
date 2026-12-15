@@ -427,6 +427,8 @@ class LegalChess:
         return sorted((to_square(*src), to_square(*dst)) for src, dst in self._moves())
 
     def move(self, src: str, dst: str) -> bool:
+        """Plays the move from src to dst and returns True if legal and own king stays out of check;
+        otherwise returns False and changes neither the board nor the turn."""
         src_cell, dst_cell = to_cell(src), to_cell(dst)
         if src_cell is None or dst_cell is None or not self._own(src_cell):
             return False
@@ -568,6 +570,8 @@ class Chess:
         return sorted((to_square(*src), to_square(*dst)) for src, dst in self._moves())
 
     def move(self, src: str, dst: str) -> bool:
+        """Plays src to dst (updating castling rights and en passant) and returns True if legal;
+        otherwise returns False and leaves all game state unchanged."""
         src_cell, dst_cell = to_cell(src), to_cell(dst)
         if src_cell is None or dst_cell is None or not self._own(src_cell):
             return False
@@ -581,6 +585,7 @@ class Chess:
         return True
 
     def status(self) -> str:
+        """The state of the game for the side to move: "checkmate", "stalemate", "check" or "ongoing"."""
         check = in_check(self.board, self.white_to_move)
         if self._moves():
             return "check" if check else "ongoing"

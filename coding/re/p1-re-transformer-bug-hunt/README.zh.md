@@ -480,6 +480,8 @@ than 6, so the average follows the last position.
 ```py
 class KVCache:
     def update(self, layer: int, k: torch.Tensor, v: torch.Tensor):
+        """k, v: (B, n_head, T_new, d_head), the new positions of this layer. Appends them to the cache
+        and returns the keys and values of all T_past + T_new positions."""
         if self.k[layer] is not None:
             k = torch.cat([self.k[layer], k], dim=2)        # warning: dim 2 is time in (B, n_head, T, d_head)
             v = torch.cat([self.v[layer], v], dim=2)
@@ -489,6 +491,8 @@ class KVCache:
 
 class SelfAttention(nn.Module):
     def forward(self, x, cache=None, layer: int | None = None):
+        """x: (B, T, d_model) new hidden states; returns causal attention output (B, T, d_model),
+        updating cache at layer if given (raises ValueError if cache is set without layer)."""
         T = x.shape[1]                                                  # number of new positions
         q, k, v = ...                                                   # as before, from the T new tokens
         if cache is not None:
@@ -512,6 +516,8 @@ class Block(nn.Module):
 
 class TinyGPT(nn.Module):
     def forward(self, idx, cache=None):     # idx: (B, T) token ids -> logits (B, T, vocab)
+        """idx: (B, T) token ids. Returns next-token logits (B, T, vocab); when cache is given,
+        offsets positions by cache.length and appends each layer's keys and values to cache."""
         T = idx.shape[1]
         past = cache.length if cache is not None else 0                 # warning: read before the blocks update it
         x = self.tok_emb(idx) + self.pos_emb[:, past:past + T]          # warning: positions past.., not 0..
@@ -522,6 +528,8 @@ class TinyGPT(nn.Module):
 
 @torch.no_grad()
 def generate(model, prompt, n_new, use_cache=False):
+    """Greedily appends n_new tokens to prompt and returns the full sequence; with use_cache=True,
+    prefills prompt once into a KVCache and decodes one token per step."""
     cache = KVCache(len(model.blocks)) if use_cache else None
     seq, new = prompt, prompt                                           # the first call processes the whole prompt
     for _ in range(n_new):

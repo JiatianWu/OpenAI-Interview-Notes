@@ -274,12 +274,16 @@ class TextBuffer:
         return removed
 
     def insert(self, pos: int, text: str) -> None:
+        """Inserts text at offset pos (raising IndexError if out of range); if text is non-empty,
+        records the edit on the undo stack and clears redo."""
         self._raw_insert(pos, text)
         if text:  # warning: an empty insert changes nothing, so it is not recorded
             self._undo.append(("insert", pos, text))
             self._redo.clear()  # a new edit discards the pending redos
 
     def delete(self, start: int, end: int) -> str:
+        """Deletes and returns [start, end) (raising IndexError if out of range); if non-empty,
+        records the edit on the undo stack and clears redo."""
         removed = self._raw_delete(start, end)
         if removed:
             self._undo.append(("delete", start, removed))

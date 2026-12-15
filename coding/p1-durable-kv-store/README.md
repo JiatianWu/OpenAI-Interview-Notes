@@ -503,12 +503,14 @@ class ThreadSafeKVStore(ChunkedKVStore):
             return super().get(key)
 
     def save(self) -> None:
+        """Snapshots self._data under _lock and persists it to fs under _save_lock without blocking put/get."""
         with self._save_lock:  # warning: two saves would both pick generation g + 1 and overwrite each other's chunks
             with self._lock:
                 snapshot = dict(self._data)  # strs are immutable, so a shallow copy is a snapshot
             self._write_snapshot(snapshot)  # warning: the map is unlocked here, puts go on during the disk work
 
     def load(self) -> None:
+        """Reads the snapshot from fs under _save_lock and swaps it into self._data under _lock."""
         with self._save_lock:  # warning: a save's cleanup would delete the chunks this load is about to read
             data = self._read_snapshot()
             with self._lock:

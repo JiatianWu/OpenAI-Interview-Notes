@@ -435,6 +435,8 @@ class Board:
         self._history.append(change)
 
     def add(self, x1: int, y1: int, x2: int, y2: int) -> int:
+        """Places a rectangle on top of all others and returns its new id.
+        Raises ValueError if the rectangle is not valid; the board is unchanged then."""
         if not (0 <= x1 < x2 <= self.width and 0 <= y1 < y2 <= self.height):
             raise ValueError(f"invalid rectangle {(x1, y1, x2, y2)}")
         rect_id = self._next_id
@@ -444,6 +446,8 @@ class Board:
         return rect_id
 
     def remove(self, rect_id: int) -> None:
+        """Removes the rectangle with this id. Raises KeyError if the board holds none;
+        the board is unchanged then. The remaining rectangles keep their relative z-order."""
         if rect_id not in self._rects:
             raise KeyError(rect_id)
         self._commit(Change(added=(), removed=((rect_id, self._rects[rect_id]),)))

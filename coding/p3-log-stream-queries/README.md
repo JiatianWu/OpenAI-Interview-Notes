@@ -172,11 +172,14 @@ class LogStore:
         self._times: list[int] = []
 
     def append(self, time: int, fields: dict[str, str]) -> None:
+        """Stores the record. Raises ValueError if time is smaller than the time of the last stored
+        record; nothing changes then."""
         if self._times and time < self._times[-1]:
             raise ValueError(f"time {time} is before the last record ({self._times[-1]})")
         self._times.append(time)  # counting needs only the times
 
     def count(self, start: int, end: int) -> int:
+        """The number of stored records with start <= time < end; 0 if start >= end."""
         if start >= end:
             return 0  # warning: for start > end the difference below can be negative
         # bisect_left at both ends: a record at start is in the range, a record at end is not
@@ -225,6 +228,8 @@ class FieldLogStore:
         self._index: dict[str, dict[str, tuple[list[int], list[int]]]] = {}  # field -> value -> (times, ids)
 
     def append(self, time: int, fields: dict[str, str]) -> None:
+        """Stores the record and indexes its fields. Raises ValueError without changing state if time
+        precedes the last stored record."""
         times = self._all[0]
         if times and time < times[-1]:
             raise ValueError(f"time {time} is before the last record ({times[-1]})")
@@ -241,6 +246,8 @@ class FieldLogStore:
         return bisect.bisect_left(times, start), bisect.bisect_left(times, end)
 
     def count(self, start: int, end: int, where: dict[str, str] | None = None) -> int:
+        """The number of stored records with start <= time < end that match where, or all of them if
+        where is None or empty; 0 if start >= end."""
         if start >= end:
             return 0
         if not where:
@@ -261,6 +268,8 @@ class FieldLogStore:
         return sum(all(self._fields[rid].get(f) == v for f, v in where.items()) for rid in ids[lo:hi])
 
     def top(self, field: str, k: int, start: int, end: int) -> list[tuple[str, int]]:
+        """Returns up to k (value, count) pairs for field in [start, end), highest count then smallest
+        value first ([] if none). Raises ValueError if k < 1."""
         if k < 1:
             raise ValueError("k must be at least 1")
         values = self._index.get(field, {})
@@ -314,6 +323,8 @@ class LateLogStore:
         self._index: dict[str, dict[str, tuple[list[int], list[int]]]] = {}  # field -> value -> (times, ids)
 
     def append(self, time: int, fields: dict[str, str]) -> bool:
+        """Stores the record and returns True, unless time < newest - max_delay, where newest is the
+        largest time stored so far: then the record is dropped and False is returned."""
         times = self._all[0]
         if times and time < times[-1] - self.max_delay:  # the times are sorted, so times[-1] is newest
             return False  # too late: dropped, nothing changes
@@ -332,6 +343,8 @@ class LateLogStore:
         return bisect.bisect_left(times, start), bisect.bisect_left(times, end)
 
     def count(self, start: int, end: int, where: dict[str, str] | None = None) -> int:
+        """The number of stored records with start <= time < end that match where, or all of them if
+        where is None or empty; 0 if start >= end."""
         if start >= end:
             return 0
         if not where:
@@ -351,6 +364,8 @@ class LateLogStore:
         return sum(all(self._fields[rid].get(f) == v for f, v in where.items()) for rid in ids[lo:hi])
 
     def top(self, field: str, k: int, start: int, end: int) -> list[tuple[str, int]]:
+        """Returns up to k (value, count) pairs for field in [start, end), highest count then smallest
+        value first ([] if none). Raises ValueError if k < 1."""
         if k < 1:
             raise ValueError("k must be at least 1")
         values = self._index.get(field, {})

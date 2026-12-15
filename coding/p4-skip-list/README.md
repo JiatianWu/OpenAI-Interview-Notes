@@ -320,6 +320,7 @@ class IndexedSkipList:
         return node.value if node is not None and node.key == key else default
 
     def put(self, key: int, value: object) -> None:
+        """Stores value under key, updating link spans on insertion; a present key only updates its value."""
         update, pos = self._predecessors(key)
         node = update[0].forward[0]
         if node is not None and node.key == key:
@@ -341,6 +342,7 @@ class IndexedSkipList:
         self.n_keys += 1
 
     def remove(self, key: int) -> bool:
+        """Removes key, updating link spans, and returns True; returns False and changes nothing if absent."""
         update, _ = self._predecessors(key)
         node = update[0].forward[0]
         if node is None or node.key != key:
@@ -357,6 +359,7 @@ class IndexedSkipList:
         return True
 
     def items(self) -> list[tuple[int, object]]:
+        """All (key, value) pairs in ascending key order."""
         pairs, node = [], self.head.forward[0]
         while node is not None:
             pairs.append((node.key, node.value))
