@@ -432,25 +432,32 @@ class Database:
     def _filtered_rows(self, table: str, where: list[tuple[str, str, Any]]) -> list[dict[str, Any]]:
         """Returns the rows of table satisfying all where conditions, in insertion order,
         narrowing candidates with the first matching index when one exists."""
-        # we take the first condition an index can serve, then check the other conditions on its rows only
+        # 1) None fails every operator (even "!="), and hash indexes store None keys, so short-circuit first
         if any(value is None for _, _, value in where):
-            return []  # that condition is false on every row
+            return []
         indexes = self._indexes[table]
+        # 2) Fallback if no condition can use an index: scan all rows against all where conditions
         candidates, remaining = self._rows[table], where
         for i, (col, op, value) in enumerate(where):
             if op == "=" and (col, "hash") in indexes:
+                # Hash index already stores row positions in insertion order
                 positions = indexes[(col, "hash")].get(value, [])
             elif op in RANGE_OPS and (col, "sorted") in indexes:
-                entries = indexes[(col, "sorted")]
+                entries = indexes[(col, "sorted")]  # sorted list of (_sort_key(val), pos); None is excluded
+                # Place the cut after equal keys for "<=" (keep them left) and ">" (skip them right),
+                # and before equal keys for "<" (skip them left) and ">=" (keep them right)
                 search = bisect.bisect_right if op in ("<=", ">") else bisect.bisect_left
                 cut = search(entries, _sort_key(value), key=lambda entry: entry[0])
                 lo, hi = (0, cut) if op in ("<", "<=") else (cut, len(entries))
-                positions = sorted(pos for _, pos in entries[lo:hi])  # warning: restores insertion order
+                # warning: entries[lo:hi] is ordered by column value, not insertion order; sort pos to restore it
+                positions = sorted(pos for _, pos in entries[lo:hi])
             else:
                 continue
+            # Index already satisfied condition i: narrow candidates and drop condition i from remaining checks
             candidates = [self._rows[table][pos] for pos in positions]
             remaining = where[:i] + where[i + 1:]
             break
+        # 3) Check every condition not yet satisfied by the index on the candidate rows
         return [row for row in candidates
                 if all(_matches(row[col], op, value) for col, op, value in remaining)]
 

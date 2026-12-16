@@ -287,6 +287,10 @@ def _fold(acc, chunk):
     #   sum exp(x_k - m)             = exp(d_j) * sum exp(x_k - m_j) = exp(d_j) * s_j
     #   sum exp(x_k - m) * (x_k - m) = exp(d_j) * sum exp(x_k - m_j) * ((x_k - m_j) + d_j)
     #                                = exp(d_j) * (u_j + d_j * s_j)
+    # intuition: moving the center from m_j to m shifts every offset (x_k - m) by the same constant d_j:
+    #   - each weight exp(x_k - m) scales by the common factor exp(d_j)
+    #   - each distance (x_k - m) shifts by +d_j, so the sum of (weight * distance) grows from u_j by
+    #     d_j * (total weight s_j), and then scales by exp(d_j)
     # adding the terms of both triples:
     #   s = s0 * exp(d0) + s1 * exp(d1)
     #   u = (u0 + d0 * s0) * exp(d0) + (u1 + d1 * s1) * exp(d1)
