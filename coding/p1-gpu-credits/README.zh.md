@@ -532,18 +532,21 @@ relevant log: $O(n \log n)$ for the $n$ calls at or before the query, every sing
 
 **思路**：在大量查询下，Part 2 慢在两处：每次查询都重新排序整段日志；即使本次查询的时间戳与上次几乎相同，也要从头重放所有事件。重放按时间戳顺序进行，所以较晚时间戳的重放，开头恰好就是较早时间戳的那次重放：同样的事件、同样的顺序，后面再接上两个时间戳之间的事件。所以 `GPUCreditLedgerFast` 保留上一次重放的状态，在它的基础上继续往后应用。
 
-**日志**：日志在增长时始终保持重放顺序：`bisect.insort` 把每条新日志项（格式同 Part 2）插到它该在的位置，不必每次查询都排序。
+**全量日志 + 待处理最小堆**：游标在快路径上只会单调前进，不需要随机访问整段有序日志，只需要不断取出“时间戳最小的下一条未应用事件”。因此用两个标准库结构分工合作：
 
-**游标**：*游标*（cursor）是上一次重放的状态：`_state` 是把不晚于 `_cursor_ts` 的所有已存事件应用完之后的 `_LedgerState`，`_cursor_ts` 是自上次迟到事件以来查询过的最大时间戳；`_cursor_idx` 是下一条待应用事件在 `_log` 中的下标。每次调用属于以下四种情况之一：
+- `_all_events`：只追加（append-only）的全量列表，保存所有 `_log_entry` 格式的事件（单次追加 $O(1)$），供迟到事件后重建堆，以及历史查询时完整重放。
+- `_pending`：以重放顺序组织的最小堆（min-heap），存放尚未应用到游标状态 `_state` 的事件。新事件入堆只需 $O(\log U)$，查询时看一眼堆顶只需 $O(1)$，彻底避免了 `bisect.insort` 搬移数组导致的 $O(U^2)$ 写入开销。
 
-- `t >= _cursor_ts` 的 `get_balance(t)`：从 `_cursor_idx` 开始，一直应用到最后一条不晚于 `t` 的事件，把游标移到 `t`，再从 `_state` 读出余额。`balance` 会从游标状态中丢弃在 `t` 时已过期的额度包；这是安全的，因为之后应用的每条事件时间戳都更大，那时这些额度包同样已经过期。
-- `t < _cursor_ts` 的 `get_balance(t)` 查询的是过去。游标状态已经包含更晚的事件，无法回退，所以这次查询退回到 Part 2 的做法，把 `_log` 中不晚于 `t` 的部分完整重放一遍，并且不改动游标。
-- 落在游标之后（`timestamp > _cursor_ts`）的 `add_credit`/`subtract` 只需存入日志，其他都不变。`_cursor_idx` 之前的日志项时间戳都更小，所以 `insort` 会把新日志项插在 `_cursor_idx` 处或其后，由下一次查询应用。
-- 落在游标处或之前的 `add_credit`/`subtract` 是迟到事件：游标状态在构建时漏掉了它。恰好落在 `_cursor_ts` 上的也算迟到，因为对 `_cursor_ts` 的那次查询本该看到它。此时游标重置为空状态，由下一次查询重新构建。
+**游标**：*游标*（cursor）是上一次重放的状态：`_state` 是把不晚于 `_cursor_ts` 的所有已存事件应用完之后的 `_LedgerState`，`_cursor_ts` 是自上次迟到事件以来查询过的最大时间戳；`_pending` 中存有其余所有时间戳大于 `_cursor_ts` 的事件（发生迟到事件后先置为 `None`，等下一次前向查询再一次性 `heapify` 懒重建，避免连续多次迟到反复建堆）。每次调用属于以下四种情况之一：
+
+- `t >= _cursor_ts` 的 `get_balance(t)`：如果 `_pending` 为 `None`，先由 `_all_events` 一次性 `heapify` 重建；然后只要堆顶事件的时间戳不晚于 `t`，就弹出并应用到 `_state`，把 `_cursor_ts` 移到 `t`，再从 `_state` 读出余额。`balance` 会从游标状态中丢弃在 `t` 时已过期的额度包；这是安全的，因为之后应用的每条事件时间戳都更大，那时这些额度包同样已经过期。
+- `t < _cursor_ts` 的 `get_balance(t)` 查询的是过去。游标状态已经包含更晚的事件，无法回退，所以这次查询退回到 Part 2 的做法，把 `_all_events` 中不晚于 `t` 的部分排序并完整重放一遍，并且不改动游标与 `_pending`。
+- 落在游标之后（`timestamp > _cursor_ts`）的 `add_credit`/`subtract`：追加进 `_all_events`；若 `_pending` 不为 `None`，同时压入 `_pending`，由后续查询弹出应用。
+- 落在游标处或之前（`timestamp <= _cursor_ts`）的 `add_credit`/`subtract` 是迟到事件：游标状态在构建时漏掉了它。恰好落在 `_cursor_ts` 上的也算迟到，因为对 `_cursor_ts` 的那次查询本该看到它。此时将其追加进 `_all_events`，重置游标为空状态、清空缓存，并把 `_pending` 置为 `None`，由下一次查询重新构建。
 
 **缓存**：答案按时间戳存进 `_cache`，重复查询同一时间戳只需一次字典查找。所有已缓存的时间戳都不晚于游标，所以游标之后的新事件不会改变已缓存的答案；迟到事件则会连同游标一起清空缓存。
 
-在 Part 2 的例子里，每个 `add_credit`/`subtract` 都落在游标之后，所以每次查询只应用上一次查询之后存入的事件，八条事件合计各应用一次：
+在 Part 2 的例子里，每个 `add_credit`/`subtract` 都落在游标之后，所以每次查询只从 `_pending` 弹出并应用上一次查询之后到期的事件，八条事件合计各应用一次：
 
 ```text
 查询              应用的事件                      之后的 _cursor_ts 返回
@@ -559,24 +562,28 @@ get_balance(86)   无                              86                5
 ```
 
 ```python
-import bisect
+import heapq
 
 
 class GPUCreditLedgerFast:
     def __init__(self):
-        self._log = []  # entries of _log_entry, kept in replay order
+        self._all_events = []  # append-only log of _log_entry tuples
+        self._pending = []  # min-heap of unapplied entries; None means dirty (lazy rebuild)
         self._cursor_ts = float("-inf")  # highest timestamp queried since the last late event
-        self._cursor_idx = 0  # index into self._log of the next event to apply
         self._state = _LedgerState()  # every event at or before self._cursor_ts, applied
         self._cache = {}  # every key is <= self._cursor_ts
 
     def _insert_event(self, timestamp: int, event: tuple) -> None:
-        """Inserts event into the sorted log, resetting the cursor and cache if timestamp <= _cursor_ts."""
-        bisect.insort(self._log, _log_entry(len(self._log), timestamp, event))
+        """Appends event to the log, pushing to _pending or resetting the cursor if timestamp <= _cursor_ts."""
+        entry = _log_entry(len(self._all_events), timestamp, event)
+        self._all_events.append(entry)
         if timestamp <= self._cursor_ts:  # warning: a late event, we drop the cursor and every cached answer
-            self._cursor_ts, self._cursor_idx = float("-inf"), 0
+            self._cursor_ts = float("-inf")
             self._state = _LedgerState()
             self._cache.clear()
+            self._pending = None  # rebuild lazily on the next forward query
+        elif self._pending is not None:
+            heapq.heappush(self._pending, entry)
 
     def add_credit(self, credit_id: str, amount: int, timestamp: int, expiration: int) -> None:
         self._insert_event(timestamp, ("add", credit_id, amount, timestamp + expiration))
@@ -586,30 +593,28 @@ class GPUCreditLedgerFast:
 
     def get_balance(self, timestamp: int) -> int | None:
         """Returns and caches the net balance at timestamp (or None if in debt), advancing the cursor when
-        timestamp >= _cursor_ts or replaying _log from scratch for earlier timestamps."""
+        timestamp >= _cursor_ts or replaying _all_events from scratch for earlier timestamps."""
         if timestamp in self._cache:
             return self._cache[timestamp]
         if timestamp >= self._cursor_ts:
-            # we advance the cursor: only the events between the two timestamps are applied
-            while self._cursor_idx < len(self._log) and self._log[self._cursor_idx][0] <= timestamp:
-                ts, _, _, event = self._log[self._cursor_idx]
+            if self._pending is None:
+                self._pending = list(self._all_events)
+                heapq.heapify(self._pending)
+            # we advance the cursor: only pending events at or before timestamp are popped and applied
+            while self._pending and self._pending[0][0] <= timestamp:
+                ts, _, _, event = heapq.heappop(self._pending)
                 self._state.apply(ts, event)
-                self._cursor_idx += 1
             self._cursor_ts = timestamp
             state = self._state
-        else:  # warning: a query behind the cursor, one full replay, O(n log n)
+        else:  # warning: a query behind the cursor, one full replay, O(U log U)
             state = _LedgerState()
-            for ts, _, _, event in self._log:
-                if ts > timestamp:
-                    break
+            for ts, _, _, event in sorted(e for e in self._all_events if e[0] <= timestamp):
                 state.apply(ts, event)
         self._cache[timestamp] = state.balance(timestamp)
         return self._cache[timestamp]
 ```
 
-**代价**：题目针对的模式是：查询的时间戳非降序，并且每次查询都发生在所有时间戳不晚于它的事件之后，所以既没有迟到事件，也没有落在游标之前的查询，游标只会前进。于是在账本的整个生命周期中，每条已存事件只被应用一次，每笔额度包最多入堆、出堆各一次，合计 $O(U \log U)$；除此之外，每次查询只需一次字典查找加一次减法，总耗时 $O(U \log U + Q)$。
-
-需要注意的是，`bisect.insort` 每次插入仍需 $O(n)$ 时间移动列表元素；如果 `add_credit`/`subtract` 同样非常频繁，可将列表替换为按时间戳组织的平衡树（例如[内存分配器](../re/p1-re-memory-allocator/README.zh.md)中的树堆（treap））。实测先乱序调用 2000 次 `add_credit`/`subtract`，再执行 20000 次非降序查询时，该实现比 Part 2 快两个数量级以上。
+**代价**：在题目针对的模式下，查询的时间戳非降序，且每次查询都发生在所有时间戳不晚于它的事件之后，所以既没有迟到事件，也没有落在游标之前的查询，游标只会前进。于是每次写入只需一次 $O(1)$ 追加和一次 $O(\log U)$ 入堆；在账本的整个生命周期中，每条已存事件最多从 `_pending` 出堆一次并应用一次，每笔额度包最多在 `_state.active` 中入堆、出堆各一次，均合计 $O(U \log U)$；除此之外，每次查询只需一次字典查找、一次 $O(1)$ 堆顶检查和一次减法。整个写入与查询过程严格控制在 $O(U \log U + Q)$，且只依赖 Python 标准库 `heapq`，没有任何第三方库依赖或列表搬移开销。
 
 <details>
 <summary>English Original</summary>
@@ -620,33 +625,39 @@ goes in timestamp order, the replay for a later timestamp begins with exactly th
 same events in the same order, followed by the events in between. So `GPUCreditLedgerFast` keeps the state of the
 last replay and extends it.
 
-**The log** stays in replay order as it grows: `bisect.insort` puts each new entry, in the format of Part 2, in its
-place, instead of a sort on every query.
+**Full log + pending min-heap.** On the fast path the cursor only moves forward, so we do not need random access into
+a sorted log — we only need to pull the next earliest unapplied event. Two standard-library containers split the job:
+
+- `_all_events`: an append-only list storing every `_log_entry` tuple ($O(1)$ per write), used to rebuild the heap
+  after a late event and to replay from scratch on a backward query.
+- `_pending`: a min-heap ordered in replay order holding the events not yet applied to `_state`. Pushing a new event
+  takes $O(\log U)$ and peeking the top on a query takes $O(1)$, avoiding the $O(U^2)$ shifting cost of
+  `bisect.insort`.
 
 **The cursor** is the state of the last replay: `_state` is the `_LedgerState` after applying every stored event
-up to `_cursor_ts`, the highest timestamp queried since the last late event, and `_cursor_idx` is the index in
-`_log` of the next event to apply. Each call is one of four cases:
+up to `_cursor_ts`, the highest timestamp queried since the last late event, and `_pending` holds every remaining
+event with `timestamp > _cursor_ts` (after a late event `_pending` is set to `None` and lazily rebuilt via `heapify`
+on the next forward query, so consecutive late events do not repeatedly heapify). Each call is one of four cases:
 
-- `get_balance(t)` with `t >= _cursor_ts` applies the events from `_cursor_idx` up to the last one at or before
-  `t`, moves the cursor to `t` and reads the balance from `_state`. `balance` drops the grants that have expired at
-  `t` from the cursor's state; that is safe, since every event applied later has a larger timestamp, at which they
-  have expired too.
+- `get_balance(t)` with `t >= _cursor_ts` first rebuilds `_pending` from `_all_events` via `heapify` if needed, then
+  pops and applies every pending event with timestamp at or before `t`, moves `_cursor_ts` to `t`, and reads the
+  balance from `_state`. `balance` drops the grants that have expired at `t` from the cursor's state; that is safe,
+  since every event applied later has a larger timestamp, at which they have expired too.
 - `get_balance(t)` with `t < _cursor_ts` asks about the past. The cursor's state already contains later events and
-  cannot be rewound, so the query falls back to one full replay of `_log` up to `t`, as in Part 2, and leaves the
-  cursor alone.
-- An `add_credit`/`subtract` past the cursor (`timestamp > _cursor_ts`) is stored, and nothing else changes. Every
-  entry before `_cursor_idx` has a smaller timestamp, so `insort` puts the new entry at or after `_cursor_idx`, and
-  the next query applies it.
+  cannot be rewound, so the query falls back to one full replay of `_all_events` up to `t`, as in Part 2, and leaves
+  the cursor and `_pending` alone.
+- An `add_credit`/`subtract` past the cursor (`timestamp > _cursor_ts`) appends to `_all_events` and, when `_pending`
+  is not `None`, pushes to `_pending` so a later query will pop and apply it.
 - An `add_credit`/`subtract` at or behind the cursor is late: the cursor's state was built without it. One exactly
-  at `_cursor_ts` is late too, since the query at `_cursor_ts` should have seen it. The cursor is reset to an empty
-  state, and the next query rebuilds it.
+  at `_cursor_ts` is late too, since the query at `_cursor_ts` should have seen it. It appends to `_all_events`,
+  resets the cursor to an empty state, clears the cache, and marks `_pending = None` for lazy rebuild.
 
 **The cache.** Answers are stored by timestamp in `_cache`, so asking the same timestamp again is a dictionary
 lookup. Every cached timestamp is at or behind the cursor, so an event past the cursor cannot change a cached
 answer, and a late event clears the cache together with the cursor.
 
-On the example of Part 2, every `add_credit`/`subtract` lands past the cursor, so each query applies only the
-events stored since the previous one, and the eight events are applied once in all:
+On the example of Part 2, every `add_credit`/`subtract` lands past the cursor, so each query pops and applies only
+the events newly due since the previous one, and the eight events are applied once in all:
 
 ```text
 query             events it applies               _cursor_ts after  returns
@@ -663,13 +674,11 @@ get_balance(86)   none                            86                5
 
 **Cost.** In the pattern the statement targets, the queries have non-decreasing timestamps and each comes after
 every event at or before its timestamp, so no event is late and no query is behind the cursor: the cursor only
-advances. Every stored event is then applied exactly once over the life of the ledger and every grant is pushed and
-popped at most once, $O(U \log U)$ in total; beyond that a query is a dictionary lookup and one subtraction, for
-$O(U \log U + Q)$ altogether. `bisect.insort` still costs $O(n)$ per call to shift the list; if
-`add_credit`/`subtract` calls are frequent too, replace the list with a balanced tree keyed by
-timestamp, such as the treap in [Memory Allocator](../re/p1-re-memory-allocator/README.md). On 2,000
-out-of-order `add_credit`/`subtract` calls followed by 20,000 non-decreasing queries, it answers the
-queries faster than Part 2 by well over two orders of magnitude.
+advances. Each write does one $O(1)$ append and one $O(\log U)$ `heappush`; every stored event is popped from
+`_pending` and applied at most once over the life of the ledger, and every grant is pushed and popped from
+`_state.active` at most once ($O(U \log U)$ in total); beyond that a query is a dictionary lookup, an $O(1)$ heap-top
+check, and one subtraction. Altogether writes and queries run in strictly $O(U \log U + Q)$ time using only the
+standard library `heapq`.
 
 </details>
 
