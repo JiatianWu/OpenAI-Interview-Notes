@@ -121,67 +121,67 @@ Sorted by priority within each section. A dash under Difficulty means it has not
 | # | Problem | Priority | Difficulty | Roles | Topics |
 | ---: | --- | --- | --- | --- | --- |
 | 1 | [Infection Spread (Grid Cellular Automaton)](coding/re/p0-re-infection-spread/README.md) | ★★★★★ | Medium | SWE · MLE · RE · RS · EM | bfs, simulation, grid, brute-force, heap |
-| 2 | [Follow Graph & Recommendations (Social Network)](coding/re/p0-re-social-network/README.md) | ★★★★★ | Medium | SWE · RE | graph, hashmap, snapshot, binary-search |
+| 2 | [Follow Graph & Recommendations (Social Network)](coding/re/p1-re-social-network/README.md) | ★★★★☆ | Medium | SWE · RE | graph, hashmap, snapshot, binary-search |
 | 3 | [Cluster Node Count & Topology (Tree Messaging)](coding/p1-cluster-count-topology/README.md) | ★★★★☆ | Medium | SWE | tree, message-passing, distributed-systems, idempotency |
 | 4 | [GPU Credits](coding/p1-gpu-credits/README.md) | ★★★★☆ | Medium | SWE | data-structure, simulation, heap |
-| 5 | [Prefix Matmul: Autograd, Manual Backward, Hillis–Steele Scan](coding/re/p1-re-autograd-hillis-steele/README.md) | ★★★★☆ | Hard | RS · RE · MLE | autograd, linear-algebra, parallel-scan, pytorch |
-| 6 | [NumPy 1-NN as an Affine Layer](coding/re/p1-re-numpy-1nn-affine/README.md) | ★★★★☆ | Medium | MLE · RE | numpy, vectorization, broadcasting, linear-algebra |
-| 7 | [Transformer Bug Hunt](coding/re/p1-re-transformer-bug-hunt/README.md) | ★★★★☆ | Medium | MLE · RS · RE | transformer, debugging, kv-cache, pytorch |
-| 8 | [Memory Allocator](coding/re/p1-re-memory-allocator/README.md) | ★★★★☆ | Medium | SWE · MLE · RE | data-structure, intervals, best-fit, sorted-index |
-| 9 | [Noisy Annotators](coding/re/p1-re-noisy-annotators/README.md) | ★★★★☆ | Medium | MLE · RS · RE | label-noise, pandas, groupby, dawid-skene, f1, auroc |
-| 10 | [Data Labeling Task Scheduler](coding/re/p1-re-labeling-task-scheduler/README.md) | ★★★★☆ | Medium | SWE · RE · MLE | scheduling, greedy, fairness |
-| 11 | [Durable KV Store: Custom Serialization](coding/p1-durable-kv-store/README.md) | ★★★★☆ | Medium | SWE · Infra Eng | serialization, persistence, parsing, storage, fault-tolerance, concurrency |
-| 12 | [Streaming Entropy](coding/re/p1-re-streaming-entropy/README.md) | ★★★★☆ | Medium | RS · RE · MLE | numerical-stability, softmax, streaming |
-| 13 | [Fault-Tolerant Work Queue](coding/p1-fault-tolerant-work-queue/README.md) | ★★★★☆ | Medium | SWE · Infra Eng | queue, state-machine, retry |
+| 5 | [Prefix Matmul: Autograd, Manual Backward, Hillis–Steele Scan](coding/re/mle-p1-re-autograd-hillis-steele/README.md) | ★★★★☆ | Hard | RS · RE · MLE | autograd, linear-algebra, parallel-scan, pytorch |
+| 6 | [NumPy 1-NN as an Affine Layer](coding/re/mle-p1-re-numpy-1nn-affine/README.md) | ★★★★☆ | Medium | MLE · RE | numpy, vectorization, broadcasting, linear-algebra |
+| 7 | [Transformer Bug Hunt](coding/re/mle-p1-re-transformer-bug-hunt/README.md) | ★★★★☆ | Medium | MLE · RS · RE | transformer, debugging, kv-cache, pytorch |
+| 8 | [Noisy Annotators](coding/re/mle-p1-re-noisy-annotators/README.md) | ★★★★☆ | Medium | MLE · RS · RE | label-noise, pandas, groupby, dawid-skene, f1, auroc |
+| 9 | [Durable KV Store: Custom Serialization](coding/p1-durable-kv-store/README.md) | ★★★★☆ | Medium | SWE · Infra Eng | serialization, persistence, parsing, storage, fault-tolerance, concurrency |
+| 10 | [Streaming Entropy](coding/re/mle-p1-re-streaming-entropy/README.md) | ★★★★☆ | Medium | RS · RE · MLE | numerical-stability, softmax, streaming |
+| 11 | [IPv4 / CIDR Iterator](coding/p1-ipv4-cidr-iterator/README.md) | ★★★★☆ | Medium | SWE | bit-manipulation, iterator, string |
+| 12 | [Fault-Tolerant Work Queue](coding/p1-fault-tolerant-work-queue/README.md) | ★★★★☆ | Medium | SWE · Infra Eng | queue, state-machine, retry |
+| 13 | [Sliding-Window Event Aggregation](coding/p1-event-window-aggregation/README.md) | ★★★★☆ | Medium | SWE · Infra Eng | sliding-window, streaming, hashmap, heap |
 | 14 | [Three-Card Hands and Folding](coding/p1-poker-hands/README.md) | ★★★★☆ | Medium | SWE | simulation, sorting, rules-engine |
 | 15 | [Rectangle Coverage Counts](coding/re/p1-re-rectangle-coverage-counts/README.md) | ★★★★☆ | Medium | SWE · RE | data-structure, hash-map, grid, undo |
 | 16 | [Monster Battle](coding/p2-monster-battle/README.md) | ★★★☆☆ | Medium | SWE | oop-design, simulation |
-| 17 | [Type Inference for a Toy Language](coding/re/p2-re-type-inference/README.md) | ★★★☆☆ | Medium | SWE · RE | recursion, unification, tree |
-| 18 | [Chat Bot Refactoring](coding/p2-chat-bot-refactoring/README.md) | ★★★☆☆ | Medium | SWE | refactoring, oop-design, dependency-injection, testing |
-| 19 | [IPv4 / CIDR Iterator](coding/p2-ipv4-cidr-iterator/README.md) | ★★★☆☆ | Medium | SWE | bit-manipulation, iterator, string |
-| 20 | [Shard Rebalancing with an Overlap Limit](coding/p2-shard-rebalance/README.md) | ★★★☆☆ | Medium | SWE | intervals, greedy, heap, consistent-hashing |
-| 21 | [Restart Strategies under a Known Mean (Las Vegas)](coding/math/p2-re-restart-strategy-math/README.md) | ★★★☆☆ | Hard | RS · RE | probability, inequalities, algorithm-design |
+| 17 | [Memory Allocator](coding/re/p2-re-memory-allocator/README.md) | ★★★☆☆ | Medium | SWE · MLE · RE | data-structure, intervals, best-fit, sorted-index |
+| 18 | [Type Inference for a Toy Language](coding/re/p2-re-type-inference/README.md) | ★★★☆☆ | Medium | SWE · RE | recursion, unification, tree |
+| 19 | [Data Labeling Task Scheduler](coding/re/p2-re-labeling-task-scheduler/README.md) | ★★★☆☆ | Medium | SWE · RE · MLE | scheduling, greedy, fairness |
+| 20 | [Chat Bot Refactoring](coding/p2-chat-bot-refactoring/README.md) | ★★★☆☆ | Medium | SWE | refactoring, oop-design, dependency-injection, testing |
+| 21 | [Shard Rebalancing with an Overlap Limit](coding/p2-shard-rebalance/README.md) | ★★★☆☆ | Medium | SWE | intervals, greedy, heap, consistent-hashing |
 | 22 | [Version Dependency](coding/re/p2-re-version-dependency/README.md) | ★★★☆☆ | Medium | SWE · RE | binary-search, backtracking, topological-sort |
-| 23 | [Sliding-Window Event Aggregation](coding/p2-event-window-aggregation/README.md) | ★★★☆☆ | Medium | SWE · Infra Eng | sliding-window, streaming, hashmap, heap |
-| 24 | [Text Editor: Buffer, Undo, Autocomplete](coding/re/p2-re-text-editor/README.md) | ★★★☆☆ | Medium | SWE · RE | data-structure, stack, trie, collaboration |
-| 25 | [Five-Card Poker: Deal, Showdown, Log](coding/p2-five-card-poker/README.md) | ★★★☆☆ | Hard | SWE | simulation, sorting, hash-table, logging |
-| 26 | [Chess Move Validation](coding/p2-chess-move-validation/README.md) | ★★★☆☆ | Hard | SWE | simulation, grid, game-rules, move-generation |
-| 27 | [Elevator Scheduling](coding/p2-elevator-scheduling/README.md) | ★★★☆☆ | Medium | SWE | simulation, scheduling, queue |
-| 28 | [Friend Circles](coding/p2-friend-circles/README.md) | ★★★☆☆ | Medium | SWE | graph, union-find, dfs, connected-components |
-| 29 | [Notification Send Limiter](coding/p2-notification-send-limiter/README.md) | ★★★☆☆ | Medium | SWE | sliding-window, rate-limiting, hash-table, data-structure |
-| 30 | [ModalLock and FairModalLock](coding/p3-modal-lock/README.md) | ★★☆☆☆ | Hard | SWE · MLE | concurrency, threading, fairness |
-| 31 | [Resumable Iterators (1D, 2D, Arbitrary Depth)](coding/p3-resumable-iterator/README.md) | ★★☆☆☆ | Medium | SWE | iterator, oop-design, state |
-| 32 | [Concurrent Dispatcher for Agent Tool Calls](coding/re/p3-re-agent-tool-scheduler/README.md) | ★★☆☆☆ | Medium | SWE · RE · Infra Eng | concurrency, threading, futures, dag |
-| 33 | [Binary Search with Delayed Answers](coding/re/p3-re-guess-number-delayed/README.md) | ★★☆☆☆ | Medium | SWE · RE | binary-search, interaction, algorithm-design |
-| 34 | [Rectangle Board with Undo](coding/p3-rectangle-board/README.md) | ★★☆☆☆ | Medium | SWE | data-structure, state-management, undo, spatial-index |
-| 35 | [Adaptive Calibration Error](coding/re/p3-re-adaptive-calibration-error/README.md) | ★★☆☆☆ | Medium | RS · RE · MLE | calibration, metrics, sorting, temperature-scaling |
-| 36 | [Budgeted Hidden-State Search](coding/p3-budgeted-hidden-state-search/README.md) | ★★☆☆☆ | Hard | SWE | hash-table, minimax, async-events, simulation |
-| 37 | [Global and Per-User Rate Limiter](coding/p3-global-and-user-rate-limiter/README.md) | ★★☆☆☆ | Medium | SWE | sliding-window, rate-limiting, concurrency, queue |
-| 38 | [Point Light Source: Sample, Test, Fit](coding/re/p3-re-light-source-mle/README.md) | ★★☆☆☆ | Hard | RS · RE · MLE | sampling, goodness-of-fit, maximum-likelihood, newton-method, heavy-tails |
-| 39 | [Log Stream Queries](coding/p3-log-stream-queries/README.md) | ★★☆☆☆ | Medium | SWE | binary-search, hashmap, indexing, streaming |
-| 40 | [On-Call Routing](coding/p3-on-call-routing/README.md) | ★★☆☆☆ | Medium | SWE | intervals, binary-search, heap, simulation |
-| 41 | [Concurrent Web Crawler](coding/p3-concurrent-web-crawler/README.md) | ★★☆☆☆ | Hard | SWE | bfs, simulation, heap, concurrency, threading |
-| 42 | [Cross-Entropy Loss from Scratch](coding/re/p4-re-cross-entropy-loss/README.md) | ★☆☆☆☆ | Medium | MLE · RE | numpy, numerical-stability, loss-functions, kl-divergence |
-| 43 | [Best Grid Path with K Row Skips](coding/p4-grid-path-limited-jumps/README.md) | ★☆☆☆☆ | Hard | SWE | dp, grid, counting |
-| 44 | [cd Command / Path Resolution](coding/p4-cd-command/README.md) | ★☆☆☆☆ | Medium | SWE | string-processing, stack, symlinks |
-| 45 | [Spreadsheet with Cell Dependencies (OpenSheet)](coding/p4-spreadsheet-dependencies/README.md) | ★☆☆☆☆ | Medium | SWE | graph, dfs, topological-sort, recursion |
-| 46 | [Sharded Matmul: Forward, Backward, Bug Hunt](coding/re/p4-re-sharded-matmul-backprop/README.md) | ★☆☆☆☆ | Hard | MLE · RE | linear-algebra, parallelism, autograd, numpy, pytorch, debugging |
-| 47 | [PyTorch Code Reading & Extension](coding/re/p4-re-pytorch-code-reading/README.md) | ★☆☆☆☆ | — | RE · MLE | code-reading, pytorch, complexity |
-| 48 | [In-Memory SQL-like Database](coding/p4-in-memory-database/README.md) | ★☆☆☆☆ | Medium | SWE | data-structure, oop-design, sql |
-| 49 | [Time-Travel Key-Value Store](coding/p4-time-based-kv-store/README.md) | ★☆☆☆☆ | Medium | SWE | binary-search, testing, concurrency |
-| 50 | [Lighthouse Beams and Heavy Tails](coding/math/p4-re-cauchy-lighthouse/README.md) | ★☆☆☆☆ | Hard | RS · RE | probability, heavy-tails, simulation, estimation |
-| 51 | [RL Training Loop Bug Hunt](coding/re/p4-re-rl-training-debug/README.md) | ★☆☆☆☆ | Hard | RS · RE · MLE | reinforcement-learning, policy-gradient, debugging, pytorch |
+| 23 | [ModalLock and FairModalLock](coding/p2-modal-lock/README.md) | ★★★☆☆ | Hard | SWE · MLE | concurrency, threading, fairness |
+| 24 | [Resumable Iterators (1D, 2D, Arbitrary Depth)](coding/p2-resumable-iterator/README.md) | ★★★☆☆ | Medium | SWE | iterator, oop-design, state |
+| 25 | [In-Memory SQL-like Database](coding/p2-in-memory-database/README.md) | ★★★☆☆ | Medium | SWE | data-structure, oop-design, sql |
+| 26 | [Concurrent Dispatcher for Agent Tool Calls](coding/re/p2-re-agent-tool-scheduler/README.md) | ★★★☆☆ | Medium | SWE · RE · Infra Eng | concurrency, threading, futures, dag |
+| 27 | [Binary Search with Delayed Answers](coding/re/p2-re-guess-number-delayed/README.md) | ★★★☆☆ | Medium | SWE · RE | binary-search, interaction, algorithm-design |
+| 28 | [Five-Card Poker: Deal, Showdown, Log](coding/p2-five-card-poker/README.md) | ★★★☆☆ | Hard | SWE | simulation, sorting, hash-table, logging |
+| 29 | [Chess Move Validation](coding/p2-chess-move-validation/README.md) | ★★★☆☆ | Hard | SWE | simulation, grid, game-rules, move-generation |
+| 30 | [Elevator Scheduling](coding/p2-elevator-scheduling/README.md) | ★★★☆☆ | Medium | SWE | simulation, scheduling, queue |
+| 31 | [Friend Circles](coding/p2-friend-circles/README.md) | ★★★☆☆ | Medium | SWE | graph, union-find, dfs, connected-components |
+| 32 | [Notification Send Limiter](coding/p2-notification-send-limiter/README.md) | ★★★☆☆ | Medium | SWE | sliding-window, rate-limiting, hash-table, data-structure |
+| 33 | [Cross-Entropy Loss from Scratch](coding/re/mle-p3-re-cross-entropy-loss/README.md) | ★★☆☆☆ | Medium | MLE · RE | numpy, numerical-stability, loss-functions, kl-divergence |
+| 34 | [Sharded Matmul: Forward, Backward, Bug Hunt](coding/re/mle-p3-re-sharded-matmul-backprop/README.md) | ★★☆☆☆ | Hard | MLE · RE | linear-algebra, parallelism, autograd, numpy, pytorch, debugging |
+| 35 | [Lighthouse Beams and Heavy Tails](coding/math/p3-re-cauchy-lighthouse/README.md) | ★★☆☆☆ | Hard | RS · RE | probability, heavy-tails, simulation, estimation |
+| 36 | [Rectangle Board with Undo](coding/p3-rectangle-board/README.md) | ★★☆☆☆ | Medium | SWE | data-structure, state-management, undo, spatial-index |
+| 37 | [Linked List with Checkpoints](coding/p3-checkpointed-linked-list/README.md) | ★★☆☆☆ | Medium | SWE | linked-list, data-structure, indexing |
+| 38 | [Adaptive Calibration Error](coding/re/mle-p3-re-adaptive-calibration-error/README.md) | ★★☆☆☆ | Medium | RS · RE · MLE | calibration, metrics, sorting, temperature-scaling |
+| 39 | [Budgeted Hidden-State Search](coding/p3-budgeted-hidden-state-search/README.md) | ★★☆☆☆ | Hard | SWE | hash-table, minimax, async-events, simulation |
+| 40 | [Global and Per-User Rate Limiter](coding/p3-global-and-user-rate-limiter/README.md) | ★★☆☆☆ | Medium | SWE | sliding-window, rate-limiting, concurrency, queue |
+| 41 | [Point Light Source: Sample, Test, Fit](coding/re/mle-p3-re-light-source-mle/README.md) | ★★☆☆☆ | Hard | RS · RE · MLE | sampling, goodness-of-fit, maximum-likelihood, newton-method, heavy-tails |
+| 42 | [Log Stream Queries](coding/p3-log-stream-queries/README.md) | ★★☆☆☆ | Medium | SWE | binary-search, hashmap, indexing, streaming |
+| 43 | [On-Call Routing](coding/p3-on-call-routing/README.md) | ★★☆☆☆ | Medium | SWE | intervals, binary-search, heap, simulation |
+| 44 | [Concurrent Web Crawler](coding/p3-concurrent-web-crawler/README.md) | ★★☆☆☆ | Hard | SWE | bfs, simulation, heap, concurrency, threading |
+| 45 | [Restart Strategies under a Known Mean (Las Vegas)](coding/math/p4-re-restart-strategy-math/README.md) | ★☆☆☆☆ | Hard | RS · RE | probability, inequalities, algorithm-design |
+| 46 | [Best Grid Path with K Row Skips](coding/p4-grid-path-limited-jumps/README.md) | ★☆☆☆☆ | Hard | SWE | dp, grid, counting |
+| 47 | [cd Command / Path Resolution](coding/p4-cd-command/README.md) | ★☆☆☆☆ | Medium | SWE | string-processing, stack, symlinks |
+| 48 | [Spreadsheet with Cell Dependencies (OpenSheet)](coding/p4-spreadsheet-dependencies/README.md) | ★☆☆☆☆ | Medium | SWE | graph, dfs, topological-sort, recursion |
+| 49 | [PyTorch Code Reading & Extension](coding/re/mle-p4-re-pytorch-code-reading/README.md) | ★☆☆☆☆ | — | RE · MLE | code-reading, pytorch, complexity |
+| 50 | [Time-Travel Key-Value Store](coding/p4-time-based-kv-store/README.md) | ★☆☆☆☆ | Medium | SWE | binary-search, testing, concurrency |
+| 51 | [RL Training Loop Bug Hunt](coding/re/mle-p4-re-rl-training-debug/README.md) | ★☆☆☆☆ | Hard | RS · RE · MLE | reinforcement-learning, policy-gradient, debugging, pytorch |
 | 52 | [Rate Limiter Bug Hunt](coding/p4-rate-limiter-debug/README.md) | ★☆☆☆☆ | Medium | SWE · Infra Eng | debugging, concurrency, sliding-window, testing |
-| 53 | [Job Scheduler Bug Hunt](coding/p4-job-scheduler-debug/README.md) | ★☆☆☆☆ | Medium | SWE · Infra Eng | debugging, concurrency, asyncio, heap, testing |
-| 54 | [Linked List with Checkpoints](coding/p4-checkpointed-linked-list/README.md) | ★☆☆☆☆ | Medium | SWE | linked-list, data-structure, indexing |
+| 53 | [Text Editor: Buffer, Undo, Autocomplete](coding/re/p4-re-text-editor/README.md) | ★☆☆☆☆ | Medium | SWE · RE | data-structure, stack, trie, collaboration |
+| 54 | [Job Scheduler Bug Hunt](coding/p4-job-scheduler-debug/README.md) | ★☆☆☆☆ | Medium | SWE · Infra Eng | debugging, concurrency, asyncio, heap, testing |
 | 55 | [Machine Message Router](coding/p4-machine-message-router/README.md) | ★☆☆☆☆ | Medium | SWE | hash-table, queue, parsing, design |
-| 56 | [Ranking Annotators by Label Quality](coding/re/p4-re-mislabeling-annotator/README.md) | ★☆☆☆☆ | Medium | MLE · RE | pandas, data-cleaning, groupby, label-noise, ranking |
+| 56 | [Ranking Annotators by Label Quality](coding/re/mle-p4-re-mislabeling-annotator/README.md) | ★☆☆☆☆ | Medium | MLE · RE | pandas, data-cleaning, groupby, label-noise, ranking |
 | 57 | [Skip List](coding/p4-skip-list/README.md) | ★☆☆☆☆ | Hard | SWE | skip-list, linked-list, randomized, data-structure |
 | 58 | [Set with Snapshots](coding/p4-versioned-snapshot-set/README.md) | ★☆☆☆☆ | Medium | SWE | data-structure, hashmap, snapshot, binary-search |
 | 59 | [Alien Dictionary](coding/p4-alien-dictionary/README.md) | ★☆☆☆☆ | Hard | SWE | graph, topological-sort, string |
 | 60 | [K-th Smallest Entry in a Sorted Matrix](coding/p4-kth-smallest-sorted-matrix/README.md) | ★☆☆☆☆ | Medium | SWE | heap, binary-search, matrix |
-| 61 | [Mini-Batch Data Loader](coding/re/p4-re-mini-batch-data-loader/README.md) | ★☆☆☆☆ | Easy | RE · MLE | data-loading, shuffling, reproducibility, testing, numpy |
-| 62 | [Multi-Head Self-Attention in NumPy](coding/re/p4-re-multi-head-attention/README.md) | ★☆☆☆☆ | Medium | RE · MLE · RS | attention, transformer, numpy, numerical-stability, masking |
+| 61 | [Mini-Batch Data Loader](coding/re/mle-p4-re-mini-batch-data-loader/README.md) | ★☆☆☆☆ | Easy | RE · MLE | data-loading, shuffling, reproducibility, testing, numpy |
+| 62 | [Multi-Head Self-Attention in NumPy](coding/re/mle-p4-re-multi-head-attention/README.md) | ★☆☆☆☆ | Medium | RE · MLE · RS | attention, transformer, numpy, numerical-stability, masking |
 | 63 | [Restart Cutoff from Runtime Samples](coding/re/p4-re-restart-cutoff-from-samples/README.md) | ★☆☆☆☆ | Medium | RS · RE | probability, sorting, prefix-sum, restart-strategy |
 | 64 | [In-Order Display of Streamed Responses](coding/p4-streamed-responses-in-order/README.md) | ★☆☆☆☆ | Medium | SWE | streaming, ordering, buffering, state-machine |
 | 65 | [LRU Cache](coding/p4-lru-cache/README.md) | ★☆☆☆☆ | Medium | SWE | hash-table, linked-list, cache, design |

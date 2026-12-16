@@ -457,7 +457,7 @@ counting $O(k \cdot |P| \cdot |C|)$.
 - **贪心与最优**：选择规则是贪心的。不管隐藏状态是哪一个都能把它确定下来，所需的最少调用次数就是最优*决策树*（decision tree）的深度，一般情况下求它是 NP 困难的。对小规模的表，以 `frozenset` 为键、对候选集合做记忆化搜索就能求出它；验证代码能找到选择规则比最优多用一次调用的表。
 - **有噪声的响应**：如果探测以概率 $`\varepsilon`$ 返回错误的响应，排除法可能把隐藏状态也排除掉。改为给每个状态保存一个权重：每收到一个响应，就把权重乘以该状态给出这个响应的概率；某个状态占了几乎全部权重时停止。
 - **限制在途调用数**：在途调用最多 $`w`$ 个时，`next_call` 只需多做一个判断。当 $`w = 1`$，并且调用方每次都等响应到达后再调用时，发起的调用与 Part 1 相同。
-- **响应随下一次调用返回**：如果响应不是单独的事件，而是随下一次调用一起返回，问题就变成[反馈延迟一轮的二分查找](../re/p3-re-guess-number-delayed/README.zh.md)。在那道题里，状态是一个区间内的整数，每个探测都是一次比较。
+- **响应随下一次调用返回**：如果响应不是单独的事件，而是随下一次调用一起返回，问题就变成[反馈延迟一轮的二分查找](../re/p2-re-guess-number-delayed/README.zh.md)。在那道题里，状态是一个区间内的整数，每个探测都是一次比较。
 
 <details>
 <summary>English Original</summary>
@@ -476,7 +476,7 @@ counting $O(k \cdot |P| \cdot |C|)$.
 - A cap of $w$ calls in flight adds one test to `next_call`; with $w = 1$, and a caller that waits for every
   response, the calls are those of Part 1.
 - If a response is not a separate event but comes back with the next call, the problem becomes
-  [Binary Search with Delayed Answers](../re/p3-re-guess-number-delayed/README.md), where the states are the
+  [Binary Search with Delayed Answers](../re/p2-re-guess-number-delayed/README.md), where the states are the
   integers of an interval and every probe is a comparison.
 
 </details>

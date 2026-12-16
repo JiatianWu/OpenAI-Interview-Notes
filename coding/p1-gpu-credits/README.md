@@ -451,7 +451,7 @@ advances. Every stored event is then applied exactly once over the life of the l
 popped at most once, $O(U \log U)$ in total; beyond that a query is a dictionary lookup and one subtraction, for
 $O(U \log U + Q)$ altogether. `bisect.insort` still costs $O(n)$ per call to shift the list; if
 `add_credit`/`subtract` calls are frequent too, replace the list with a balanced tree keyed by
-timestamp, such as the treap in [Memory Allocator](../re/p1-re-memory-allocator/README.md). On 2,000
+timestamp, such as the treap in [Memory Allocator](../re/p2-re-memory-allocator/README.md). On 2,000
 out-of-order `add_credit`/`subtract` calls followed by 20,000 non-decreasing queries, it answers the
 queries faster than Part 2 by well over two orders of magnitude.
 

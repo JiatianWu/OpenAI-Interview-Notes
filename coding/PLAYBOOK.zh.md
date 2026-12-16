@@ -70,16 +70,16 @@
 
 | 题型 | 代表题 | 核心状态与数据结构 | 典型升级 | 最容易错的地方 |
 | --- | --- | --- | --- | --- |
-| 带版本或时间的状态 | [关注图](re/p0-re-social-network/README.zh.md)、[带快照的集合](p4-versioned-snapshot-set/README.zh.md)、[按时间点查询的 KV 存储](p4-time-based-kv-store/README.zh.md)、[日志流查询](p3-log-stream-queries/README.zh.md) | 每个 key 一条只追加的历史，查询时二分 | 快照不准复制；查询不准扫全表；记录迟到 | `bisect_left` 和 `bisect_right` 选错；把还没拍的当前版本当成快照 |
-| 滑动窗口与限流 | [滑动窗口事件聚合](p2-event-window-aggregation/README.zh.md)、[通知发送限流器](p2-notification-send-limiter/README.zh.md)、[全局与单用户限流器](p3-global-and-user-rate-limiter/README.zh.md)、[限流器找 bug](p4-rate-limiter-debug/README.zh.md) | 每个 key 一个时间戳队列，访问时从左边淘汰 | 多条限制同时生效；乱序到达；并发 | 窗口端点；被拒绝的请求也被记录；先记录后检查；计数为 0 不删 key 导致内存泄漏 |
-| 撤销与历史 | [矩形覆盖计数](re/p1-re-rectangle-coverage-counts/README.zh.md)、[带撤销的矩形画板](p3-rectangle-board/README.zh.md)、[文本编辑器](re/p2-re-text-editor/README.zh.md) | 历史栈 + 统一修改入口 | 撤销；批量操作算一步；重做 | 撤销本身被记成新修改；没有变化的调用占用撤销步数 |
-| 任务队列、调度与状态机 | [容错工作队列](p1-fault-tolerant-work-queue/README.zh.md)、[agent 工具调用的并发调度器](re/p3-re-agent-tool-scheduler/README.zh.md)、[任务调度器找 bug](p4-job-scheduler-debug/README.zh.md)、[电梯调度](p2-elevator-scheduling/README.zh.md)、[值班告警路由](p3-on-call-routing/README.zh.md)、[按请求顺序显示流式响应](p4-streamed-responses-in-order/README.zh.md) | 显式的状态字段 + 按 `(时间, 序号)` 排序的堆 | 超时；重试上限；任务依赖；抢占；并发上限 | 堆里的过期条目；重试次数差一；同一时刻的先后 |
+| 带版本或时间的状态 | [关注图](re/p1-re-social-network/README.zh.md)、[带快照的集合](p4-versioned-snapshot-set/README.zh.md)、[按时间点查询的 KV 存储](p4-time-based-kv-store/README.zh.md)、[日志流查询](p3-log-stream-queries/README.zh.md) | 每个 key 一条只追加的历史，查询时二分 | 快照不准复制；查询不准扫全表；记录迟到 | `bisect_left` 和 `bisect_right` 选错；把还没拍的当前版本当成快照 |
+| 滑动窗口与限流 | [滑动窗口事件聚合](p1-event-window-aggregation/README.zh.md)、[通知发送限流器](p2-notification-send-limiter/README.zh.md)、[全局与单用户限流器](p3-global-and-user-rate-limiter/README.zh.md)、[限流器找 bug](p4-rate-limiter-debug/README.zh.md) | 每个 key 一个时间戳队列，访问时从左边淘汰 | 多条限制同时生效；乱序到达；并发 | 窗口端点；被拒绝的请求也被记录；先记录后检查；计数为 0 不删 key 导致内存泄漏 |
+| 撤销与历史 | [矩形覆盖计数](re/p1-re-rectangle-coverage-counts/README.zh.md)、[带撤销的矩形画板](p3-rectangle-board/README.zh.md)、[文本编辑器](re/p4-re-text-editor/README.zh.md) | 历史栈 + 统一修改入口 | 撤销；批量操作算一步；重做 | 撤销本身被记成新修改；没有变化的调用占用撤销步数 |
+| 任务队列、调度与状态机 | [容错工作队列](p1-fault-tolerant-work-queue/README.zh.md)、[agent 工具调用的并发调度器](re/p2-re-agent-tool-scheduler/README.zh.md)、[任务调度器找 bug](p4-job-scheduler-debug/README.zh.md)、[电梯调度](p2-elevator-scheduling/README.zh.md)、[值班告警路由](p3-on-call-routing/README.zh.md)、[按请求顺序显示流式响应](p4-streamed-responses-in-order/README.zh.md) | 显式的状态字段 + 按 `(时间, 序号)` 排序的堆 | 超时；重试上限；任务依赖；抢占；并发上限 | 堆里的过期条目；重试次数差一；同一时刻的先后 |
 | 网格与规则模拟 | [感染扩散](re/p0-re-infection-spread/README.zh.md)、[三张牌扑克](p1-poker-hands/README.zh.md)、[五张牌扑克](p2-five-card-poker/README.zh.md)、[怪兽对战](p2-monster-battle/README.zh.md)、[国际象棋走子校验](p2-chess-move-validation/README.zh.md) | 当前状态 + 每一步的规则函数 | 不断加新规则：免疫、死亡、同花、属性克制、王车易位 | 一步之内边读边写；规则的先后；平局 |
 | 图、依赖与拓扑 | [集群节点计数与拓扑](p1-cluster-count-topology/README.zh.md)、[电子表格依赖](p4-spreadsheet-dependencies/README.zh.md)、[朋友圈](p2-friend-circles/README.zh.md)、[外星词典](p4-alien-dictionary/README.zh.md)、[版本依赖](re/p2-re-version-dependency/README.zh.md) | 邻接表、入度表、并查集 | 检测环；增量更新；关系可以删除；消息丢失和重复 | 递归太深；入栈时没标记；重复的边算了两次 |
-| 解析、格式与迭代器 | [IPv4 / CIDR 迭代器](p2-ipv4-cidr-iterator/README.zh.md)、[cd 命令](p4-cd-command/README.zh.md)、[可恢复迭代器](p3-resumable-iterator/README.zh.md)、[机器消息路由](p4-machine-message-router/README.zh.md)、[玩具语言的类型推断](re/p2-re-type-inference/README.zh.md) | 先转成规范的内部表示：整数、token 栈、元组 | 反向、步长、批量读取、IPv6；符号链接；任意嵌套深度 | 正则没有锚定首尾；版本号按字符串比较；空字符串的边界 |
-| 存储与索引 | [可持久化 KV 存储](p1-durable-kv-store/README.zh.md)、[类 SQL 的内存数据库](p4-in-memory-database/README.zh.md)、[内存分配器](re/p1-re-memory-allocator/README.zh.md)、[带检查点的链表](p4-checkpointed-linked-list/README.zh.md)、[跳表](p4-skip-list/README.zh.md)、[LRU 缓存](p4-lru-cache/README.zh.md) | 主数据 + 按查询方式建的索引；追加日志 | 文件大小上限与中断的写入；建索引；最佳适配；崩溃恢复 | 先改内存后写日志；校验和没覆盖长度字段；索引和主数据不同步 |
-| 并发 | [ModalLock 与 FairModalLock](p3-modal-lock/README.zh.md)、[并发网页爬虫](p3-concurrent-web-crawler/README.zh.md)，以及上面各题的并发 Part | 锁、条件变量、`Future` | 公平性；全局并发上限 | 等待条件时用 `if` 而不是 `while`；持锁时调用回调；在锁外读时钟 |
-| 交互式搜索 | [反馈延迟一轮的二分查找](re/p3-re-guess-number-delayed/README.zh.md)、[预算有限的隐藏状态搜索](p3-budgeted-hidden-state-search/README.zh.md) | 候选区间或候选集合，加上还没回来的请求 | 一次发多个请求；多局并行；超时与迟到的回复 | 迟到的回复把已经缩小的区间又放大 |
+| 解析、格式与迭代器 | [IPv4 / CIDR 迭代器](p1-ipv4-cidr-iterator/README.zh.md)、[cd 命令](p4-cd-command/README.zh.md)、[可恢复迭代器](p2-resumable-iterator/README.zh.md)、[机器消息路由](p4-machine-message-router/README.zh.md)、[玩具语言的类型推断](re/p2-re-type-inference/README.zh.md) | 先转成规范的内部表示：整数、token 栈、元组 | 反向、步长、批量读取、IPv6；符号链接；任意嵌套深度 | 正则没有锚定首尾；版本号按字符串比较；空字符串的边界 |
+| 存储与索引 | [可持久化 KV 存储](p1-durable-kv-store/README.zh.md)、[类 SQL 的内存数据库](p2-in-memory-database/README.zh.md)、[内存分配器](re/p2-re-memory-allocator/README.zh.md)、[带检查点的链表](p3-checkpointed-linked-list/README.zh.md)、[跳表](p4-skip-list/README.zh.md)、[LRU 缓存](p4-lru-cache/README.zh.md) | 主数据 + 按查询方式建的索引；追加日志 | 文件大小上限与中断的写入；建索引；最佳适配；崩溃恢复 | 先改内存后写日志；校验和没覆盖长度字段；索引和主数据不同步 |
+| 并发 | [ModalLock 与 FairModalLock](p2-modal-lock/README.zh.md)、[并发网页爬虫](p3-concurrent-web-crawler/README.zh.md)，以及上面各题的并发 Part | 锁、条件变量、`Future` | 公平性；全局并发上限 | 等待条件时用 `if` 而不是 `while`；持锁时调用回调；在锁外读时钟 |
+| 交互式搜索 | [反馈延迟一轮的二分查找](re/p2-re-guess-number-delayed/README.zh.md)、[预算有限的隐藏状态搜索](p3-budgeted-hidden-state-search/README.zh.md) | 候选区间或候选集合，加上还没回来的请求 | 一次发多个请求；多局并行；超时与迟到的回复 | 迟到的回复把已经缩小的区间又放大 |
 
 ## 5. 复杂度升级配方
 
@@ -230,14 +230,14 @@ def allow(self, key) -> bool:
 
 每种题型先刷优先级最高的代表题，把这一类的状态设计和升级手法吃透，再用同类的其他题检验。括号里是 [题目优先级清单](PRIORITY.zh.md) 里的优先级，“—”表示暂时没有频次数据。
 
-1. **带版本的状态**：[关注图](re/p0-re-social-network/README.zh.md)（P1）→ [带快照的集合](p4-versioned-snapshot-set/README.zh.md)（P4）→ [按时间点查询的 KV 存储](p4-time-based-kv-store/README.zh.md)（—）
-2. **撤销与历史**：[矩形覆盖计数](re/p1-re-rectangle-coverage-counts/README.zh.md)（P1）→ [带撤销的矩形画板](p3-rectangle-board/README.zh.md)（P3）→ [文本编辑器](re/p2-re-text-editor/README.zh.md)（P4）
-3. **滑动窗口与限流**：[滑动窗口事件聚合](p2-event-window-aggregation/README.zh.md)（P1）→ [通知发送限流器](p2-notification-send-limiter/README.zh.md)（P2）→ [全局与单用户限流器](p3-global-and-user-rate-limiter/README.zh.md)（P3）→ [限流器找 bug](p4-rate-limiter-debug/README.zh.md)（—）
-4. **队列与调度**：[容错工作队列](p1-fault-tolerant-work-queue/README.zh.md)（P1）→ [agent 工具调用的并发调度器](re/p3-re-agent-tool-scheduler/README.zh.md)（P2）→ [任务调度器找 bug](p4-job-scheduler-debug/README.zh.md)（—）
+1. **带版本的状态**：[关注图](re/p1-re-social-network/README.zh.md)（P1）→ [带快照的集合](p4-versioned-snapshot-set/README.zh.md)（P4）→ [按时间点查询的 KV 存储](p4-time-based-kv-store/README.zh.md)（—）
+2. **撤销与历史**：[矩形覆盖计数](re/p1-re-rectangle-coverage-counts/README.zh.md)（P1）→ [带撤销的矩形画板](p3-rectangle-board/README.zh.md)（P3）→ [文本编辑器](re/p4-re-text-editor/README.zh.md)（P4）
+3. **滑动窗口与限流**：[滑动窗口事件聚合](p1-event-window-aggregation/README.zh.md)（P1）→ [通知发送限流器](p2-notification-send-limiter/README.zh.md)（P2）→ [全局与单用户限流器](p3-global-and-user-rate-limiter/README.zh.md)（P3）→ [限流器找 bug](p4-rate-limiter-debug/README.zh.md)（—）
+4. **队列与调度**：[容错工作队列](p1-fault-tolerant-work-queue/README.zh.md)（P1）→ [agent 工具调用的并发调度器](re/p2-re-agent-tool-scheduler/README.zh.md)（P2）→ [任务调度器找 bug](p4-job-scheduler-debug/README.zh.md)（—）
 5. **网格与规则模拟**：[感染扩散](re/p0-re-infection-spread/README.zh.md)（P0）→ [三张牌扑克](p1-poker-hands/README.zh.md)（P1）→ [五张牌扑克](p2-five-card-poker/README.zh.md)、[怪兽对战](p2-monster-battle/README.zh.md)、[国际象棋走子校验](p2-chess-move-validation/README.zh.md)（P2）
-6. **解析与迭代器**：[IPv4 / CIDR 迭代器](p2-ipv4-cidr-iterator/README.zh.md)（P1）→ [可恢复迭代器](p3-resumable-iterator/README.zh.md)（P2）→ [cd 命令](p4-cd-command/README.zh.md)（P4）
-7. **存储与索引**：[可持久化 KV 存储](p1-durable-kv-store/README.zh.md)（P1）→ [类 SQL 的内存数据库](p4-in-memory-database/README.zh.md)（P2）→ [内存分配器](re/p1-re-memory-allocator/README.zh.md)（P2）
+6. **解析与迭代器**：[IPv4 / CIDR 迭代器](p1-ipv4-cidr-iterator/README.zh.md)（P1）→ [可恢复迭代器](p2-resumable-iterator/README.zh.md)（P2）→ [cd 命令](p4-cd-command/README.zh.md)（P4）
+7. **存储与索引**：[可持久化 KV 存储](p1-durable-kv-store/README.zh.md)（P1）→ [类 SQL 的内存数据库](p2-in-memory-database/README.zh.md)（P2）→ [内存分配器](re/p2-re-memory-allocator/README.zh.md)（P2）
 8. **图与依赖**：[集群节点计数与拓扑](p1-cluster-count-topology/README.zh.md)（P1）→ [朋友圈](p2-friend-circles/README.zh.md)（P2）→ [电子表格依赖](p4-spreadsheet-dependencies/README.zh.md)、[外星词典](p4-alien-dictionary/README.zh.md)（P4）→ [版本依赖](re/p2-re-version-dependency/README.zh.md)（—）
-9. **并发**：[ModalLock 与 FairModalLock](p3-modal-lock/README.zh.md)（P2），然后回头做上面各题的并发 Part。
+9. **并发**：[ModalLock 与 FairModalLock](p2-modal-lock/README.zh.md)（P2），然后回头做上面各题的并发 Part。
 
 在线测评（OA）的题组不在这条路线里，见 [online-assessment/](../online-assessment/README.zh.md)，按算法专题单独练即可。

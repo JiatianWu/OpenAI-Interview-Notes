@@ -65,17 +65,17 @@ class Store:
 
 | 变体 | 题目 | 统一入口 | 优先级 |
 | --- | --- | --- | --- |
-| 一、几个公开操作是同一种状态变化 | [关注图与两跳推荐](re/p0-re-social-network/README.zh.md) | `_update(follower, followee, state)` | P1 |
+| 一、几个公开操作是同一种状态变化 | [关注图与两跳推荐](re/p1-re-social-network/README.zh.md) | `_update(follower, followee, state)` | P1 |
 | | [矩形覆盖计数](re/p1-re-rectangle-coverage-counts/README.zh.md) | `_set(rect_id, rect)` + `_commit(edits)` | P1 |
 | | [带快照的集合](p4-versioned-snapshot-set/README.zh.md) | `_flip(x)` | P4 |
 | | [带撤销的矩形画板](p3-rectangle-board/README.zh.md) | `Change` + `_apply` / `_commit` | P3 |
-| 二、一对互逆的底层操作 | [文本编辑器](re/p2-re-text-editor/README.zh.md) | `_raw_insert` / `_raw_delete` | P4 |
+| 二、一对互逆的底层操作 | [文本编辑器](re/p4-re-text-editor/README.zh.md) | `_raw_insert` / `_raw_delete` | P4 |
 | 三、修改变成事件，由同一个函数处理 | [GPU 额度账本](p1-gpu-credits/README.zh.md) | `_LedgerState.apply(ts, event)` | P1 |
 | | [可持久化 KV 存储](p1-durable-kv-store/README.zh.md) | `_encode_record(op, key, value)` + `load` 回放 | P1 |
-| 四、唯一入口维护多份索引 | [内存分配器](re/p1-re-memory-allocator/README.zh.md) | `_add` / `_remove` | P2 |
-| | [类 SQL 的内存数据库](p4-in-memory-database/README.zh.md) | `_add_to_index(index, kind, value, pos)` | P2 |
+| 四、唯一入口维护多份索引 | [内存分配器](re/p2-re-memory-allocator/README.zh.md) | `_add` / `_remove` | P2 |
+| | [类 SQL 的内存数据库](p2-in-memory-database/README.zh.md) | `_add_to_index(index, kind, value, pos)` | P2 |
 | 五、多个触发点共享同一段状态转移 | [容错工作队列](p1-fault-tolerant-work-queue/README.zh.md) | `_release(task_id, task)` + `_reclaim_expired()` | P1 |
-| | [滑动窗口事件聚合](p2-event-window-aggregation/README.zh.md) | `bump(counts, user_id, delta)` + `_advance(t)` | P1 |
+| | [滑动窗口事件聚合](p1-event-window-aggregation/README.zh.md) | `bump(counts, user_id, delta)` + `_advance(t)` | P1 |
 
 优先级取自 [题目优先级清单](PRIORITY.zh.md)。
 
@@ -83,7 +83,7 @@ class Store:
 
 #### 关注图与两跳推荐：`_update`
 
-`follow` 和 `unfollow` 都是“把这条边设成某个状态”，只差一个 `True` / `False`。变更历史、Part 2 的关注索引和 Part 4 的全局日志都只在 `_update` 里维护。见 [关注图与两跳推荐](re/p0-re-social-network/README.zh.md)。
+`follow` 和 `unfollow` 都是“把这条边设成某个状态”，只差一个 `True` / `False`。变更历史、Part 2 的关注索引和 Part 4 的全局日志都只在 `_update` 里维护。见 [关注图与两跳推荐](re/p1-re-social-network/README.zh.md)。
 
 ```py
 class SocialNetwork:
@@ -241,7 +241,7 @@ class Board:
 
 #### 文本编辑器：`_raw_insert` / `_raw_delete`
 
-插入和删除不是同一种状态变化，而是一对互逆操作。底层操作只改文本、不记录；公开的 `insert` / `delete` 调用底层后，再把操作压进撤销栈；`undo` / `redo` 用反操作回放，所以不会被记录。补全用的 trie 缓存也只在这两个底层操作里失效。见 [文本编辑器](re/p2-re-text-editor/README.zh.md)。
+插入和删除不是同一种状态变化，而是一对互逆操作。底层操作只改文本、不记录；公开的 `insert` / `delete` 调用底层后，再把操作压进撤销栈；`undo` / `redo` 用反操作回放，所以不会被记录。补全用的 trie 缓存也只在这两个底层操作里失效。见 [文本编辑器](re/p4-re-text-editor/README.zh.md)。
 
 ```py
 class TextBuffer:
@@ -343,7 +343,7 @@ class LogKVStore(KVStore):
 
 #### 内存分配器：`_add` / `_remove`
 
-最佳适配需要两个有序索引：`by_start` 用来找相邻空闲块，`by_size` 用来找最合适的块。它们描述的是同一批空闲块，所以只允许通过 `_add` / `_remove` 修改，两边就不会对不上。见 [内存分配器](re/p1-re-memory-allocator/README.zh.md)。
+最佳适配需要两个有序索引：`by_start` 用来找相邻空闲块，`by_size` 用来找最合适的块。它们描述的是同一批空闲块，所以只允许通过 `_add` / `_remove` 修改，两边就不会对不上。见 [内存分配器](re/p2-re-memory-allocator/README.zh.md)。
 
 ```py
 class BestFitAllocator:
@@ -376,7 +376,7 @@ class BestFitAllocator:
 
 #### 类 SQL 的内存数据库：`_add_to_index`
 
-“把一行放进某个索引”只写一份：`insert` 用它维护所有已有索引，`create_index` 用它从已有的行建新索引。见 [类 SQL 的内存数据库](p4-in-memory-database/README.zh.md)。
+“把一行放进某个索引”只写一份：`insert` 用它维护所有已有索引，`create_index` 用它从已有的行建新索引。见 [类 SQL 的内存数据库](p2-in-memory-database/README.zh.md)。
 
 ```py
 def _add_to_index(index: dict | list, kind: str, value: int | str | None, pos: int) -> None:
@@ -439,7 +439,7 @@ class WorkQueue:
 
 #### 滑动窗口事件聚合：`bump` + `_advance`
 
-`bump` 用一个 `delta` 统一加 1 和减 1，同时保证“计数为 0 就删掉这一项”，和覆盖计数里的 `_paint(rect, delta)` 是同一个想法。`_advance` 在每个公开方法里先把过期事件清掉。见 [滑动窗口事件聚合](p2-event-window-aggregation/README.zh.md)。
+`bump` 用一个 `delta` 统一加 1 和减 1，同时保证“计数为 0 就删掉这一项”，和覆盖计数里的 `_paint(rect, delta)` 是同一个想法。`_advance` 在每个公开方法里先把过期事件清掉。见 [滑动窗口事件聚合](p1-event-window-aggregation/README.zh.md)。
 
 ```py
 def bump(counts: dict, user_id: str, delta: int) -> None:

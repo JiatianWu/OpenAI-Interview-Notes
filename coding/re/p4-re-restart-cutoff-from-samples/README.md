@@ -270,7 +270,7 @@ So $c^\ast = 28.5 - 10.25 = 18.25$: with the cost 18 the cutoff 4 still beats ne
 
 **Which distributions.** For the exponential distribution $m(\tau) = E[T]$ for every $\tau$ (it is
 memoryless), so every cutoff has the expected total time $E[T]$ and restarting never pays: the counterpart of
-Part 5 of [Restart Strategies under a Known Mean](../../math/p2-re-restart-strategy-math/README.md). The
+Part 5 of [Restart Strategies under a Known Mean](../../math/p4-re-restart-strategy-math/README.md). The
 *hazard rate* is the rate at which a run that has lasted $\tau$ seconds finishes. When it grows, as for a uniform
 runtime, $m$ falls, so $m(\tau) \le m(0) = E[T]$ and restarting never pays either. It pays when $m$ rises: a
 mixture of fast and very slow runs, or a heavy tail. For a Pareto tail $m(\tau)$ grows in proportion to $\tau$,
@@ -342,7 +342,7 @@ def break_even_cost(runtimes: list[int]) -> Fraction:
   dropping it biases the estimate towards fast runs. The Kaplan–Meier estimate of $S(t)$ keeps that information,
   and $`E(\tau) = \int_0^\tau S(t)\,dt \,/\, (1 - S(\tau))`$ applies up to the longest observed time.
 - With a deadline instead of an expected time, and only $E[T]$ known, the question becomes the one of
-  [Restart Strategies under a Known Mean](../../math/p2-re-restart-strategy-math/README.md).
+  [Restart Strategies under a Known Mean](../../math/p4-re-restart-strategy-math/README.md).
 
 <details>
 <summary>Checks (runnable)</summary>

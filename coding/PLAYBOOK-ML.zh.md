@@ -63,13 +63,13 @@
 
 | 题型 | 代表题 | 核心技能 | 典型升级 | 最容易错的地方 |
 | --- | --- | --- | --- | --- |
-| 从零实现基础算子 | [交叉熵](re/p4-re-cross-entropy-loss/README.zh.md)、[多头自注意力](re/p4-re-multi-head-attention/README.zh.md)、[流式熵](re/p1-re-streaming-entropy/README.zh.md)、[1-NN 写成 Wx+b](re/p1-re-numpy-1nn-affine/README.zh.md)、[小批量数据加载器](re/p4-re-mini-batch-data-loader/README.zh.md) | 稳定的 softmax 和 log-softmax、广播、掩码 | 加掩码、标签平滑、手写梯度；单头变多头；分块和在线计算 | `keepdims`；归一化的轴；掩码填 `-1e-9`；`log(0)` |
-| 推导加手写反向 | [前缀矩阵连乘](re/p1-re-autograd-hillis-steele/README.zh.md)、[分片矩阵乘法](re/p4-re-sharded-matmul-backprop/README.zh.md) | 链式法则；梯度形状与参数一致；梯度累加 | 不用 autograd 手写反向；并行扫描；按设备切分并通信 | 原地写入破坏计算图；矩阵乘法不交换；漏了累加；对设备求和时轴顺序错 |
-| 训练代码找 bug | [Transformer 找 bug](re/p1-re-transformer-bug-hunt/README.zh.md)、[强化学习训练循环找 bug](re/p4-re-rl-training-debug/README.zh.md)、分片矩阵乘法 Part 3 | 读症状、逐个修、每个 bug 写一个测试 | 修完再加功能：分类头、KV cache | 只盯着 loss；一个 bug 掩盖另一个 |
-| 读代码与向量化 | [PyTorch 读代码与扩展](re/p4-re-pytorch-code-reading/README.zh.md) | 追踪数据流与形状；分析复杂度；去掉 Python 循环 | 加新方法；把循环改成索引运算 | 先算全部组合再遮住，中间张量占 `O(N·A·C)` 内存；返回类型不对 |
-| pandas 数据分析 | [含噪标注者](re/p1-re-noisy-annotators/README.zh.md)、[按标注质量给标注者排名](re/p4-re-mislabeling-annotator/README.zh.md) | `groupby`；去重时取最新一条；同伴一致性；平滑 | 没有金标准时怎么评估；用 EM 估计混淆矩阵 | 没去掉自己那一票；只看准确率；小样本不平滑 |
-| 统计指标与参数估计 | [自适应校准误差](re/p3-re-adaptive-calibration-error/README.zh.md)、[点光源](re/p3-re-light-source-mle/README.zh.md)、[重启截断阈值](re/p4-re-restart-cutoff-from-samples/README.zh.md) | 分箱；温度缩放；最大似然加牛顿法；KS 检验；排序加前缀和 | 等宽分箱改等频分箱；拟合参数；从样本里选最优阈值 | 分箱边界；方差用一遍公式；牛顿法停在原地；浮点数打平 |
-| 概率口述推导 | [灯塔光束与重尾分布](math/p4-re-cauchy-lighthouse/README.zh.md)、[只知道均值时的重启策略](math/p2-re-restart-strategy-math/README.zh.md) | 推导分布；不等式；构造最坏情况 | 估计量是否收敛；预算怎么分配 | 重尾分布的样本均值不收敛；把“对所有分布成立的界”说成“精确值” |
+| 从零实现基础算子 | [交叉熵](re/mle-p3-re-cross-entropy-loss/README.zh.md)、[多头自注意力](re/mle-p4-re-multi-head-attention/README.zh.md)、[流式熵](re/mle-p1-re-streaming-entropy/README.zh.md)、[1-NN 写成 Wx+b](re/mle-p1-re-numpy-1nn-affine/README.zh.md)、[小批量数据加载器](re/mle-p4-re-mini-batch-data-loader/README.zh.md) | 稳定的 softmax 和 log-softmax、广播、掩码 | 加掩码、标签平滑、手写梯度；单头变多头；分块和在线计算 | `keepdims`；归一化的轴；掩码填 `-1e-9`；`log(0)` |
+| 推导加手写反向 | [前缀矩阵连乘](re/mle-p1-re-autograd-hillis-steele/README.zh.md)、[分片矩阵乘法](re/mle-p3-re-sharded-matmul-backprop/README.zh.md) | 链式法则；梯度形状与参数一致；梯度累加 | 不用 autograd 手写反向；并行扫描；按设备切分并通信 | 原地写入破坏计算图；矩阵乘法不交换；漏了累加；对设备求和时轴顺序错 |
+| 训练代码找 bug | [Transformer 找 bug](re/mle-p1-re-transformer-bug-hunt/README.zh.md)、[强化学习训练循环找 bug](re/mle-p4-re-rl-training-debug/README.zh.md)、分片矩阵乘法 Part 3 | 读症状、逐个修、每个 bug 写一个测试 | 修完再加功能：分类头、KV cache | 只盯着 loss；一个 bug 掩盖另一个 |
+| 读代码与向量化 | [PyTorch 读代码与扩展](re/mle-p4-re-pytorch-code-reading/README.zh.md) | 追踪数据流与形状；分析复杂度；去掉 Python 循环 | 加新方法；把循环改成索引运算 | 先算全部组合再遮住，中间张量占 `O(N·A·C)` 内存；返回类型不对 |
+| pandas 数据分析 | [含噪标注者](re/mle-p1-re-noisy-annotators/README.zh.md)、[按标注质量给标注者排名](re/mle-p4-re-mislabeling-annotator/README.zh.md) | `groupby`；去重时取最新一条；同伴一致性；平滑 | 没有金标准时怎么评估；用 EM 估计混淆矩阵 | 没去掉自己那一票；只看准确率；小样本不平滑 |
+| 统计指标与参数估计 | [自适应校准误差](re/mle-p3-re-adaptive-calibration-error/README.zh.md)、[点光源](re/mle-p3-re-light-source-mle/README.zh.md)、[重启截断阈值](re/p4-re-restart-cutoff-from-samples/README.zh.md) | 分箱；温度缩放；最大似然加牛顿法；KS 检验；排序加前缀和 | 等宽分箱改等频分箱；拟合参数；从样本里选最优阈值 | 分箱边界；方差用一遍公式；牛顿法停在原地；浮点数打平 |
+| 概率口述推导 | [灯塔光束与重尾分布](math/p3-re-cauchy-lighthouse/README.zh.md)、[只知道均值时的重启策略](math/p4-re-restart-strategy-math/README.zh.md) | 推导分布；不等式；构造最坏情况 | 估计量是否收敛；预算怎么分配 | 重尾分布的样本均值不收敛；把“对所有分布成立的界”说成“精确值” |
 
 ## 5. 核心技能与常用写法
 
@@ -245,12 +245,12 @@ x_batch, y_batch = self.x[chunk], self.y[chunk]   # chunk 来自同一个 order
 
 每种题型先刷代表题，括号里是 [题目优先级清单](PRIORITY.zh.md) 里的优先级，“—”表示暂时没有频次数据。几组题可以连着做：交叉熵和 Transformer 找 bug 都考损失；多头自注意力和 Transformer 找 bug 的 KV cache 是同一个结构；流式熵的在线合并就是 FlashAttention 的递推；点光源和灯塔是同一个柯西分布；重启截断阈值和重启策略是同一个问题的数据版和理论版。
 
-1. **基础算子**：[交叉熵](re/p4-re-cross-entropy-loss/README.zh.md)（P3）→ [多头自注意力](re/p4-re-multi-head-attention/README.zh.md)（P4）→ [流式熵](re/p1-re-streaming-entropy/README.zh.md)（P1）→ [1-NN 写成 Wx+b](re/p1-re-numpy-1nn-affine/README.zh.md)（P1）→ [小批量数据加载器](re/p4-re-mini-batch-data-loader/README.zh.md)（P4）
-2. **推导加手写反向**：[前缀矩阵连乘](re/p1-re-autograd-hillis-steele/README.zh.md)（P1）→ [分片矩阵乘法](re/p4-re-sharded-matmul-backprop/README.zh.md)（P3）
-3. **训练代码找 bug**：[Transformer 找 bug](re/p1-re-transformer-bug-hunt/README.zh.md)（P1）→ [强化学习训练循环找 bug](re/p4-re-rl-training-debug/README.zh.md)（—）
-4. **读代码**：[PyTorch 读代码与扩展](re/p4-re-pytorch-code-reading/README.zh.md)（—）
-5. **pandas 数据分析**：[含噪标注者](re/p1-re-noisy-annotators/README.zh.md)（P1）→ [按标注质量给标注者排名](re/p4-re-mislabeling-annotator/README.zh.md)（P4）
-6. **统计指标与参数估计**：[自适应校准误差](re/p3-re-adaptive-calibration-error/README.zh.md)（P3）→ [点光源](re/p3-re-light-source-mle/README.zh.md)（P3）→ [重启截断阈值](re/p4-re-restart-cutoff-from-samples/README.zh.md)（P4）
-7. **概率口述推导**：[灯塔光束与重尾分布](math/p4-re-cauchy-lighthouse/README.zh.md)（P3）→ [只知道均值时的重启策略](math/p2-re-restart-strategy-math/README.zh.md)（P4）
+1. **基础算子**：[交叉熵](re/mle-p3-re-cross-entropy-loss/README.zh.md)（P3）→ [多头自注意力](re/mle-p4-re-multi-head-attention/README.zh.md)（P4）→ [流式熵](re/mle-p1-re-streaming-entropy/README.zh.md)（P1）→ [1-NN 写成 Wx+b](re/mle-p1-re-numpy-1nn-affine/README.zh.md)（P1）→ [小批量数据加载器](re/mle-p4-re-mini-batch-data-loader/README.zh.md)（P4）
+2. **推导加手写反向**：[前缀矩阵连乘](re/mle-p1-re-autograd-hillis-steele/README.zh.md)（P1）→ [分片矩阵乘法](re/mle-p3-re-sharded-matmul-backprop/README.zh.md)（P3）
+3. **训练代码找 bug**：[Transformer 找 bug](re/mle-p1-re-transformer-bug-hunt/README.zh.md)（P1）→ [强化学习训练循环找 bug](re/mle-p4-re-rl-training-debug/README.zh.md)（—）
+4. **读代码**：[PyTorch 读代码与扩展](re/mle-p4-re-pytorch-code-reading/README.zh.md)（—）
+5. **pandas 数据分析**：[含噪标注者](re/mle-p1-re-noisy-annotators/README.zh.md)（P1）→ [按标注质量给标注者排名](re/mle-p4-re-mislabeling-annotator/README.zh.md)（P4）
+6. **统计指标与参数估计**：[自适应校准误差](re/mle-p3-re-adaptive-calibration-error/README.zh.md)（P3）→ [点光源](re/mle-p3-re-light-source-mle/README.zh.md)（P3）→ [重启截断阈值](re/p4-re-restart-cutoff-from-samples/README.zh.md)（P4）
+7. **概率口述推导**：[灯塔光束与重尾分布](math/p3-re-cauchy-lighthouse/README.zh.md)（P3）→ [只知道均值时的重启策略](math/p4-re-restart-strategy-math/README.zh.md)（P4）
 
 基础算子虽然优先级不全是最高，但交叉熵、softmax 和注意力是后面所有题的地基，建议最先刷。

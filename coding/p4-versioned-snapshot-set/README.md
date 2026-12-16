@@ -283,7 +283,7 @@ class CompactSnapshotSet:
 - Compare snapshots `a < b`: `x` differs between them exactly when an odd number of its flips have a version in
   `[a, b)`, which two `bisect` calls count. To avoid testing all `U` values, log every change and record the
   log's length at each snapshot, as
-  [Follow Graph & Recommendations (Social Network)](../re/p0-re-social-network/README.md) does with the same
+  [Follow Graph & Recommendations (Social Network)](../re/p1-re-social-network/README.md) does with the same
   per-key histories for the edges of a follow graph.
 - Releasing old snapshots: once no id below `s` can be asked for, every remaining snapshot sees all the flips of
   version less than `s`, so only their parity matters and they collapse into one flip of version 0, or none.

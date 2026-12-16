@@ -343,7 +343,7 @@ class Prober:
 - A cap of $w$ calls in flight adds one test to `next_call`; with $w = 1$, and a caller that waits for every
   response, the calls are those of Part 1.
 - If a response is not a separate event but comes back with the next call, the problem becomes
-  [Binary Search with Delayed Answers](../re/p3-re-guess-number-delayed/README.md), where the states are the
+  [Binary Search with Delayed Answers](../re/p2-re-guess-number-delayed/README.md), where the states are the
   integers of an interval and every probe is a comparison.
 
 <details>

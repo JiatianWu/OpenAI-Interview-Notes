@@ -351,7 +351,7 @@ x    n_longer  longer_sum  大于 x 的均值  m(x) = 该均值 - x   m(x) - E[T
 
 所以 $`c^\ast = 28.5 - 10.25 = 18.25`$：开销为 18 时，截断阈值 4 仍然胜过从不重启；开销为 19 时，没有任何截断阈值胜过它，与 `best_cutoff_with_cost` 的示例一致。
 
-**哪些分布**：指数分布具有无记忆性，对每个 $`\tau`$ 都有 $`m(\tau) = E[T]`$，所以每个截断阈值的期望总时间都是 $`E[T]`$，重启从不划算。这对应[只知道均值时的重启策略（Las Vegas）](../../math/p2-re-restart-strategy-math/README.zh.md)的 Part 5。*风险率*（hazard rate）是一次已经运行了 $`\tau`$ 秒的运行结束的速率。风险率递增时（例如均匀分布的运行时间），$`m`$ 递减，于是 $`m(\tau) \le m(0) = E[T]`$，重启同样从不划算。$`m`$ 递增时重启才划算，例如快慢两类运行的混合，或者重尾分布。对 Pareto 尾部，$`m(\tau)`$ 与 $`\tau`$ 成正比地增长，所以只要截断阈值足够大，无论开销多大，重启都划算。
+**哪些分布**：指数分布具有无记忆性，对每个 $`\tau`$ 都有 $`m(\tau) = E[T]`$，所以每个截断阈值的期望总时间都是 $`E[T]`$，重启从不划算。这对应[只知道均值时的重启策略（Las Vegas）](../../math/p4-re-restart-strategy-math/README.zh.md)的 Part 5。*风险率*（hazard rate）是一次已经运行了 $`\tau`$ 秒的运行结束的速率。风险率递增时（例如均匀分布的运行时间），$`m`$ 递减，于是 $`m(\tau) \le m(0) = E[T]`$，重启同样从不划算。$`m`$ 递增时重启才划算，例如快慢两类运行的混合，或者重尾分布。对 Pareto 尾部，$`m(\tau)`$ 与 $`\tau`$ 成正比地增长，所以只要截断阈值足够大，无论开销多大，重启都划算。
 
 ```python
 from fractions import Fraction
@@ -466,7 +466,7 @@ So $c^\ast = 28.5 - 10.25 = 18.25$: with the cost 18 the cutoff 4 still beats ne
 
 **Which distributions.** For the exponential distribution $m(\tau) = E[T]$ for every $\tau$ (it is
 memoryless), so every cutoff has the expected total time $E[T]$ and restarting never pays: the counterpart of
-Part 5 of [Restart Strategies under a Known Mean](../../math/p2-re-restart-strategy-math/README.md). The
+Part 5 of [Restart Strategies under a Known Mean](../../math/p4-re-restart-strategy-math/README.md). The
 *hazard rate* is the rate at which a run that has lasted $\tau$ seconds finishes. When it grows, as for a uniform
 runtime, $m$ falls, so $m(\tau) \le m(0) = E[T]$ and restarting never pays either. It pays when $m$ rises: a
 mixture of fast and very slow runs, or a heavy tail. For a Pareto tail $m(\tau)$ grows in proportion to $\tau$,
@@ -479,7 +479,7 @@ so restarting pays for any cost, with a large enough cutoff.
 - **分布未知**：用 *Luby 通用序列*（universal sequence）$`1, 1, 2, 1, 1, 2, 4, \dots`$（以固定的时间单位计）作为各次运行的截断阈值，对任何分布，期望总时间都是 $`O(E^\ast \log E^\ast)`$，其中 $`E^\ast`$ 是最优固定截断阈值的期望总时间；而分布已知时，任何变化的截断阈值序列都不比最优的固定截断阈值更好（Luby、Sinclair 和 Zuckerman）。在示例中，以秒为单位的这个序列平均需要 10.12 秒，而截断阈值 4 只需要 4.17 秒。
 - **光滑分布**：分布有密度 $`f`$ 时，$`M' = S`$，$`F' = f`$，所以由 $`E'(\tau) = 0`$ 得到 $`h(\tau^\ast) = 1/E(\tau^\ast)`$，其中 $`h = f/S`$ 是风险率。也就是说，当一次运行结束的速率降到整个策略结束的速率时，就杀掉它。
 - **删失样本**：如果日志来自一个已经会杀掉运行的系统，被杀掉的运行只告诉我们 $`T > \tau`$，这样的样本称为*删失*（censored）样本；丢掉它们会让估计偏向快的运行。Kaplan–Meier 估计保留了这部分信息，公式 $`E(\tau) = \int_0^\tau S(t)\,dt \,/\, (1 - S(\tau))`$ 在最长的观测时间以内都适用。
-- **有截止时间**：如果目标是在截止时间内完成而不是期望时间，并且只知道 $`E[T]`$，问题就变成[只知道均值时的重启策略（Las Vegas）](../../math/p2-re-restart-strategy-math/README.zh.md)。
+- **有截止时间**：如果目标是在截止时间内完成而不是期望时间，并且只知道 $`E[T]`$，问题就变成[只知道均值时的重启策略（Las Vegas）](../../math/p4-re-restart-strategy-math/README.zh.md)。
 
 <details>
 <summary>English Original</summary>
@@ -496,7 +496,7 @@ so restarting pays for any cost, with a large enough cutoff.
   dropping it biases the estimate towards fast runs. The Kaplan–Meier estimate of $S(t)$ keeps that information,
   and $`E(\tau) = \int_0^\tau S(t)\,dt \,/\, (1 - S(\tau))`$ applies up to the longest observed time.
 - With a deadline instead of an expected time, and only $E[T]$ known, the question becomes the one of
-  [Restart Strategies under a Known Mean](../../math/p2-re-restart-strategy-math/README.md).
+  [Restart Strategies under a Known Mean](../../math/p4-re-restart-strategy-math/README.md).
 
 </details>
 

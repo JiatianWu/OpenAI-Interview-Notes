@@ -1,0 +1,13 @@
+title: Follow Graph & Recommendations (Social Network)
+title_zh: 关注图与两跳推荐（社交网络）
+summary: Maintain follows and unfollows with O(1) snapshots that copy nothing, answer queries at any snapshot, list followers and followees, recommend accounts two hops away, and compare two snapshots.
+summary_zh: 维护关注与取消关注，快照 O(1) 且不拷贝整图；在任意快照上查询关注关系、列出关注与粉丝、做两跳推荐，并比较两个快照。
+category: coding
+kind: Coding
+kind_zh: 编程
+roles: [SWE, RE]
+topics: [graph, hashmap, snapshot, binary-search]
+difficulty: medium
+frequency: high
+format: 4 parts
+order: 2

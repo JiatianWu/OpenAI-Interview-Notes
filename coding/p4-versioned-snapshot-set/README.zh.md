@@ -388,7 +388,7 @@ snapshots 1 and 3 but not in 2. `members(2)` finds one such flip for `-4` and tw
 ### 追问
 
 - **让 `members` 的时间与快照大小成正比，而不是与 `U` 成正比**：用*持久化*（persistent）平衡搜索树，例如带*路径复制*（path copying）的 treap，让各个版本共享没有变化的子树。一次变更复制 O(log n) 个节点，`snapshot()` 记下当前的根，`members(s)` 遍历快照 `s` 的根所在的树，花 O(k) 时间。
-- **比较两个快照 `a < b`**：`x` 在两个快照中的状态不同，当且仅当它版本在 `[a, b)` 内的翻转有奇数次，用两次 `bisect` 就能数出来。为了不逐个检查全部 `U` 个值，可以把每次变更记进日志，并在每次拍快照时记下日志的长度。[关注图与两跳推荐（社交网络）](../re/p0-re-social-network/README.zh.md)就是这样做的，它为关注图的每条边保存同样的变更历史。
+- **比较两个快照 `a < b`**：`x` 在两个快照中的状态不同，当且仅当它版本在 `[a, b)` 内的翻转有奇数次，用两次 `bisect` 就能数出来。为了不逐个检查全部 `U` 个值，可以把每次变更记进日志，并在每次拍快照时记下日志的长度。[关注图与两跳推荐（社交网络）](../re/p1-re-social-network/README.zh.md)就是这样做的，它为关注图的每条边保存同样的变更历史。
 - **释放旧快照**：一旦不会再查询小于 `s` 的编号，剩下的每个快照都能看到所有版本小于 `s` 的翻转，所以只有这些翻转的奇偶性有用：它们可以合并成一次版本为 0 的翻转，或者全部删掉。
 
 <details>
@@ -400,7 +400,7 @@ snapshots 1 and 3 but not in 2. `members(2)` finds one such flip for `-4` and tw
 - Compare snapshots `a < b`: `x` differs between them exactly when an odd number of its flips have a version in
   `[a, b)`, which two `bisect` calls count. To avoid testing all `U` values, log every change and record the
   log's length at each snapshot, as
-  [Follow Graph & Recommendations (Social Network)](../re/p0-re-social-network/README.md) does with the same
+  [Follow Graph & Recommendations (Social Network)](../re/p1-re-social-network/README.md) does with the same
   per-key histories for the edges of a follow graph.
 - Releasing old snapshots: once no id below `s` can be asked for, every remaining snapshot sees all the flips of
   version less than `s`, so only their parity matters and they collapse into one flip of version 0, or none.
